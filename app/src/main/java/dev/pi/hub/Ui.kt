@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.QueryStats
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
@@ -102,6 +105,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -416,13 +420,14 @@ private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
 private fun MainScreen(vm: AppViewModel, st: UiState) {
     val c = LocalPiColors.current
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var input by rememberSaveable { mutableStateOf("") }
-    var pendingDelete by remember { mutableStateOf<SessionItem?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchVisible by remember { mutableStateOf(false) }
     var showAddWorkspace by remember { mutableStateOf(false) }
+    val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { vm.addAttachment(it, true) }
     }
@@ -430,6 +435,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         uri?.let { vm.addAttachment(it, false) }
     }
 
+    Box(Modifier.fillMaxSize()) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = true,
@@ -452,7 +458,18 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         vm.openSession(s)
                         scope.launch { drawerState.close() }
                     },
-                    onDelete = { pendingDelete = it },
+                    onLongPressSession = { s -> vm.startSessionSelection(s.id) },
+                    onToggleSession = { s -> vm.toggleSessionSelection(s.id) },
+                    onSelectAllSessions = { ids -> vm.selectAllSessions(ids) },
+                    onCancelSelection = { vm.cancelSessionSelection() },
+                    onShareSessions = { vm.shareSelectedSessions() },
+                    onDeleteSessions = { vm.deleteSelectedSessions() },
+                    onExpandWorkspace = { ws ->
+                        vm.expandWorkspace(ws)
+                        scope.launch { drawerState.close() }
+                    },
+                    onExportWorkspace = { ids -> vm.selectAllSessions(ids) },
+                    onHideWorkspace = { path -> vm.hideWorkspace(path) },
                     autoRead = st.autoRead,
                     onToggleAutoRead = { vm.toggleAutoRead() },
                     onAddWorkspace = { showAddWorkspace = true },
@@ -469,12 +486,22 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         Scaffold(
             containerColor = c.background,
             topBar = {
-                ChatTopBar(
-                    title = st.currentTitle.ifBlank { "Pi" },
-                    status = st.statusText,
-                    onMenu = { scope.launch { drawerState.open() } },
-                    onNew = { vm.newChat(null) },
-                )
+                Column {
+                    ChatTopBar(
+                        title = st.currentTitle.ifBlank { "Pi" },
+                        status = st.statusText,
+                        onMenu = { scope.launch { drawerState.open() } },
+                        onNew = { vm.newChat(null) },
+                    )
+                    if (st.turnSelection) {
+                        TurnSelectionToolbar(
+                            count = st.selectedTurnKeys.size,
+                            onSelectAll = { vm.selectAllTurns(turnKeys) },
+                            onCancel = { vm.cancelTurnSelection() },
+                            onShare = { vm.shareSelectedTurns() },
+                        )
+                    }
+                }
             },
             bottomBar = {
                 Column {
@@ -538,6 +565,26 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         }
     }
 
+        // 工作区「查看全部会话」二级页：全屏覆盖层，点关闭/返回键都能回去
+        st.expandedWorkspace?.let { ws ->
+            WorkspaceSessionsOverlay(
+                workspace = ws,
+                st = st,
+                onOpen = { s ->
+                    vm.openSession(s)
+                    vm.closeExpandedWorkspace()
+                },
+                onLongPressSession = { s -> vm.startSessionSelection(s.id) },
+                onToggleSession = { s -> vm.toggleSessionSelection(s.id) },
+                onSelectAllSessions = { ids -> vm.selectAllSessions(ids) },
+                onCancelSelection = { vm.cancelSessionSelection() },
+                onShareSessions = { vm.shareSelectedSessions() },
+                onDeleteSessions = { vm.deleteSelectedSessions() },
+                onClose = { vm.closeExpandedWorkspace() },
+            )
+        }
+    }
+
     // 停止时从队列拿回的文本塞回输入框（换行分隔、保留用户已输入的内容）
     LaunchedEffect(st.draftRestore) {
         val restored = st.draftRestore ?: return@LaunchedEffect
@@ -573,20 +620,20 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         )
     }
 
-    pendingDelete?.let { session ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text("删除会话") },
-            text = { Text("会话文件会从电脑上永久删除：\n${session.title}") },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.deleteSession(session)
-                    pendingDelete = null
-                }) { Text("删除", color = c.danger) }
+    // 待分享内容预览：分享（ACTION_SEND markdown 文件）/ 复制 / 取消
+    st.sharePreview?.let { preview ->
+        SharePreviewDialog(
+            preview = preview,
+            onShare = {
+                st.sharePreviewPath?.let { path -> shareMarkdown(context, java.io.File(path)) }
+                vm.clearSharePreview()
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+            onCopy = {
+                clipboard.setText(AnnotatedString(preview))
+                Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                vm.clearSharePreview()
             },
+            onDismiss = { vm.clearSharePreview() },
         )
     }
 }
@@ -693,6 +740,12 @@ private fun Suggestion(text: String, onClick: () -> Unit) {
 private fun MessageList(st: UiState, vm: AppViewModel) {
     val listState = rememberLazyListState()
     val reversed = remember(st.messages) { st.messages.asReversed() }
+    // 消息 key → 所属轮 key（轮首条消息的 key）：点哪条都选中整轮
+    val turnKeyByMsg = remember(st.messages) {
+        val map = HashMap<Long, Long>()
+        buildTurns(st.messages).forEach { (turnKey, msgs) -> msgs.forEach { map[it.key] = turnKey } }
+        map
+    }
     val last = st.messages.lastOrNull()
     // reverseLayout：第 0 项就是最底部，长回答流式增长时仍贴着底边。
     LaunchedEffect(st.messages.size, last?.text?.length, last?.reasoning?.length, st.streaming) {
@@ -708,10 +761,18 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         items(reversed, key = { it.key }) { msg ->
+            val turnKey = turnKeyByMsg[msg.key]
+            val onTurnClick: (() -> Unit)? = when {
+                turnKey == null -> null
+                st.turnSelection -> ({ vm.toggleTurnSelection(turnKey) })
+                else -> ({ vm.startTurnSelection(turnKey) })
+            }
             MessageItem(
                 msg,
                 speaking = st.speakingKey == msg.key,
                 canFork = st.currentId != null && !st.streaming,
+                selected = turnKey != null && turnKey in st.selectedTurnKeys,
+                onTurnClick = onTurnClick,
                 onExpand = { vm.toggleExpand(msg.key) },
                 onSpeak = { vm.speakMessage(msg) },
                 onFork = { vm.forkFromMessage(msg) },
@@ -726,6 +787,8 @@ private fun MessageItem(
     msg: ChatMessage,
     speaking: Boolean,
     canFork: Boolean,
+    selected: Boolean = false,
+    onTurnClick: (() -> Unit)? = null,
     onExpand: () -> Unit,
     onSpeak: () -> Unit,
     onFork: () -> Unit,
@@ -739,15 +802,32 @@ private fun MessageItem(
                 Surface(
                     color = c.userBubble,
                     shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.widthIn(max = maxWidth),
+                    modifier = Modifier
+                        .widthIn(max = maxWidth)
+                        .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(18.dp)) else Modifier)
+                        .then(if (onTurnClick != null) Modifier.clickable { onTurnClick() } else Modifier),
                 ) {
-                    Text(
-                        msg.text,
-                        fontSize = 16.sp,
-                        lineHeight = 25.sp,
-                        color = c.userText,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
+                    Row(
+                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            msg.text,
+                            fontSize = 16.sp,
+                            lineHeight = 25.sp,
+                            color = c.userText,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (selected) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                Icons.Outlined.CheckCircle,
+                                contentDescription = "已选中",
+                                tint = c.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -756,16 +836,36 @@ private fun MessageItem(
             if (msg.reasoning.isNotBlank()) {
                 ReasoningBlock(msg)
             }
-            if (msg.text.isNotBlank()) {
-                MarkdownText(
-                    text = msg.text,
-                    linkColor = c.primary,
-                    codeBg = c.codeBg,
-                    color = c.onBackground,
-                    streaming = msg.streaming,
-                )
-            } else if (msg.streaming) {
-                TypingDots()
+            if (msg.text.isNotBlank() || msg.streaming || selected) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(12.dp)) else Modifier)
+                        .then(if (onTurnClick != null) Modifier.clickable { onTurnClick() } else Modifier)
+                        .padding(if (selected) 10.dp else 0.dp)
+                ) {
+                    if (selected) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Icon(
+                                Icons.Outlined.CheckCircle,
+                                contentDescription = "已选中",
+                                tint = c.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    if (msg.text.isNotBlank()) {
+                        MarkdownText(
+                            text = msg.text,
+                            linkColor = c.primary,
+                            codeBg = c.codeBg,
+                            color = c.onBackground,
+                            streaming = msg.streaming,
+                        )
+                    } else if (msg.streaming) {
+                        TypingDots()
+                    }
+                }
             }
             if (msg.streaming && msg.usage != null) {
                 Text(
@@ -1344,7 +1444,15 @@ private fun DrawerContent(
     onToggleSearch: () -> Unit,
     onNewChat: (String?) -> Unit,
     onOpen: (SessionItem) -> Unit,
-    onDelete: (SessionItem) -> Unit,
+    onLongPressSession: (SessionItem) -> Unit,
+    onToggleSession: (SessionItem) -> Unit,
+    onSelectAllSessions: (List<String>) -> Unit,
+    onCancelSelection: () -> Unit,
+    onShareSessions: () -> Unit,
+    onDeleteSessions: () -> Unit,
+    onExpandWorkspace: (Workspace) -> Unit,
+    onExportWorkspace: (List<String>) -> Unit,
+    onHideWorkspace: (String) -> Unit,
     autoRead: Boolean,
     onToggleAutoRead: () -> Unit,
     onAddWorkspace: () -> Unit,
@@ -1376,26 +1484,34 @@ private fun DrawerContent(
                 color = if (st.serverOk) c.success else c.danger,
             )
         }
-        DrawerAction("开启新对话", Icons.Outlined.Add) { onNewChat(st.activeCwd) }
-        DrawerAction("搜索", Icons.Outlined.Search) { onToggleSearch() }
-        DrawerAction("新建工作区", Icons.Outlined.CreateNewFolder) { onAddWorkspace() }
-        if (searchVisible) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                placeholder = { Text("搜索会话…", fontSize = 13.sp, color = c.secondary) },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Outlined.Close, contentDescription = "清空", tint = c.secondary)
-                        }
-                    }
-                },
+        if (st.sessionSelection) {
+            SelectionToolbar(
+                countLabel = "已选 ${st.selectedSessionIds.size}",
+                onSelectAll = { onSelectAllSessions(groups.flatMap { it.second }.map { s -> s.id }) },
+                onCancel = onCancelSelection,
             )
+        } else {
+            DrawerAction("开启新对话", Icons.Outlined.Add) { onNewChat(st.activeCwd) }
+            DrawerAction("搜索", Icons.Outlined.Search) { onToggleSearch() }
+            DrawerAction("新建工作区", Icons.Outlined.CreateNewFolder) { onAddWorkspace() }
+            if (searchVisible) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchChange,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    placeholder = { Text("搜索会话…", fontSize = 13.sp, color = c.secondary) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchChange("") }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "清空", tint = c.secondary)
+                            }
+                        }
+                    },
+                )
+            }
         }
         HorizontalDivider(Modifier.padding(top = 4.dp), color = c.outline)
         Text(
@@ -1420,57 +1536,81 @@ private fun DrawerContent(
         } else {
             LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
                 groups.forEach { (ws, sessions) ->
+                    val active = ws.path == st.activeCwd && ws.path.isNotBlank()
+                    val limit = workspacePreviewLimit(sessions.size, active)
+                    // 搜索时用户明确找过：不截断，直接给全
+                    val truncated = searchQuery.isBlank() && sessions.size > limit
+                    val shown = if (truncated) sessions.take(limit) else sessions
                     item(key = "ws-${ws.path}") {
                         WorkspaceHeader(
                             workspace = ws,
-                            active = ws.path == st.activeCwd && ws.path.isNotBlank(),
+                            active = active,
+                            sessions = sessions,
                             onNewChat = { onNewChat(ws.path) },
+                            onViewAll = { onExpandWorkspace(ws) },
+                            onExport = { ids -> onExportWorkspace(ids) },
                             onRemove = { onRemoveWorkspace(ws.path) },
+                            onHide = { onHideWorkspace(ws.path) },
                         )
                     }
-                    items(sessions, key = { it.id }) { s ->
+                    items(shown, key = { it.id }) { s ->
                         SessionRow(
                             session = s,
                             active = s.id == st.currentId,
-                            onClick = { onOpen(s) },
-                            onLongClick = { onDelete(s) },
+                            selecting = st.sessionSelection,
+                            selected = s.id in st.selectedSessionIds,
+                            onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
+                            onLongClick = { onLongPressSession(s) },
                         )
+                    }
+                    if (truncated) {
+                        item(key = "more-${ws.path}") {
+                            ShowAllSessionsRow(count = sessions.size) { onExpandWorkspace(ws) }
+                        }
                     }
                 }
             }
         }
         HorizontalDivider(color = c.outline)
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.VolumeUp, contentDescription = null, tint = c.secondary, modifier = Modifier.size(17.dp))
-            Spacer(Modifier.width(10.dp))
-            Text("自动朗读回答", fontSize = 13.sp, color = c.onBackground, modifier = Modifier.weight(1f))
-            Switch(checked = autoRead, onCheckedChange = { onToggleAutoRead() })
-        }
-        HorizontalDivider(color = c.outline)
-        DrawerAction("导出并分享当前会话", Icons.Outlined.Share) { onExport() }
-        HorizontalDivider(color = c.outline)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { onSettings() }
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.Settings, contentDescription = null, tint = c.secondary, modifier = Modifier.size(17.dp))
-            Spacer(Modifier.width(10.dp))
-            Text("服务器设置", fontSize = 13.sp, color = c.secondary)
-            Spacer(Modifier.weight(1f))
-            Text(
-                st.baseUrl.removePrefix("http://").removePrefix("https://"),
-                fontSize = 11.sp,
-                color = c.secondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 140.dp),
+        if (st.sessionSelection) {
+            SelectionActionBar(
+                onShare = onShareSessions,
+                onDelete = onDeleteSessions,
+                onCancel = onCancelSelection,
             )
+        } else {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.VolumeUp, contentDescription = null, tint = c.secondary, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("自动朗读回答", fontSize = 13.sp, color = c.onBackground, modifier = Modifier.weight(1f))
+                Switch(checked = autoRead, onCheckedChange = { onToggleAutoRead() })
+            }
+            HorizontalDivider(color = c.outline)
+            DrawerAction("导出并分享当前会话", Icons.Outlined.Share) { onExport() }
+            HorizontalDivider(color = c.outline)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { onSettings() }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.Settings, contentDescription = null, tint = c.secondary, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("服务器设置", fontSize = 13.sp, color = c.secondary)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    st.baseUrl.removePrefix("http://").removePrefix("https://"),
+                    fontSize = 11.sp,
+                    color = c.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 140.dp),
+                )
+            }
         }
     }
 }
@@ -1492,13 +1632,101 @@ private fun DrawerAction(label: String, icon: androidx.compose.ui.graphics.vecto
 }
 
 @Composable
+private fun SelectionToolbar(countLabel: String, onSelectAll: () -> Unit, onCancel: () -> Unit) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(countLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.primary)
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onSelectAll) { Text("全选", fontSize = 13.sp) }
+        TextButton(onClick = onCancel) { Text("取消", fontSize = 13.sp, color = c.secondary) }
+    }
+}
+
+/** 多选模式的底部操作条：生成分享内容 / 删除选中（弹确认）/ 取消。 */
+@Composable
+private fun SelectionActionBar(onShare: () -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
+    val c = LocalPiColors.current
+    var confirmDelete by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Button(
+            onClick = onShare,
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+        ) { Text("生成分享内容", fontSize = 14.sp) }
+        TextButton(onClick = { confirmDelete = true }) {
+            Text("删除选中", fontSize = 13.sp, color = c.danger)
+        }
+        TextButton(onClick = onCancel) { Text("取消", fontSize = 13.sp, color = c.secondary) }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除选中会话") },
+            text = { Text("选中的会话文件会从电脑上永久删除。") },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("删除", color = c.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ShowAllSessionsRow(count: Int, onClick: () -> Unit) {
+    val c = LocalPiColors.current
+    Text(
+        "查看全部 $count 个会话 ›",
+        fontSize = 12.sp,
+        color = c.secondary,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+    )
+}
+
+/**
+ * 侧边栏每个工作区默认展示的会话条数：按总量分档 3–7，当前工作区 +1，
+ * 结果夹在 [3,7] 内且不超过 total（total≤3 时全显）。
+ */
+internal fun workspacePreviewLimit(total: Int, active: Boolean): Int {
+    if (total <= 3) return total
+    val base = when {
+        total <= 5 -> 3
+        total <= 10 -> 4
+        total <= 20 -> 5
+        total <= 35 -> 6
+        else -> 7
+    }
+    val bumped = if (active) base + 1 else base
+    return minOf(total, minOf(7, maxOf(3, bumped)))
+}
+
+@Composable
 private fun WorkspaceHeader(
     workspace: Workspace,
     active: Boolean,
+    sessions: List<SessionItem>,
     onNewChat: () -> Unit,
+    onViewAll: () -> Unit,
+    onExport: (List<String>) -> Unit,
     onRemove: () -> Unit,
+    onHide: () -> Unit,
 ) {
     val c = LocalPiColors.current
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val count = sessions.size
     var menu by remember { mutableStateOf(false) }
     Row(
         Modifier
@@ -1543,23 +1771,54 @@ private fun WorkspaceHeader(
                 Icon(Icons.Outlined.Add, contentDescription = "在此工作区新对话", tint = c.secondary, modifier = Modifier.size(17.dp))
             }
         }
-        if (workspace.custom) {
-            Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Outlined.MoreVert, contentDescription = "工作区选项", tint = c.secondary, modifier = Modifier.size(17.dp))
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("从侧边栏移除") },
-                        onClick = {
-                            menu = false
-                            onRemove()
-                        },
-                    )
-                }
+        // 所有工作区都有 ⋮（含从 cwd 派生出来的、以及「未分类」）
+        Box {
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Outlined.MoreVert, contentDescription = "工作区选项", tint = c.secondary, modifier = Modifier.size(17.dp))
             }
-        } else {
-            Spacer(Modifier.width(30.dp))
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text("在此工作区新对话") },
+                    enabled = workspace.path.isNotBlank(),
+                    onClick = {
+                        menu = false
+                        onNewChat()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("查看全部会话（$count）") },
+                    enabled = count > 0,
+                    onClick = {
+                        menu = false
+                        onViewAll()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("导出并分享此工作区") },
+                    enabled = count > 0,
+                    onClick = {
+                        menu = false
+                        onExport(sessions.map { it.id })
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("复制工作区路径") },
+                    enabled = workspace.path.isNotBlank(),
+                    onClick = {
+                        menu = false
+                        clipboard.setText(AnnotatedString(workspace.path))
+                        Toast.makeText(context, "已复制路径", Toast.LENGTH_SHORT).show()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(if (workspace.custom) "从侧边栏移除" else "隐藏此工作区") },
+                    enabled = workspace.path.isNotBlank(),
+                    onClick = {
+                        menu = false
+                        if (workspace.custom) onRemove() else onHide()
+                    },
+                )
+            }
         }
     }
 }
@@ -1587,10 +1846,11 @@ private fun buildWorkspaceGroups(
     }
     val groups = ArrayList<Pair<Workspace, List<SessionItem>>>()
     workspaces.forEach { ws ->
-        val items = filtered.filter { (it.cwd ?: "") == ws.path }
+        val items = filtered.filter { (it.cwd ?: "") == ws.path }.sortedByDescending { it.updatedMs }
         if (items.isNotEmpty() || q.isEmpty()) groups += ws to items
     }
     val rest = filtered.filter { s -> workspaces.none { it.path == (s.cwd ?: "") } }
+        .sortedByDescending { it.updatedMs }
     if (rest.isNotEmpty()) groups += Workspace("", "未分类", false) to rest
     return groups
 }
@@ -1717,43 +1977,211 @@ private fun AddWorkspaceDialog(error: String?, onDismiss: () -> Unit, onAdd: (St
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionRow(session: SessionItem, active: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun SessionRow(
+    session: SessionItem,
+    active: Boolean,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     val c = LocalPiColors.current
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 1.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (active) c.surfaceVariant else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                session.title,
-                fontSize = 14.sp,
-                color = c.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+            .background(
+                when {
+                    selected -> c.userBubble
+                    active -> c.surfaceVariant
+                    else -> Color.Transparent
+                }
             )
-            if (session.live) {
-                Spacer(Modifier.width(6.dp))
-                Box(Modifier.size(6.dp).clip(CircleShape).background(c.success))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selecting) {
+            Icon(
+                if (selected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                contentDescription = if (selected) "已选中" else "未选中",
+                tint = if (selected) c.primary else c.secondary,
+                modifier = Modifier.size(17.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    session.title,
+                    fontSize = 14.sp,
+                    color = c.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (session.live) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(c.success))
+                }
+            }
+            val sub = session.preview?.takeIf { it.isNotBlank() && it != session.title }
+            if (sub != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    sub,
+                    fontSize = 11.sp,
+                    color = c.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
-        val sub = session.preview?.takeIf { it.isNotBlank() && it != session.title }
-        if (sub != null) {
-            Spacer(Modifier.height(2.dp))
+    }
+}
+
+/** 会话内轮次多选的顶部工具条：已选 N 轮 / 全选 / 取消 / 生成分享内容。 */
+@Composable
+private fun TurnSelectionToolbar(count: Int, onSelectAll: () -> Unit, onCancel: () -> Unit, onShare: () -> Unit) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(c.surfaceVariant)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("已选 $count 轮", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.primary)
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onSelectAll) { Text("全选", fontSize = 13.sp) }
+        TextButton(onClick = onCancel) { Text("取消", fontSize = 13.sp, color = c.secondary) }
+        Button(
+            onClick = onShare,
+            enabled = count > 0,
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+        ) { Text("生成分享内容", fontSize = 13.sp) }
+    }
+}
+
+/** 工作区二级页：全屏覆盖层，工作区名 + 路径 + 关闭 + 该工作区全部会话。 */
+@Composable
+private fun WorkspaceSessionsOverlay(
+    workspace: Workspace,
+    st: UiState,
+    onOpen: (SessionItem) -> Unit,
+    onLongPressSession: (SessionItem) -> Unit,
+    onToggleSession: (SessionItem) -> Unit,
+    onSelectAllSessions: (List<String>) -> Unit,
+    onCancelSelection: () -> Unit,
+    onShareSessions: () -> Unit,
+    onDeleteSessions: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    val sessions = remember(st.sessions, workspace.path) {
+        st.sessions.filter { (it.cwd ?: "") == workspace.path }.sortedByDescending { it.updatedMs }
+    }
+    Surface(color = c.background, modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Outlined.ArrowBack, contentDescription = "返回", tint = c.onBackground)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        workspace.name,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (workspace.path.isNotBlank()) {
+                        Text(
+                            workspace.path,
+                            fontSize = 11.sp,
+                            color = c.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = c.secondary)
+                }
+            }
+            HorizontalDivider(color = c.outline)
+            if (st.sessionSelection) {
+                SelectionToolbar(
+                    countLabel = "已选 ${st.selectedSessionIds.size}",
+                    onSelectAll = { onSelectAllSessions(sessions.map { it.id }) },
+                    onCancel = onCancelSelection,
+                )
+            }
             Text(
-                sub,
+                "全部会话（${sessions.size}）",
                 fontSize = 11.sp,
                 color = c.secondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp),
             )
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
+                items(sessions, key = { it.id }) { s ->
+                    SessionRow(
+                        session = s,
+                        active = s.id == st.currentId,
+                        selecting = st.sessionSelection,
+                        selected = s.id in st.selectedSessionIds,
+                        onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
+                        onLongClick = { onLongPressSession(s) },
+                    )
+                }
+            }
+            if (st.sessionSelection) {
+                HorizontalDivider(color = c.outline)
+                SelectionActionBar(
+                    onShare = onShareSessions,
+                    onDelete = onDeleteSessions,
+                    onCancel = onCancelSelection,
+                )
+            }
         }
     }
+}
+
+/** 待分享内容预览：分享（ACTION_SEND markdown 文件）/ 复制 / 取消。 */
+@Composable
+private fun SharePreviewDialog(preview: String, onShare: () -> Unit, onCopy: () -> Unit, onDismiss: () -> Unit) {
+    val c = LocalPiColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("待分享内容") },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Text(
+                    preview,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = c.onBackground,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onShare) { Text("分享", color = c.primary) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onCopy) { Text("复制", color = c.secondary) }
+                TextButton(onClick = onDismiss) { Text("取消", color = c.secondary) }
+            }
+        },
+    )
 }
 
 fun reasoningLabel(level: String): String = when (level) {

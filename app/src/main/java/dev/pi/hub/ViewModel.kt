@@ -83,6 +83,18 @@ data class UiState(
     /** 导出完成、待分享的本地 HTML 路径。 */
     val shareFile: String? = null,
     val exporting: Boolean = false,
+    /** 侧边栏会话多选（分享/删除）模式；selectedSessionIds 是命中的会话 id。 */
+    val sessionSelection: Boolean = false,
+    val selectedSessionIds: Set<String> = emptySet(),
+    /** 会话内轮次多选（分享）模式；selectedTurnKeys 是 buildTurns 给出的轮 key。 */
+    val turnSelection: Boolean = false,
+    val selectedTurnKeys: Set<Long> = emptySet(),
+    /** 侧边栏「查看全部会话」二级页当前展开的工作区（null = 不显示）。 */
+    val expandedWorkspace: Workspace? = null,
+    /** 生成的待分享 markdown 正文（null = 不显示预览对话框）。 */
+    val sharePreview: String? = null,
+    /** 待分享 markdown 的本地文件路径（cacheDir/share 下的 .md），点「分享」时走 ACTION_SEND。 */
+    val sharePreviewPath: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -95,7 +107,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             cwd = prefs.cwd,
             autoRead = prefs.autoRead,
             activeCwd = prefs.activeCwd,
-            workspaces = prefs.workspaces.map { Workspace(it, workspaceName(it), true) },
+            workspaces = prefs.workspaces
+                .filterNot { it in prefs.hiddenWorkspaces }
+                .map { Workspace(it, workspaceName(it), true) },
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -250,6 +264,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 contextUsage = null,
                 warnBanner = null,
                 statusOverrides = emptyMap(),
+                turnSelection = false,
+                selectedTurnKeys = emptySet(),
+                expandedWorkspace = null,
             )
         }
         refreshSessions()
@@ -287,6 +304,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 showSettings = false, activeCwd = cwd,
                 contextUsage = null, serverStats = null, draftRestore = null,
                 statusOverrides = emptyMap(),
+                sessionSelection = false, selectedSessionIds = emptySet(),
+                turnSelection = false, selectedTurnKeys = emptySet(),
+                expandedWorkspace = null,
             )
         }
     }
@@ -735,14 +755,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deleteSession(session: SessionItem) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching { ensureApi().delete(session.id) } }
-            if (_state.value.currentId == session.id) newChat()
-            refreshSessions()
-        }
-    }
-
     fun toggleExpand(key: Long) {
         _state.update { s ->
             s.copy(messages = s.messages.map {
@@ -1129,14 +1141,175 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 隐藏工作区（自定义/派生都能隐藏）：持久化到 prefs.hiddenWorkspaces，纯前端过滤。 */
+    fun hideWorkspace(path: String) {
+        if (path.isBlank()) return
+        prefs.hiddenWorkspaces = prefs.hiddenWorkspaces + path
+        val fallback = if (prefs.activeCwd == path) prefs.cwd else prefs.activeCwd
+        prefs.activeCwd = fallback
+        _state.update {
+            it.copy(
+                workspaces = mergeWorkspaces(it.sessions, prefs.workspaces),
+                activeCwd = fallback,
+                expandedWorkspace = null,
+            )
+        }
+    }
+
+    fun expandWorkspace(workspace: Workspace) {
+        _state.update { it.copy(expandedWorkspace = workspace) }
+    }
+
+    fun closeExpandedWorkspace() {
+        _state.update { it.copy(expandedWorkspace = null) }
+    }
+
     private fun mergeWorkspaces(sessions: List<SessionItem>, saved: List<String>): List<Workspace> {
+        val hidden = prefs.hiddenWorkspaces
         val map = LinkedHashMap<String, Workspace>()
-        saved.forEach { map[it] = Workspace(it, workspaceName(it), true) }
+        saved.filterNot { it in hidden }.forEach { map[it] = Workspace(it, workspaceName(it), true) }
         sessions.mapNotNull { s -> s.cwd?.takeIf { it.isNotBlank() } }
             .distinct()
             .sortedByDescending { cwd -> sessions.filter { it.cwd == cwd }.maxOfOrNull { it.updatedMs } ?: 0L }
+            .filterNot { it in hidden }
             .forEach { if (!map.containsKey(it)) map[it] = Workspace(it, workspaceName(it), false) }
         return map.values.toList()
+    }
+
+    /* ------------------------- 侧边栏会话多选 ------------------------- */
+
+    /** 长按会话行：进入选择模式并选中该会话。 */
+    fun startSessionSelection(id: String) {
+        _state.update { it.copy(sessionSelection = true, selectedSessionIds = it.selectedSessionIds + id) }
+    }
+
+    fun toggleSessionSelection(id: String) {
+        _state.update { s ->
+            s.copy(
+                selectedSessionIds = if (id in s.selectedSessionIds) s.selectedSessionIds - id
+                else s.selectedSessionIds + id
+            )
+        }
+    }
+
+    fun selectAllSessions(ids: List<String>) {
+        _state.update { it.copy(sessionSelection = true, selectedSessionIds = ids.toSet()) }
+    }
+
+    fun cancelSessionSelection() {
+        _state.update { it.copy(sessionSelection = false, selectedSessionIds = emptySet()) }
+    }
+
+    fun deleteSelectedSessions() {
+        val ids = _state.value.selectedSessionIds
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                ids.forEach { id -> runCatching { ensureApi().delete(id) } }
+            }
+            val cur = _state.value.currentId
+            if (cur != null && ids.contains(cur)) newChat()
+            _state.update { it.copy(sessionSelection = false, selectedSessionIds = emptySet()) }
+            refreshSessions()
+        }
+    }
+
+    /* -------------------------- 会话内轮次多选 -------------------------- */
+
+    fun startTurnSelection(turnKey: Long) {
+        _state.update { it.copy(turnSelection = true, selectedTurnKeys = it.selectedTurnKeys + turnKey) }
+    }
+
+    fun toggleTurnSelection(turnKey: Long) {
+        _state.update { s ->
+            s.copy(
+                selectedTurnKeys = if (turnKey in s.selectedTurnKeys) s.selectedTurnKeys - turnKey
+                else s.selectedTurnKeys + turnKey
+            )
+        }
+    }
+
+    fun selectAllTurns(keys: List<Long>) {
+        _state.update { it.copy(turnSelection = true, selectedTurnKeys = keys.toSet()) }
+    }
+
+    fun cancelTurnSelection() {
+        _state.update { it.copy(turnSelection = false, selectedTurnKeys = emptySet()) }
+    }
+
+    /* ----------------------------- 生成分享 ----------------------------- */
+
+    /** 会话级分享：每个选中会话一节，正文取 /history（limit=40，单会话失败只记一行）。 */
+    fun shareSelectedSessions() {
+        val ids = _state.value.selectedSessionIds
+        if (ids.isEmpty()) {
+            warn("还没有选中会话")
+            return
+        }
+        val picked = _state.value.sessions.filter { it.id in ids }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val apiNow = ensureApi()
+                    val sb = StringBuilder("# pi-hub 会话导出\n\n")
+                    picked.forEach { s ->
+                        sb.append("## ").append(s.title).append("\n")
+                        sb.append("- 工作区: ").append(s.cwd.orEmpty().ifBlank { "（未记录）" }).append("\n")
+                        sb.append("- 会话ID: ").append(s.id).append("\n")
+                        sb.append("- 最近更新: ").append(s.updatedAt.orEmpty().ifBlank { "（未记录）" }).append("\n\n")
+                        val hist = runCatching { apiNow.history(s.id, limit = 40) }
+                        val msgs = hist.getOrNull()
+                        if (msgs == null) {
+                            val why = hist.exceptionOrNull()?.message ?: "未知错误"
+                            sb.append("（读取失败：").append(why).append("）\n\n")
+                        } else {
+                            msgs.mapNotNull { shareLineFor(it) }.forEach { sb.append(it).append("\n\n") }
+                        }
+                    }
+                    val text = sb.toString()
+                    val file = writeShareMarkdown(getApplication<Application>().cacheDir, text)
+                    file.absolutePath to text
+                }
+            }
+            result.onSuccess { (path, text) ->
+                _state.update { it.copy(sharePreview = text, sharePreviewPath = path) }
+            }.onFailure { err ->
+                warn("生成分享内容失败：${err.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    /** 轮次级分享：按原顺序输出选中轮，保留 markdown 原文。 */
+    fun shareSelectedTurns() {
+        val st = _state.value
+        val keys = st.selectedTurnKeys
+        if (keys.isEmpty()) {
+            warn("还没有选中轮次")
+            return
+        }
+        val title = st.currentTitle.ifBlank { "会话" }
+        val text = buildTurnShareMarkdown(title, st.messages, keys)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = writeShareMarkdown(getApplication<Application>().cacheDir, text)
+                    file.absolutePath
+                }
+            }
+            result.onSuccess { path ->
+                _state.update { it.copy(sharePreview = text, sharePreviewPath = path) }
+            }.onFailure { err ->
+                warn("生成分享内容失败：${err.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun clearSharePreview() {
+        _state.update { it.copy(sharePreview = null, sharePreviewPath = null) }
+    }
+
+    private fun warn(message: String) {
+        _state.update { it.copy(warnBanner = message, warnLevel = BannerLevel.WARN) }
     }
 
     override fun onCleared() {
@@ -1182,4 +1355,48 @@ fun workspaceName(path: String): String {
     val clean = path.trimEnd('/')
     if (clean.isEmpty()) return "其他"
     return clean.substringAfterLast('/').ifBlank { clean }
+}
+
+/** 把消息按「轮」分组：每条 user 消息开启一轮，后续 assistant/tool 归入该轮；key 取该轮首条消息。 */
+internal fun buildTurns(messages: List<ChatMessage>): List<Pair<Long, List<ChatMessage>>> {
+    val turns = ArrayList<Pair<Long, MutableList<ChatMessage>>>()
+    messages.forEach { msg ->
+        if (msg.role == "user" || turns.isEmpty()) {
+            turns += msg.key to mutableListOf(msg)
+        } else {
+            turns.last().second += msg
+        }
+    }
+    return turns.map { (key, msgs) -> key to msgs.toList() }
+}
+
+/** 分享内容里单条消息对应的 markdown 行；工具调用折叠成一行，其他角色跳过。 */
+internal fun shareLineFor(msg: ChatMessage): String? = when (msg.role) {
+    "user" -> msg.text.trim().takeIf { it.isNotBlank() }?.let { "**你**: $it" }
+    "assistant" -> msg.text.trim().takeIf { it.isNotBlank() }?.let { "**pi**: $it" }
+    "tool" -> "- 工具: " + (msg.toolName?.takeIf { it.isNotBlank() } ?: "tool")
+    else -> null
+}
+
+/** 轮次级分享：`# <标题> 摘录` + 按原顺序输出选中轮的原文。 */
+internal fun buildTurnShareMarkdown(
+    title: String,
+    messages: List<ChatMessage>,
+    selectedTurns: Set<Long>,
+): String {
+    val sb = StringBuilder("# ").append(title).append(" 摘录\n\n")
+    buildTurns(messages).forEach { (turnKey, msgs) ->
+        if (turnKey in selectedTurns) {
+            msgs.mapNotNull { shareLineFor(it) }.forEach { sb.append(it).append("\n\n") }
+        }
+    }
+    return sb.toString()
+}
+
+/** 把分享正文写成 `cacheDir/share/pi-hub-<yyyyMMdd-HHmmss>.md`（FileProvider 已覆盖 share/）。 */
+internal fun writeShareMarkdown(cacheDir: File, text: String): File {
+    val dir = File(cacheDir, "share").apply { mkdirs() }
+    val stamp = java.time.LocalDateTime.now()
+        .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+    return File(dir, "pi-hub-$stamp.md").apply { writeText(text) }
 }

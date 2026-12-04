@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 导出的会话 HTML 写在 cacheDir/exports，通过 FileProvider 分享给其他 app。 -->
+<!-- 导出的会话 HTML 写在 cacheDir/exports、生成的分享 markdown 写在 cacheDir/share，都通过 FileProvider 分享。 -->
 <paths>
     <cache-path name="exports" path="exports/" />
+    <cache-path name="share" path="share/" />
 </paths>

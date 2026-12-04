@@ -588,6 +588,11 @@ class Prefs(context: Context) {
         get() = p.getString("workspaces", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
         set(v) = p.edit().putString("workspaces", v.joinToString("\n")).apply()
 
+    /** 从侧边栏「隐藏」的工作区路径（含从 cwd 派生出来的非自定义工作区）。 */
+    var hiddenWorkspaces: Set<String>
+        get() = p.getStringSet("hiddenWorkspaces", emptySet())?.toSet() ?: emptySet()
+        set(v) = p.edit().putStringSet("hiddenWorkspaces", v.toSet()).apply()
+
     fun config(): HubConfig = HubConfig(normalizeBaseUrl(baseUrl), token.trim(), cwd.trim())
     fun hasConfig(): Boolean = token.isNotBlank() && baseUrl.isNotBlank()
 }
