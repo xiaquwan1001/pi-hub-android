@@ -269,7 +269,8 @@ private fun uiMethodLabel(method: String): String = when (method) {
 @Composable
 private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
     val c = LocalPiColors.current
-    var text by remember(req.uiId) { mutableStateOf("") }
+    // editor 用服务端给的 prefill 起步（为空则空白）
+    var text by remember(req.uiId) { mutableStateOf(req.prefill.orEmpty()) }
     var remainingMs by remember(req.uiId) { mutableStateOf(req.timeoutMs) }
 
     LaunchedEffect(req.uiId, req.timeoutMs) {

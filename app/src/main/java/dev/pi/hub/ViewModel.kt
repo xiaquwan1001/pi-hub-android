@@ -29,6 +29,8 @@ data class UiRequest(
     val message: String?,
     val options: List<String>,
     val placeholder: String?,
+    /** editor 的预填文本（服务端 `ui_request.prefill`）；空则空白起步。 */
+    val prefill: String?,
     val timeoutMs: Long?,
     val receivedAt: Long,
 )
@@ -618,6 +620,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             message = e.stringOrNull("message"),
             options = options,
             placeholder = e.stringOrNull("placeholder"),
+            prefill = if (e.isNull("prefill")) null else e.optString("prefill"),
             timeoutMs = timeoutMs,
             receivedAt = System.currentTimeMillis(),
         )
