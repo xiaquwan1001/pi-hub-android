@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -250,6 +251,7 @@ private fun Field(
 @Composable
 private fun MainScreen(vm: AppViewModel, st: UiState) {
     val c = LocalPiColors.current
+    val context = LocalContext.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var input by rememberSaveable { mutableStateOf("") }
@@ -295,6 +297,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         vm.openSettings()
                         scope.launch { drawerState.close() }
                     },
+                    onExport = { vm.exportCurrent() },
                 )
             }
         },
@@ -311,6 +314,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             },
             bottomBar = {
                 Column {
+                    st.warnBanner?.let { msg ->
+                        WarnBanner(msg) { vm.clearWarn() }
+                    }
                     st.error?.let { msg ->
                         ErrorBanner(msg) { vm.clearError() }
                     }
@@ -321,6 +327,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         thinkingLevel = st.thinkingLevel,
                         thinkingLevels = st.thinkingLevels,
                         attachments = st.attachments,
+                        commands = st.commands,
+                        contextUsage = st.contextUsage,
+                        onOpenUsage = { vm.showUsage() },
+                        onPickCommand = { name -> input = "/$name " },
                         onSelectThinking = { vm.setThinkingLevel(it) },
                         onAddImage = {
                             imagePicker.launch(
@@ -356,6 +366,20 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 }
             }
         }
+    }
+
+    // 停止时从队列拿回的文本塞回输入框（换行分隔、保留用户已输入的内容）
+    LaunchedEffect(st.draftRestore) {
+        val restored = st.draftRestore ?: return@LaunchedEffect
+        input = if (input.isBlank()) restored else input.trimEnd() + "\n" + restored
+        vm.consumeDraftRestore()
+    }
+
+    // 导出完成 → 系统分享面板（FileProvider URI）
+    LaunchedEffect(st.shareFile) {
+        val path = st.shareFile ?: return@LaunchedEffect
+        shareExportedHtml(context, java.io.File(path))
+        vm.consumeShareFile()
     }
 
     if (st.showUsage) {
@@ -566,6 +590,13 @@ private fun MessageItem(
             } else if (msg.streaming) {
                 TypingDots()
             }
+            if (msg.streaming && msg.usage != null) {
+                Text(
+                    "生成中 · ${formatTokens(msg.usage.totalTokens)} tokens",
+                    fontSize = 11.sp,
+                    color = c.secondary,
+                )
+            }
             if (!msg.streaming && (msg.text.isNotBlank() || msg.usage != null)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (msg.text.isNotBlank()) {
@@ -716,6 +747,16 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
                     color = c.secondary,
                     lineHeight = 17.sp,
                 )
+            } else if (msg.text.isNotBlank()) {
+                // 折叠时也给一行摘要，tool_progress 的实时输出才可见
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    msg.text.lineSequence().first(),
+                    fontSize = 11.sp,
+                    color = c.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -751,6 +792,23 @@ private fun ToolResultRow(msg: ChatMessage, onExpand: () -> Unit) {
 }
 
 @Composable
+private fun WarnBanner(message: String, onDismiss: () -> Unit) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(c.warn.copy(alpha = 0.12f))
+            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("⚠ $message", fontSize = 12.sp, color = c.warn, modifier = Modifier.weight(1f))
+        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = c.warn, modifier = Modifier.size(15.dp))
+        }
+    }
+}
+
+@Composable
 private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     val c = LocalPiColors.current
     Row(
@@ -767,6 +825,76 @@ private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     }
 }
 
+/**
+ * 输入框以 `/` 开头且还没进入参数阶段（没有空白）时返回待匹配前缀；否则 null（不弹候选）。
+ * `skill:` 这种前缀参不参与匹配由 name 自身决定（服务端返回的名字就带前缀）。
+ */
+private fun slashQueryOf(value: String): String? {
+    if (!value.startsWith("/")) return null
+    if (value.any { it.isWhitespace() }) return null
+    return value.removePrefix("/")
+}
+
+private fun ctxPercentLabel(percent: Double): String =
+    if (percent >= 10.0) String.format("%.0f%%", percent) else String.format("%.1f%%", percent)
+
+@Composable
+private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) -> Unit) {
+    val c = LocalPiColors.current
+    Surface(
+        color = c.surfaceVariant,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(vertical = 4.dp)) {
+            commands.forEach { cmd ->
+                val (label, tint) = when (cmd.source) {
+                    "skill" -> "skill" to c.primary
+                    "prompt" -> "prompt" to c.success
+                    else -> "ext" to c.warn
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onPick(cmd.name) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(tint.copy(alpha = 0.15f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(label, fontSize = 9.sp, color = tint, fontWeight = FontWeight.Medium)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "/" + cmd.name,
+                        fontSize = 13.sp,
+                        color = c.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    val desc = cmd.description
+                    if (desc != null) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (desc.length > 40) desc.take(40) + "…" else desc,
+                            fontSize = 11.sp,
+                            color = c.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 168.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun InputBar(
     value: String,
@@ -775,6 +903,10 @@ private fun InputBar(
     thinkingLevel: String,
     thinkingLevels: List<String>,
     attachments: List<PendingAttachment>,
+    commands: List<SlashCommand>,
+    contextUsage: ContextUsage?,
+    onOpenUsage: () -> Unit,
+    onPickCommand: (String) -> Unit,
     onSelectThinking: (String) -> Unit,
     onAddImage: () -> Unit,
     onAddFile: () -> Unit,
@@ -827,7 +959,36 @@ private fun InputBar(
         Row(
             Modifier.fillMaxWidth().padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 上下文占用 chip：>70% 橙、>85% 红；点开复用用量弹窗（含 tokens/窗口/费用/轮数）
+            if (contextUsage != null) {
+                val pct = contextUsage.percent
+                val tint = when {
+                    pct > 85.0 -> c.danger
+                    pct > 70.0 -> c.warn
+                    else -> c.secondary
+                }
+                Surface(
+                    onClick = onOpenUsage,
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (pct > 70.0) tint.copy(alpha = 0.12f) else c.surfaceVariant,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Outlined.QueryStats,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("ctx ${ctxPercentLabel(pct)}", fontSize = 12.sp, color = tint)
+                    }
+                }
+            }
             Box {
                 val active = thinkingLevel != "off"
                 Surface(
@@ -876,6 +1037,15 @@ private fun InputBar(
                     }
                 }
             }
+        }
+        val slashQuery = slashQueryOf(value)
+        val candidates = remember(slashQuery, commands) {
+            if (slashQuery == null) emptyList()
+            else commands.filter { it.name.startsWith(slashQuery, ignoreCase = true) }.take(8)
+        }
+        if (candidates.isNotEmpty()) {
+            CommandSuggestions(candidates, onPick = onPickCommand)
+            Spacer(Modifier.height(8.dp))
         }
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -967,6 +1137,7 @@ private fun DrawerContent(
     onAddWorkspace: () -> Unit,
     onRemoveWorkspace: (String) -> Unit,
     onSettings: () -> Unit,
+    onExport: () -> Unit,
 ) {
     val c = LocalPiColors.current
     val groups = remember(st.sessions, st.workspaces, searchQuery) {
@@ -1065,6 +1236,8 @@ private fun DrawerContent(
             Text("自动朗读回答", fontSize = 13.sp, color = c.onBackground, modifier = Modifier.weight(1f))
             Switch(checked = autoRead, onCheckedChange = { onToggleAutoRead() })
         }
+        HorizontalDivider(color = c.outline)
+        DrawerAction("导出并分享当前会话", Icons.Outlined.Share) { onExport() }
         HorizontalDivider(color = c.outline)
         Row(
             Modifier
@@ -1213,33 +1386,61 @@ private fun buildWorkspaceGroups(
 private fun UsageDialog(st: UiState, onDismiss: () -> Unit) {
     val c = LocalPiColors.current
     val stats = remember(st.messages, st.models) { computeStats(st.messages, st.models) }
+    // 服务端 /stats 优先（轮数/费用/上下文占用）；拿不到就退回本地按消息计算的统计。
+    val server = st.serverStats
+    val ctx = server?.contextUsage ?: st.contextUsage
+    val modelName = stats.model?.name ?: stats.model?.id
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("用量统计") },
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                if (!stats.hasData) {
-                    Text("本次会话还没有可统计的 token 用量。", fontSize = 13.sp, color = c.secondary)
-                } else {
-                    StatRow("模型", stats.model?.name ?: stats.model?.id ?: "—")
-                    val cost = stats.model?.cost
-                    if (cost != null) {
-                        StatRow(
-                            "计费 / 1M",
-                            "输入 ${formatPrice(cost.input)} · 输出 ${formatPrice(cost.output)} · 缓存读 ${formatPrice(cost.cacheRead)}",
-                        )
+                if (ctx != null) {
+                    StatRow(
+                        "上下文占用",
+                        ctxPercentLabel(ctx.percent) +
+                            "（" + formatTokens(ctx.tokens) + " / " + formatTokens(ctx.contextWindow) + "）",
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
+                }
+                if (modelName != null) StatRow("模型", modelName)
+                val pricing = stats.model?.cost
+                if (pricing != null) {
+                    StatRow(
+                        "计费 / 1M",
+                        "输入 ${formatPrice(pricing.input)} · 输出 ${formatPrice(pricing.output)} · 缓存读 ${formatPrice(pricing.cacheRead)}",
+                    )
+                }
+                when {
+                    server != null -> {
+                        val t = server.tokens
+                        HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
+                        StatRow("轮数 / LLM 调用", "${server.userMessages} / ${server.assistantMessages}")
+                        if (t != null) {
+                            StatRow("输入 tokens", formatTokens(t.input))
+                            StatRow("缓存读 tokens", formatTokens(t.cacheRead))
+                            StatRow("输出 tokens", formatTokens(t.output))
+                        }
+                        StatRow("总 tokens", formatTokens(t?.totalTokens ?: 0L))
+                        StatRow("费用", formatUsd(server.costUsd))
                     }
-                    HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
-                    StatRow("轮数 / LLM 调用", "${stats.turns} / ${stats.llmCalls}")
-                    StatRow("输入 tokens", formatTokens(stats.input))
-                    StatRow("缓存命中", "${formatTokens(stats.cacheRead)}（${String.format("%.1f%%", stats.cacheHitRate * 100)}）")
-                    StatRow("输出 tokens", formatTokens(stats.output))
-                    StatRow("总 tokens", formatTokens(stats.totalTokens))
-                    StatRow("费用", formatUsd(stats.costUsd))
-                    HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
-                    StatRow("平均生成速率", String.format("%.1f tok/s", stats.avgTokensPerSecond))
-                    StatRow("平均每轮输出", String.format("%.0f tokens", stats.avgOutputPerTurn))
-                    stats.model?.contextWindow?.let { StatRow("上下文窗口", formatTokens(it)) }
+                    stats.hasData -> {
+                        HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
+                        StatRow("轮数 / LLM 调用", "${stats.turns} / ${stats.llmCalls}")
+                        StatRow("输入 tokens", formatTokens(stats.input))
+                        StatRow(
+                            "缓存命中",
+                            "${formatTokens(stats.cacheRead)}（${String.format("%.1f%%", stats.cacheHitRate * 100)}）",
+                        )
+                        StatRow("输出 tokens", formatTokens(stats.output))
+                        StatRow("总 tokens", formatTokens(stats.totalTokens))
+                        StatRow("费用", formatUsd(stats.costUsd))
+                        HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
+                        StatRow("平均生成速率", String.format("%.1f tok/s", stats.avgTokensPerSecond))
+                        StatRow("平均每轮输出", String.format("%.0f tokens", stats.avgOutputPerTurn))
+                        stats.model?.contextWindow?.let { StatRow("上下文窗口", formatTokens(it)) }
+                    }
+                    else -> Text("本次会话还没有可统计的 token 用量。", fontSize = 13.sp, color = c.secondary)
                 }
             }
         },

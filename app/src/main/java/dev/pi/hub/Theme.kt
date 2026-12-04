@@ -22,6 +22,7 @@ data class PiColors(
     val userText: Color,
     val codeBg: Color,
     val danger: Color,
+    val warn: Color,
     val success: Color,
 )
 
@@ -37,6 +38,7 @@ private val Light = PiColors(
     userText = Color(0xFF141414),
     codeBg = Color(0xFFF6F7F9),
     danger = Color(0xFFD93025),
+    warn = Color(0xFFB45309),
     success = Color(0xFF16A34A),
 )
 
@@ -52,6 +54,7 @@ private val Dark = PiColors(
     userText = Color(0xFFEDEDED),
     codeBg = Color(0xFF242424),
     danger = Color(0xFFFF6B6B),
+    warn = Color(0xFFFBBF24),
     success = Color(0xFF4ADE80),
 )
 

@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.io.File
 
 data class UiState(
     val configured: Boolean = false,
@@ -45,6 +46,18 @@ data class UiState(
     val baseUrl: String = "",
     val token: String = "",
     val cwd: String = "",
+    /** 服务端 /stats 的上下文占用；失败/未拉到时为 null（仅不显示，不报错）。 */
+    val contextUsage: ContextUsage? = null,
+    val serverStats: RemoteStats? = null,
+    /** `/v1/commands` 的 slash 候选（客户端 5 min 缓存）。 */
+    val commands: List<SlashCommand> = emptyList(),
+    /** 橙色 warn banner：扩展错误 / 导出提示等非阻断文案。 */
+    val warnBanner: String? = null,
+    /** 停止时从队列拿回来、待塞回输入框的文本。 */
+    val draftRestore: String? = null,
+    /** 导出完成、待分享的本地 HTML 路径。 */
+    val shareFile: String? = null,
+    val exporting: Boolean = false,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -74,6 +87,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var sseReady = CompletableDeferred<Unit>()
     private var nextKey = 1L
     private var lastSeq = 0L
+    private var commandsAt = 0L
 
     init {
         if (prefs.hasConfig()) connect(silent = true)
@@ -116,6 +130,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
                     )
                 }
+                refreshCommands()
             }.onFailure { err ->
                 _state.update {
                     it.copy(
@@ -194,10 +209,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 error = null,
                 showSettings = false,
                 activeCwd = cwd ?: it.activeCwd,
+                serverStats = null,
+                contextUsage = null,
+                warnBanner = null,
             )
         }
         refreshSessions()
         refreshThinking(session.id)
+        refreshStats(session.id)
+        refreshCommands()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().history(session.id) }
@@ -225,6 +245,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 currentId = null, currentTitle = "", messages = emptyList(),
                 streaming = false, statusText = null, error = null, loadingHistory = false,
                 showSettings = false, activeCwd = cwd,
+                contextUsage = null, serverStats = null, draftRestore = null,
             )
         }
     }
@@ -415,11 +436,94 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 停止：先清队列拿回未发送的 steer/followUp 塞回输入框，再 abort；clear 失败就直接 abort。 */
     fun abort() {
         val id = _state.value.currentId ?: return
         viewModelScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().clearQueue(id) }.getOrNull()
+            }
+            val restored = snapshot?.texts.orEmpty()
+            if (restored.isNotEmpty()) {
+                _state.update { it.copy(draftRestore = restored.joinToString("\n")) }
+            }
             withContext(Dispatchers.IO) { runCatching { ensureApi().abort(id) } }
             _state.update { it.copy(streaming = false, statusText = null) }
+        }
+    }
+
+    fun consumeDraftRestore() {
+        _state.update { it.copy(draftRestore = null) }
+    }
+
+    fun clearWarn() {
+        _state.update { it.copy(warnBanner = null) }
+    }
+
+    fun consumeShareFile() {
+        _state.update { it.copy(shareFile = null) }
+    }
+
+    /** 拉 `/v1/sessions/:id/stats`：只为底部 ctx chip 与用量弹窗，失败静默。 */
+    private fun refreshStats(sessionId: String? = _state.value.currentId) {
+        val id = sessionId ?: return
+        if (!prefs.hasConfig()) return
+        viewModelScope.launch {
+            val stats = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().stats(id) }.getOrNull()
+            } ?: return@launch
+            if (_state.value.currentId != id) return@launch
+            _state.update { it.copy(serverStats = stats, contextUsage = stats.contextUsage) }
+        }
+    }
+
+    /** slash 候选：启动/进入会话时拉一次，5 min 内不重复拉；失败静默（不弹横幅）。 */
+    private fun refreshCommands() {
+        if (!prefs.hasConfig()) return
+        if (commandsAt > 0 && System.currentTimeMillis() - commandsAt < 5 * 60 * 1000L) return
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().commands() }.getOrNull()
+            } ?: return@launch
+            commandsAt = System.currentTimeMillis()
+            _state.update { it.copy(commands = list) }
+        }
+    }
+
+    /** 导出当前会话 HTML 到 cacheDir，交给 UI 用 FileProvider 分享。 */
+    fun exportCurrent() {
+        val id = _state.value.currentId
+        if (id == null) {
+            _state.update { it.copy(warnBanner = "还没有可导出的会话") }
+            return
+        }
+        if (_state.value.exporting) return
+        _state.update { it.copy(exporting = true, statusText = "正在导出…", warnBanner = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val apiNow = ensureApi()
+                    val exported = apiNow.exportSession(id)
+                    // L0 的 GET /v1/files 未上线时这里是 404 no_route，由 UI 提示降级
+                    val bytes = apiNow.download(exported.path)
+                    val name = exported.path.substringAfterLast('/').ifBlank { "session-$id.html" }
+                    val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
+                    File(dir, name).apply { writeBytes(bytes) }
+                }
+            }
+            _state.update { it.copy(exporting = false, statusText = null) }
+            result.onSuccess { file ->
+                _state.update { it.copy(shareFile = file.absolutePath) }
+            }.onFailure { err ->
+                val msg = when {
+                    err is HubHttpException && err.errorCode == "nothing_to_export" -> "当前会话还没有内容"
+                    err is HubHttpException && err.code == 409 -> "当前会话还没有内容"
+                    err is HubHttpException && err.errorCode == "file_not_found" -> "服务端找不到导出文件"
+                    err is HubHttpException && err.code == 404 -> "服务端未支持导出下载"
+                    else -> "导出失败：${err.message}"
+                }
+                _state.update { it.copy(warnBanner = msg) }
+            }
         }
     }
 
@@ -514,6 +618,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
+            "tool_progress" -> {
+                // 长命令/长输出不再静默：按 toolCallId 把卡片内容换成最新 preview。
+                // tool_end 之后会再覆盖一次（带 isError/最终结果），顺序天然不打架。
+                val tid = e.optString("id")
+                val preview = e.optString("preview")
+                if (tid.isBlank() || preview.isBlank()) return
+                _state.update { s ->
+                    val idx = s.messages.indexOfLast { it.role == "tool" && it.toolId == tid }
+                    if (idx < 0) return@update s
+                    s.copy(messages = s.messages.toMutableList().also { it[idx] = it[idx].copy(text = preview) })
+                }
+            }
+
             "tool_end" -> {
                 val tid = e.optString("id")
                 val preview = e.optString("preview")
@@ -550,6 +667,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ?.let { startSpeaking(it) }
                 }
                 refreshSessions()
+                refreshStats(id)
             }
 
             "status" -> {
@@ -566,6 +684,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "retry" -> _state.update { it.copy(statusText = "重试中…") }
             "retry_end" -> _state.update { it.copy(statusText = null) }
             "compaction_end" -> _state.update { it.copy(statusText = null) }
+
+            // 压缩/分支摘要重试：别让用户以为卡住了
+            "summarization_retry" -> {
+                val phase = e.optString("phase")
+                val attempt = if (e.isNull("attempt")) 0 else e.optInt("attempt", 0)
+                val maxAttempts = if (e.isNull("maxAttempts")) 0 else e.optInt("maxAttempts", 0)
+                val label = when {
+                    phase == "finished" -> null
+                    attempt > 0 && maxAttempts > 0 -> "正在压缩（重试 $attempt/$maxAttempts）"
+                    else -> "正在压缩…"
+                }
+                _state.update { it.copy(statusText = label) }
+            }
+
+            // 扩展报错不阻断对话：橙色 banner，可手动关掉
+            "extension_error" -> {
+                // 服务端对缺失字段发 JSON null，optString 会给出字面量 "null"，这里滤掉
+                val ext = e.stringOrNull("extensionPath")?.substringAfterLast('/') ?: "扩展"
+                val err = e.stringOrNull("error") ?: "未知错误"
+                val event = e.stringOrNull("event")
+                val detail = if (event == null) err else "$event: $err"
+                _state.update { it.copy(warnBanner = "$ext — $detail") }
+            }
+
+            // 流式期间的累计用量（服务端 500ms 节流）：更新“生成中”气泡的 token 数
+            "usage" -> {
+                val usage = parseUsage(e.optJSONObject("usage")) ?: return
+                _state.update { s ->
+                    val idx = s.messages.indexOfLast { it.role == "assistant" }
+                    if (idx < 0) return@update s
+                    s.copy(messages = s.messages.toMutableList().also { it[idx] = it[idx].copy(usage = usage) })
+                }
+            }
+
+            // TODO: entry_appended（扩展写入的自定义条目）本批忽略，不渲染。
+            "entry_appended" -> Unit
+
             "thinking_level" -> {
                 val level = e.optString("level")
                 if (level.isNotBlank()) _state.update { it.copy(thinkingLevel = level) }
@@ -726,6 +881,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ttsEngine?.shutdown()
         super.onCleared()
     }
+
+    private fun JSONObject.stringOrNull(name: String): String? =
+        if (isNull(name)) null else optString(name).takeIf { it.isNotBlank() }
 
     private fun setLastAssistant(text: String? = null, reasoning: String? = null) {
         _state.update { s ->

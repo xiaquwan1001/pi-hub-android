@@ -88,9 +88,35 @@ data class ChatMessage(
     val toolDone: Boolean = false,
     val expanded: Boolean = false,
     val streaming: Boolean = false,
+    /** 重连补状态帧里的 `elapsedMs`：工具已运行时长（前端只展示，不自己累加）。 */
+    val elapsedMs: Long? = null,
 )
 
 data class Workspace(val path: String, val name: String, val custom: Boolean = false)
+
+/** `GET /v1/sessions/:id/stats` 的 `contextUsage`：percent 是 0–100。 */
+data class ContextUsage(val tokens: Long, val contextWindow: Long, val percent: Double)
+
+data class RemoteStats(
+    val userMessages: Int = 0,
+    val assistantMessages: Int = 0,
+    val toolCalls: Int = 0,
+    val totalMessages: Int = 0,
+    val tokens: UsageInfo? = null,
+    val costUsd: Double = 0.0,
+    val contextUsage: ContextUsage? = null,
+)
+
+/** `/v1/commands` 的候选命令；skill 的 name 自带 `skill:` 前缀。 */
+data class SlashCommand(val name: String, val description: String?, val source: String)
+
+data class QueueSnapshot(val steering: List<String>, val followUp: List<String>) {
+    val texts: List<String> get() = (steering + followUp).filter { it.isNotBlank() }
+}
+
+data class ExportResult(val path: String, val size: Long)
+
+data class LeaseState(val live: Boolean, val status: String?)
 
 fun normalizeBaseUrl(raw: String): String {
     var s = raw.trim()
@@ -99,7 +125,15 @@ fun normalizeBaseUrl(raw: String): String {
     return s.trimEnd('/')
 }
 
-class HubHttpException(val code: Int, message: String) : IOException(message)
+class HubHttpException(val code: Int, message: String, val errorCode: String? = null) : IOException(message)
+
+/** 解析 `{"error":{"message","code"}}`，拿不到就退回状态码。 */
+private fun httpError(code: Int, raw: String): HubHttpException {
+    val err = runCatching { JSONObject(raw).optJSONObject("error") }.getOrNull()
+    val msg = err?.optString("message")?.takeIf { it.isNotBlank() } ?: "HTTP $code"
+    val name = err?.optString("code")?.takeIf { it.isNotBlank() }
+    return HubHttpException(code, msg, name)
+}
 
 class HubApi(@Volatile var cfg: HubConfig) {
     private val http = OkHttpClient.Builder()
@@ -126,12 +160,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         http.newCall(request).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val obj = runCatching { JSONObject(text) }.getOrNull()
-            if (!resp.isSuccessful) {
-                val msg = obj?.optJSONObject("error")?.optString("message")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "HTTP ${resp.code}"
-                throw IOException(msg)
-            }
+            if (!resp.isSuccessful) throw httpError(resp.code, text)
             return obj ?: JSONObject()
         }
     }
@@ -343,6 +372,104 @@ class HubApi(@Volatile var cfg: HubConfig) {
         execute(req("/v1/sessions/$id/abort", "POST", JSONObject()))
     }
 
+    /** 停止前先把这轮排队中的 steer/followUp 拿回来，塞回输入框。 */
+    fun clearQueue(id: String): QueueSnapshot {
+        val obj = execute(req("/v1/sessions/$id/queue/clear", "POST", JSONObject()))
+        fun strings(key: String): List<String> {
+            val arr = obj.optJSONArray(key) ?: return emptyList()
+            val out = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { out += it }
+            return out
+        }
+        return QueueSnapshot(steering = strings("steering"), followUp = strings("followUp"))
+    }
+
+    /** `POST /v1/sessions/:id/lease`：只续服务端活动时间，绝不 spawn；live=false 表示已被回收。 */
+    fun lease(id: String): LeaseState {
+        val obj = execute(req("/v1/sessions/$id/lease", "POST", JSONObject()))
+        return LeaseState(
+            live = obj.optBoolean("live", false),
+            status = obj.optStringOrNull("status"),
+        )
+    }
+
+    /**
+     * 回答扩展 UI 对话框。body 三选一：`{value}` / `{confirmed}` / `{cancelled:true}`。
+     * 未知或过期的 uiId 回 409 `unknown_ui_request`（HubHttpException.errorCode）。
+     */
+    fun answerUi(id: String, uiId: String, payload: JSONObject) {
+        execute(req("/v1/sessions/$id/ui/$uiId", "POST", payload))
+    }
+
+    fun stats(id: String): RemoteStats {
+        val s = execute(req("/v1/sessions/$id/stats")).optJSONObject("stats") ?: JSONObject()
+        val tokens = s.optJSONObject("tokens")
+        val usage = if (tokens == null) null else UsageInfo(
+            input = tokens.optLong("input", 0),
+            output = tokens.optLong("output", 0),
+            cacheRead = tokens.optLong("cacheRead", 0),
+            cacheWrite = tokens.optLong("cacheWrite", 0),
+            totalTokens = tokens.optLong("total", 0),
+        )
+        val ctx = s.optJSONObject("contextUsage")?.let { c ->
+            if (c.isNull("tokens") || c.isNull("percent")) null
+            else ContextUsage(
+                tokens = c.optLong("tokens", 0),
+                contextWindow = c.optLong("contextWindow", 0),
+                percent = c.optDouble("percent", 0.0),
+            )
+        }
+        return RemoteStats(
+            userMessages = s.optInt("userMessages", 0),
+            assistantMessages = s.optInt("assistantMessages", 0),
+            toolCalls = s.optInt("toolCalls", 0),
+            totalMessages = s.optInt("totalMessages", 0),
+            tokens = usage,
+            costUsd = s.optDouble("cost", 0.0),
+            contextUsage = ctx,
+        )
+    }
+
+    fun commands(): List<SlashCommand> {
+        val arr = execute(req("/v1/commands")).optJSONArray("commands") ?: return emptyList()
+        val out = ArrayList<SlashCommand>(arr.length())
+        for (i in 0 until arr.length()) {
+            val c = arr.optJSONObject(i) ?: continue
+            val name = c.optString("name")
+            if (name.isBlank()) continue
+            out += SlashCommand(
+                name = name.removePrefix("/"),
+                description = c.optStringOrNull("description"),
+                source = c.optStringOrNull("source") ?: "extension",
+            )
+        }
+        return out
+    }
+
+    /** 服务端生成 HTML 快照；空会话回 409 `nothing_to_export`。 */
+    fun exportSession(id: String): ExportResult {
+        val obj = execute(req("/v1/sessions/$id/export", "POST", JSONObject()))
+        val path = obj.optString("path")
+        if (path.isBlank()) throw IOException("导出失败：服务端未返回路径")
+        return ExportResult(path = path, size = obj.optLong("size", 0))
+    }
+
+    /** `GET /v1/files?path=`：下载服务端 UPLOAD_DIR 子树内的文件（导出分享用）。 */
+    fun download(path: String): ByteArray {
+        val encoded = URLEncoder.encode(path, "UTF-8")
+        val request = Request.Builder()
+            .url("${cfg.baseUrl}/v1/files?path=$encoded")
+            .header("authorization", "Bearer ${cfg.token}")
+            .build()
+        http.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val raw = runCatching { resp.body?.string() }.getOrNull().orEmpty()
+                throw httpError(resp.code, raw)
+            }
+            return resp.body?.bytes() ?: throw IOException("空文件")
+        }
+    }
+
     fun rename(id: String, name: String) {
         execute(req("/v1/sessions/$id/name", "POST", JSONObject().put("name", name)))
     }
@@ -371,7 +498,10 @@ class HubApi(@Volatile var cfg: HubConfig) {
             .header("authorization", "Bearer ${cfg.token}")
             .header("accept", "text/event-stream")
             .build()
-        http.newCall(request).execute().use { resp ->
+        // 服务端每 15 s 会发 `: ping` + `data:{"type":"heartbeat"}`；75 s 收不到任何字节
+        // 就说明链路半开（Wi-Fi 掉/运营商 NAT 超时），让读超时抛出来触发 since=lastSeq 重连。
+        val sseClient = http.newBuilder().readTimeout(75, TimeUnit.SECONDS).build()
+        sseClient.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) {
                 val raw = runCatching { resp.body?.string() }.getOrNull().orEmpty()
                 val msg = runCatching {
@@ -411,6 +541,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
 fun parseUsage(obj: JSONObject?): UsageInfo? {
     if (obj == null) return null
+    // pi 的 usage.cost 是对象；契约里的 SSE usage 写的是数字，两种都吃。
+    val cost = obj.optJSONObject("cost")?.optDouble("total", 0.0) ?: obj.optDouble("cost", 0.0)
     return UsageInfo(
         input = obj.optLong("input", 0),
         output = obj.optLong("output", 0),
@@ -418,7 +550,7 @@ fun parseUsage(obj: JSONObject?): UsageInfo? {
         cacheWrite = obj.optLong("cacheWrite", 0),
         reasoning = obj.optLong("reasoning", 0),
         totalTokens = obj.optLong("totalTokens", 0),
-        costUsd = obj.optJSONObject("cost")?.optDouble("total", 0.0) ?: 0.0,
+        costUsd = cost,
     )
 }
 
