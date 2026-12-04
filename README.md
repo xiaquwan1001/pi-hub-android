@@ -40,7 +40,18 @@
 | 链路心跳判死（`heartbeat` data 帧） | ✅ 75 s 无帧 → cancel 当前流并按 `since=lastSeq` 重连 |
 | 断线租约（`/lease`，30 s） | ✅ SSE 断开期间保活，`live:false` 自动停止打点 |
 | 真机点验批次二（对话框 / 通知 / 分享） | ⬜ 待装包人工点验 |
-| 语音识别、后台通知、多模型切换 | ⬜ 未做（识别用输入法） |
+| 会话列表分页（首屏 50 条 + 5 s 节流 + 全量按需补拉） | ✅ 服务端 `limit/before` 游标；二级页/长按多选/导出工作区前补拉全量；LazyList key 前缀收口（`ws-`/`s-`/`more-`/`wsall-`）+ `check-lazy-keys.sh` |
+| 会话 id 唯一性（防 LazyColumn 重复 key 硬崩） | ✅ 客户端 `distinctBy { it.id }` 兜底；服务端 `/v1/sessions` 去重 + 过滤子代理 artifact 幽灵行 |
+| 抽屉头部随滚动逐级收起（只留搜索行常驻） | ✅ 阈值驱动 `AnimatedVisibility`，列表状态不丢 |
+| 连接状态三色点（绿/黄/红 + 点开看地址/Token 掩码/最近错误） | ✅ 挪到抽屉底部「服务器设置」行；顶部不再有连接文案 |
+| 自动朗读开关（顶栏图标，两态） | ✅ 从侧边栏移出 |
+| 工作区层级缩进 + 折叠（▼/▶，状态持久化） | ✅ 折叠项不进 ⋮ 菜单 |
+| 主界面「工作目录」可交互（最近 8 个 + 手动输入） | ✅ 点选即切工作区；`Prefs.recentCwds` |
+| 跟随系统深浅色 + 五档字号（跟随系统/小/标准/大/特大） | ✅ 只缩放 sp（`Density(density, fontScale)`），dp 布局不变；`Prefs.fontScale` |
+| 底栏模型切换（按 provider 分组，显示上下文窗口/推理标记） | ✅ `POST /v1/sessions/:id/model`；chip 显示当前模型别名 |
+| 底栏「插件」弹层（实际加载的扩展） | ✅ `GET /v1/extensions`（path/ok/error + 启动参数 + 来源）；旧服务端退回 `/v1/commands` 的 extension 条目 |
+| 抽屉返回键语义（打开时按返回 = 关抽屉） | ✅ `BackHandler(enabled = drawerState.isOpen)` |
+| 语音识别、后台通知、多模型切换 | ⬜ 未做（识别用输入法；模型切换已做） |
 
 ## 截图
 

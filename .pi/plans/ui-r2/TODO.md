@@ -1,5 +1,11 @@
 # TODO: pi-hub-android UI 第二轮（2026-12-04 23:0x 由上一轮 L0 整理）
 
+> **状态（2026-12-05 00:0x）：13 项已全部落地**，逐项证据与实测数字见同目录 `REPORT.md`。
+> 两处结论被实测改写：§1 崩因 = 服务端 id 重复（不是客户端 key 字面量）；§6 流式 CPU 没降（动画滚动/Markdown 解析都不是主因）。
+> 下一轮只剩三件：流式重组优化、冷启动 +100 ms 定位、两处视觉糙点。
+
+
+
 > 来源：用户 10 条需求 + 上一轮我（L0）自查的 3 条小偏差。**下一轮请按本文件执行**，不要重新调研已给证据。
 > 仓库：`/home/xuqianhui/pi-hub-suite/pi-hub-android`（HEAD `2f8e992`，工作树干净，已装到真机）
 > 服务端：`/home/xuqianhui/pi-hub-suite/pi-hub`（v0.2.0，systemd 用户服务在跑，`gate.sh --all` 绿）

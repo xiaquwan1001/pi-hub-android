@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -194,61 +195,66 @@ fun MarkdownText(
 ) {
     val blocks = remember(text) { parseMarkdown(text) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        blocks.forEach { block ->
-            when (block) {
-                is MdBlock.Code -> CodeBlock(block, codeBg)
-                is MdBlock.Table -> TableBlock(block, linkColor, codeBg, color)
-                is MdBlock.Heading -> Text(
-                    inline(block.text, linkColor, codeBg),
-                    fontSize = when (block.level) { 1 -> 22.sp; 2 -> 19.sp; else -> 17.sp },
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 28.sp,
-                    color = color,
-                )
-                is MdBlock.Para -> Text(
-                    inline(block.text, linkColor, codeBg),
-                    fontSize = 16.sp,
-                    lineHeight = 26.sp,
-                    color = color,
-                )
-                is MdBlock.Bullet -> Row(Modifier.fillMaxWidth()) {
-                    Text(
-                        if (block.ordered) "${block.num}." else "•",
+        blocks.forEachIndexed { index, block ->
+            // 按 block 缓存：流式期间只有末尾那个 block 内容变化，前面的 block 内容不变 → 复用已构造好的
+            // AnnotatedString，不再每帧重建整段回答。key 里再加 index：同一段 markdown 里可能有两条
+            // 完全相同的 block（如重复的 bullet 行），只用 block 作 key 会让兄弟节点撞 key。
+            key(index, block) {
+                when (block) {
+                    is MdBlock.Code -> CodeBlock(block, codeBg, textColor = color)
+                    is MdBlock.Table -> TableBlock(block, linkColor, codeBg, color)
+                    is MdBlock.Heading -> Text(
+                        inlineText(block.text, linkColor, codeBg),
+                        fontSize = when (block.level) { 1 -> 22.sp; 2 -> 19.sp; else -> 17.sp },
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 28.sp,
+                        color = color,
+                    )
+                    is MdBlock.Para -> Text(
+                        inlineText(block.text, linkColor, codeBg),
                         fontSize = 16.sp,
                         lineHeight = 26.sp,
                         color = color,
-                        modifier = Modifier.width(22.dp),
                     )
-                    Text(
-                        inline(block.text, linkColor, codeBg),
-                        fontSize = 16.sp,
-                        lineHeight = 26.sp,
-                        color = color,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                is MdBlock.Quote -> Row(Modifier.fillMaxWidth()) {
-                    Spacer(
-                        Modifier
-                            .width(3.dp)
-                            .padding(vertical = 2.dp)
-                            .background(color.copy(alpha = 0.25f), RoundedCornerShape(2.dp))
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        inline(block.text, linkColor, codeBg),
-                        fontSize = 15.sp,
-                        lineHeight = 24.sp,
-                        color = color.copy(alpha = 0.8f),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                MdBlock.Rule -> Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Spacer(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(color.copy(alpha = 0.15f), RoundedCornerShape(1.dp))
-                    )
+                    is MdBlock.Bullet -> Row(Modifier.fillMaxWidth()) {
+                        Text(
+                            if (block.ordered) "${block.num}." else "•",
+                            fontSize = 16.sp,
+                            lineHeight = 26.sp,
+                            color = color,
+                            modifier = Modifier.width(22.dp),
+                        )
+                        Text(
+                            inlineText(block.text, linkColor, codeBg),
+                            fontSize = 16.sp,
+                            lineHeight = 26.sp,
+                            color = color,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    is MdBlock.Quote -> Row(Modifier.fillMaxWidth()) {
+                        Spacer(
+                            Modifier
+                                .width(3.dp)
+                                .padding(vertical = 2.dp)
+                                .background(color.copy(alpha = 0.25f), RoundedCornerShape(2.dp))
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            inlineText(block.text, linkColor, codeBg),
+                            fontSize = 15.sp,
+                            lineHeight = 24.sp,
+                            color = color.copy(alpha = 0.8f),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    MdBlock.Rule -> Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Spacer(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(color.copy(alpha = 0.15f), RoundedCornerShape(1.dp))
+                        )
+                    }
                 }
             }
         }
@@ -257,6 +263,11 @@ fun MarkdownText(
         }
     }
 }
+
+/** inline 的解析结果按（文本 + 颜色）缓存：同一 block 的旧内容在重组时不再重新扫一遍。 */
+@Composable
+private fun inlineText(text: String, linkColor: Color, codeBg: Color): AnnotatedString =
+    remember(text, linkColor, codeBg) { inline(text, linkColor, codeBg) }
 
 @Composable
 private fun TableBlock(table: MdBlock.Table, linkColor: Color, codeBg: Color, color: Color) {
@@ -276,7 +287,7 @@ private fun TableRow(cells: List<String>, linkColor: Color, codeBg: Color, color
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
         cells.forEachIndexed { index, cell ->
             Text(
-                inline(cell, linkColor, codeBg),
+                inlineText(cell, linkColor, codeBg),
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
                 color = color,
@@ -289,7 +300,7 @@ private fun TableRow(cells: List<String>, linkColor: Color, codeBg: Color, color
 }
 
 @Composable
-private fun CodeBlock(block: MdBlock.Code, codeBg: Color) {
+private fun CodeBlock(block: MdBlock.Code, codeBg: Color, textColor: Color) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -309,7 +320,7 @@ private fun CodeBlock(block: MdBlock.Code, codeBg: Color) {
             fontFamily = FontFamily.Monospace,
             fontSize = 13.sp,
             lineHeight = 20.sp,
-            color = Color(0xFF24292F),
+            color = textColor,
             modifier = Modifier.horizontalScroll(rememberScrollState()),
         )
     }

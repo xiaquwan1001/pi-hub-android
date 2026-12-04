@@ -263,14 +263,21 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 name = s.optStringOrNull("name"),
                 preview = s.optStringOrNull("preview"),
                 cwd = s.optStringOrNull("cwd"),
-                model = s.optStringOrNull("model"),
+                // 旧服务端会把整份 model 对象塞进这里（客户端 optString 会拿到 JSON 文本），兜底成 provider/id
+                model = s.optJSONObject("model")?.let { m ->
+                    listOf(m.optString("provider"), m.optString("id")).filter { it.isNotBlank() }.joinToString("/")
+                        .ifBlank { null }
+                } ?: s.optStringOrNull("model"),
                 updatedAt = s.optStringOrNull("updatedAt"),
                 createdAt = s.optStringOrNull("createdAt"),
                 live = s.optBoolean("live"),
                 status = s.optStringOrNull("status"),
             )
         }
-        return out
+        // 服务端旧版本会把同一 id 吐多次（不同项目目录下同名会话文件、
+        // 子代理 artifact 被当会话：id 全变成 "transcript"）——
+        // 重复 id 在 LazyColumn 里就是「Key was already used」硬崩，客户端必须自己兜底去重。
+        return out.distinctBy { it.id }
     }
 
     fun history(id: String, limit: Int = 0): List<ChatMessage> {
@@ -347,7 +354,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             name = s.optStringOrNull("name"),
             preview = null,
             cwd = s.optStringOrNull("cwd"),
-            model = s.optStringOrNull("model"),
+            model = s.optJSONObject("model")?.optString("id") ?: s.optStringOrNull("model"),
             updatedAt = null,
             createdAt = null,
             live = true,

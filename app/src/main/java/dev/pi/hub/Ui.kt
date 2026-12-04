@@ -1,6 +1,7 @@
 package dev.pi.hub
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -65,6 +67,7 @@ import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -82,7 +85,6 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
@@ -90,6 +92,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +107,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -112,6 +117,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -121,22 +127,27 @@ import java.time.ZoneId
 fun AppRoot(vm: AppViewModel) {
     val st by vm.state.collectAsStateWithLifecycle()
     PiTheme {
-        when {
-            !st.configured || st.showSettings -> ConnectScreen(
-                editing = st.configured,
-                initialUrl = st.baseUrl,
-                initialToken = st.token,
-                initialCwd = st.cwd,
-                checking = st.checking,
-                serverOk = st.serverOk,
-                error = st.error,
-                onConnect = { u, t, c -> vm.saveConfig(u, t, c) },
-                onBack = { vm.closeSettings() },
-            )
-            else -> Box(Modifier.fillMaxSize()) {
-                MainScreen(vm, st)
-                // 扩展 UI 对话框：浮层模态卡片，队列里一次只显示最上面一条
-                st.uiRequests.firstOrNull()?.let { req -> UiRequestOverlay(req, vm) }
+        // 字号四档：只缩放 sp 文字（fontScale），dp 布局不变
+        PiFontScaleProvider(st.fontScale) {
+            when {
+                !st.configured || st.showSettings -> ConnectScreen(
+                    editing = st.configured,
+                    initialUrl = st.baseUrl,
+                    initialToken = st.token,
+                    initialCwd = st.cwd,
+                    checking = st.checking,
+                    serverOk = st.serverOk,
+                    error = st.error,
+                    fontScale = st.fontScale,
+                    onSetFontScale = { vm.setFontScale(it) },
+                    onConnect = { u, t, c -> vm.saveConfig(u, t, c) },
+                    onBack = { vm.closeSettings() },
+                )
+                else -> Box(Modifier.fillMaxSize()) {
+                    MainScreen(vm, st)
+                    // 扩展 UI 对话框：浮层模态卡片，队列里一次只显示最上面一条
+                    st.uiRequests.firstOrNull()?.let { req -> UiRequestOverlay(req, vm) }
+                }
             }
         }
     }
@@ -153,6 +164,8 @@ fun ConnectScreen(
     checking: Boolean,
     serverOk: Boolean,
     error: String?,
+    fontScale: String,
+    onSetFontScale: (String) -> Unit,
     onConnect: (String, String, String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -199,6 +212,31 @@ fun ConnectScreen(
         Field("访问令牌", token, { token = it }, placeholder = "~/.config/pi-hub/token", secret = true)
         Spacer(Modifier.height(12.dp))
         Field("默认工作目录", cwd, { cwd = it }, placeholder = "/home/xuqianhui")
+        Spacer(Modifier.height(20.dp))
+
+        // 字号四档：跟随系统 / 小 / 标准 / 大 / 特大（只缩放 sp，dp 布局不变）
+        Text("字号", fontSize = 13.sp, color = c.secondary, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
+        // 分两行摆：5 个 chip 一行会溢出（特大被裁掉一半），横滑又看不出可以滑
+        listOf(
+            "follow" to "跟随系统",
+            "small" to "小",
+            "normal" to "标准",
+            "large" to "大",
+            "xlarge" to "特大",
+        ).chunked(3).forEach { row ->
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                row.forEach { (mode, label) ->
+                    FilterChip(
+                        selected = fontScale == mode,
+                        onClick = { onSetFontScale(mode) },
+                        label = { Text(label, fontSize = 13.sp) },
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(20.dp))
 
         Button(
@@ -423,10 +461,14 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     val clipboard = LocalClipboardManager.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    // 抽屉打开时按返回键 = 关抽屉（否则会直接退出 App，实测）
+    BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
     var input by rememberSaveable { mutableStateOf("") }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchVisible by remember { mutableStateOf(false) }
     var showAddWorkspace by remember { mutableStateOf(false) }
+    var showModelSheet by remember { mutableStateOf(false) }
+    var showExtensionsSheet by remember { mutableStateOf(false) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { vm.addAttachment(it, true) }
@@ -468,10 +510,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         vm.expandWorkspace(ws)
                         scope.launch { drawerState.close() }
                     },
-                    onExportWorkspace = { ids -> vm.selectAllSessions(ids) },
+                    onExportWorkspace = { path -> vm.startWorkspaceExport(path) },
                     onHideWorkspace = { path -> vm.hideWorkspace(path) },
-                    autoRead = st.autoRead,
-                    onToggleAutoRead = { vm.toggleAutoRead() },
+                    onToggleCollapsed = { path -> vm.toggleWorkspaceCollapsed(path) },
                     onAddWorkspace = { showAddWorkspace = true },
                     onRemoveWorkspace = { vm.removeWorkspace(it) },
                     onSettings = {
@@ -490,6 +531,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     ChatTopBar(
                         title = st.currentTitle.ifBlank { "Pi" },
                         status = st.statusText,
+                        autoRead = st.autoRead,
+                        onToggleAutoRead = { vm.toggleAutoRead() },
                         onMenu = { scope.launch { drawerState.open() } },
                         onNew = { vm.newChat(null) },
                     )
@@ -529,6 +572,12 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         onOpenUsage = { vm.showUsage() },
                         onPickCommand = { name -> input = "/$name " },
                         onSelectThinking = { vm.setThinkingLevel(it) },
+                        currentModel = st.currentModel,
+                        onOpenModelSheet = { showModelSheet = true },
+                        onOpenExtensions = {
+                            vm.refreshExtensions()
+                            showExtensionsSheet = true
+                        },
                         onAddImage = {
                             imagePicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -552,7 +601,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     st.messages.isEmpty() && st.loadingHistory -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(Modifier.size(22.dp), color = c.primary, strokeWidth = 2.dp)
                     }
-                    st.messages.isEmpty() -> EmptyState(st, onSuggestion = { input = it })
+                    st.messages.isEmpty() -> EmptyState(
+                        st,
+                        onSuggestion = { input = it },
+                        onSelectCwd = { vm.selectWorkspace(it) },
+                    )
                     else -> MessageList(st, vm)
                 }
                 if (st.loadingHistory && st.messages.isNotEmpty()) {
@@ -620,6 +673,26 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         )
     }
 
+    if (showModelSheet) {
+        ModelSheet(
+            models = st.models,
+            currentModel = st.currentModel,
+            onPick = { model ->
+                vm.setModel(model.provider, model.id)
+                showModelSheet = false
+            },
+            onDismiss = { showModelSheet = false },
+        )
+    }
+    if (showExtensionsSheet) {
+        ExtensionsSheet(
+            extensions = st.extensions,
+            extensionsError = st.extensionsError,
+            fallbackCommands = st.commands.filter { it.source == "extension" },
+            onDismiss = { showExtensionsSheet = false },
+        )
+    }
+
     // 待分享内容预览：分享（ACTION_SEND markdown 文件）/ 复制 / 取消
     st.sharePreview?.let { preview ->
         SharePreviewDialog(
@@ -639,7 +712,14 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
 }
 
 @Composable
-private fun ChatTopBar(title: String, status: String?, onMenu: () -> Unit, onNew: () -> Unit) {
+private fun ChatTopBar(
+    title: String,
+    status: String?,
+    autoRead: Boolean,
+    onToggleAutoRead: () -> Unit,
+    onMenu: () -> Unit,
+    onNew: () -> Unit,
+) {
     val c = LocalPiColors.current
     Column(Modifier.fillMaxWidth().background(c.surface).statusBarsPadding()) {
         Row(
@@ -659,6 +739,13 @@ private fun ChatTopBar(title: String, status: String?, onMenu: () -> Unit, onNew
                 overflow = TextOverflow.Ellipsis,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
+            IconButton(onClick = onToggleAutoRead) {
+                Icon(
+                    if (autoRead) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
+                    contentDescription = if (autoRead) "自动朗读开" else "自动朗读关",
+                    tint = if (autoRead) c.primary else c.secondary,
+                )
+            }
             IconButton(onClick = onNew) {
                 Icon(Icons.Outlined.Add, contentDescription = "新对话", tint = c.onBackground)
             }
@@ -678,7 +765,7 @@ private fun ChatTopBar(title: String, status: String?, onMenu: () -> Unit, onNew
 }
 
 @Composable
-private fun EmptyState(st: UiState, onSuggestion: (String) -> Unit) {
+private fun EmptyState(st: UiState, onSuggestion: (String) -> Unit, onSelectCwd: (String) -> Unit) {
     val c = LocalPiColors.current
     Column(
         Modifier.fillMaxSize().padding(horizontal = 32.dp),
@@ -703,13 +790,14 @@ private fun EmptyState(st: UiState, onSuggestion: (String) -> Unit) {
             color = c.secondary,
         )
         if (st.serverOk) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                st.activeCwd.ifBlank { st.cwd },
-                fontSize = 11.sp,
-                color = c.secondary.copy(alpha = 0.75f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Spacer(Modifier.height(8.dp))
+            CwdChip(
+                cwd = st.activeCwd.ifBlank { st.cwd },
+                // 当前目录也在列表里（首次启动 recentCwds 是空的，只给「手动输入路径」会像 bug）
+                recentCwds = (st.recentCwds + st.activeCwd.ifBlank { st.cwd })
+                    .filter { it.isNotBlank() }
+                    .distinct(),
+                onSelectCwd = onSelectCwd,
             )
         }
         Spacer(Modifier.height(28.dp))
@@ -717,6 +805,283 @@ private fun EmptyState(st: UiState, onSuggestion: (String) -> Unit) {
         Spacer(Modifier.height(8.dp))
         Suggestion("总结一下今天的会话") { onSuggestion("总结一下今天的会话") }
     }
+}
+
+/** 工作目录 chip：点开最近使用下拉，底部「手动输入路径…」弹 AlertDialog。 */
+@Composable
+private fun CwdChip(cwd: String, recentCwds: List<String>, onSelectCwd: (String) -> Unit) {
+    val c = LocalPiColors.current
+    var menu by remember { mutableStateOf(false) }
+    var manual by remember { mutableStateOf(false) }
+    var manualPath by remember { mutableStateOf("") }
+
+    Box {
+        Surface(
+            onClick = { menu = true },
+            shape = RoundedCornerShape(16.dp),
+            color = c.surfaceVariant,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    cwd,
+                    fontSize = 11.sp,
+                    color = c.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 220.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    Icons.Outlined.ExpandMore,
+                    contentDescription = "切换工作目录",
+                    tint = c.secondary,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            recentCwds.forEach { path ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            path,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    onClick = {
+                        menu = false
+                        onSelectCwd(path)
+                    },
+                )
+            }
+            HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
+            DropdownMenuItem(
+                text = { Text("手动输入路径…", fontSize = 13.sp, color = c.primary) },
+                onClick = {
+                    menu = false
+                    manualPath = ""
+                    manual = true
+                },
+            )
+        }
+    }
+    if (manual) {
+        AlertDialog(
+            onDismissRequest = { manual = false },
+            title = { Text("切换工作目录") },
+            text = {
+                OutlinedTextField(
+                    value = manualPath,
+                    onValueChange = { manualPath = it },
+                    singleLine = true,
+                    label = { Text("绝对路径") },
+                    placeholder = { Text("/home/xuqianhui") },
+                    shape = RoundedCornerShape(12.dp),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = manualPath.startsWith("/"),
+                    onClick = {
+                        manual = false
+                        onSelectCwd(manualPath.trim())
+                    },
+                ) { Text("切换") }
+            },
+            dismissButton = {
+                TextButton(onClick = { manual = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+/** 模型弹层：按 provider 分组列模型，当前项打勾，点选切换。 */
+@Composable
+private fun ModelSheet(
+    models: List<ModelInfo>,
+    currentModel: String?,
+    onPick: (ModelInfo) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择模型") },
+        text = {
+            if (models.isEmpty()) {
+                Text("模型列表为空（服务端还没返回 /v1/models）。", fontSize = 13.sp, color = c.secondary)
+            } else {
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    models.groupBy { it.provider }.forEach { (provider, list) ->
+                        item(key = "mdl-provider-$provider") {
+                            Text(
+                                provider,
+                                fontSize = 11.sp,
+                                color = c.secondary,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp, start = 4.dp),
+                            )
+                        }
+                        items(list, key = { "mdl-${it.provider}/${it.id}" }) { model ->
+                            val current = model.id == currentModel || currentModel?.endsWith("/" + model.id) == true
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onPick(model) }
+                                    .padding(horizontal = 8.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        model.name.ifBlank { model.id },
+                                        fontSize = 14.sp,
+                                        color = c.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    model.contextWindow?.let {
+                                        Text(
+                                            formatTokens(it),
+                                            fontSize = 11.sp,
+                                            color = c.secondary,
+                                        )
+                                    }
+                                }
+                                if (model.reasoning) {
+                                    Text(
+                                        "推理",
+                                        fontSize = 10.sp,
+                                        color = c.primary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(c.primary.copy(alpha = 0.12f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                if (current) {
+                                    Icon(
+                                        Icons.Outlined.Check,
+                                        contentDescription = "当前模型",
+                                        tint = c.primary,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭", color = c.primary) }
+        },
+    )
+}
+
+/** 插件弹层：展示 /v1/extensions 结果；旧服务端兜底列 extension 来源的命令。 */
+@Composable
+private fun ExtensionsSheet(
+    extensions: ExtensionsInfo?,
+    extensionsError: String?,
+    fallbackCommands: List<SlashCommand>,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("插件") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                when {
+                    extensions != null -> {
+                        if (extensions.extensions.isEmpty()) {
+                            Text("没有加载任何插件。", fontSize = 13.sp, color = c.secondary)
+                        }
+                        extensions.extensions.forEach { ext ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(if (ext.ok) c.success else c.danger))
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        ext.path,
+                                        fontSize = 13.sp,
+                                        color = c.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (ext.error != null) {
+                                        Text(
+                                            ext.error,
+                                            fontSize = 11.sp,
+                                            color = c.danger,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (extensions.extras.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "启动参数：" + extensions.extras.joinToString(", "),
+                                fontSize = 11.sp,
+                                color = c.secondary,
+                            )
+                        }
+                        if (extensions.source.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text("来源：${extensions.source}", fontSize = 11.sp, color = c.secondary)
+                        }
+                    }
+                    extensionsError != null -> {
+                        Text(extensionsError, fontSize = 13.sp, color = c.danger)
+                        if (fallbackCommands.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text("可用插件命令", fontSize = 11.sp, color = c.secondary)
+                            fallbackCommands.forEach { cmd ->
+                                Text(
+                                    "/" + cmd.name,
+                                    fontSize = 13.sp,
+                                    color = c.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(vertical = 3.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "来源：/v1/commands（旧服务端无 /v1/extensions）",
+                                fontSize = 11.sp,
+                                color = c.secondary,
+                            )
+                        }
+                    }
+                    else -> {
+                        Text("加载中…", fontSize = 13.sp, color = c.secondary)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "如果一直没出来，试试关掉重开插件面板。",
+                            fontSize = 11.sp,
+                            color = c.secondary,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭", color = c.primary) }
+        },
+    )
 }
 
 @Composable
@@ -748,9 +1113,23 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
     }
     val last = st.messages.lastOrNull()
     // reverseLayout：第 0 项就是最底部，长回答流式增长时仍贴着底边。
+    //
+    // 发热收敛（流式每 token 都改 text/reasoning 长度）：
+    // ① 只用非动画 scrollToItem(0)，不再 animateScrollToItem——动画每帧插值都会触发滚动/布局。
+    // ② 约定「贴底」= 第 0 项且偏移 < 64dp 像素级容差；用户上滑看历史时不拽回。
+    // ③ 用一条 MutableStateFlow 只传递「又长长了」的信号并叠加 80ms 节流：collector 在 delay 期间
+    //    新来的信号被 StateFlow 合并（conflate）成一次，滚动频率上限约 12 次/秒，而不是每个 token
+    //    一次；这里用 collect 而非 collectLatest，否则连续 token 会不断取消 delay、尾部永远等不到。
+    val followSignal = remember { MutableStateFlow(0) }
     LaunchedEffect(st.messages.size, last?.text?.length, last?.reasoning?.length, st.streaming) {
-        if (reversed.isNotEmpty() && listState.firstVisibleItemIndex <= 1) {
-            runCatching { listState.animateScrollToItem(0) }
+        if (reversed.isNotEmpty()) followSignal.value++
+    }
+    LaunchedEffect(followSignal) {
+        followSignal.collect {
+            delay(80)
+            val atBottom = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 64
+            val alreadyThere = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+            if (atBottom && !alreadyThere) runCatching { listState.scrollToItem(0) }
         }
     }
     LazyColumn(
@@ -1085,7 +1464,8 @@ private fun NoticeBanner(message: String, level: BannerLevel, onDismiss: () -> U
     Row(
         Modifier
             .fillMaxWidth()
-            .background(tint.copy(alpha = 0.12f))
+            .background(tint.copy(alpha = 0.14f))
+            .border(1.dp, tint.copy(alpha = 0.35f))
             .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1102,7 +1482,8 @@ private fun StatusLine(text: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(c.surfaceVariant.copy(alpha = 0.6f))
+            .background(c.surfaceVariant.copy(alpha = 0.7f))
+            .border(1.dp, c.outline)
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1117,7 +1498,8 @@ private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(c.danger.copy(alpha = 0.08f))
+            .background(c.danger.copy(alpha = 0.12f))
+            .border(1.dp, c.danger.copy(alpha = 0.4f))
             .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1221,6 +1603,9 @@ private fun InputBar(
     onOpenUsage: () -> Unit,
     onPickCommand: (String) -> Unit,
     onSelectThinking: (String) -> Unit,
+    currentModel: String?,
+    onOpenModelSheet: () -> Unit,
+    onOpenExtensions: () -> Unit,
     onAddImage: () -> Unit,
     onAddFile: () -> Unit,
     onRemoveAttachment: (Long) -> Unit,
@@ -1270,7 +1655,7 @@ private fun InputBar(
         }
         var reasoningMenu by remember { mutableStateOf(false) }
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1348,6 +1733,46 @@ private fun InputBar(
                             },
                         )
                     }
+                }
+            }
+            // 模型 chip：显示当前模型尾部（≤18 字符），点开模型选择弹层
+            Surface(
+                onClick = onOpenModelSheet,
+                shape = RoundedCornerShape(18.dp),
+                color = c.surfaceVariant,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Outlined.Psychology,
+                        contentDescription = null,
+                        tint = c.secondary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(modelChipLabel(currentModel), fontSize = 12.sp, color = c.secondary)
+                }
+            }
+            // 插件 chip：点开时先拉 /v1/extensions，再弹层展示
+            Surface(
+                onClick = onOpenExtensions,
+                shape = RoundedCornerShape(18.dp),
+                color = c.surfaceVariant,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Outlined.Build,
+                        contentDescription = null,
+                        tint = c.secondary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("插件", fontSize = 12.sp, color = c.secondary)
                 }
             }
         }
@@ -1451,10 +1876,9 @@ private fun DrawerContent(
     onShareSessions: () -> Unit,
     onDeleteSessions: () -> Unit,
     onExpandWorkspace: (Workspace) -> Unit,
-    onExportWorkspace: (List<String>) -> Unit,
+    onExportWorkspace: (String) -> Unit,
     onHideWorkspace: (String) -> Unit,
-    autoRead: Boolean,
-    onToggleAutoRead: () -> Unit,
+    onToggleCollapsed: (String) -> Unit,
     onAddWorkspace: () -> Unit,
     onRemoveWorkspace: (String) -> Unit,
     onSettings: () -> Unit,
@@ -1463,6 +1887,23 @@ private fun DrawerContent(
     val c = LocalPiColors.current
     val groups = remember(st.sessions, st.workspaces, searchQuery) {
         buildWorkspaceGroups(st.sessions, st.workspaces, searchQuery)
+    }
+    // 会话列表滚动状态必须留在 DrawerContent，头部逐级收起只读它，避免整块重组丢掉滚动位置。
+    val listState = rememberLazyListState()
+    // 点状态点开详情弹窗（点整行仍进设置页）。
+    var showServerStatus by remember { mutableStateOf(false) }
+    val statusColor = serverStatusColor(st, c)
+    // 0 = 顶部（三行全在）；1 = 已收起「新建工作区」；2 = 只剩常驻的搜索行。
+    val headerLevel by remember {
+        derivedStateOf {
+            val index = listState.firstVisibleItemIndex
+            val offset = listState.firstVisibleItemScrollOffset
+            when {
+                index >= 3 -> 2
+                index >= 1 || offset > 24 -> 1
+                else -> 0
+            }
+        }
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
@@ -1477,12 +1918,6 @@ private fun DrawerContent(
             }
             Spacer(Modifier.width(9.dp))
             Text("Pi", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
-            Spacer(Modifier.weight(1f))
-            Text(
-                if (st.serverOk) "已连接" else "离线",
-                fontSize = 11.sp,
-                color = if (st.serverOk) c.success else c.danger,
-            )
         }
         if (st.sessionSelection) {
             SelectionToolbar(
@@ -1491,9 +1926,14 @@ private fun DrawerContent(
                 onCancel = onCancelSelection,
             )
         } else {
-            DrawerAction("开启新对话", Icons.Outlined.Add) { onNewChat(st.activeCwd) }
+            // 从上到下：开启新对话 → 新建工作区 → 搜索历史对话；滚动时从下往上逐级收起，搜索行常驻。
+            AnimatedVisibility(visible = headerLevel < 2) {
+                DrawerAction("开启新对话", Icons.Outlined.Add) { onNewChat(st.activeCwd) }
+            }
+            AnimatedVisibility(visible = headerLevel < 1) {
+                DrawerAction("新建工作区", Icons.Outlined.CreateNewFolder) { onAddWorkspace() }
+            }
             DrawerAction("搜索", Icons.Outlined.Search) { onToggleSearch() }
-            DrawerAction("新建工作区", Icons.Outlined.CreateNewFolder) { onAddWorkspace() }
             if (searchVisible) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -1534,9 +1974,14 @@ private fun DrawerContent(
                 }
             }
         } else {
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f),
+                state = listState,
+                contentPadding = PaddingValues(bottom = 12.dp),
+            ) {
                 groups.forEach { (ws, sessions) ->
                     val active = ws.path == st.activeCwd && ws.path.isNotBlank()
+                    val collapsed = ws.path in st.collapsedWorkspaces
                     val limit = workspacePreviewLimit(sessions.size, active)
                     // 搜索时用户明确找过：不截断，直接给全
                     val truncated = searchQuery.isBlank() && sessions.size > limit
@@ -1546,26 +1991,30 @@ private fun DrawerContent(
                             workspace = ws,
                             active = active,
                             sessions = sessions,
+                            collapsed = collapsed,
+                            onToggleCollapsed = { onToggleCollapsed(ws.path) },
                             onNewChat = { onNewChat(ws.path) },
                             onViewAll = { onExpandWorkspace(ws) },
-                            onExport = { ids -> onExportWorkspace(ids) },
+                            onExport = { onExportWorkspace(ws.path) },
                             onRemove = { onRemoveWorkspace(ws.path) },
                             onHide = { onHideWorkspace(ws.path) },
                         )
                     }
-                    items(shown, key = { it.id }) { s ->
-                        SessionRow(
-                            session = s,
-                            active = s.id == st.currentId,
-                            selecting = st.sessionSelection,
-                            selected = s.id in st.selectedSessionIds,
-                            onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
-                            onLongClick = { onLongPressSession(s) },
-                        )
-                    }
-                    if (truncated) {
-                        item(key = "more-${ws.path}") {
-                            ShowAllSessionsRow(count = sessions.size) { onExpandWorkspace(ws) }
+                    if (!collapsed) {
+                        items(shown, key = { "s-${it.id}" }) { s ->
+                            SessionRow(
+                                session = s,
+                                active = s.id == st.currentId,
+                                selecting = st.sessionSelection,
+                                selected = s.id in st.selectedSessionIds,
+                                onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
+                                onLongClick = { onLongPressSession(s) },
+                            )
+                        }
+                        if (truncated) {
+                            item(key = "more-${ws.path}") {
+                                ShowAllSessionsRow(count = sessions.size) { onExpandWorkspace(ws) }
+                            }
                         }
                     }
                 }
@@ -1579,25 +2028,32 @@ private fun DrawerContent(
                 onCancel = onCancelSelection,
             )
         } else {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Outlined.VolumeUp, contentDescription = null, tint = c.secondary, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("自动朗读回答", fontSize = 13.sp, color = c.onBackground, modifier = Modifier.weight(1f))
-                Switch(checked = autoRead, onCheckedChange = { onToggleAutoRead() })
-            }
             HorizontalDivider(color = c.outline)
             DrawerAction("导出并分享当前会话", Icons.Outlined.Share) { onExport() }
             HorizontalDivider(color = c.outline)
+            // 连接状态三色点：绿=已连接且不在检查；黄=检查中/无错但未连上（重连窗口）；红=未连上且有错误。
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clickable { onSettings() }
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(start = 8.dp, end = 20.dp, top = 14.dp, bottom = 14.dp)
+                    .semantics { contentDescription = "服务器设置" },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // 状态点自己的点击：弹状态详情，不进设置页（内层 clickable 消费事件）。
+                Box(
+                    Modifier
+                        .size(24.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { showServerStatus = true }
+                        .semantics { contentDescription = "服务器状态" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(statusColor))
+                }
+                Spacer(Modifier.width(4.dp))
                 Icon(Icons.Outlined.Settings, contentDescription = null, tint = c.secondary, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(10.dp))
                 Text("服务器设置", fontSize = 13.sp, color = c.secondary)
@@ -1613,6 +2069,42 @@ private fun DrawerContent(
             }
         }
     }
+    if (showServerStatus) {
+        val statusText = when {
+            st.serverOk && !st.checking -> "绿色：已连接，且不在检查中"
+            st.checking -> "黄色：正在检查连接（重连窗口）"
+            !st.serverOk && st.error == null -> "黄色：未连上且无错误信息（重连窗口）"
+            else -> "红色：未连上，且有错误信息"
+        }
+        val maskedToken = when {
+            st.token.isBlank() -> "无"
+            st.token.length <= 8 -> "…"
+            else -> st.token.take(4) + "…" + st.token.takeLast(4)
+        }
+        AlertDialog(
+            onDismissRequest = { showServerStatus = false },
+            title = { Text("服务器状态") },
+            text = {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(statusColor))
+                    StatRow("地址", st.baseUrl.ifBlank { "未设置" })
+                    StatRow("Token", maskedToken)
+                    StatRow("最近错误", st.error ?: "无")
+                    StatRow("当前颜色", statusText)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showServerStatus = false }) { Text("关闭", color = c.primary) }
+            },
+        )
+    }
+}
+
+/** 抽屉底部连接状态点：绿=已连接且未在检查；黄=检查中或未连上且无错（重连窗口）；红=未连上且有错。 */
+private fun serverStatusColor(st: UiState, c: PiColors): Color = when {
+    st.serverOk && !st.checking -> c.success
+    st.checking || (!st.serverOk && st.error == null) -> c.warn
+    else -> c.danger
 }
 
 @Composable
@@ -1691,7 +2183,8 @@ private fun ShowAllSessionsRow(count: Int, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+            // 缩进与同组会话行文字对齐（8+18 或 14+12 ≥ 24dp）
+            .padding(start = 26.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
     )
 }
 
@@ -1717,9 +2210,11 @@ private fun WorkspaceHeader(
     workspace: Workspace,
     active: Boolean,
     sessions: List<SessionItem>,
+    collapsed: Boolean,
+    onToggleCollapsed: () -> Unit,
     onNewChat: () -> Unit,
     onViewAll: () -> Unit,
-    onExport: (List<String>) -> Unit,
+    onExport: (String) -> Unit,
     onRemove: () -> Unit,
     onHide: () -> Unit,
 ) {
@@ -1766,6 +2261,15 @@ private fun WorkspaceHeader(
                 )
             }
         }
+        // 折叠箭头（从 ⋮ 菜单里挪出来的）,+ 的左边
+        IconButton(onClick = onToggleCollapsed, modifier = Modifier.size(30.dp)) {
+            Icon(
+                if (collapsed) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore,
+                contentDescription = if (collapsed) "展开该工作区会话" else "收起该工作区会话",
+                tint = c.secondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
         if (workspace.path.isNotBlank()) {
             IconButton(onClick = onNewChat, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.Outlined.Add, contentDescription = "在此工作区新对话", tint = c.secondary, modifier = Modifier.size(17.dp))
@@ -1798,7 +2302,7 @@ private fun WorkspaceHeader(
                     enabled = count > 0,
                     onClick = {
                         menu = false
-                        onExport(sessions.map { it.id })
+                        onExport(workspace.path)
                     },
                 )
                 DropdownMenuItem(
@@ -1989,7 +2493,8 @@ private fun SessionRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 1.dp)
+            // 与工作区头形成层级：外层 14dp + 内层 12dp = 26dp ≥ 24dp
+            .padding(start = 14.dp, end = 8.dp, top = 1.dp, bottom = 1.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 when {
@@ -2084,15 +2589,14 @@ private fun WorkspaceSessionsOverlay(
     val sessions = remember(st.sessions, workspace.path) {
         st.sessions.filter { (it.cwd ?: "") == workspace.path }.sortedByDescending { it.updatedMs }
     }
+    // 二级页只有「关闭」一个控件，系统返回键也走关闭。
+    BackHandler(enabled = true) { onClose() }
     Surface(color = c.background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Outlined.ArrowBack, contentDescription = "返回", tint = c.onBackground)
-                }
                 Column(Modifier.weight(1f)) {
                     Text(
                         workspace.name,
@@ -2131,7 +2635,7 @@ private fun WorkspaceSessionsOverlay(
                 modifier = Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp),
             )
             LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
-                items(sessions, key = { it.id }) { s ->
+                items(sessions, key = { "wsall-${it.id}" }) { s ->
                     SessionRow(
                         session = s,
                         active = s.id == st.currentId,
@@ -2182,6 +2686,12 @@ private fun SharePreviewDialog(preview: String, onShare: () -> Unit, onCopy: () 
             }
         },
     )
+}
+
+/** 模型 chip 文本：当前模型尾部 ≤18 字符，空则「模型」。 */
+private fun modelChipLabel(currentModel: String?): String {
+    if (currentModel.isNullOrBlank()) return "模型"
+    return if (currentModel.length <= 18) currentModel else "…" + currentModel.takeLast(17)
 }
 
 fun reasoningLabel(level: String): String = when (level) {
