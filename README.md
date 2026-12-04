@@ -27,6 +27,16 @@
 | 系统 TTS 朗读（逐条点读 / 自动朗读开关，分句入队、可打断） | ✅ |
 | 附件：相册图片（压到长边 1568px base64 走 `prompt.images`） | ✅ |
 | 附件：任意文档（上传到 hub，prompt 里追加 `[附件] <绝对路径>`） | ✅ |
+| 上下文占用（`/stats` 的 `contextUsage`） | ✅ 底栏 `ctx N%`（>70 橙 / >85 红），点开复用同一个用量弹窗 |
+| slash 命令补全（`/v1/commands`） | ✅ `/` 触发候选（≤8），skill/prompt/extension 三色角标，5 min 客户端缓存 |
+| 停止 = 先清队列再 abort（`/queue/clear`） | ✅ 待发文本回填输入框，clear 失败直接 abort |
+| 导出并分享（`/export` + `GET /v1/files`） | ✅ 落 cacheDir → FileProvider → `ACTION_SEND` |
+| 扩展 UI 对话框（`ui_request`） | ✅ 浮层四型 confirm/select/input/editor（editor 用 `prefill` 预填、带倒计时、`409` 提示已过期、uiId 幂等队列） |
+| 扩展通知（`ui_notify`） | ✅ notify → 三色 banner；setStatus → 底栏 `statusKey` 覆盖；setWidget/setTitle/set_editor_text 暂忽略 |
+| 工具实时进度 / 实时 token（`tool_progress` / `usage`） | ✅ 工具卡片按 `toolCallId` 替换预览；生成中气泡实时 token |
+| 链路心跳判死（`heartbeat` data 帧） | ✅ 75 s 无帧 → cancel 当前流并按 `since=lastSeq` 重连 |
+| 断线租约（`/lease`，30 s） | ✅ SSE 断开期间保活，`live:false` 自动停止打点 |
+| 真机点验批次二（对话框 / 通知 / 分享） | ⬜ 待装包人工点验 |
 | 语音识别、后台通知、多模型切换 | ⬜ 未做（识别用输入法） |
 
 ## 截图
@@ -82,6 +92,9 @@ minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）
 
 ## 关键实现点
 
+0. **心跳与补状态**：服务端每 15 s 发一条无 `id:` 的 `data:{"type":"heartbeat"}`（不占 `seq`），
+   客户端 75 s 无任何帧判链路半开并主动重连；重连（`since>0`）时服务端会先补发仍在校工具的
+   `tool_start`/`tool_progress`（带 `replay:true,elapsedMs`），按 `id` 复用卡片、不重复插入。
 1. **SSE 去重**：首次订阅 `since=0` 时服务端会回放环形缓冲；服务端在回放后写 `: live` 注释行，
    客户端在它之前忽略所有事件（历史已由 `/history` 渲染）。断线重连用 `since=最后 seq`，回放全部应用。
 2. **反向列表**：`LazyColumn(reverseLayout = true)`，第 0 项是底部；长回答流式增长时仍贴底
