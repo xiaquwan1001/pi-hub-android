@@ -44,6 +44,8 @@ data class UiState(
     val serverOk: Boolean = false,
     val sessions: List<SessionItem> = emptyList(),
     val sessionsLoading: Boolean = false,
+    /** false = 抽屉只拉了首屏一页（50 条）；打开二级页/长按分享时补拉全量。 */
+    val sessionsFull: Boolean = false,
     val currentId: String? = null,
     val currentTitle: String = "",
     val messages: List<ChatMessage> = emptyList(),
@@ -54,10 +56,21 @@ data class UiState(
     val thinkingLevel: String = "medium",
     val thinkingLevels: List<String> = listOf("off", "low", "medium", "high"),
     val models: List<ModelInfo> = emptyList(),
+    /** 当前会话的模型别名（`provider/id`），供底栏模型按钮展示。 */
+    val currentModel: String? = null,
     val workspaces: List<Workspace> = emptyList(),
     val activeCwd: String = "",
     val showUsage: Boolean = false,
     val autoRead: Boolean = false,
+    /** 侧边栏里收起（只显示工作区头）的工作区路径。 */
+    val collapsedWorkspaces: Set<String> = emptySet(),
+    /** 字号档位：follow / small / normal / large / xlarge。 */
+    val fontScale: String = "follow",
+    /** 最近使用过的 cwd（主界面「工作目录」下拉，最近使用倒序）。 */
+    val recentCwds: List<String> = emptyList(),
+    /** `/v1/extensions` 的结果（null = 没拉/失败）。 */
+    val extensions: ExtensionsInfo? = null,
+    val extensionsError: String? = null,
     val attachments: List<PendingAttachment> = emptyList(),
     val speakingKey: Long? = null,
     val showSettings: Boolean = false,
@@ -106,6 +119,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             token = prefs.token,
             cwd = prefs.cwd,
             autoRead = prefs.autoRead,
+            collapsedWorkspaces = prefs.collapsedWorkspaces,
+            fontScale = prefs.fontScale,
+            recentCwds = prefs.recentCwds,
             activeCwd = prefs.activeCwd,
             workspaces = prefs.workspaces
                 .filterNot { it in prefs.hiddenWorkspaces }
@@ -128,6 +144,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var nextKey = 1L
     private var lastSeq = 0L
     private var commandsAt = 0L
+    /** 上次拉会话列表的时刻（5 s 节流，见 SESSIONS_THROTTLE_MS）。 */
+    private var lastSessionsFetchAt = 0L
 
     /** 上一次收到任意 SSE 帧（含 heartbeat/注释帧）的时刻，用于 75 s 静默判死。 */
     @Volatile
@@ -161,7 +179,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val a = HubApi(prefs.config()).also { api = it }
                     a.health()
                     ConnectData(
-                        sessions = a.sessions(),
+                        sessions = a.sessions(limit = SESSIONS_PAGE),
                         models = runCatching { a.models() }.getOrDefault(emptyList()),
                         thinking = runCatching { a.thinking(null) }.getOrNull(),
                     )
@@ -171,6 +189,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         checking = false, serverOk = true, sessions = data.sessions,
+                        sessionsFull = data.sessions.size < SESSIONS_PAGE,
                         models = data.models,
                         thinkingLevel = data.thinking?.level ?: it.thinkingLevel,
                         thinkingLevels = data.thinking?.levels ?: it.thinkingLevels,
@@ -180,6 +199,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
                 refreshCommands()
+                rememberCwds(data.sessions)
             }.onFailure { err ->
                 _state.update {
                     it.copy(
@@ -217,15 +237,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(error = null) }
     }
 
-    fun refreshSessions() {
+    fun refreshSessions(force: Boolean = false) {
         if (!prefs.hasConfig()) return
+        // 多个触发点（prompt / settled / 打开会话 / 建工作区…）会短时间连着来；
+        // 5 s 内只拉一次，避免一轮对话中被反复全量列会话。
+        val now = System.currentTimeMillis()
+        if (!force && now - lastSessionsFetchAt < SESSIONS_THROTTLE_MS) return
+        lastSessionsFetchAt = now
+        val full = _state.value.sessionsFull
         _state.update { it.copy(sessionsLoading = true) }
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { ensureApi().sessions() } }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().sessions(limit = if (full) FULL_SESSIONS_LIMIT else SESSIONS_PAGE) }
+            }
             result.onSuccess { list ->
+                rememberCwds(list)
                 _state.update {
                     it.copy(
                         sessions = list, sessionsLoading = false, serverOk = true,
+                        sessionsFull = full || list.size < SESSIONS_PAGE,
                         workspaces = mergeWorkspaces(list, prefs.workspaces),
                     )
                 }
@@ -237,12 +267,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 会话侧窗底部「全量」：进入二级页 / 长按多选 / 导出工作区前调一次（拉 1000 条上限）。 */
+    fun loadAllSessions() {
+        if (!prefs.hasConfig()) return
+        if (_state.value.sessionsFull) return
+        viewModelScope.launch { fetchAllSessions() }
+    }
+
+    private suspend fun fetchAllSessions() {
+        val list = withContext(Dispatchers.IO) {
+            runCatching { ensureApi().sessions(limit = FULL_SESSIONS_LIMIT) }
+        }.getOrElse { err ->
+            _state.update { it.copy(error = err.message ?: "会话列表加载失败") }
+            return
+        }
+        lastSessionsFetchAt = System.currentTimeMillis()
+        rememberCwds(list)
+        _state.update {
+            it.copy(
+                sessions = list,
+                sessionsFull = true,
+                sessionsLoading = false,
+                workspaces = mergeWorkspaces(list, prefs.workspaces),
+            )
+        }
+    }
+
+    /** 把这次拿到的 cwd 记到 prefs（分页后首页只有 50 条，靠它保住老工作区不消失）。 */
+    private fun rememberCwds(list: List<SessionItem>) {
+        val seen = list.sortedByDescending { it.updatedMs }
+            .mapNotNull { it.cwd?.takeIf { c -> c.isNotBlank() } }
+        if (seen.isEmpty()) return
+        prefs.knownCwds = (seen + prefs.knownCwds).distinct()
+    }
+
+    /** 记一次「最近使用的工作目录」（主界面工作目录下拉）。 */
+    private fun rememberRecentCwd(path: String) {
+        val p = path.trim()
+        if (p.isEmpty()) return
+        val next = (listOf(p) + prefs.recentCwds).distinct()
+        prefs.recentCwds = next
+        _state.update { it.copy(recentCwds = prefs.recentCwds) }
+    }
+
     /** 打开一个历史会话：先拉历史，再订阅 live 流（回放段忽略）。 */
     fun openSession(session: SessionItem) {
         stopSpeaking()
         val cwd = session.cwd?.takeIf { it.isNotBlank() }
         if (cwd != null) {
             prefs.activeCwd = cwd
+            rememberRecentCwd(cwd)
         }
         sseJob?.cancel()
         stopLeaseLoop()
@@ -253,6 +327,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 currentId = session.id,
                 currentTitle = session.title,
+                currentModel = session.model,
                 messages = emptyList(),
                 streaming = session.status == "running" || session.status == "thinking",
                 statusText = null,
@@ -1097,7 +1172,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectWorkspace(path: String) {
         prefs.activeCwd = path
+        rememberRecentCwd(path)
         _state.update { it.copy(activeCwd = path) }
+    }
+
+    /** 设置页字号档位：follow / small / normal / large / xlarge。 */
+    fun setFontScale(mode: String) {
+        prefs.fontScale = mode
+        _state.update { it.copy(fontScale = mode) }
+    }
+
+    /** 侧边栏工作区折叠/展开（持久化到 Prefs.collapsedWorkspaces）。 */
+    fun toggleWorkspaceCollapsed(path: String) {
+        val next = if (path in prefs.collapsedWorkspaces) prefs.collapsedWorkspaces - path
+        else prefs.collapsedWorkspaces + path
+        prefs.collapsedWorkspaces = next
+        _state.update { it.copy(collapsedWorkspaces = next) }
+    }
+
+    /** 切换当前会话模型（底栏模型按钮）；服务端不存就只提示，不改本地状态。 */
+    fun setModel(provider: String, modelId: String) {
+        val id = _state.value.currentId
+        if (id == null) {
+            _state.update { it.copy(warnBanner = "先开一个会话再切换模型", warnLevel = BannerLevel.WARN) }
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().setModel(id, provider, modelId) }
+            }
+            result.onSuccess { alias ->
+                _state.update { it.copy(currentModel = alias, warnBanner = "模型已切到 $alias", warnLevel = BannerLevel.INFO) }
+                refreshThinking(id)
+                refreshSessions(force = true)
+            }.onFailure { err ->
+                _state.update { it.copy(warnBanner = "切换失败：${err.message}", warnLevel = BannerLevel.ERROR) }
+            }
+        }
+    }
+
+    /** 底栏「插件」弹层：拉 `/v1/extensions` + 补拉模型表。 */
+    fun refreshExtensions() {
+        if (!prefs.hasConfig()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { Pair(ensureApi().extensions(), ensureApi().models()) }
+            }
+            result.onSuccess { (info, models) ->
+                _state.update {
+                    it.copy(
+                        extensions = info,
+                        extensionsError = null,
+                        models = models.ifEmpty { it.models },
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(extensionsError = err.message ?: "插件列表加载失败") }
+            }
+        }
     }
 
     fun addWorkspace(rawPath: String) {
@@ -1119,6 +1251,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val saved = (prefs.workspaces + abs).distinct()
             prefs.workspaces = saved
             prefs.activeCwd = abs
+            rememberRecentCwd(abs)
             _state.update {
                 it.copy(
                     workspaces = mergeWorkspaces(it.sessions, saved),
@@ -1126,7 +1259,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     error = null,
                 )
             }
-            refreshSessions()
+            refreshSessions(force = true)
         }
     }
 
@@ -1158,6 +1291,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun expandWorkspace(workspace: Workspace) {
         _state.update { it.copy(expandedWorkspace = workspace) }
+        // 二级页要展示该工作区全部会话：首页一页不够 → 补拉全量
+        loadAllSessions()
     }
 
     fun closeExpandedWorkspace() {
@@ -1168,9 +1303,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val hidden = prefs.hiddenWorkspaces
         val map = LinkedHashMap<String, Workspace>()
         saved.filterNot { it in hidden }.forEach { map[it] = Workspace(it, workspaceName(it), true) }
-        sessions.mapNotNull { s -> s.cwd?.takeIf { it.isNotBlank() } }
-            .distinct()
-            .sortedByDescending { cwd -> sessions.filter { it.cwd == cwd }.maxOfOrNull { it.updatedMs } ?: 0L }
+        // 分页后首页只有 50 条会话：历史上见过的 cwd 也算候选，否则老工作区会从侧边栏消失
+        val cwds = (sessions.mapNotNull { s -> s.cwd?.takeIf { it.isNotBlank() } } + prefs.knownCwds).distinct()
+        cwds.sortedByDescending { cwd -> sessions.filter { it.cwd == cwd }.maxOfOrNull { it.updatedMs } ?: 0L }
             .filterNot { it in hidden }
             .forEach { if (!map.containsKey(it)) map[it] = Workspace(it, workspaceName(it), false) }
         return map.values.toList()
@@ -1181,6 +1316,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 长按会话行：进入选择模式并选中该会话。 */
     fun startSessionSelection(id: String) {
         _state.update { it.copy(sessionSelection = true, selectedSessionIds = it.selectedSessionIds + id) }
+        // 多选后可能全选/导出，需要一个不缺的列表
+        loadAllSessions()
+    }
+
+    /** 工作区菜单「导出并分享此工作区」：先补拉全量再回捞该工作区的会话 id。 */
+    fun startWorkspaceExport(path: String) {
+        viewModelScope.launch {
+            if (!_state.value.sessionsFull) fetchAllSessions()
+            val ids = _state.value.sessions.filter { (it.cwd ?: "") == path }.map { it.id }
+            if (ids.isEmpty()) {
+                warn("该工作区还没有会话")
+                return@launch
+            }
+            selectAllSessions(ids)
+        }
     }
 
     fun toggleSessionSelection(id: String) {
@@ -1210,7 +1360,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val cur = _state.value.currentId
             if (cur != null && ids.contains(cur)) newChat()
             _state.update { it.copy(sessionSelection = false, selectedSessionIds = emptySet()) }
-            refreshSessions()
+            refreshSessions(force = true)
         }
     }
 
@@ -1341,6 +1491,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val FRAME_CHECK_MS = 5_000L
         /** SSE 断开期间的租约续期间隔（服务端空闲回收 10 min）。 */
         const val LEASE_INTERVAL_MS = 30_000L
+        /** 抽屉首屏只拉一页（服务端支持 limit/before 游标）。 */
+        const val SESSIONS_PAGE = 50
+        /** “全量”拉取上限（导出/二级页需要）。 */
+        const val FULL_SESSIONS_LIMIT = 1000
+        /** 会话列表刷新节流：多个事件源短时间连着触发时，5 s 内只拉一次。 */
+        const val SESSIONS_THROTTLE_MS = 5_000L
     }
 }
 

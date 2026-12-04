@@ -119,6 +119,18 @@ data class ExportResult(val path: String, val size: Long)
 
 data class LeaseState(val live: Boolean, val status: String?)
 
+/** `GET /v1/extensions`：本实例真正加载的扩展。 */
+data class HubExtension(val path: String, val ok: Boolean, val error: String?) {
+    val name: String
+        get() = path.substringAfterLast('/').ifBlank { path }
+}
+
+data class ExtensionsInfo(
+    val extensions: List<HubExtension>,
+    val extras: List<String>,
+    val source: String,
+)
+
 fun normalizeBaseUrl(raw: String): String {
     var s = raw.trim()
     if (s.isEmpty()) return s
@@ -235,8 +247,13 @@ class HubApi(@Volatile var cfg: HubConfig) {
         return execute(req("/v1/workspace?path=$encoded"))
     }
 
-    fun sessions(): List<SessionItem> {
-        val obj = execute(req("/v1/sessions"))
+    fun sessions(limit: Int? = null, before: String? = null): List<SessionItem> {
+        val q = buildList {
+            if (limit != null) add("limit=$limit")
+            if (!before.isNullOrBlank()) add("before=${URLEncoder.encode(before, "UTF-8")}")
+        }
+        val path = if (q.isEmpty()) "/v1/sessions" else "/v1/sessions?" + q.joinToString("&")
+        val obj = execute(req(path))
         val arr = obj.optJSONArray("sessions") ?: JSONArray()
         val out = ArrayList<SessionItem>(arr.length())
         for (i in 0 until arr.length()) {
@@ -483,6 +500,31 @@ class HubApi(@Volatile var cfg: HubConfig) {
         execute(req("/v1/sessions/$id/thinking", "POST", JSONObject().put("level", level)))
     }
 
+    /** 切换会话模型；返回服务端回显的模型 id。 */
+    fun setModel(id: String, provider: String, modelId: String): String {
+        val obj = execute(
+            req("/v1/sessions/$id/model", "POST", JSONObject().put("provider", provider).put("modelId", modelId))
+        )
+        return obj.optStringOrNull("model") ?: "$provider/$modelId"
+    }
+
+    fun extensions(): ExtensionsInfo {
+        val obj = execute(req("/v1/extensions"))
+        val arr = obj.optJSONArray("extensions") ?: JSONArray()
+        val list = ArrayList<HubExtension>(arr.length())
+        for (i in 0 until arr.length()) {
+            val e = arr.optJSONObject(i) ?: continue
+            list += HubExtension(
+                path = e.optString("path"),
+                ok = e.optBoolean("ok"),
+                error = e.optStringOrNull("error"),
+            )
+        }
+        val extras = ArrayList<String>()
+        obj.optJSONArray("extras")?.let { a -> for (i in 0 until a.length()) extras += a.optString(i) }
+        return ExtensionsInfo(list, extras, obj.optString("source"))
+    }
+
     /**
      * 阻塞读取 SSE。服务端在回放完缓冲后写 `: live` 注释行；
      * firstConnect=true 时该行之前的事件全部忽略（那些是历史回放，已由 /history 渲染）。
@@ -592,6 +634,29 @@ class Prefs(context: Context) {
     var hiddenWorkspaces: Set<String>
         get() = p.getStringSet("hiddenWorkspaces", emptySet())?.toSet() ?: emptySet()
         set(v) = p.edit().putStringSet("hiddenWorkspaces", v.toSet()).apply()
+
+    /**
+     * 见过的会话 cwd（最近使用倒序，上限 24）。抽屉改成分页后首页只有 50 条会话，
+     * 靠这份缓存保证「只有老会话的工作区」不会从侧边栏消失。
+     */
+    var knownCwds: List<String>
+        get() = p.getString("knownCwds", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
+        set(v) = p.edit().putString("knownCwds", v.distinct().take(24).joinToString("\n")).apply()
+
+    /** 最近使用过的工作目录（主界面「工作目录」下拉，最近使用倒序，上限 8）。 */
+    var recentCwds: List<String>
+        get() = p.getString("recentCwds", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
+        set(v) = p.edit().putString("recentCwds", v.distinct().take(8).joinToString("\n")).apply()
+
+    /** 侧边栏折叠的工作区路径。 */
+    var collapsedWorkspaces: Set<String>
+        get() = p.getStringSet("collapsedWorkspaces", emptySet())?.toSet() ?: emptySet()
+        set(v) = p.edit().putStringSet("collapsedWorkspaces", v.toSet()).apply()
+
+    /** 字号档位：follow / small / normal / large / xlarge。 */
+    var fontScale: String
+        get() = p.getString("fontScale", "follow") ?: "follow"
+        set(v) = p.edit().putString("fontScale", v).apply()
 
     fun config(): HubConfig = HubConfig(normalizeBaseUrl(baseUrl), token.trim(), cwd.trim())
     fun hasConfig(): Boolean = token.isNotBlank() && baseUrl.isNotBlank()
