@@ -9,6 +9,7 @@ import java.net.URLEncoder
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -485,6 +486,9 @@ class HubApi(@Volatile var cfg: HubConfig) {
     /**
      * 阻塞读取 SSE。服务端在回放完缓冲后写 `: live` 注释行；
      * firstConnect=true 时该行之前的事件全部忽略（那些是历史回放，已由 /history 渲染）。
+     *
+     * `onFrame` 每读到一帧（含 `: ping` 注释帧与无 `id:` 行的 data 帧）回调一次，
+     * 调用方据此做静默判死；`onCallStarted` 交出 okhttp Call，判死后主动 cancel 断链。
      */
     suspend fun events(
         id: String,
@@ -492,16 +496,20 @@ class HubApi(@Volatile var cfg: HubConfig) {
         firstConnect: Boolean,
         onLive: () -> Unit,
         onEvent: (Long, JSONObject) -> Unit,
+        onFrame: () -> Unit = {},
+        onCallStarted: (Call) -> Unit = {},
     ) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val request = Request.Builder()
             .url("${cfg.baseUrl}/v1/sessions/$id/events?since=$since")
             .header("authorization", "Bearer ${cfg.token}")
             .header("accept", "text/event-stream")
             .build()
-        // 服务端每 15 s 会发 `: ping` + `data:{"type":"heartbeat"}`；75 s 收不到任何字节
-        // 就说明链路半开（Wi-Fi 掉/运营商 NAT 超时），让读超时抛出来触发 since=lastSeq 重连。
-        val sseClient = http.newBuilder().readTimeout(75, TimeUnit.SECONDS).build()
-        sseClient.newCall(request).execute().use { resp ->
+        // 服务端每 15 s 会发 `: ping` + `data:{"type":"heartbeat"}`。读超时只当兜底上界
+        // （真正的 75 s 判死在调用方按帧时间戳做，那里能主动 cancel 并带 since 重连）。
+        val sseClient = http.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
+        val call = sseClient.newCall(request)
+        onCallStarted(call)
+        call.execute().use { resp ->
             if (!resp.isSuccessful) {
                 val raw = runCatching { resp.body?.string() }.getOrNull().orEmpty()
                 val msg = runCatching {
@@ -515,6 +523,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             var eventId = -1L
             while (true) {
                 val line = source.readUtf8Line() ?: break
+                onFrame()
                 when {
                     line.isEmpty() -> {
                         if (data.isNotEmpty()) {

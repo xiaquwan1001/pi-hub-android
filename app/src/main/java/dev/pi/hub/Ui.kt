@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -106,6 +107,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -127,7 +129,11 @@ fun AppRoot(vm: AppViewModel) {
                 onConnect = { u, t, c -> vm.saveConfig(u, t, c) },
                 onBack = { vm.closeSettings() },
             )
-            else -> MainScreen(vm, st)
+            else -> Box(Modifier.fillMaxSize()) {
+                MainScreen(vm, st)
+                // 扩展 UI 对话框：浮层模态卡片，队列里一次只显示最上面一条
+                st.uiRequests.firstOrNull()?.let { req -> UiRequestOverlay(req, vm) }
+            }
         }
     }
 }
@@ -246,6 +252,163 @@ private fun Field(
     }
 }
 
+/* --------------------------- 扩展 UI 对话框 --------------------------- */
+
+private fun uiMethodLabel(method: String): String = when (method) {
+    "confirm" -> "确认"
+    "select" -> "选择"
+    "input" -> "输入"
+    "editor" -> "编辑文本"
+    else -> method
+}
+
+/**
+ * 扩展对话框（select/confirm/input/editor）。浮层模态卡片，遮住全部交互；
+ * 有 timeout 时本地倒计时，到点只关卡片（不再发请求）。
+ */
+@Composable
+private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
+    val c = LocalPiColors.current
+    var text by remember(req.uiId) { mutableStateOf("") }
+    var remainingMs by remember(req.uiId) { mutableStateOf(req.timeoutMs) }
+
+    LaunchedEffect(req.uiId, req.timeoutMs) {
+        val total = req.timeoutMs ?: return@LaunchedEffect
+        var left = total - (System.currentTimeMillis() - req.receivedAt)
+        while (left > 0) {
+            remainingMs = left
+            delay(1000)
+            left -= 1000
+        }
+        remainingMs = 0
+        vm.expireUiRequest(req.uiId)
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.42f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { /* 吃掉点击：模态期间不能穿透到下面 */ }
+            .imePadding()
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = c.surface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(18.dp)),
+        ) {
+            Column(
+                Modifier.padding(18.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.Build,
+                        contentDescription = null,
+                        tint = c.primary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text("扩展请求 · ${uiMethodLabel(req.method)}", fontSize = 11.sp, color = c.secondary)
+                    Spacer(Modifier.weight(1f))
+                    remainingMs?.let { left ->
+                        Text(
+                            "${(left + 999) / 1000}s",
+                            fontSize = 11.sp,
+                            color = if (left <= 10_000) c.danger else c.secondary,
+                        )
+                    }
+                }
+                Text(req.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
+                req.message?.let {
+                    Text(it, fontSize = 14.sp, lineHeight = 21.sp, color = c.onBackground)
+                }
+
+                when (req.method) {
+                    "select" -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        req.options.forEach { option ->
+                            Surface(
+                                onClick = { vm.submitUiValue(req, option) },
+                                color = c.surfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    option,
+                                    fontSize = 14.sp,
+                                    color = c.onBackground,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    "input" -> OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                req.placeholder ?: "输入…",
+                                fontSize = 14.sp,
+                                color = c.secondary.copy(alpha = 0.7f),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
+                    )
+
+                    "editor" -> OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("输入文本…", fontSize = 14.sp, color = c.secondary.copy(alpha = 0.7f)) },
+                        shape = RoundedCornerShape(12.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    when (req.method) {
+                        "confirm" -> {
+                            TextButton(onClick = { vm.confirmUiRequest(req, false) }) {
+                                Text("拒绝", color = c.secondary)
+                            }
+                            Button(
+                                onClick = { vm.confirmUiRequest(req, true) },
+                                colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+                            ) { Text("允许") }
+                        }
+
+                        "input", "editor" -> {
+                            TextButton(onClick = { vm.cancelUiRequest(req) }) {
+                                Text("取消", color = c.secondary)
+                            }
+                            Button(
+                                onClick = { vm.submitUiValue(req, text) },
+                                colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+                            ) { Text("确定") }
+                        }
+
+                        else -> TextButton(onClick = { vm.cancelUiRequest(req) }) {
+                            Text("取消", color = c.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /* -------------------------------- Main -------------------------------- */
 
 @Composable
@@ -314,8 +477,14 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             },
             bottomBar = {
                 Column {
+                    // ui_notify setStatus 的按键覆盖（底栏一行，按 statusKey 覆盖）
+                    val statusLine = st.statusOverrides.values.filter { it.isNotBlank() }.joinToString(" · ")
+                    if (statusLine.isNotEmpty()) StatusLine(statusLine)
                     st.warnBanner?.let { msg ->
-                        WarnBanner(msg) { vm.clearWarn() }
+                        NoticeBanner(msg, st.warnLevel) { vm.clearWarn() }
+                    }
+                    st.uiNotice?.let { msg ->
+                        NoticeBanner(msg, BannerLevel.INFO) { vm.clearUiNotice() }
                     }
                     st.error?.let { msg ->
                         ErrorBanner(msg) { vm.clearError() }
@@ -380,6 +549,13 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         val path = st.shareFile ?: return@LaunchedEffect
         shareExportedHtml(context, java.io.File(path))
         vm.consumeShareFile()
+    }
+
+    // 一次性提示（如「该请求已过期」）几秒后自动消失
+    LaunchedEffect(st.uiNotice) {
+        if (st.uiNotice == null) return@LaunchedEffect
+        delay(4000)
+        vm.clearUiNotice()
     }
 
     if (st.showUsage) {
@@ -733,6 +909,11 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
                     color = c.secondary,
                     fontWeight = FontWeight.Medium,
                 )
+                if (!msg.toolDone && msg.elapsedMs != null) {
+                    // 重连补状态帧给的 elapsedMs：直接显示，不自己累加时钟
+                    Spacer(Modifier.width(6.dp))
+                    Text("已运行 ${elapsedLabel(msg.elapsedMs)}", fontSize = 11.sp, color = c.secondary)
+                }
                 Spacer(Modifier.weight(1f))
                 Icon(
                     if (msg.expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -792,22 +973,43 @@ private fun ToolResultRow(msg: ChatMessage, onExpand: () -> Unit) {
 }
 
 @Composable
-private fun WarnBanner(message: String, onDismiss: () -> Unit) {
+private fun NoticeBanner(message: String, level: BannerLevel, onDismiss: () -> Unit) {
     val c = LocalPiColors.current
+    val tint = when (level) {
+        BannerLevel.INFO -> c.primary
+        BannerLevel.WARN -> c.warn
+        BannerLevel.ERROR -> c.danger
+    }
+    val mark = if (level == BannerLevel.INFO) "ℹ" else "⚠"
     Row(
         Modifier
             .fillMaxWidth()
-            .background(c.warn.copy(alpha = 0.12f))
+            .background(tint.copy(alpha = 0.12f))
             .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("⚠ $message", fontSize = 12.sp, color = c.warn, modifier = Modifier.weight(1f))
+        Text("$mark $message", fontSize = 12.sp, color = tint, modifier = Modifier.weight(1f))
         IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = c.warn, modifier = Modifier.size(15.dp))
+            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = tint, modifier = Modifier.size(15.dp))
         }
     }
 }
 
+@Composable
+private fun StatusLine(text: String) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(c.surfaceVariant.copy(alpha = 0.6f))
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(5.dp).clip(CircleShape).background(c.success))
+        Spacer(Modifier.width(7.dp))
+        Text(text, fontSize = 11.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
 @Composable
 private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     val c = LocalPiColors.current
@@ -837,6 +1039,16 @@ private fun slashQueryOf(value: String): String? {
 
 private fun ctxPercentLabel(percent: Double): String =
     if (percent >= 10.0) String.format("%.0f%%", percent) else String.format("%.1f%%", percent)
+
+/** 工具已运行时长（重连补状态帧的 elapsedMs）：`45s` / `2m30s` / `1h04m`。 */
+private fun elapsedLabel(ms: Long): String {
+    val s = ms / 1000
+    return when {
+        s < 60 -> "${s}s"
+        s < 3600 -> "${s / 60}m${(s % 60).toString().padStart(2, '0')}s"
+        else -> "${s / 3600}h${((s % 3600) / 60).toString().padStart(2, '0')}m"
+    }
+}
 
 @Composable
 private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) -> Unit) {

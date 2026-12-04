@@ -17,8 +17,24 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
 import org.json.JSONObject
 import java.io.File
+
+/** 扩展 UI 对话框（`method ∈ select|confirm|input|editor`，阻塞 pi 直到回答）。timeout 为毫秒。 */
+data class UiRequest(
+    val uiId: String,
+    val method: String,
+    val title: String,
+    val message: String?,
+    val options: List<String>,
+    val placeholder: String?,
+    val timeoutMs: Long?,
+    val receivedAt: Long,
+)
+
+/** 底栏横幅配色：notify 的 notifyType/level 与客户端本地提示共用。 */
+enum class BannerLevel { INFO, WARN, ERROR }
 
 data class UiState(
     val configured: Boolean = false,
@@ -53,6 +69,13 @@ data class UiState(
     val commands: List<SlashCommand> = emptyList(),
     /** 橙色 warn banner：扩展错误 / 导出提示等非阻断文案。 */
     val warnBanner: String? = null,
+    val warnLevel: BannerLevel = BannerLevel.WARN,
+    /** 待回答的扩展 UI 对话框队列：first 是当前显示的那条，答完自动弹下一条。 */
+    val uiRequests: List<UiRequest> = emptyList(),
+    /** 一次性提示（如「该请求已过期」），几秒后自动消失。 */
+    val uiNotice: String? = null,
+    /** `ui_notify` setStatus 的按键覆盖（statusKey → statusText），底栏显示。 */
+    val statusOverrides: Map<String, String> = emptyMap(),
     /** 停止时从队列拿回来、待塞回输入框的文本。 */
     val draftRestore: String? = null,
     /** 导出完成、待分享的本地 HTML 路径。 */
@@ -84,10 +107,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var api: HubApi? = null
     private var sseJob: Job? = null
+    private var leaseJob: Job? = null
     private var sseReady = CompletableDeferred<Unit>()
     private var nextKey = 1L
     private var lastSeq = 0L
     private var commandsAt = 0L
+
+    /** 上一次收到任意 SSE 帧（含 heartbeat/注释帧）的时刻，用于 75 s 静默判死。 */
+    @Volatile
+    private var lastFrameAt = 0L
+    /** 当前 SSE 连接，判死时直接 cancel 它（cancel 会从阻塞读里抛 IOException）。 */
+    @Volatile
+    private var activeSseCall: Call? = null
+    /** 已答/已过期的 uiId：同一请求回放重新到达时幂等丢弃（SSE 回调在 IO 线程，需同步）。 */
+    private val answeredUi = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
     init {
         if (prefs.hasConfig()) connect(silent = true)
@@ -196,6 +229,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.activeCwd = cwd
         }
         sseJob?.cancel()
+        stopLeaseLoop()
+        clearUiRequests()
         lastSeq = 0L
         sseReady = CompletableDeferred()
         _state.update {
@@ -212,6 +247,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 serverStats = null,
                 contextUsage = null,
                 warnBanner = null,
+                statusOverrides = emptyMap(),
             )
         }
         refreshSessions()
@@ -238,6 +274,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cwd = (workspace ?: _state.value.activeCwd).ifBlank { prefs.cwd }
         prefs.activeCwd = cwd
         sseJob?.cancel()
+        stopLeaseLoop()
+        clearUiRequests()
         lastSeq = 0L
         nextKey = 1L
         _state.update {
@@ -246,6 +284,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 streaming = false, statusText = null, error = null, loadingHistory = false,
                 showSettings = false, activeCwd = cwd,
                 contextUsage = null, serverStats = null, draftRestore = null,
+                statusOverrides = emptyMap(),
             )
         }
     }
@@ -256,8 +295,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var since = lastSeq
         var first = true
         sseJob = viewModelScope.launch {
+            // 心跳判死：服务端每 15 s 发一帧（`: ping` + 无 id 行的 heartbeat data），
+            // 75 s 没收到任何帧就是链路半开（Wi-Fi 掉/运营商 NAT 超时）——
+            // 主动 cancel 本次连接，让下面按 since=lastSeq 重连。
+            launch {
+                while (isActive) {
+                    delay(FRAME_CHECK_MS)
+                    val seen = lastFrameAt
+                    if (seen > 0 && System.currentTimeMillis() - seen > FRAME_SILENCE_MS) {
+                        activeSseCall?.cancel()
+                    }
+                }
+            }
             while (isActive && _state.value.currentId == id) {
                 val apiNow = ensureApi()
+                lastFrameAt = System.currentTimeMillis()
                 try {
                     apiNow.events(
                         id = id,
@@ -266,11 +318,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         onLive = {
                             sseReady.complete(Unit)
                             first = false
+                            stopLeaseLoop()
                         },
                         onEvent = { seq, obj ->
                             if (seq > lastSeq) lastSeq = seq
                             applyEvent(id, obj)
                         },
+                        onFrame = { lastFrameAt = System.currentTimeMillis() },
+                        onCallStarted = { call -> activeSseCall = call },
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -283,11 +338,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         break
                     }
                 }
+                activeSseCall = null
                 if (lastSeq > 0) since = lastSeq
                 if (!isActive || _state.value.currentId != id) break
+                // 断线：未答的扩展对话框一律作废（卡片不清会一直盖着已不存在的请求）
+                clearUiRequests()
+                // 断开期间续租约，别让服务端 10 min 空闲回收把长任务杀掉
+                startLeaseLoop(id)
                 delay(800)
             }
         }
+    }
+
+    /** SSE 断开期间每 30 s 打一次 `/lease`；回 `live:false` 说明会话已被服务端回收，停止打点。 */
+    private fun startLeaseLoop(id: String) {
+        if (leaseJob?.isActive == true) return
+        leaseJob = viewModelScope.launch {
+            while (isActive && _state.value.currentId == id) {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching { ensureApi().lease(id) }.getOrNull()
+                }
+                if (res != null && !res.live) break
+                delay(LEASE_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopLeaseLoop() {
+        leaseJob?.cancel()
+        leaseJob = null
     }
 
     fun addAttachment(uri: Uri, isImage: Boolean) {
@@ -460,6 +539,129 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(warnBanner = null) }
     }
 
+    fun clearUiNotice() {
+        _state.update { it.copy(uiNotice = null) }
+    }
+
+    /* --------------------------- 扩展 UI 对话框 --------------------------- */
+
+    /** 队列里只显示最上面一条；答/取消/过期都从队列移除，下一条自动顶上。 */
+    private fun dropUiRequest(uiId: String) {
+        answeredUi += uiId
+        _state.update { s -> s.copy(uiRequests = s.uiRequests.filterNot { it.uiId == uiId }) }
+    }
+
+    private fun clearUiRequests() {
+        answeredUi.clear()
+        _state.update { s ->
+            if (s.uiRequests.isEmpty()) s else s.copy(uiRequests = emptyList())
+        }
+    }
+
+    /** confirm：允许发 `{confirmed:true}`；拒绝（与取消同义）发 `{cancelled:true}`。 */
+    fun confirmUiRequest(req: UiRequest, allow: Boolean) {
+        answerUiRequest(req, if (allow) JSONObject().put("confirmed", true)
+        else JSONObject().put("cancelled", true))
+    }
+
+    /** select / input / editor：发 `{value}`。 */
+    fun submitUiValue(req: UiRequest, value: String) {
+        answerUiRequest(req, JSONObject().put("value", value))
+    }
+
+    /** 取消：一律发 `{cancelled:true}`（pi 会得到 undefined / false）。 */
+    fun cancelUiRequest(req: UiRequest) {
+        answerUiRequest(req, JSONObject().put("cancelled", true))
+    }
+
+    /** 本地倒计时到点：只关卡片，不再发请求（pi 侧按自己的 timeout 兜底）。 */
+    fun expireUiRequest(uiId: String) {
+        if (_state.value.uiRequests.none { it.uiId == uiId }) return
+        dropUiRequest(uiId)
+    }
+
+    private fun answerUiRequest(req: UiRequest, payload: JSONObject) {
+        val id = _state.value.currentId ?: return
+        dropUiRequest(req.uiId)
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().answerUi(id, req.uiId, payload) }.exceptionOrNull()
+            } ?: return@launch
+            // 409 unknown_ui_request = 服务端已把这条请求清出 pending 表（过期/已被回收）
+            val msg = if (err is HubHttpException && err.errorCode == "unknown_ui_request") {
+                "该请求已过期"
+            } else if (err is HubHttpException && err.code == 409) {
+                "该请求已过期"
+            } else {
+                "回答失败：${err.message}"
+            }
+            _state.update { it.copy(uiNotice = msg) }
+        }
+    }
+
+    private fun enqueueUiRequest(e: JSONObject) {
+        val uiId = e.optString("uiId").ifBlank { return }
+        // 同一 uiId 重复到达（since 回放 / 重连补发）幂等去重，不重复弹卡片
+        if (answeredUi.contains(uiId)) return
+        if (_state.value.uiRequests.any { it.uiId == uiId }) return
+        val options = ArrayList<String>()
+        e.optJSONArray("options")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                arr.optString(i).takeIf { it.isNotBlank() }?.let { options += it }
+            }
+        }
+        val timeoutMs = if (e.isNull("timeout")) null else e.optLong("timeout", 0L).takeIf { it > 0 }
+        val req = UiRequest(
+            uiId = uiId,
+            method = e.optString("method").ifBlank { "confirm" },
+            title = e.stringOrNull("title") ?: "扩展请求",
+            message = e.stringOrNull("message"),
+            options = options,
+            placeholder = e.stringOrNull("placeholder"),
+            timeoutMs = timeoutMs,
+            receivedAt = System.currentTimeMillis(),
+        )
+        _state.update { it.copy(uiRequests = it.uiRequests + req) }
+    }
+
+    /**
+     * `ui_notify`（fire-and-forget，不弹模态）：
+     * notify → 底栏横幅（info/warn/error 三色）；setStatus → 底栏按键覆盖；
+     * setWidget / setTitle / set_editor_text 本批忽略。
+     */
+    private fun applyUiNotify(e: JSONObject) {
+        when (e.stringOrNull("method")) {
+            "notify" -> {
+                val text = listOfNotNull(e.stringOrNull("title"), e.stringOrNull("message"))
+                    .joinToString("：").ifBlank { "扩展通知" }
+                val level = e.stringOrNull("level") ?: e.stringOrNull("notifyType")
+                _state.update { it.copy(warnBanner = text, warnLevel = bannerLevel(level)) }
+            }
+
+            "setStatus" -> {
+                // 同一个 statusKey 覆盖；statusText 为空则清除该 key
+                val key = e.stringOrNull("statusKey") ?: return
+                val text = e.stringOrNull("statusText")
+                _state.update { s ->
+                    val next = s.statusOverrides.toMutableMap()
+                    if (text == null) next.remove(key) else next[key] = text
+                    s.copy(statusOverrides = next)
+                }
+            }
+
+            // TODO: setWidget / setTitle / set_editor_text 需要 widget 区/接管标题/接管输入框，
+            // 本批故意不实现，只忽略（不弹任何东西）。
+            "setWidget", "setTitle", "set_editor_text" -> Unit
+        }
+    }
+
+    /** notify 的 notifyType / level：info | warning | error（缺省 info）。 */
+    private fun bannerLevel(level: String?): BannerLevel = when (level?.lowercase()) {
+        "error", "danger" -> BannerLevel.ERROR
+        "warning", "warn" -> BannerLevel.WARN
+        else -> BannerLevel.INFO
+    }
+
     fun consumeShareFile() {
         _state.update { it.copy(shareFile = null) }
     }
@@ -494,7 +696,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun exportCurrent() {
         val id = _state.value.currentId
         if (id == null) {
-            _state.update { it.copy(warnBanner = "还没有可导出的会话") }
+            _state.update { it.copy(warnBanner = "还没有可导出的会话", warnLevel = BannerLevel.WARN) }
             return
         }
         if (_state.value.exporting) return
@@ -504,7 +706,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val apiNow = ensureApi()
                     val exported = apiNow.exportSession(id)
-                    // L0 的 GET /v1/files 未上线时这里是 404 no_route，由 UI 提示降级
+                    // GET /v1/files 已上线：直接拿导出 HTML 的字节（403/404 分开报）
                     val bytes = apiNow.download(exported.path)
                     val name = exported.path.substringAfterLast('/').ifBlank { "session-$id.html" }
                     val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
@@ -518,11 +720,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val msg = when {
                     err is HubHttpException && err.errorCode == "nothing_to_export" -> "当前会话还没有内容"
                     err is HubHttpException && err.code == 409 -> "当前会话还没有内容"
+                    err is HubHttpException && err.errorCode == "path_not_allowed" ->
+                        "服务端拒绝访问导出文件（路径不在上传目录内）"
+                    err is HubHttpException && err.code == 403 -> "服务端拒绝访问导出文件"
                     err is HubHttpException && err.errorCode == "file_not_found" -> "服务端找不到导出文件"
-                    err is HubHttpException && err.code == 404 -> "服务端未支持导出下载"
+                    err is HubHttpException && err.code == 404 -> "服务端找不到导出文件（可能已被清理）"
                     else -> "导出失败：${err.message}"
                 }
-                _state.update { it.copy(warnBanner = msg) }
+                _state.update { it.copy(warnBanner = msg, warnLevel = BannerLevel.WARN) }
             }
         }
     }
@@ -605,14 +810,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "tool_call", "tool_start" -> {
                 val name = e.optString("name").ifBlank { "tool" }
                 val args = e.opt("args")?.toString().orEmpty()
+                val tid = e.optString("id").ifBlank { null }
+                val summary = if (args.length > 400) args.take(400) + "…" else args
+                // 重连补状态帧（replay:true、无 id、不占 seq）：同 id 的工具已存在就就地复用，
+                // 不能当新工具再插一张卡；不存在才重建。elapsedMs 只用来显示已运行时长。
+                val replay = e.optBoolean("replay")
+                val elapsed = if (e.isNull("elapsedMs")) null else e.optLong("elapsedMs")
+                if (replay && tid != null) {
+                    _state.update { s ->
+                        val idx = s.messages.indexOfLast { it.role == "tool" && it.toolId == tid }
+                        if (idx < 0) {
+                            s.copy(
+                                messages = s.messages + ChatMessage(
+                                    nextKey++, "tool",
+                                    toolId = tid, toolName = name, text = summary, elapsedMs = elapsed,
+                                )
+                            )
+                        } else {
+                            s.copy(messages = s.messages.toMutableList().also {
+                                it[idx] = it[idx].copy(toolName = name, toolDone = false, elapsedMs = elapsed)
+                            })
+                        }
+                    }
+                    return
+                }
                 _state.update {
                     it.copy(
                         messages = it.messages + ChatMessage(
                             nextKey++, "tool",
-                            toolId = e.optString("id").ifBlank { null },
+                            toolId = tid,
                             toolName = name,
                             toolDone = e.optString("type") == "tool_call",
-                            text = if (args.length > 400) args.take(400) + "…" else args,
+                            text = summary,
                         )
                     )
                 }
@@ -623,13 +852,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // tool_end 之后会再覆盖一次（带 isError/最终结果），顺序天然不打架。
                 val tid = e.optString("id")
                 val preview = e.optString("preview")
-                if (tid.isBlank() || preview.isBlank()) return
+                if (tid.isBlank()) return
+                val replay = e.optBoolean("replay")
+                val elapsed = if (e.isNull("elapsedMs")) null else e.optLong("elapsedMs")
+                if (preview.isBlank() && !replay) return
                 _state.update { s ->
                     val idx = s.messages.indexOfLast { it.role == "tool" && it.toolId == tid }
-                    if (idx < 0) return@update s
-                    s.copy(messages = s.messages.toMutableList().also { it[idx] = it[idx].copy(text = preview) })
+                    if (idx < 0) {
+                        // 补状态帧：卡片不在（例如刚重连）就按 id 重建，不留空白工具卡
+                        if (!replay) return@update s
+                        s.copy(
+                            messages = s.messages + ChatMessage(
+                                nextKey++, "tool",
+                                toolId = tid,
+                                toolName = e.optString("name").ifBlank { "tool" },
+                                text = preview,
+                                elapsedMs = elapsed,
+                            )
+                        )
+                    } else {
+                        s.copy(messages = s.messages.toMutableList().also {
+                            it[idx] = it[idx].copy(
+                                text = preview.ifBlank { it[idx].text },
+                                elapsedMs = elapsed ?: it[idx].elapsedMs,
+                            )
+                        })
+                    }
                 }
             }
+
+            // data 心跳（每 15 s、无 `id:` 行、不占 seq）：只给判死用，不产生消息、不影响 lastSeq
+            "heartbeat" -> Unit
+
+            // 扩展 UI 对话框：进队列，一次只显示最上面一条
+            "ui_request" -> enqueueUiRequest(e)
+
+            // 扩展的 fire-and-forget 通知：不弹模态
+            "ui_notify" -> applyUiNotify(e)
 
             "tool_end" -> {
                 val tid = e.optString("id")
@@ -705,7 +964,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val err = e.stringOrNull("error") ?: "未知错误"
                 val event = e.stringOrNull("event")
                 val detail = if (event == null) err else "$event: $err"
-                _state.update { it.copy(warnBanner = "$ext — $detail") }
+                _state.update { it.copy(warnBanner = "$ext — $detail", warnLevel = BannerLevel.WARN) }
             }
 
             // 流式期间的累计用量（服务端 500ms 节流）：更新“生成中”气泡的 token 数
@@ -878,6 +1137,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        stopLeaseLoop()
         ttsEngine?.shutdown()
         super.onCleared()
     }
@@ -897,6 +1157,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             })
         }
+    }
+
+    private companion object {
+        /** 服务端每 15 s 一帧心跳；连续 75 s 没任何帧即判链路半开。 */
+        const val FRAME_SILENCE_MS = 75_000L
+        const val FRAME_CHECK_MS = 5_000L
+        /** SSE 断开期间的租约续期间隔（服务端空闲回收 10 min）。 */
+        const val LEASE_INTERVAL_MS = 30_000L
     }
 }
 
