@@ -44,13 +44,19 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CallSplit
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.QueryStats
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Stop
@@ -248,6 +254,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     val scope = rememberCoroutineScope()
     var input by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<SessionItem?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchVisible by remember { mutableStateOf(false) }
+    var showAddWorkspace by remember { mutableStateOf(false) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { vm.addAttachment(it, true) }
     }
@@ -261,12 +270,16 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = c.surface,
-                modifier = Modifier.width(300.dp),
+                modifier = Modifier.width(312.dp),
             ) {
                 DrawerContent(
                     st = st,
-                    onNewChat = {
-                        vm.newChat()
+                    searchQuery = searchQuery,
+                    searchVisible = searchVisible,
+                    onSearchChange = { searchQuery = it },
+                    onToggleSearch = { searchVisible = !searchVisible; if (!searchVisible) searchQuery = "" },
+                    onNewChat = { path ->
+                        vm.newChat(path)
                         scope.launch { drawerState.close() }
                     },
                     onOpen = { s ->
@@ -276,11 +289,12 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     onDelete = { pendingDelete = it },
                     autoRead = st.autoRead,
                     onToggleAutoRead = { vm.toggleAutoRead() },
+                    onAddWorkspace = { showAddWorkspace = true },
+                    onRemoveWorkspace = { vm.removeWorkspace(it) },
                     onSettings = {
                         vm.openSettings()
                         scope.launch { drawerState.close() }
                     },
-                    onRefresh = { vm.refreshSessions() },
                 )
             }
         },
@@ -292,7 +306,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     title = st.currentTitle.ifBlank { "Pi" },
                     status = st.statusText,
                     onMenu = { scope.launch { drawerState.open() } },
-                    onNew = { vm.newChat() },
+                    onNew = { vm.newChat(null) },
                 )
             },
             bottomBar = {
@@ -301,26 +315,27 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         ErrorBanner(msg) { vm.clearError() }
                     }
                     InputBar(
-                    value = input,
-                    onValueChange = { input = it },
-                    streaming = st.streaming,
-                    thinking = st.thinking,
-                    attachments = st.attachments,
-                    onToggleThinking = { vm.toggleThinking() },
-                    onAddImage = {
-                        imagePicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    onAddFile = { filePicker.launch(arrayOf("*/*")) },
-                    onRemoveAttachment = { vm.removeAttachment(it) },
-                    onSend = {
-                        val text = input
-                        input = ""
-                        vm.send(text)
-                    },
-                    onStop = { vm.abort() },
-                )
+                        value = input,
+                        onValueChange = { input = it },
+                        streaming = st.streaming,
+                        thinkingLevel = st.thinkingLevel,
+                        thinkingLevels = st.thinkingLevels,
+                        attachments = st.attachments,
+                        onSelectThinking = { vm.setThinkingLevel(it) },
+                        onAddImage = {
+                            imagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onAddFile = { filePicker.launch(arrayOf("*/*")) },
+                        onRemoveAttachment = { vm.removeAttachment(it) },
+                        onSend = {
+                            val text = input
+                            input = ""
+                            vm.send(text)
+                        },
+                        onStop = { vm.abort() },
+                    )
                 }
             },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -341,6 +356,20 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 }
             }
         }
+    }
+
+    if (st.showUsage) {
+        UsageDialog(st) { vm.hideUsage() }
+    }
+    if (showAddWorkspace) {
+        AddWorkspaceDialog(
+            error = st.error,
+            onDismiss = { showAddWorkspace = false },
+            onAdd = { path ->
+                vm.addWorkspace(path)
+                showAddWorkspace = false
+            },
+        )
     }
 
     pendingDelete?.let { session ->
@@ -418,10 +447,23 @@ private fun EmptyState(st: UiState, onSuggestion: (String) -> Unit) {
         Text("有什么可以帮您的？", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
         Spacer(Modifier.height(10.dp))
         Text(
-            if (st.serverOk) "已连接 · ${st.cwd}" else "未连接服务器",
+            if (st.serverOk) {
+                val ws = workspaceName(st.activeCwd.ifBlank { st.cwd })
+                "已连接 · 工作区 $ws"
+            } else "未连接服务器",
             fontSize = 13.sp,
             color = c.secondary,
         )
+        if (st.serverOk) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                st.activeCwd.ifBlank { st.cwd },
+                fontSize = 11.sp,
+                color = c.secondary.copy(alpha = 0.75f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Spacer(Modifier.height(28.dp))
         Suggestion("看看我电脑上正在进行的项目") { onSuggestion("看看我电脑上正在进行的项目") }
         Spacer(Modifier.height(8.dp))
@@ -468,8 +510,11 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
             MessageItem(
                 msg,
                 speaking = st.speakingKey == msg.key,
+                canFork = st.currentId != null && !st.streaming,
                 onExpand = { vm.toggleExpand(msg.key) },
                 onSpeak = { vm.speakMessage(msg) },
+                onFork = { vm.forkFromMessage(msg) },
+                onUsage = { vm.showUsage() },
             )
         }
     }
@@ -479,8 +524,11 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
 private fun MessageItem(
     msg: ChatMessage,
     speaking: Boolean,
+    canFork: Boolean,
     onExpand: () -> Unit,
     onSpeak: () -> Unit,
+    onFork: () -> Unit,
+    onUsage: () -> Unit,
 ) {
     val c = LocalPiColors.current
     when (msg.role) {
@@ -518,17 +566,39 @@ private fun MessageItem(
             } else if (msg.streaming) {
                 TypingDots()
             }
-            if (!msg.streaming && msg.text.isNotBlank()) {
+            if (!msg.streaming && (msg.text.isNotBlank() || msg.usage != null)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onSpeak, modifier = Modifier.size(30.dp)) {
-                        Icon(
-                            if (speaking) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
-                            contentDescription = if (speaking) "停止朗读" else "朗读",
-                            tint = if (speaking) c.primary else c.secondary,
-                            modifier = Modifier.size(17.dp),
-                        )
+                    if (msg.text.isNotBlank()) {
+                        IconButton(onClick = onSpeak, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                if (speaking) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
+                                contentDescription = if (speaking) "停止朗读" else "朗读",
+                                tint = if (speaking) c.primary else c.secondary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                        CopyButton(msg.text)
                     }
-                    CopyButton(msg.text)
+                    if (canFork) {
+                        IconButton(onClick = onFork, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                Icons.Outlined.CallSplit,
+                                contentDescription = "分叉会话",
+                                tint = c.secondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    if (msg.usage != null) {
+                        IconButton(onClick = onUsage, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                Icons.Outlined.QueryStats,
+                                contentDescription = "用量统计",
+                                tint = c.secondary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -702,9 +772,10 @@ private fun InputBar(
     value: String,
     onValueChange: (String) -> Unit,
     streaming: Boolean,
-    thinking: Boolean,
+    thinkingLevel: String,
+    thinkingLevels: List<String>,
     attachments: List<PendingAttachment>,
-    onToggleThinking: () -> Unit,
+    onSelectThinking: (String) -> Unit,
     onAddImage: () -> Unit,
     onAddFile: () -> Unit,
     onRemoveAttachment: (Long) -> Unit,
@@ -752,33 +823,59 @@ private fun InputBar(
                 }
             }
         }
+        var reasoningMenu by remember { mutableStateOf(false) }
         Row(
             Modifier.fillMaxWidth().padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FilterChip(
-                selected = thinking,
-                onClick = onToggleThinking,
-                label = { Text("深度思考", fontSize = 12.sp) },
-                leadingIcon = {
-                    Icon(Icons.Outlined.Psychology, contentDescription = null, modifier = Modifier.size(15.dp))
-                },
-                shape = RoundedCornerShape(18.dp),
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = c.userBubble,
-                    selectedLabelColor = c.primary,
-                    selectedLeadingIconColor = c.primary,
-                    containerColor = c.surfaceVariant,
-                    labelColor = c.secondary,
-                    iconColor = c.secondary,
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = thinking,
-                    borderColor = Color.Transparent,
-                    selectedBorderColor = Color.Transparent,
-                ),
-            )
+            Box {
+                val active = thinkingLevel != "off"
+                Surface(
+                    onClick = { reasoningMenu = true },
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (active) c.userBubble else c.surfaceVariant,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Outlined.Psychology,
+                            contentDescription = null,
+                            tint = if (active) c.primary else c.secondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "推理 ${reasoningLabel(thinkingLevel)}",
+                            fontSize = 12.sp,
+                            color = if (active) c.primary else c.secondary,
+                        )
+                        Icon(
+                            Icons.Outlined.ExpandMore,
+                            contentDescription = null,
+                            tint = if (active) c.primary else c.secondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+                DropdownMenu(expanded = reasoningMenu, onDismissRequest = { reasoningMenu = false }) {
+                    thinkingLevels.forEach { level ->
+                        DropdownMenuItem(
+                            text = { Text(reasoningLabel(level)) },
+                            trailingIcon = {
+                                if (level == thinkingLevel) {
+                                    Icon(Icons.Outlined.Check, contentDescription = null, tint = c.primary)
+                                }
+                            },
+                            onClick = {
+                                reasoningMenu = false
+                                onSelectThinking(level)
+                            },
+                        )
+                    }
+                }
+            }
         }
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -858,19 +955,26 @@ private fun InputBar(
 @Composable
 private fun DrawerContent(
     st: UiState,
-    onNewChat: () -> Unit,
+    searchQuery: String,
+    searchVisible: Boolean,
+    onSearchChange: (String) -> Unit,
+    onToggleSearch: () -> Unit,
+    onNewChat: (String?) -> Unit,
     onOpen: (SessionItem) -> Unit,
     onDelete: (SessionItem) -> Unit,
     autoRead: Boolean,
     onToggleAutoRead: () -> Unit,
+    onAddWorkspace: () -> Unit,
+    onRemoveWorkspace: (String) -> Unit,
     onSettings: () -> Unit,
-    onRefresh: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    val grouped = remember(st.sessions) { groupSessions(st.sessions) }
+    val groups = remember(st.sessions, st.workspaces, searchQuery) {
+        buildWorkspaceGroups(st.sessions, st.workspaces, searchQuery)
+    }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
+            Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -888,39 +992,56 @@ private fun DrawerContent(
                 color = if (st.serverOk) c.success else c.danger,
             )
         }
-        Surface(
-            onClick = onNewChat,
-            color = Color.Transparent,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = null, tint = c.primary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("开启新对话", fontSize = 14.sp, color = c.onBackground, fontWeight = FontWeight.Medium)
-            }
+        DrawerAction("开启新对话", Icons.Outlined.Add) { onNewChat(st.activeCwd) }
+        DrawerAction("搜索", Icons.Outlined.Search) { onToggleSearch() }
+        DrawerAction("新建工作区", Icons.Outlined.CreateNewFolder) { onAddWorkspace() }
+        if (searchVisible) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                placeholder = { Text("搜索会话…", fontSize = 13.sp, color = c.secondary) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "清空", tint = c.secondary)
+                        }
+                    }
+                },
+            )
         }
-        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = c.outline)
+        HorizontalDivider(Modifier.padding(top = 4.dp), color = c.outline)
+        Text(
+            "工作区",
+            fontSize = 11.sp,
+            color = c.secondary,
+            modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
+        )
 
-        if (st.sessions.isEmpty()) {
+        if (groups.isEmpty()) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 if (st.sessionsLoading) {
                     CircularProgressIndicator(Modifier.size(20.dp), color = c.primary, strokeWidth = 2.dp)
                 } else {
-                    Text("还没有会话", fontSize = 13.sp, color = c.secondary)
+                    Text(
+                        if (searchQuery.isBlank()) "还没有会话" else "没有匹配的会话",
+                        fontSize = 13.sp,
+                        color = c.secondary,
+                    )
                 }
             }
         } else {
             LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
-                grouped.forEach { (label, sessions) ->
-                    item(key = "h-$label") {
-                        Text(
-                            label,
-                            fontSize = 11.sp,
-                            color = c.secondary,
-                            modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
+                groups.forEach { (ws, sessions) ->
+                    item(key = "ws-${ws.path}") {
+                        WorkspaceHeader(
+                            workspace = ws,
+                            active = ws.path == st.activeCwd && ws.path.isNotBlank(),
+                            onNewChat = { onNewChat(ws.path) },
+                            onRemove = { onRemoveWorkspace(ws.path) },
                         )
                     }
                     items(sessions, key = { it.id }) { s ->
@@ -968,6 +1089,218 @@ private fun DrawerContent(
     }
 }
 
+@Composable
+private fun DrawerAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = c.secondary, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(label, fontSize = 15.sp, color = c.onBackground)
+    }
+}
+
+@Composable
+private fun WorkspaceHeader(
+    workspace: Workspace,
+    active: Boolean,
+    onNewChat: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(if (active) c.surfaceVariant.copy(alpha = 0.6f) else Color.Transparent)
+            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).background(workspaceColor(workspace.path)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                workspace.name.take(1).uppercase(),
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                workspace.name,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = c.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (workspace.path.isNotBlank()) {
+                Text(
+                    workspace.path,
+                    fontSize = 10.sp,
+                    color = c.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (workspace.path.isNotBlank()) {
+            IconButton(onClick = onNewChat, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Outlined.Add, contentDescription = "在此工作区新对话", tint = c.secondary, modifier = Modifier.size(17.dp))
+            }
+        }
+        if (workspace.custom) {
+            Box {
+                IconButton(onClick = { menu = true }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "工作区选项", tint = c.secondary, modifier = Modifier.size(17.dp))
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("从侧边栏移除") },
+                        onClick = {
+                            menu = false
+                            onRemove()
+                        },
+                    )
+                }
+            }
+        } else {
+            Spacer(Modifier.width(30.dp))
+        }
+    }
+}
+
+private fun workspaceColor(path: String): Color {
+    val palette = listOf(
+        Color(0xFFB0567A), Color(0xFF4D6BFE), Color(0xFF2F9E75),
+        Color(0xFFB0782F), Color(0xFF7A5AF8), Color(0xFF3A8FB7),
+    )
+    if (path.isBlank()) return Color(0xFF9CA3AF)
+    return palette[(path.hashCode() and Int.MAX_VALUE) % palette.size]
+}
+
+private fun buildWorkspaceGroups(
+    sessions: List<SessionItem>,
+    workspaces: List<Workspace>,
+    query: String,
+): List<Pair<Workspace, List<SessionItem>>> {
+    val q = query.trim().lowercase()
+    val filtered = if (q.isEmpty()) sessions else sessions.filter { s ->
+        s.title.lowercase().contains(q) ||
+            (s.preview ?: "").lowercase().contains(q) ||
+            (s.cwd ?: "").lowercase().contains(q) ||
+            (s.name ?: "").lowercase().contains(q)
+    }
+    val groups = ArrayList<Pair<Workspace, List<SessionItem>>>()
+    workspaces.forEach { ws ->
+        val items = filtered.filter { (it.cwd ?: "") == ws.path }
+        if (items.isNotEmpty() || q.isEmpty()) groups += ws to items
+    }
+    val rest = filtered.filter { s -> workspaces.none { it.path == (s.cwd ?: "") } }
+    if (rest.isNotEmpty()) groups += Workspace("", "未分类", false) to rest
+    return groups
+}
+
+@Composable
+private fun UsageDialog(st: UiState, onDismiss: () -> Unit) {
+    val c = LocalPiColors.current
+    val stats = remember(st.messages, st.models) { computeStats(st.messages, st.models) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("用量统计") },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (!stats.hasData) {
+                    Text("本次会话还没有可统计的 token 用量。", fontSize = 13.sp, color = c.secondary)
+                } else {
+                    StatRow("模型", stats.model?.name ?: stats.model?.id ?: "—")
+                    val cost = stats.model?.cost
+                    if (cost != null) {
+                        StatRow(
+                            "计费 / 1M",
+                            "输入 ${formatPrice(cost.input)} · 输出 ${formatPrice(cost.output)} · 缓存读 ${formatPrice(cost.cacheRead)}",
+                        )
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
+                    StatRow("轮数 / LLM 调用", "${stats.turns} / ${stats.llmCalls}")
+                    StatRow("输入 tokens", formatTokens(stats.input))
+                    StatRow("缓存命中", "${formatTokens(stats.cacheRead)}（${String.format("%.1f%%", stats.cacheHitRate * 100)}）")
+                    StatRow("输出 tokens", formatTokens(stats.output))
+                    StatRow("总 tokens", formatTokens(stats.totalTokens))
+                    StatRow("费用", formatUsd(stats.costUsd))
+                    HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
+                    StatRow("平均生成速率", String.format("%.1f tok/s", stats.avgTokensPerSecond))
+                    StatRow("平均每轮输出", String.format("%.0f tokens", stats.avgOutputPerTurn))
+                    stats.model?.contextWindow?.let { StatRow("上下文窗口", formatTokens(it)) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭", color = c.primary) }
+        },
+    )
+}
+
+@Composable
+private fun StatRow(label: String, value: String) {
+    val c = LocalPiColors.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 12.sp, color = c.secondary, modifier = Modifier.widthIn(min = 96.dp))
+        Text(
+            value,
+            fontSize = 13.sp,
+            color = c.onBackground,
+            modifier = Modifier.weight(1f),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+        )
+    }
+}
+
+@Composable
+private fun AddWorkspaceDialog(error: String?, onDismiss: () -> Unit, onAdd: (String) -> Unit) {
+    val c = LocalPiColors.current
+    var path by rememberSaveable { mutableStateOf("/home/xuqianhui/") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("新建工作区") },
+        text = {
+            Column {
+                Text(
+                    "填电脑上的绝对路径（目录必须存在）。工作区就是会话的 cwd。",
+                    fontSize = 12.sp,
+                    color = c.secondary,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = path,
+                    onValueChange = { path = it },
+                    singleLine = true,
+                    label = { Text("路径") },
+                    shape = RoundedCornerShape(12.dp),
+                )
+                if (error != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(error, fontSize = 12.sp, color = c.danger)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onAdd(path) }, enabled = path.isNotBlank()) { Text("添加") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionRow(session: SessionItem, active: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
@@ -1009,26 +1342,13 @@ private fun SessionRow(session: SessionItem, active: Boolean, onClick: () -> Uni
     }
 }
 
-private fun groupSessions(sessions: List<SessionItem>): List<Pair<String, List<SessionItem>>> {
-    val today = LocalDate.now()
-    val yesterday = today.minusDays(1)
-    val order = listOf("今天", "昨天", "更早")
-    val buckets = LinkedHashMap<String, MutableList<SessionItem>>()
-    order.forEach { buckets[it] = ArrayList() }
-    for (s in sessions) {
-        val date = runCatching {
-            Instant.ofEpochMilli(s.updatedMs).atZone(ZoneId.systemDefault()).toLocalDate()
-        }.getOrNull()
-        val label = when {
-            date == null -> "更早"
-            date == today -> "今天"
-            date == yesterday -> "昨天"
-            else -> "更早"
-        }
-        buckets.getValue(label) += s
-    }
-    return order.mapNotNull { label ->
-        val list = buckets.getValue(label)
-        if (list.isEmpty()) null else label to list
-    }
+fun reasoningLabel(level: String): String = when (level) {
+    "off" -> "关闭"
+    "minimal" -> "最低"
+    "low" -> "低"
+    "medium" -> "中"
+    "high" -> "高"
+    "xhigh" -> "极高"
+    "max" -> "最大"
+    else -> level
 }

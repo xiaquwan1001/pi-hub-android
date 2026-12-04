@@ -32,7 +32,12 @@ data class UiState(
     val statusText: String? = null,
     val error: String? = null,
     val loadingHistory: Boolean = false,
-    val thinking: Boolean = false,
+    val thinkingLevel: String = "medium",
+    val thinkingLevels: List<String> = listOf("off", "low", "medium", "high"),
+    val models: List<ModelInfo> = emptyList(),
+    val workspaces: List<Workspace> = emptyList(),
+    val activeCwd: String = "",
+    val showUsage: Boolean = false,
     val autoRead: Boolean = false,
     val attachments: List<PendingAttachment> = emptyList(),
     val speakingKey: Long? = null,
@@ -51,6 +56,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             token = prefs.token,
             cwd = prefs.cwd,
             autoRead = prefs.autoRead,
+            activeCwd = prefs.activeCwd,
+            workspaces = prefs.workspaces.map { Workspace(it, workspaceName(it), true) },
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -90,13 +97,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val a = HubApi(prefs.config()).also { api = it }
                     a.health()
-                    a.sessions()
+                    ConnectData(
+                        sessions = a.sessions(),
+                        models = runCatching { a.models() }.getOrDefault(emptyList()),
+                        thinking = runCatching { a.thinking(null) }.getOrNull(),
+                    )
                 }
             }
-            result.onSuccess { sessions ->
+            result.onSuccess { data ->
                 _state.update {
                     it.copy(
-                        checking = false, serverOk = true, sessions = sessions,
+                        checking = false, serverOk = true, sessions = data.sessions,
+                        models = data.models,
+                        thinkingLevel = data.thinking?.level ?: it.thinkingLevel,
+                        thinkingLevels = data.thinking?.levels ?: it.thinkingLevels,
+                        workspaces = mergeWorkspaces(data.sessions, prefs.workspaces),
+                        activeCwd = prefs.activeCwd,
                         baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
                     )
                 }
@@ -143,7 +159,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { ensureApi().sessions() } }
             result.onSuccess { list ->
-                _state.update { it.copy(sessions = list, sessionsLoading = false, serverOk = true) }
+                _state.update {
+                    it.copy(
+                        sessions = list, sessionsLoading = false, serverOk = true,
+                        workspaces = mergeWorkspaces(list, prefs.workspaces),
+                    )
+                }
             }.onFailure { err ->
                 _state.update {
                     it.copy(sessionsLoading = false, serverOk = false, error = err.message)
@@ -155,6 +176,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 打开一个历史会话：先拉历史，再订阅 live 流（回放段忽略）。 */
     fun openSession(session: SessionItem) {
         stopSpeaking()
+        val cwd = session.cwd?.takeIf { it.isNotBlank() }
+        if (cwd != null) {
+            prefs.activeCwd = cwd
+        }
         sseJob?.cancel()
         lastSeq = 0L
         sseReady = CompletableDeferred()
@@ -168,9 +193,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 loadingHistory = true,
                 error = null,
                 showSettings = false,
+                activeCwd = cwd ?: it.activeCwd,
             )
         }
         refreshSessions()
+        refreshThinking(session.id)
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().history(session.id) }
@@ -186,8 +213,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun newChat() {
+    fun newChat(workspace: String? = null) {
         stopSpeaking()
+        val cwd = (workspace ?: _state.value.activeCwd).ifBlank { prefs.cwd }
+        prefs.activeCwd = cwd
         sseJob?.cancel()
         lastSeq = 0L
         nextKey = 1L
@@ -195,7 +224,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 currentId = null, currentTitle = "", messages = emptyList(),
                 streaming = false, statusText = null, error = null, loadingHistory = false,
-                showSettings = false,
+                showSettings = false, activeCwd = cwd,
             )
         }
     }
@@ -324,7 +353,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val apiNow = ensureApi()
                 var id = _state.value.currentId
                 if (id == null) {
-                    val created = withContext(Dispatchers.IO) { apiNow.createSession(prefs.cwd) }
+                    val cwd = _state.value.activeCwd.ifBlank { prefs.cwd }
+                    val created = withContext(Dispatchers.IO) { apiNow.createSession(cwd) }
                     id = created.id
                     _state.update {
                         it.copy(
@@ -335,8 +365,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     startSse(id)
                 }
                 withTimeoutOrNull(4000) { sseReady.await() }
-                if (_state.value.thinking) {
-                    withContext(Dispatchers.IO) { runCatching { apiNow.setThinking(id, "high") } }
+                val level = _state.value.thinkingLevel
+                if (level.isNotBlank()) {
+                    withContext(Dispatchers.IO) { runCatching { apiNow.setThinking(id, level) } }
                 }
                 var promptText = body
                 var images = emptyList<ImagePayload>()
@@ -392,10 +423,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun toggleThinking() {
-        _state.update { it.copy(thinking = !it.thinking) }
-    }
-
     fun deleteSession(session: SessionItem) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { ensureApi().delete(session.id) } }
@@ -443,6 +470,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "assistant_message" -> {
                 val text = e.optString("text")
                 val thinking = e.optString("thinking")
+                val usage = parseUsage(e.optJSONObject("usage"))
+                val model = e.optString("model").takeIf { it.isNotBlank() }
+                val provider = e.optString("provider").takeIf { it.isNotBlank() }
+                val duration = if (e.isNull("durationMs")) null else e.optLong("durationMs")
                 _state.update { s ->
                     val idx = s.messages.indexOfLast { it.role == "assistant" }
                     if (idx >= 0) {
@@ -451,11 +482,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             it[idx] = old.copy(
                                 text = text.ifBlank { old.text },
                                 reasoning = thinking.ifBlank { old.reasoning },
+                                usage = usage ?: old.usage,
+                                model = model ?: old.model,
+                                provider = provider ?: old.provider,
+                                durationMs = duration ?: old.durationMs,
                                 streaming = false,
                             )
                         })
                     } else if (text.isNotBlank()) {
-                        s.copy(messages = s.messages + ChatMessage(nextKey++, "assistant", text))
+                        s.copy(messages = s.messages + ChatMessage(
+                            nextKey++, "assistant", text,
+                            usage = usage, model = model, provider = provider, durationMs = duration,
+                        ))
                     } else s
                 }
             }
@@ -528,6 +566,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "retry" -> _state.update { it.copy(statusText = "重试中…") }
             "retry_end" -> _state.update { it.copy(statusText = null) }
             "compaction_end" -> _state.update { it.copy(statusText = null) }
+            "thinking_level" -> {
+                val level = e.optString("level")
+                if (level.isNotBlank()) _state.update { it.copy(thinkingLevel = level) }
+            }
+
             "session_renamed" -> {
                 val name = e.optString("name")
                 if (name.isNotBlank()) _state.update { it.copy(currentTitle = name) }
@@ -558,6 +601,127 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun refreshThinking(sessionId: String? = _state.value.currentId) {
+        if (!prefs.hasConfig()) return
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().thinking(sessionId) }.getOrNull()
+            } ?: return@launch
+            _state.update {
+                it.copy(thinkingLevel = info.level, thinkingLevels = info.levels)
+            }
+        }
+    }
+
+    fun setThinkingLevel(level: String) {
+        _state.update { it.copy(thinkingLevel = level) }
+        val id = _state.value.currentId ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { ensureApi().setThinking(id, level) } }
+        }
+    }
+
+    fun forkFromMessage(msg: ChatMessage) {
+        val id = _state.value.currentId ?: return
+        if (_state.value.streaming) return
+        val messages = _state.value.messages
+        val index = messages.indexOfFirst { it.key == msg.key }
+        var userCount = 0
+        var nextUserIndex: Int? = null
+        if (index >= 0) {
+            for (i in messages.indices) {
+                if (messages[i].role != "user") continue
+                if (i > index) {
+                    nextUserIndex = userCount
+                    break
+                }
+                userCount += 1
+            }
+        }
+        // 后面还有 user 消息 → 从那条消息处分叉（保留本条回答）；
+        // 已经是最新一条 → clone 当前分支（“从这里继续”）。
+        val clone = index < 0 || nextUserIndex == null
+        _state.update { it.copy(statusText = "正在分叉…", error = null) }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().fork(id, null, nextUserIndex, clone) }
+            }
+            res.onSuccess { session ->
+                if (session == null) {
+                    _state.update { it.copy(statusText = null, error = "分叉被取消") }
+                } else {
+                    openSession(session)
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(statusText = null, error = err.message) }
+            }
+        }
+    }
+
+    fun showUsage() {
+        _state.update { it.copy(showUsage = true) }
+    }
+
+    fun hideUsage() {
+        _state.update { it.copy(showUsage = false) }
+    }
+
+    fun selectWorkspace(path: String) {
+        prefs.activeCwd = path
+        _state.update { it.copy(activeCwd = path) }
+    }
+
+    fun addWorkspace(rawPath: String) {
+        val path = rawPath.trim()
+        if (path.isEmpty()) return
+        viewModelScope.launch {
+            val obj = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().checkWorkspace(path) }.getOrNull()
+            }
+            if (obj == null) {
+                _state.update { it.copy(error = "无法校验目录") }
+                return@launch
+            }
+            if (!obj.optBoolean("exists") || !obj.optBoolean("isDir")) {
+                _state.update { it.copy(error = "目录不存在：${obj.optString("path")}") }
+                return@launch
+            }
+            val abs = obj.optString("path")
+            val saved = (prefs.workspaces + abs).distinct()
+            prefs.workspaces = saved
+            prefs.activeCwd = abs
+            _state.update {
+                it.copy(
+                    workspaces = mergeWorkspaces(it.sessions, saved),
+                    activeCwd = abs,
+                    error = null,
+                )
+            }
+            refreshSessions()
+        }
+    }
+
+    fun removeWorkspace(path: String) {
+        val saved = prefs.workspaces - path
+        prefs.workspaces = saved
+        _state.update {
+            it.copy(
+                workspaces = mergeWorkspaces(it.sessions, saved),
+                activeCwd = if (it.activeCwd == path) prefs.cwd else it.activeCwd,
+            )
+        }
+    }
+
+    private fun mergeWorkspaces(sessions: List<SessionItem>, saved: List<String>): List<Workspace> {
+        val map = LinkedHashMap<String, Workspace>()
+        saved.forEach { map[it] = Workspace(it, workspaceName(it), true) }
+        sessions.mapNotNull { s -> s.cwd?.takeIf { it.isNotBlank() } }
+            .distinct()
+            .sortedByDescending { cwd -> sessions.filter { it.cwd == cwd }.maxOfOrNull { it.updatedMs } ?: 0L }
+            .forEach { if (!map.containsKey(it)) map[it] = Workspace(it, workspaceName(it), false) }
+        return map.values.toList()
+    }
+
     override fun onCleared() {
         ttsEngine?.shutdown()
         super.onCleared()
@@ -576,4 +740,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             })
         }
     }
+}
+
+
+private data class ConnectData(
+    val sessions: List<SessionItem>,
+    val models: List<ModelInfo>,
+    val thinking: ThinkingInfo?,
+)
+
+fun workspaceName(path: String): String {
+    val clean = path.trimEnd('/')
+    if (clean.isEmpty()) return "其他"
+    return clean.substringAfterLast('/').ifBlank { clean }
 }

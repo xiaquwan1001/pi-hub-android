@@ -38,17 +38,59 @@ data class SessionItem(
         get() = runCatching { Instant.parse(updatedAt).toEpochMilli() }.getOrDefault(0L)
 }
 
+data class UsageInfo(
+    val input: Long = 0,
+    val output: Long = 0,
+    val cacheRead: Long = 0,
+    val cacheWrite: Long = 0,
+    val reasoning: Long = 0,
+    val totalTokens: Long = 0,
+    val costUsd: Double = 0.0,
+) {
+    val cacheHitRate: Double
+        get() {
+            val denom = input + cacheRead + cacheWrite
+            return if (denom <= 0) 0.0 else cacheRead.toDouble() / denom
+        }
+}
+
+data class ModelCost(
+    val input: Double = 0.0,
+    val output: Double = 0.0,
+    val cacheRead: Double = 0.0,
+    val cacheWrite: Double = 0.0,
+)
+
+data class ModelInfo(
+    val provider: String,
+    val id: String,
+    val name: String,
+    val contextWindow: Long?,
+    val reasoning: Boolean,
+    val input: List<String>,
+    val cost: ModelCost?,
+)
+
+data class ThinkingInfo(val level: String, val levels: List<String>, val model: String?)
+
 data class ChatMessage(
     val key: Long,
     val role: String, // user | assistant | tool | toolResult | error
     val text: String = "",
     val reasoning: String = "",
+    val entryId: String? = null,
+    val usage: UsageInfo? = null,
+    val model: String? = null,
+    val provider: String? = null,
+    val durationMs: Long? = null,
     val toolId: String? = null,
     val toolName: String? = null,
     val toolDone: Boolean = false,
     val expanded: Boolean = false,
     val streaming: Boolean = false,
 )
+
+data class Workspace(val path: String, val name: String, val custom: Boolean = false)
 
 fun normalizeBaseUrl(raw: String): String {
     var s = raw.trim()
@@ -96,6 +138,73 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
     fun health(): JSONObject = execute(req("/v1/health"))
 
+    fun models(): List<ModelInfo> {
+        val obj = execute(req("/v1/models"))
+        val arr = obj.optJSONArray("models") ?: return emptyList()
+        val out = ArrayList<ModelInfo>()
+        for (i in 0 until arr.length()) {
+            val m = arr.optJSONObject(i) ?: continue
+            val cost = m.optJSONObject("cost")?.let {
+                ModelCost(
+                    input = it.optDouble("input", 0.0),
+                    output = it.optDouble("output", 0.0),
+                    cacheRead = it.optDouble("cacheRead", 0.0),
+                    cacheWrite = it.optDouble("cacheWrite", 0.0),
+                )
+            }
+            val inputs = ArrayList<String>()
+            m.optJSONArray("input")?.let { a -> for (k in 0 until a.length()) inputs += a.optString(k) }
+            out += ModelInfo(
+                provider = m.optString("provider"),
+                id = m.optString("id"),
+                name = m.optString("name"),
+                contextWindow = if (m.isNull("contextWindow")) null else m.optLong("contextWindow"),
+                reasoning = m.optBoolean("reasoning"),
+                input = inputs,
+                cost = cost,
+            )
+        }
+        return out
+    }
+
+    fun thinking(sessionId: String?): ThinkingInfo {
+        val path = if (sessionId == null) "/v1/thinking" else "/v1/sessions/$sessionId/thinking"
+        val obj = execute(req(path))
+        val levels = ArrayList<String>()
+        obj.optJSONArray("levels")?.let { a -> for (i in 0 until a.length()) levels += a.optString(i) }
+        return ThinkingInfo(
+            level = obj.optString("level").ifBlank { "medium" },
+            levels = levels.ifEmpty { listOf("off", "low", "medium", "high") },
+            model = obj.optStringOrNull("model"),
+        )
+    }
+
+    fun fork(id: String, entryId: String?, userIndex: Int? = null, clone: Boolean = false): SessionItem? {
+        val body = JSONObject()
+        if (clone) body.put("clone", true)
+        else if (!entryId.isNullOrBlank()) body.put("entryId", entryId)
+        else if (userIndex != null) body.put("userIndex", userIndex)
+        val obj = execute(req("/v1/sessions/$id/fork", "POST", body))
+        if (obj.optBoolean("cancelled")) return null
+        val s = obj.optJSONObject("session") ?: return null
+        return SessionItem(
+            id = s.optString("id"),
+            name = s.optStringOrNull("name"),
+            preview = null,
+            cwd = s.optStringOrNull("cwd"),
+            model = s.optJSONObject("model")?.optString("id") ?: s.optStringOrNull("model"),
+            updatedAt = null,
+            createdAt = null,
+            live = true,
+            status = s.optStringOrNull("status"),
+        )
+    }
+
+    fun checkWorkspace(path: String): JSONObject {
+        val encoded = URLEncoder.encode(path, "UTF-8")
+        return execute(req("/v1/workspace?path=$encoded"))
+    }
+
     fun sessions(): List<SessionItem> {
         val obj = execute(req("/v1/sessions"))
         val arr = obj.optJSONArray("sessions") ?: JSONArray()
@@ -125,6 +234,11 @@ class HubApi(@Volatile var cfg: HubConfig) {
         for (i in 0 until arr.length()) {
             val m = arr.optJSONObject(i) ?: continue
             val role = m.optString("role")
+            val entryId = m.optStringOrNull("entryId")
+            val usage = parseUsage(m.optJSONObject("usage"))
+            val model = m.optStringOrNull("model")
+            val provider = m.optStringOrNull("provider")
+            val durationMs = if (m.isNull("durationMs")) null else m.optLong("durationMs")
             var text = m.optString("text")
             var calls = m.optJSONArray("toolCalls")
             if (text.isBlank() && calls == null) {
@@ -145,7 +259,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 }
             }
             when (role) {
-                "user" -> if (text.isNotBlank()) out += ChatMessage(key++, "user", text)
+                "user" -> if (text.isNotBlank()) out += ChatMessage(key++, "user", text, entryId = entryId)
                 "assistant" -> {
                     if (calls != null) {
                         for (j in 0 until calls.length()) {
@@ -158,7 +272,11 @@ class HubApi(@Volatile var cfg: HubConfig) {
                             )
                         }
                     }
-                    if (text.isNotBlank()) out += ChatMessage(key++, "assistant", text)
+                    if (text.isNotBlank()) out += ChatMessage(
+                        key++, "assistant", text,
+                        entryId = entryId, usage = usage, model = model,
+                        provider = provider, durationMs = durationMs,
+                    )
                 }
                 "toolResult" -> if (text.isNotBlank()) {
                     // 合并进上一条工具卡片，避免历史里出现成对的工具噪音
@@ -291,6 +409,19 @@ class HubApi(@Volatile var cfg: HubConfig) {
     }
 }
 
+fun parseUsage(obj: JSONObject?): UsageInfo? {
+    if (obj == null) return null
+    return UsageInfo(
+        input = obj.optLong("input", 0),
+        output = obj.optLong("output", 0),
+        cacheRead = obj.optLong("cacheRead", 0),
+        cacheWrite = obj.optLong("cacheWrite", 0),
+        reasoning = obj.optLong("reasoning", 0),
+        totalTokens = obj.optLong("totalTokens", 0),
+        costUsd = obj.optJSONObject("cost")?.optDouble("total", 0.0) ?: 0.0,
+    )
+}
+
 private fun JSONObject.optStringOrNull(name: String): String? =
     if (isNull(name)) null else optString(name).takeIf { it.isNotEmpty() }
 
@@ -309,6 +440,12 @@ class Prefs(context: Context) {
     var autoRead: Boolean
         get() = p.getBoolean("autoRead", false)
         set(v) = p.edit().putBoolean("autoRead", v).apply()
+    var activeCwd: String
+        get() = p.getString("activeCwd", cwd) ?: cwd
+        set(v) = p.edit().putString("activeCwd", v).apply()
+    var workspaces: List<String>
+        get() = p.getString("workspaces", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
+        set(v) = p.edit().putString("workspaces", v.joinToString("\n")).apply()
 
     fun config(): HubConfig = HubConfig(normalizeBaseUrl(baseUrl), token.trim(), cwd.trim())
     fun hasConfig(): Boolean = token.isNotBlank() && baseUrl.isNotBlank()

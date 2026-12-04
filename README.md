@@ -19,6 +19,11 @@
 | Markdown：标题 / 粗斜体 / 行内代码 / 代码块 / 列表 / 引用 / 表格 / 链接 | ✅ 轻量自研渲染器 |
 | 复制回答 | ✅ |
 | 断线重连（SSE `since` + `: live` 边界去重） | ✅ |
+| 推理强度（`get_available_thinking_levels` / `set_thinking_level`，逐会话） | ✅ |
+| 用量统计弹窗（token/费用/缓存命中率/平均 tok/s/计费策略） | ✅ |
+| 分叉会话（消息级 fork + 最新消息 clone） | ✅ |
+| 侧边栏搜索（标题/预览/路径） | ✅ |
+| 工作区（添加/移除、按 cwd 分组、工作区内新建对话） | ✅ |
 | 系统 TTS 朗读（逐条点读 / 自动朗读开关，分句入队、可打断） | ✅ |
 | 附件：相册图片（压到长边 1568px base64 走 `prompt.images`） | ✅ |
 | 附件：任意文档（上传到 hub，prompt 里追加 `[附件] <绝对路径>`） | ✅ |
@@ -42,6 +47,20 @@ adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）。
 首次启动填服务器地址与 token（`~/.config/pi-hub/token`），或直接写
 `/data/data/dev.pi.hub/shared_prefs/pi-hub.xml`（调试用）。
+
+## 推理强度 / 用量 / 分叉 / 工作区
+
+- **推理强度**：底部 chip 显示当前档位（关闭/最低/低/中/高/极高/最大），档位来自
+  `get_available_thinking_levels`，切换即 `set_thinking_level`；打开会话时用
+  `GET /v1/sessions/:id/thinking` 取该会话实际档位，无会话时用 `GET /v1/thinking` 的默认值。
+- **用量统计**：每条回答的操作行有统计按钮，弹窗展示模型/单价（USD per 1M）、轮数与 LLM 调用数、
+  输入/输出/总 token、缓存命中数与命中率、费用、平均生成速率（输出 tokens ÷ 生成耗时）、
+  平均每轮输出、上下文窗口。历史会话的 usage 来自会话文件，live 会话来自 `assistant_message` 事件。
+- **分叉**：回答下方分叉按钮。后面还有 user 消息时调 `fork`（`userIndex` 由服务端用
+  `get_fork_messages` 解析），新会话保留到本条回答；已是最新回答时调 `clone` 复制整个分支。
+  新会话名追加 `· 分支`，原会话不受影响。
+- **工作区**：抽屉「新建工作区」填电脑绝对路径（服务端 `GET /v1/workspace` 校验存在且是目录）；
+  会话按 cwd 分组，工作区行 `+` 直接在该目录开新对话；自定义工作区可用 ⋮ 移除。
 
 ## 语音朗读（TTS）
 
