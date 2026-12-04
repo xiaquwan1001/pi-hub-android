@@ -3,7 +3,7 @@
 最小化的安卓客户端：通过 `pi-hub`（HTTP + SSE）访问电脑上的 pi agent。UI 对齐 DeepSeek 原生 App
 （输入框/用户气泡/流式正文/深度思考折叠/抽屉历史），不含 WebView、不含 Flutter、无第三方 UI 框架。
 
-- 服务端：`~/src/pi-hub-suite/pi-hub`（`node bin/pi-hub.mjs serve`，默认 `0.0.0.0:6768`，Bearer token）
+- 服务端：`~/pi-hub-suite/pi-hub`（`node bin/pi-hub.mjs serve`，默认 `0.0.0.0:6768`，Bearer token）
 - 协议：`GET /v1/sessions`、`/history`、`/events`(SSE)，`POST /sessions|prompt|abort|thinking|name`，`DELETE`
 - 与桌面共用同一批会话文件（`~/.pi/agent/sessions`），手机上开的会话桌面 `pi --resume` 可见
 
