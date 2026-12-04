@@ -19,7 +19,10 @@
 | Markdown：标题 / 粗斜体 / 行内代码 / 代码块 / 列表 / 引用 / 表格 / 链接 | ✅ 轻量自研渲染器 |
 | 复制回答 | ✅ |
 | 断线重连（SSE `since` + `: live` 边界去重） | ✅ |
-| 语音（TTS/STT）、后台通知、附件、多模型切换 | ⬜ 未做 |
+| 系统 TTS 朗读（逐条点读 / 自动朗读开关，分句入队、可打断） | ✅ |
+| 附件：相册图片（压到长边 1568px base64 走 `prompt.images`） | ✅ |
+| 附件：任意文档（上传到 hub，prompt 里追加 `[附件] <绝对路径>`） | ✅ |
+| 语音识别、后台通知、多模型切换 | ⬜ 未做（识别用输入法） |
 
 ## 截图
 
@@ -40,6 +43,24 @@ minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）
 首次启动填服务器地址与 token（`~/.config/pi-hub/token`），或直接写
 `/data/data/dev.pi.hub/shared_prefs/pi-hub.xml`（调试用）。
 
+## 语音朗读（TTS）
+
+- 纯系统 API `android.speech.tts.TextToSpeech`，无插件、无网络；中文优先、回退系统语言。
+- 每条助手消息下有喇叭按钮：再点一次 = 停止；抽屉里有「自动朗读回答」开关（持久化）。
+- 长文本按句切块（3200 字符/块）入队，`QUEUE_ADD` 顺序播放；`AudioFocus` 用
+  `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`，不打断用户音乐。
+- 朗读前把 markdown 转纯文本（去标题/列表/链接/表格语法，保留代码内容）。
+
+## 附件
+
+- **图片**：系统照片选择器（Android 13+ Photo Picker，旧版走 DocumentsUI）→ 应用内解码压缩
+  （长边 ≤1568、JPEG 82）→ `prompt.images` base64。一次最多 4 张。
+- **文档**：任意文件 ≤32 MB → `POST /v1/upload` 落盘到电脑
+  `~/.cache/pi-hub/uploads/` → prompt 末尾追加 `[附件] /abs/path`，agent 用 `read` 工具读取。
+- 输入框左侧回形针 → 图片/文件；发送前可移除；图片显示缩略图。
+- 厂商坑：华为相册的 ContentProvider 对同一 URI 第二次 `openInputStream` 会返回 null
+  （`decodeStream` 也不能 seek），所以图片先整块读进内存，再 `decodeByteArray` 两次。
+
 ## 关键实现点
 
 1. **SSE 去重**：首次订阅 `since=0` 时服务端会回放环形缓冲；服务端在回放后写 `: live` 注释行，
@@ -59,3 +80,6 @@ minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）
 - 停止按钮发出 `abort`，正文停在当前位置并出现复制按钮
 - 长回答（表格 + 代码块）流式期间自动贴底，表格正常渲染
 - 服务端 4xx（会话锁 409）以红色横幅显示具体原因（`open in another pi process ...`），不无限重连
+- 朗读：手动点读短回答 / 自动朗读开关朗读长回答；系统 TTS 实际合成并播放（`AudioPlayerStateMonitor` 可见）
+- 图片附件：照片选择器 → 缩略图 → 发送 → 模型正确描述图片内容
+- 文档附件：`pi-note.txt` → hub 落盘日志 → 模型读到 `hello attachment`

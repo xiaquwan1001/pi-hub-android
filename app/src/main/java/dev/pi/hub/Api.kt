@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.URLEncoder
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
@@ -189,9 +190,36 @@ class HubApi(@Volatile var cfg: HubConfig) {
         )
     }
 
-    fun prompt(id: String, text: String): JSONObject = execute(
-        req("/v1/sessions/$id/prompt", "POST", JSONObject().put("text", text))
-    )
+    fun prompt(id: String, text: String, images: List<ImagePayload> = emptyList()): JSONObject {
+        val body = JSONObject().put("text", text)
+        if (images.isNotEmpty()) {
+            val arr = JSONArray()
+            images.forEach { img ->
+                arr.put(
+                    JSONObject()
+                        .put("type", "image")
+                        .put("data", img.base64)
+                        .put("mimeType", img.mimeType)
+                )
+            }
+            body.put("images", arr)
+        }
+        return execute(req("/v1/sessions/$id/prompt", "POST", body))
+    }
+
+    /** 文档附件：原始二进制上传到 hub，返回电脑上的绝对路径。 */
+    fun upload(name: String, bytes: ByteArray): String {
+        val encoded = URLEncoder.encode(name, "UTF-8")
+        val request = Request.Builder()
+            .url("${cfg.baseUrl}/v1/upload?name=$encoded")
+            .header("authorization", "Bearer ${cfg.token}")
+            .method("POST", bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+        val obj = execute(request)
+        val path = obj.optString("path")
+        if (path.isBlank()) throw IOException("上传失败：服务端未返回路径")
+        return path
+    }
 
     fun abort(id: String) {
         execute(req("/v1/sessions/$id/abort", "POST", JSONObject()))
@@ -278,6 +306,9 @@ class Prefs(context: Context) {
     var cwd: String
         get() = p.getString("cwd", "/home/xuqianhui") ?: "/home/xuqianhui"
         set(v) = p.edit().putString("cwd", v).apply()
+    var autoRead: Boolean
+        get() = p.getBoolean("autoRead", false)
+        set(v) = p.edit().putBoolean("autoRead", v).apply()
 
     fun config(): HubConfig = HubConfig(normalizeBaseUrl(baseUrl), token.trim(), cwd.trim())
     fun hasConfig(): Boolean = token.isNotBlank() && baseUrl.isNotBlank()

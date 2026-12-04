@@ -1,6 +1,9 @@
 package dev.pi.hub
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
@@ -43,10 +48,13 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,8 +71,11 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -237,6 +248,12 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     val scope = rememberCoroutineScope()
     var input by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<SessionItem?>(null) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { vm.addAttachment(it, true) }
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { vm.addAttachment(it, false) }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -257,6 +274,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         scope.launch { drawerState.close() }
                     },
                     onDelete = { pendingDelete = it },
+                    autoRead = st.autoRead,
+                    onToggleAutoRead = { vm.toggleAutoRead() },
                     onSettings = {
                         vm.openSettings()
                         scope.launch { drawerState.close() }
@@ -286,14 +305,22 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     onValueChange = { input = it },
                     streaming = st.streaming,
                     thinking = st.thinking,
+                    attachments = st.attachments,
                     onToggleThinking = { vm.toggleThinking() },
+                    onAddImage = {
+                        imagePicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onAddFile = { filePicker.launch(arrayOf("*/*")) },
+                    onRemoveAttachment = { vm.removeAttachment(it) },
                     onSend = {
                         val text = input
                         input = ""
                         vm.send(text)
                     },
-                        onStop = { vm.abort() },
-                    )
+                    onStop = { vm.abort() },
+                )
                 }
             },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -438,13 +465,23 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         items(reversed, key = { it.key }) { msg ->
-            MessageItem(msg, onExpand = { vm.toggleExpand(msg.key) })
+            MessageItem(
+                msg,
+                speaking = st.speakingKey == msg.key,
+                onExpand = { vm.toggleExpand(msg.key) },
+                onSpeak = { vm.speakMessage(msg) },
+            )
         }
     }
 }
 
 @Composable
-private fun MessageItem(msg: ChatMessage, onExpand: () -> Unit) {
+private fun MessageItem(
+    msg: ChatMessage,
+    speaking: Boolean,
+    onExpand: () -> Unit,
+    onSpeak: () -> Unit,
+) {
     val c = LocalPiColors.current
     when (msg.role) {
         "user" -> {
@@ -483,6 +520,14 @@ private fun MessageItem(msg: ChatMessage, onExpand: () -> Unit) {
             }
             if (!msg.streaming && msg.text.isNotBlank()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onSpeak, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            if (speaking) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
+                            contentDescription = if (speaking) "停止朗读" else "朗读",
+                            tint = if (speaking) c.primary else c.secondary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
                     CopyButton(msg.text)
                 }
             }
@@ -658,11 +703,17 @@ private fun InputBar(
     onValueChange: (String) -> Unit,
     streaming: Boolean,
     thinking: Boolean,
+    attachments: List<PendingAttachment>,
     onToggleThinking: () -> Unit,
+    onAddImage: () -> Unit,
+    onAddFile: () -> Unit,
+    onRemoveAttachment: (Long) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
     val c = LocalPiColors.current
+    val context = LocalContext.current
+    var attachMenu by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -671,6 +722,36 @@ private fun InputBar(
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
+        if (attachments.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                attachments.forEach { att ->
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.surfaceVariant)
+                            .padding(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AttachmentThumb(context, att, size = 40)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            att.name,
+                            fontSize = 11.sp,
+                            color = c.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 96.dp),
+                        )
+                        IconButton(onClick = { onRemoveAttachment(att.id) }, modifier = Modifier.size(22.dp)) {
+                            Icon(Icons.Outlined.Close, contentDescription = "移除", tint = c.secondary, modifier = Modifier.size(13.dp))
+                        }
+                    }
+                }
+            }
+        }
         Row(
             Modifier.fillMaxWidth().padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -705,9 +786,31 @@ private fun InputBar(
             modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(24.dp)),
         ) {
             Row(
-                Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
+                Box {
+                    IconButton(onClick = { attachMenu = true }, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            Icons.Outlined.AttachFile,
+                            contentDescription = "添加附件",
+                            tint = c.secondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("图片") },
+                            leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
+                            onClick = { attachMenu = false; onAddImage() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("文件") },
+                            leadingIcon = { Icon(Icons.Outlined.NoteAdd, contentDescription = null) },
+                            onClick = { attachMenu = false; onAddFile() },
+                        )
+                    }
+                }
                 Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
                     if (value.isEmpty()) {
                         Text("给 Pi 发送消息", fontSize = 16.sp, color = c.secondary)
@@ -758,6 +861,8 @@ private fun DrawerContent(
     onNewChat: () -> Unit,
     onOpen: (SessionItem) -> Unit,
     onDelete: (SessionItem) -> Unit,
+    autoRead: Boolean,
+    onToggleAutoRead: () -> Unit,
     onSettings: () -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -828,6 +933,16 @@ private fun DrawerContent(
                     }
                 }
             }
+        }
+        HorizontalDivider(color = c.outline)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.VolumeUp, contentDescription = null, tint = c.secondary, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("自动朗读回答", fontSize = 13.sp, color = c.onBackground, modifier = Modifier.weight(1f))
+            Switch(checked = autoRead, onCheckedChange = { onToggleAutoRead() })
         }
         HorizontalDivider(color = c.outline)
         Row(

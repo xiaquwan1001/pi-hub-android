@@ -1,6 +1,7 @@
 package dev.pi.hub
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -32,6 +33,9 @@ data class UiState(
     val error: String? = null,
     val loadingHistory: Boolean = false,
     val thinking: Boolean = false,
+    val autoRead: Boolean = false,
+    val attachments: List<PendingAttachment> = emptyList(),
+    val speakingKey: Long? = null,
     val showSettings: Boolean = false,
     val baseUrl: String = "",
     val token: String = "",
@@ -46,9 +50,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             baseUrl = prefs.baseUrl,
             token = prefs.token,
             cwd = prefs.cwd,
+            autoRead = prefs.autoRead,
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    private var ttsEngine: TtsEngine? = null
+    private val tts: TtsEngine
+        get() = ttsEngine ?: TtsEngine(getApplication()).also { engine ->
+            engine.onError = { msg -> _state.update { it.copy(error = msg) } }
+            ttsEngine = engine
+        }
 
     private var api: HubApi? = null
     private var sseJob: Job? = null
@@ -142,6 +154,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 打开一个历史会话：先拉历史，再订阅 live 流（回放段忽略）。 */
     fun openSession(session: SessionItem) {
+        stopSpeaking()
         sseJob?.cancel()
         lastSeq = 0L
         sseReady = CompletableDeferred()
@@ -165,7 +178,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (_state.value.currentId != session.id) return@launch
             result.onSuccess { hist ->
                 nextKey = (hist.maxOfOrNull { it.key } ?: 0L) + 1
-                _state.update { it.copy(messages = hist, loadingHistory = false) }
+                _state.update { it.copy(messages = hist, loadingHistory = false, serverOk = true) }
             }.onFailure { err ->
                 _state.update { it.copy(loadingHistory = false, error = err.message) }
             }
@@ -174,6 +187,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun newChat() {
+        stopSpeaking()
         sseJob?.cancel()
         lastSeq = 0L
         nextKey = 1L
@@ -226,13 +240,82 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun addAttachment(uri: Uri, isImage: Boolean) {
+        viewModelScope.launch {
+            val (name, size) = withContext(Dispatchers.IO) { queryFileMeta(getApplication(), uri) }
+            val st = _state.value
+            val imageCount = st.attachments.count { it.isImage }
+            if (isImage && imageCount >= 4) {
+                _state.update { it.copy(error = "最多一次发送 4 张图片") }
+                return@launch
+            }
+            if (!isImage && size > 32L * 1024 * 1024) {
+                _state.update { it.copy(error = "文件超过 32 MB：$name") }
+                return@launch
+            }
+            if (st.attachments.size >= 5) {
+                _state.update { it.copy(error = "一次最多 5 个附件") }
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    attachments = it.attachments + PendingAttachment(
+                        id = it.attachments.size.toLong() + System.currentTimeMillis() % 100000,
+                        uri = uri, name = name, isImage = isImage, size = size,
+                    ),
+                    error = null,
+                )
+            }
+        }
+    }
+
+    fun removeAttachment(id: Long) {
+        _state.update { s -> s.copy(attachments = s.attachments.filterNot { it.id == id }) }
+    }
+
+    fun speakMessage(msg: ChatMessage) {
+        if (msg.text.isBlank()) return
+        if (_state.value.speakingKey == msg.key) {
+            stopSpeaking()
+            return
+        }
+        startSpeaking(msg)
+    }
+
+    private fun startSpeaking(msg: ChatMessage) {
+        _state.update { it.copy(speakingKey = msg.key) }
+        viewModelScope.launch(Dispatchers.Main) {
+            tts.speak(ttsPlainText(msg.text)) {
+                _state.update { it.copy(speakingKey = null) }
+            }
+        }
+    }
+
+    fun stopSpeaking() {
+        _state.update { it.copy(speakingKey = null) }
+        ttsEngine?.stop()
+    }
+
+    fun toggleAutoRead() {
+        val value = !_state.value.autoRead
+        prefs.autoRead = value
+        _state.update { it.copy(autoRead = value) }
+        if (!value) stopSpeaking()
+    }
+
     fun send(text: String) {
-        val body = text.trim()
-        if (body.isEmpty() || _state.value.streaming) return
+        val st0 = _state.value
+        val atts = st0.attachments
+        val typed = text.trim()
+        if ((typed.isEmpty() && atts.isEmpty()) || st0.streaming) return
+        val body = typed.ifEmpty { if (atts.any { it.isImage }) "请看这些图片。" else "请查看附件。" }
+        stopSpeaking()
+        val attachmentNote = atts.joinToString("") { "\n\n📎 ${it.name}" }
         val key = nextKey++
         _state.update {
             it.copy(
-                messages = it.messages + ChatMessage(key, "user", body),
+                messages = it.messages + ChatMessage(key, "user", body + attachmentNote),
+                attachments = emptyList(),
                 streaming = true, statusText = "正在连接…", error = null,
             )
         }
@@ -255,8 +338,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (_state.value.thinking) {
                     withContext(Dispatchers.IO) { runCatching { apiNow.setThinking(id, "high") } }
                 }
-                withContext(Dispatchers.IO) { apiNow.prompt(id, body) }
-                _state.update { it.copy(statusText = "思考中…") }
+                var promptText = body
+                var images = emptyList<ImagePayload>()
+                if (atts.isNotEmpty()) {
+                    _state.update { it.copy(statusText = "上传附件…") }
+                    val imageAtts = atts.filter { it.isImage }
+                    val failures = ArrayList<String>()
+                    images = withContext(Dispatchers.IO) {
+                        imageAtts.mapNotNull { att ->
+                            runCatching { loadImagePayload(getApplication(), att.uri) }
+                                .onFailure { err ->
+                                    android.util.Log.e("pi-hub", "image load failed: ${att.name}", err)
+                                    failures += "${att.name}: ${err.message}"
+                                }
+                                .getOrNull()
+                        }
+                    }
+                    if (imageAtts.isNotEmpty() && images.isEmpty()) {
+                        throw IllegalStateException("图片读取失败（${failures.joinToString("; ")}）")
+                    }
+                    val docs = atts.filterNot { it.isImage }
+                    val paths = withContext(Dispatchers.IO) {
+                        docs.map { att ->
+                            val bytes = readBytes(getApplication(), att.uri)
+                            apiNow.upload(att.name, bytes)
+                        }
+                    }
+                    if (paths.isNotEmpty()) {
+                        promptText += paths.joinToString("") { "\n\n[附件] $it" }
+                    }
+                }
+                withContext(Dispatchers.IO) { apiNow.prompt(id, promptText, images) }
+                _state.update { it.copy(statusText = "思考中…", serverOk = true) }
                 refreshSessions()
             } catch (e: CancellationException) {
                 throw e
@@ -394,6 +507,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         },
                     )
                 }
+                if (_state.value.autoRead) {
+                    _state.value.messages.lastOrNull { it.role == "assistant" && it.text.isNotBlank() }
+                        ?.let { startSpeaking(it) }
+                }
                 refreshSessions()
             }
 
@@ -439,6 +556,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 },
             )
         }
+    }
+
+    override fun onCleared() {
+        ttsEngine?.shutdown()
+        super.onCleared()
     }
 
     private fun setLastAssistant(text: String? = null, reasoning: String? = null) {
