@@ -121,6 +121,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(showSettings = false) }
     }
 
+    fun clearError() {
+        _state.update { it.copy(error = null) }
+    }
+
     fun refreshSessions() {
         if (!prefs.hasConfig()) return
         _state.update { it.copy(sessionsLoading = true) }
@@ -208,10 +212,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     throw e
                 } catch (e: Exception) {
                     // 4xx（401/404/409 锁冲突）重试无意义，直接报给用户
-                    val msg = e.message.orEmpty()
-                    if (msg.contains("HTTP 4")) {
+                    if (e is HubHttpException && e.code in 400..499) {
                         _state.update {
-                            it.copy(error = msg, streaming = false, statusText = null)
+                            it.copy(error = e.message, streaming = false, statusText = null)
                         }
                         break
                     }
@@ -261,7 +264,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         streaming = false, statusText = null,
-                        error = e.message ?: "发送失败",
                         messages = it.messages + ChatMessage(nextKey++, "error", e.message ?: "发送失败"),
                     )
                 }

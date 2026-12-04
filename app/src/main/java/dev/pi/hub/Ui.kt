@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -276,7 +277,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 )
             },
             bottomBar = {
-                InputBar(
+                Column {
+                    st.error?.let { msg ->
+                        ErrorBanner(msg) { vm.clearError() }
+                    }
+                    InputBar(
                     value = input,
                     onValueChange = { input = it },
                     streaming = st.streaming,
@@ -287,8 +292,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         input = ""
                         vm.send(text)
                     },
-                    onStop = { vm.abort() },
-                )
+                        onStop = { vm.abort() },
+                    )
+                }
             },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { padding ->
@@ -625,6 +631,23 @@ private fun ToolResultRow(msg: ChatMessage, onExpand: () -> Unit) {
                 maxLines = 60,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(c.danger.copy(alpha = 0.08f))
+            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("⚠ $message", fontSize = 12.sp, color = c.danger, modifier = Modifier.weight(1f))
+        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = c.danger, modifier = Modifier.size(15.dp))
         }
     }
 }

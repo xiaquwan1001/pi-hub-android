@@ -56,6 +56,8 @@ fun normalizeBaseUrl(raw: String): String {
     return s.trimEnd('/')
 }
 
+class HubHttpException(val code: Int, message: String) : IOException(message)
+
 class HubApi(@Volatile var cfg: HubConfig) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -229,7 +231,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 val msg = runCatching {
                     JSONObject(raw).optJSONObject("error")?.optString("message")
                 }.getOrNull()?.takeIf { it.isNotBlank() }
-                throw IOException(msg ?: "events HTTP ${resp.code}")
+                throw HubHttpException(resp.code, msg ?: "events HTTP ${resp.code}")
             }
             val source = resp.body?.source() ?: throw IOException("empty body")
             var boundarySeen = !firstConnect
