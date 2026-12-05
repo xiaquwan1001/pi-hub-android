@@ -2707,6 +2707,12 @@ private fun DrawerContent(
             }
             Spacer(Modifier.width(9.dp))
             Text("Pi", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
+            if (!st.sessionSelection) {
+                Spacer(Modifier.weight(1f))
+                // 抽屉级操作收在三个点里，不再各占一整行（导出曾单占一行，把底部的
+                // 会话列表挤短；同粒度的工作区导出早已在各自 ⋮ 里）。
+                DrawerOverflowMenu(onExport = onExport)
+            }
         }
         if (st.sessionSelection) {
             SelectionToolbar(
@@ -2851,9 +2857,7 @@ private fun DrawerContent(
                 onCancel = onCancelSelection,
             )
         } else {
-            HorizontalDivider(color = c.outline)
-            DrawerAction("导出并分享当前会话", Icons.Outlined.Share) { onExport() }
-            HorizontalDivider(color = c.outline)
+            // 分隔线只要一条：上面的 HorizontalDivider 已经隔开列表与状态行。
             // 连接状态三色点：绿=已连接且不在检查；黄=检查中/无错但未连上（重连窗口）；红=未连上且有错误。
             Row(
                 Modifier
@@ -2943,6 +2947,36 @@ private fun DrawerAction(label: String, icon: androidx.compose.ui.graphics.vecto
         Icon(icon, contentDescription = null, tint = c.secondary, modifier = Modifier.size(19.dp))
         Spacer(Modifier.width(12.dp))
         Text(label, fontSize = 15.sp, color = c.onBackground)
+    }
+}
+
+/**
+ * 抽屉标题行右侧的 ⋮：抽屉级（对整个客户端而不是某个工作区）的操作都放这里。
+ * 现在只有「导出并分享当前会话」；以后加同类项直接往这里塞，别再往会话列表下面加整行。
+ */
+@Composable
+private fun DrawerOverflowMenu(onExport: () -> Unit) {
+    val c = LocalPiColors.current
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+            Icon(
+                Icons.Outlined.MoreVert,
+                contentDescription = "更多",
+                tint = c.secondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text("导出并分享当前会话", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(17.dp)) },
+                onClick = {
+                    menu = false
+                    onExport()
+                },
+            )
+        }
     }
 }
 

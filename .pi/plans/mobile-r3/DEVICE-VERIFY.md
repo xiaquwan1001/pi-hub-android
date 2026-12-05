@@ -259,3 +259,24 @@ adb -s <serial> shell uiautomator dump /sdcard/d.xml
 adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/
 adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r3/r3-xx.png
 ```
+
+---
+
+## 9 抽屉操作收进 ⋮（2026-12-05 23:4x，需求变更）
+
+需求：抽屉底部原来单占一行的「导出并分享当前会话」不要单独成行，收进三个点展开菜单。
+
+改动（`app/src/main/java/dev/pi/hub/Ui.kt`）：
+
+- 新增 `DrawerOverflowMenu`（`Ui.kt:2963`）：抽层标题行右侧 `⋮`（`contentDescription="更多"`），菜单项「导出并分享当前会话」带 `Share` 图标；多选会话态不显示该 `⋮`。
+- 删掉 `DrawerAction("导出并分享当前会话", …)`（旧 `Ui.kt:2855`）与随之多出的一条 `HorizontalDivider`；抽屉底只剩「服务器设置」行。
+
+真机证据（`MDX5T20730009849`，release APK `app-release.apk` sha256 `ceb0892f…3a79`，`install -r` Success）：
+
+| 步骤 | 命令 | 结果 |
+|---|---|---|
+| 抽屉头部出现 ⋮、底部无导出行 | `adb -s MDX5T20730009849 shell input tap 87 255` | `r3-91-drawer.png`（Pi + ⋮ @ `[927,246]-[954,282]`；底部只有「服务器设置」） |
+| 点 ⋮ 弹出菜单 | `input tap 940 264` | `r3-92-drawer-overflow.png`（菜单项「导出并分享当前会话」+ 分享图标） |
+| 点菜单项动作仍接通 | `input tap 759 413` | `r3-94-export-result.png` + `r3-95-warn-banner.png`：弹出橙色 `⚠ 还没有可导出的会话`（当前无会话，属预期分支），证明 `onExport` 触发链路未断 |
+
+静态门：`bash /home/xuqianhui/pi-hub-suite/.pi/plans/mobile-r3/gate.sh --lane all` = PASS（含「APK 比 Ui.kt 新」），`bash .pi/plans/mobile-r3/check-ui.sh` = 0。
