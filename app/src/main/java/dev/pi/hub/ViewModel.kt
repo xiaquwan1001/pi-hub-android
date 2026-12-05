@@ -38,6 +38,22 @@ data class UiRequest(
 /** 流式中的正文草稿：只在独立 flow 里更新，不进 UiState，避免每个 delta 触发整屏重组。 */
 data class StreamDraft(val key: Long, val text: String, val reasoning: String)
 
+/**
+ * 一次 SSE 订阅的归属对象（A2-P0-1）：帧时间戳、增量缓冲、当前 Call 都挂在它上面。
+ * 旧连接被 [AppViewModel.stopSse] 取消后，它的迟到帧既读不到新连接的缓冲，也刷新不了新连接的判死计时。
+ */
+private class SseSession(val id: String) {
+    @Volatile
+    var lastFrameAt: Long = 0L
+
+    @Volatile
+    var call: Call? = null
+
+    val lock = Any()
+    val pendingText = StringBuilder()
+    val pendingThinking = StringBuilder()
+}
+
 /** 底栏横幅配色：notify 的 notifyType/level 与客户端本地提示共用。 */
 enum class BannerLevel { INFO, WARN, ERROR }
 
@@ -71,9 +87,9 @@ data class UiState(
     val fontScale: String = "follow",
     /** 最近使用过的 cwd（主界面「工作目录」下拉，最近使用倒序）。 */
     val recentCwds: List<String> = emptyList(),
-    /** `/v1/extensions` 的结果（null = 没拉/失败）。 */
-    val extensions: ExtensionsInfo? = null,
-    val extensionsError: String? = null,
+    /** `/v1/plugins` 的结果（null = 没拉/失败）；三段：主机已安装 / hub 已加载 / 客户端接入点。 */
+    val plugins: PluginsInfo? = null,
+    val pluginsError: String? = null,
     val attachments: List<PendingAttachment> = emptyList(),
     val speakingKey: Long? = null,
     val showSettings: Boolean = false,
@@ -144,13 +160,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var sseJob: Job? = null
     private var leaseJob: Job? = null
     private var sseReady = CompletableDeferred<Unit>()
-    private var nextKey = 1L
+    /** 消息 key 的唯一来源：SSE 回调在 IO 线程、send() 在主线程，必须原子取号（A2-P0-2）。 */
+    private val nextKey = java.util.concurrent.atomic.AtomicLong(1L)
     private var lastSeq = 0L
-    // 流式增量缓冲区（见 queueDelta/flushPendingDeltas）：SSE 回调在 IO 线程，UI 合并在主线程。
-    private val pendingLock = Any()
-    private val pendingText = StringBuilder()
-    private val pendingThinking = StringBuilder()
-    private var pendingOwner: String? = null
     private var flushJob: Job? = null
     /** 流式正文草稿：MessageList 里的流式气泡单独订阅，其余 UI 不跟着变。 */
     private val _draft = MutableStateFlow<StreamDraft?>(null)
@@ -159,12 +171,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 上次拉会话列表的时刻（5 s 节流，见 SESSIONS_THROTTLE_MS）。 */
     private var lastSessionsFetchAt = 0L
 
-    /** 上一次收到任意 SSE 帧（含 heartbeat/注释帧）的时刻，用于 75 s 静默判死。 */
+    /**
+     * 当前生效的 SSE 订阅（每次 [startSse] 重建，[stopSse] 置 null）。
+     * 帧时间戳/增量缓冲/正在读的 Call 都归属于它（A2-P0-1：旧连接不能串到新会话）。
+     */
     @Volatile
-    private var lastFrameAt = 0L
-    /** 当前 SSE 连接，判死时直接 cancel 它（cancel 会从阻塞读里抛 IOException）。 */
-    @Volatile
-    private var activeSseCall: Call? = null
+    private var sseSession: SseSession? = null
     /** 已答/已过期的 uiId：同一请求回放重新到达时幂等丢弃（SSE 回调在 IO 线程，需同步）。 */
     private val answeredUi = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
@@ -330,7 +342,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.activeCwd = cwd
             rememberRecentCwd(cwd)
         }
-        sseJob?.cancel()
+        stopSse()
         stopLeaseLoop()
         clearUiRequests()
         resetPendingDeltas()
@@ -367,7 +379,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (_state.value.currentId != session.id) return@launch
             result.onSuccess { hist ->
-                nextKey = (hist.maxOfOrNull { it.key } ?: 0L) + 1
+                nextKey.set((hist.maxOfOrNull { it.key } ?: 0L) + 1)
                 _state.update { it.copy(messages = hist, loadingHistory = false, serverOk = true) }
             }.onFailure { err ->
                 _state.update { it.copy(loadingHistory = false, error = err.message) }
@@ -380,12 +392,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         stopSpeaking()
         val cwd = (workspace ?: _state.value.activeCwd).ifBlank { prefs.cwd }
         prefs.activeCwd = cwd
-        sseJob?.cancel()
+        stopSse()
         stopLeaseLoop()
         clearUiRequests()
         resetPendingDeltas()
         lastSeq = 0L
-        nextKey = 1L
+        nextKey.set(1L)
         _state.update {
             it.copy(
                 currentId = null, currentTitle = "", messages = emptyList(),
@@ -400,8 +412,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun startSse(id: String) {
+    /**
+     * 显式关闭 SSE 订阅（A2-P0-1）。events() 的读循环是阻塞 read，只 cancel 协程不会中断它，
+     * 必须同时 cancel okhttp Call，否则连接与 IO 线程会一直留在后台。
+     */
+    private fun stopSse() {
+        val session = sseSession
+        sseSession = null
+        session?.call?.cancel()
+        session?.call = null
         sseJob?.cancel()
+        sseJob = null
+    }
+
+    private fun startSse(id: String) {
+        stopSse()
+        val session = SseSession(id)
+        sseSession = session
         sseReady = CompletableDeferred()
         var since = lastSeq
         var first = true
@@ -412,15 +439,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             launch {
                 while (isActive) {
                     delay(FRAME_CHECK_MS)
-                    val seen = lastFrameAt
+                    val seen = session.lastFrameAt
                     if (seen > 0 && System.currentTimeMillis() - seen > FRAME_SILENCE_MS) {
-                        activeSseCall?.cancel()
+                        session.call?.cancel()
                     }
                 }
             }
             while (isActive && _state.value.currentId == id) {
                 val apiNow = ensureApi()
-                lastFrameAt = System.currentTimeMillis()
+                session.lastFrameAt = System.currentTimeMillis()
                 try {
                     apiNow.events(
                         id = id,
@@ -433,10 +460,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         },
                         onEvent = { seq, obj ->
                             if (seq > lastSeq) lastSeq = seq
-                            applyEvent(id, obj)
+                            applyEvent(session, obj)
                         },
-                        onFrame = { lastFrameAt = System.currentTimeMillis() },
-                        onCallStarted = { call -> activeSseCall = call },
+                        onFrame = { session.lastFrameAt = System.currentTimeMillis() },
+                        onCallStarted = { call -> session.call = call },
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -449,7 +476,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         break
                     }
                 }
-                activeSseCall = null
+                session.call = null
                 if (lastSeq > 0) since = lastSeq
                 if (!isActive || _state.value.currentId != id) break
                 // 断线：未答的扩展对话框一律作废（卡片不清会一直盖着已不存在的请求）
@@ -550,8 +577,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if ((typed.isEmpty() && atts.isEmpty()) || st0.streaming) return
         val body = typed.ifEmpty { if (atts.any { it.isImage }) "请看这些图片。" else "请查看附件。" }
         stopSpeaking()
+        // 新会话必须有工作目录：不再静默回退到个人默认路径，空就给明确提示。
+        if (st0.currentId == null && st0.activeCwd.ifBlank { prefs.cwd }.isBlank()) {
+            _state.update { it.copy(error = "还没有工作目录：先在设置里填默认工作目录，或从抽屉选一个工作区") }
+            return
+        }
         val attachmentNote = atts.joinToString("") { "\n\n📎 ${it.name}" }
-        val key = nextKey++
+        val key = nextKey.incrementAndGet()
         _state.update {
             it.copy(
                 messages = it.messages + ChatMessage(key, "user", body + attachmentNote),
@@ -610,7 +642,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         promptText += paths.joinToString("") { "\n\n[附件] $it" }
                     }
                 }
-                withContext(Dispatchers.IO) { apiNow.prompt(id, promptText, images) }
+                withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) { apiNow.prompt(id, promptText, images) }
+                } ?: run {
+                    _state.update {
+                        it.copy(
+                            streaming = false, statusText = null,
+                            error = "发送超时（${PROMPT_TIMEOUT_MS / 60_000} 分钟无响应），请检查服务端",
+                        )
+                    }
+                    return@launch
+                }
                 _state.update { it.copy(statusText = "思考中…", serverOk = true) }
                 refreshSessions()
             } catch (e: CancellationException) {
@@ -619,7 +661,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         streaming = false, statusText = null,
-                        messages = it.messages + ChatMessage(nextKey++, "error", e.message ?: "发送失败"),
+                        messages = it.messages + ChatMessage(nextKey.incrementAndGet(), "error", e.message ?: "发送失败"),
                     )
                 }
             }
@@ -815,18 +857,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.exporting) return
         _state.update { it.copy(exporting = true, statusText = "正在导出…", warnBanner = null) }
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val apiNow = ensureApi()
-                    val exported = apiNow.exportSession(id)
-                    // GET /v1/files 已上线：直接拿导出 HTML 的字节（403/404 分开报）
-                    val bytes = apiNow.download(exported.path)
-                    val name = exported.path.substringAfterLast('/').ifBlank { "session-$id.html" }
-                    val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
-                    File(dir, name).apply { writeBytes(bytes) }
+            val result = withTimeoutOrNull(EXPORT_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val apiNow = ensureApi()
+                        val exported = apiNow.exportSession(id)
+                        // GET /v1/files 已上线：直接拿导出 HTML 的字节（403/404 分开报）
+                        val bytes = apiNow.download(exported.path)
+                        val name = exported.path.substringAfterLast('/').ifBlank { "session-$id.html" }
+                        val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
+                        File(dir, name).apply { writeBytes(bytes) }
+                    }
                 }
             }
             _state.update { it.copy(exporting = false, statusText = null) }
+            if (result == null) {
+                _state.update {
+                    it.copy(
+                        warnBanner = "导出超时（${EXPORT_TIMEOUT_MS / 1000} s 无响应），请重试",
+                        warnLevel = BannerLevel.WARN,
+                    )
+                }
+                return@launch
+            }
             result.onSuccess { file ->
                 _state.update { it.copy(shareFile = file.absolutePath) }
             }.onFailure { err ->
@@ -853,7 +906,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun applyEvent(id: String, e: JSONObject) {
+    private fun applyEvent(session: SseSession, e: JSONObject) {
+        val id = session.id
+        // 旧连接（已被 stopSse 取消）的迟到帧整帧丢弃：它既不属于当前会话，也不该碰当前缓冲。
+        if (sseSession !== session) return
         val type = e.optString("type")
         // 除流式增量以外的任何事件都是「屏障」：先把缓存的增量落地，保证顺序（text_end 会用全文覆盖，
         // 但也可能先来 tool_call/status 之类，不能让它跑到已收到的文本前面）。
@@ -865,7 +921,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (text.isBlank()) return
                 if (_state.value.messages.lastOrNull()?.let { it.role == "user" && it.text == text } == true) return
                 _state.update {
-                    it.copy(messages = it.messages + ChatMessage(nextKey++, "user", text), streaming = true)
+                    it.copy(messages = it.messages + ChatMessage(nextKey.incrementAndGet(), "user", text), streaming = true)
                 }
             }
 
@@ -873,14 +929,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (_state.value.messages.lastOrNull()?.let { it.role == "assistant" && it.streaming } == true) return
                 _state.update {
                     it.copy(
-                        messages = it.messages + ChatMessage(nextKey++, "assistant", streaming = true),
+                        messages = it.messages + ChatMessage(nextKey.incrementAndGet(), "assistant", streaming = true),
                         streaming = true,
                     )
                 }
             }
 
-            "text_delta" -> queueDelta(id, e.optString("delta"), thinking = false)
-            "thinking_delta" -> queueDelta(id, e.optString("delta"), thinking = true)
+            "text_delta" -> queueDelta(session, e.optString("delta"), thinking = false)
+            "thinking_delta" -> queueDelta(session, e.optString("delta"), thinking = true)
 
             "text_end" -> setLastAssistant(text = e.optString("text"))
             "thinking_end" -> setLastAssistant(reasoning = e.optString("text"))
@@ -909,7 +965,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         })
                     } else if (text.isNotBlank()) {
                         s.copy(messages = s.messages + ChatMessage(
-                            nextKey++, "assistant", text,
+                            nextKey.incrementAndGet(), "assistant", text,
                             usage = usage, model = model, provider = provider, durationMs = duration,
                         ))
                     } else s
@@ -933,7 +989,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (idx < 0) {
                             s.copy(
                                 messages = s.messages + ChatMessage(
-                                    nextKey++, "tool",
+                                    nextKey.incrementAndGet(), "tool",
                                     toolId = tid, toolName = name, text = summary, elapsedMs = elapsed,
                                 )
                             )
@@ -948,7 +1004,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         messages = it.messages + ChatMessage(
-                            nextKey++, "tool",
+                            nextKey.incrementAndGet(), "tool",
                             toolId = tid,
                             toolName = name,
                             toolDone = e.optString("type") == "tool_call",
@@ -974,7 +1030,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (!replay) return@update s
                         s.copy(
                             messages = s.messages + ChatMessage(
-                                nextKey++, "tool",
+                                nextKey.incrementAndGet(), "tool",
                                 toolId = tid,
                                 toolName = e.optString("name").ifBlank { "tool" },
                                 text = preview,
@@ -1018,7 +1074,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         streaming = false, statusText = null,
-                        messages = it.messages + ChatMessage(nextKey++, "error", msg),
+                        messages = it.messages + ChatMessage(nextKey.incrementAndGet(), "error", msg),
                     )
                 }
             }
@@ -1113,22 +1169,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 整屏重组，实测流式期间 CPU 中位 ~80%。这里把增量先攒进缓冲区，最多每 [DELTA_FLUSH_MS] 落一次状态，
      * 传输层的 token 频率（~30-100/s）被压到约 30 次/秒的重组上限，且不改变最终文本。
      */
-    private fun queueDelta(id: String, delta: String, thinking: Boolean) {
+    private fun queueDelta(session: SseSession, delta: String, thinking: Boolean) {
         if (delta.isEmpty()) return
         if (perfDebug) android.util.Log.d("PIHUB_PERF", "delta n=${delta.length}")
         val interval = deltaFlushMs()
         if (interval <= 0L) {
             // A/B 对照开关：`adb shell setprop debug.pihub.deltaflush 0` = 关闭合批（老行为，逐 delta 更新）
-            appendDeltaNow(id, delta, thinking)
+            appendDeltaNow(session, delta, thinking)
             return
         }
-        synchronized(pendingLock) {
-            if (pendingOwner != id) {
-                pendingText.setLength(0)
-                pendingThinking.setLength(0)
-                pendingOwner = id
-            }
-            (if (thinking) pendingThinking else pendingText).append(delta)
+        synchronized(session.lock) {
+            (if (thinking) session.pendingThinking else session.pendingText).append(delta)
         }
         if (flushJob?.isActive != true) {
             flushJob = viewModelScope.launch {
@@ -1136,8 +1187,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 while (isActive) {
                     delay(interval)
                     flushPendingDeltas()
-                    val empty = synchronized(pendingLock) {
-                        pendingText.isEmpty() && pendingThinking.isEmpty()
+                    val cur = sseSession ?: break
+                    val empty = synchronized(cur.lock) {
+                        cur.pendingText.isEmpty() && cur.pendingThinking.isEmpty()
                     }
                     if (empty) break
                 }
@@ -1145,26 +1197,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 把缓冲区里攒的增量一次并进最后一条 streaming assistant 消息；空缓冲或会话已切换则丢弃。 */
+    /**
+     * 把当前订阅缓冲区里攒的增量一次并进最后一条 streaming assistant 消息；空缓冲或会话已切换则丢弃。
+     * 缓冲区按 [SseSession] 归属，旧连接的迟到增量不会在这里被并进新会话。
+     */
     private fun flushPendingDeltas() {
-        val owner: String?
+        val session = sseSession ?: return
         val text: String
         val thinking: String
-        synchronized(pendingLock) {
-            owner = pendingOwner
-            text = pendingText.toString()
-            thinking = pendingThinking.toString()
-            pendingText.setLength(0)
-            pendingThinking.setLength(0)
-            pendingOwner = null
+        synchronized(session.lock) {
+            text = session.pendingText.toString()
+            thinking = session.pendingThinking.toString()
+            session.pendingText.setLength(0)
+            session.pendingThinking.setLength(0)
         }
-        if (owner == null || (text.isEmpty() && thinking.isEmpty())) return
+        if (text.isEmpty() && thinking.isEmpty()) return
         if (perfDebug) android.util.Log.d("PIHUB_PERF", "flush text=${text.length} think=${thinking.length}")
-        if (_state.value.currentId != owner) return
+        if (_state.value.currentId != session.id) return
         // 第一条增量才需要动 UiState（补一条 streaming 占位）；之后只更新草稿 flow。
         var msg = _state.value.messages.lastOrNull { it.role == "assistant" && it.streaming }
         if (msg == null) {
-            val created = ChatMessage(nextKey++, "assistant", streaming = true)
+            val created = ChatMessage(nextKey.incrementAndGet(), "assistant", streaming = true)
             _state.update { s ->
                 s.copy(
                     messages = s.messages + created,
@@ -1204,14 +1257,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 关闭合批时的老路径：来一个 delta 就落一次状态（A/B 对照用）。 */
-    private fun appendDeltaNow(id: String, delta: String, thinking: Boolean) {
-        synchronized(pendingLock) {
-            if (pendingOwner != id) {
-                pendingText.setLength(0)
-                pendingThinking.setLength(0)
-                pendingOwner = id
-            }
-            (if (thinking) pendingThinking else pendingText).append(delta)
+    private fun appendDeltaNow(session: SseSession, delta: String, thinking: Boolean) {
+        synchronized(session.lock) {
+            (if (thinking) session.pendingThinking else session.pendingText).append(delta)
         }
         flushPendingDeltas()
     }
@@ -1230,11 +1278,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 丢缓冲（切会话/新建对话时），防止上一会话的增量串到新会话。 */
     private fun resetPendingDeltas() {
-        synchronized(pendingLock) {
-            pendingText.setLength(0)
-            pendingThinking.setLength(0)
-            pendingOwner = null
+        sseSession?.let { session ->
+            synchronized(session.lock) {
+                session.pendingText.setLength(0)
+                session.pendingThinking.setLength(0)
+            }
         }
+        flushJob?.cancel()
+        flushJob = null
         _draft.value = null
     }
 
@@ -1344,23 +1395,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 底栏「插件」弹层：拉 `/v1/extensions` + 补拉模型表。 */
+    /** 底栏「插件」弹层：拉 `/v1/plugins`（主机已安装 + hub 已加载 + 接入点），再补拉模型表。 */
     fun refreshExtensions() {
         if (!prefs.hasConfig()) return
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { Pair(ensureApi().extensions(), ensureApi().models()) }
+                runCatching { Pair(ensureApi().plugins(), ensureApi().models()) }
             }
             result.onSuccess { (info, models) ->
                 _state.update {
                     it.copy(
-                        extensions = info,
-                        extensionsError = null,
+                        plugins = info,
+                        pluginsError = null,
                         models = models.ifEmpty { it.models },
                     )
                 }
             }.onFailure { err ->
-                _state.update { it.copy(extensionsError = err.message ?: "插件列表加载失败") }
+                _state.update { it.copy(pluginsError = err.message ?: "插件列表加载失败") }
             }
         }
     }
@@ -1596,6 +1647,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        // 退到后台/进程回收也要关掉阻塞中的 SSE，否则连接会跟着进程下次启动前一直挂着。
+        stopSse()
+        flushJob?.cancel()
         stopLeaseLoop()
         ttsEngine?.shutdown()
         super.onCleared()
@@ -1641,6 +1695,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val SESSIONS_THROTTLE_MS = 5_000L
         /** 流式增量合批间隔（≈30 fps）：压低整屏重组频率，又不让文字看起来一顿一顿。 */
         const val DELTA_FLUSH_MS = 33L
+        /** prompt 的本地兜底上界（与 Api.kt 的 7 min callTimeout 对齐，防 streaming 永久卡住）。 */
+        const val PROMPT_TIMEOUT_MS = 7 * 60_000L
+        /** 导出（export + 下载）的本地兜底：超时就复位 exporting 并报错，不再无限「正在导出…」。 */
+        const val EXPORT_TIMEOUT_MS = 120_000L
     }
 }
 

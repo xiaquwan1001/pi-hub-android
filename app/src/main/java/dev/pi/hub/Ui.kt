@@ -15,8 +15,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -69,6 +67,8 @@ import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -93,6 +93,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -118,6 +119,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -185,6 +189,16 @@ fun AppRoot(vm: AppViewModel) {
 
 /* ------------------------------- Connect ------------------------------- */
 
+/** 当前 composition 所在 Activity（Compose 不直接给，得沿 ContextWrapper 往上找）。 */
+private fun android.content.Context.findActivity(): android.app.Activity? {
+    var ctx: android.content.Context = this
+    while (ctx is android.content.ContextWrapper) {
+        if (ctx is android.app.Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
 @Composable
 fun ConnectScreen(
     editing: Boolean,
@@ -200,9 +214,17 @@ fun ConnectScreen(
     onBack: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    var url by rememberSaveable { mutableStateOf(initialUrl.ifBlank { "http://192.168.42.97:6768" }) }
+    // 这一屏含 token / 服务器地址：截图、录屏、最近任务缩略图都不该带出去（A2-P0-4）。
+    // 只在这一屏加 FLAG_SECURE，退出时 remove：不能把整个会话页都变成安全窗口。
+    val activity = LocalContext.current.findActivity()
+    DisposableEffect(activity) {
+        activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+    var url by rememberSaveable { mutableStateOf(initialUrl.ifBlank { "http://127.0.0.1:6768" }) }
     var token by rememberSaveable { mutableStateOf(initialToken) }
-    var cwd by rememberSaveable { mutableStateOf(initialCwd.ifBlank { "/home/xuqianhui" }) }
+    // 默认工作目录不再预设个人路径（出厂为空，由用户/工作区决定）
+    var cwd by rememberSaveable { mutableStateOf(initialCwd) }
 
     Column(
         Modifier
@@ -237,11 +259,11 @@ fun ConnectScreen(
         Text("连接你电脑上的 Agent", fontSize = 14.sp, color = c.secondary)
         Spacer(Modifier.height(32.dp))
 
-        Field("服务器地址", url, { url = it }, placeholder = "http://192.168.42.97:6768")
+        Field("服务器地址", url, { url = it }, placeholder = "http://127.0.0.1:6768")
         Spacer(Modifier.height(12.dp))
         Field("访问令牌", token, { token = it }, placeholder = "~/.config/pi-hub/token", secret = true)
         Spacer(Modifier.height(12.dp))
-        Field("默认工作目录", cwd, { cwd = it }, placeholder = "/home/xuqianhui")
+        Field("默认工作目录", cwd, { cwd = it }, placeholder = "/path/to/your/project")
         Spacer(Modifier.height(20.dp))
 
         // 字号四档：跟随系统 / 小 / 标准 / 大 / 特大（只缩放 sp，dp 布局不变）
@@ -310,6 +332,8 @@ private fun Field(
     secret: Boolean = false,
 ) {
     val c = LocalPiColors.current
+    // secret 字段默认密文显示，点眼睛临时看到明文（A2-P0-4：截图/肩萨带不走 token）
+    var reveal by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Text(label, fontSize = 13.sp, color = c.secondary, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
         OutlinedTextField(
@@ -319,6 +343,24 @@ private fun Field(
             placeholder = { Text(placeholder, fontSize = 14.sp, color = c.secondary.copy(alpha = 0.6f)) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
+            visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = if (secret) {
+                androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Password)
+            } else {
+                androidx.compose.foundation.text.KeyboardOptions.Default
+            },
+            trailingIcon = if (secret) {
+                {
+                    IconButton(onClick = { reveal = !reveal }) {
+                        Icon(
+                            if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = if (reveal) "隐藏" else "显示",
+                            tint = c.secondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            } else null,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
         )
     }
@@ -717,8 +759,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     }
     if (showExtensionsSheet) {
         ExtensionsSheet(
-            extensions = st.extensions,
-            extensionsError = st.extensionsError,
+            plugins = st.plugins,
+            pluginsError = st.pluginsError,
             fallbackCommands = st.commands.filter { it.source == "extension" },
             onDismiss = { showExtensionsSheet = false },
         )
@@ -1015,11 +1057,14 @@ private fun ModelSheet(
     )
 }
 
-/** 插件弹层：展示 /v1/extensions 结果；旧服务端兜底列 extension 来源的命令。 */
+/**
+ * 插件弹层（PLAN §3 / 需求 5）：三段只读语义——主机已安装 / 本机 hub 已加载 / 客户端接入点。
+ * 空 host 与空 hub 分别给准确文案（旧版一律「没有加载任何插件」是「no extension」误报的来源）。
+ */
 @Composable
 private fun ExtensionsSheet(
-    extensions: ExtensionsInfo?,
-    extensionsError: String?,
+    plugins: PluginsInfo?,
+    pluginsError: String?,
     fallbackCommands: List<SlashCommand>,
     onDismiss: () -> Unit,
 ) {
@@ -1028,54 +1073,11 @@ private fun ExtensionsSheet(
         onDismissRequest = onDismiss,
         title = { Text("插件") },
         text = {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 when {
-                    extensions != null -> {
-                        if (extensions.extensions.isEmpty()) {
-                            Text("没有加载任何插件。", fontSize = 13.sp, color = c.secondary)
-                        }
-                        extensions.extensions.forEach { ext ->
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(if (ext.ok) c.success else c.danger))
-                                Spacer(Modifier.width(8.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        ext.path,
-                                        fontSize = 13.sp,
-                                        color = c.onBackground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (ext.error != null) {
-                                        Text(
-                                            ext.error,
-                                            fontSize = 11.sp,
-                                            color = c.danger,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (extensions.extras.isNotEmpty()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "启动参数：" + extensions.extras.joinToString(", "),
-                                fontSize = 11.sp,
-                                color = c.secondary,
-                            )
-                        }
-                        if (extensions.source.isNotBlank()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text("来源：${extensions.source}", fontSize = 11.sp, color = c.secondary)
-                        }
-                    }
-                    extensionsError != null -> {
-                        Text(extensionsError, fontSize = 13.sp, color = c.danger)
+                    plugins != null -> PluginsBody(plugins)
+                    pluginsError != null -> {
+                        Text(pluginsError, fontSize = 13.sp, color = c.danger)
                         if (fallbackCommands.isNotEmpty()) {
                             Spacer(Modifier.height(10.dp))
                             Text("可用插件命令", fontSize = 11.sp, color = c.secondary)
@@ -1113,6 +1115,135 @@ private fun ExtensionsSheet(
             TextButton(onClick = onDismiss) { Text("关闭", color = c.primary) }
         },
     )
+}
+
+/** 插件弹层三段的正文（与 [ExtensionsSheet] 拆开，避免一个 when 里接 80 行 UI）。 */
+@Composable
+private fun PluginsBody(info: PluginsInfo) {
+    val c = LocalPiColors.current
+    // 旧服务端（无 /v1/plugins）必须显式标注，否则用户会误以为「主机上一个插件都没装」
+    if (info.legacy) {
+        Text(
+            "旧服务端：没有 /v1/plugins，主机侧插件无法浏览（只能看 hub 已加载）。",
+            fontSize = 11.sp,
+            color = c.warn,
+        )
+        Spacer(Modifier.height(8.dp))
+    }
+
+    /* ---- ① 主机已安装（只读） ---- */
+    PluginSectionTitle("主机已安装（只读）")
+    val host = info.host
+    if (info.legacy) {
+        Text("未知（旧服务端）", fontSize = 12.sp, color = c.secondary)
+    } else if (host.total == 0) {
+        Text("主机未配置 pi 包或扩展（~/.pi/agent 下没有 settings 包/npm 包/本地包）。", fontSize = 12.sp, color = c.secondary)
+    } else {
+        host.agentDir?.let {
+            Text("目录 $it", fontSize = 10.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+        }
+        (host.settingsPackages + host.extensions + host.npmPackages + host.localPackages).forEach { e ->
+            PluginRow(name = e.name, kind = e.kind, detail = e.detail, bad = !e.exists)
+        }
+        if (host.truncated) {
+            Spacer(Modifier.height(4.dp))
+            Text("列表过长，只显示前 200 条。", fontSize = 11.sp, color = c.secondary)
+        }
+    }
+    if (host.errors.isNotEmpty()) {
+        Spacer(Modifier.height(6.dp))
+        Text("读取失败 ${host.errors.size} 项：", fontSize = 11.sp, color = c.danger)
+        host.errors.take(3).forEach {
+            Text(it, fontSize = 11.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    /* ---- ② 本机 hub 已加载 ---- */
+    PluginSectionTitle("本机 hub 已加载")
+    val hub = info.hub
+    if (hub.extensions.isEmpty()) {
+        Text(
+            "hub 没加载任何扩展（启动参数里没有 -e）；这不等于主机上没装插件。",
+            fontSize = 12.sp,
+            color = c.secondary,
+        )
+    } else {
+        hub.extensions.forEach { ext ->
+            PluginRow(name = ext.name, kind = if (ext.ok) "已加载" else "加载失败", detail = ext.path, bad = !ext.ok)
+            ext.error?.let {
+                Text("  $it", fontSize = 10.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    if (hub.extras.isNotEmpty()) {
+        Spacer(Modifier.height(4.dp))
+        Text("启动参数：" + hub.extras.joinToString(", "), fontSize = 11.sp, color = c.secondary)
+    }
+    if (hub.source.isNotBlank()) {
+        Text("来源：${hub.source}", fontSize = 11.sp, color = c.secondary)
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    /* ---- ③ 客户端接入点 ---- */
+    PluginSectionTitle("客户端接入点")
+    if (info.clientIntegrationPoints.isEmpty()) {
+        Text(
+            if (info.legacy) "未知（旧服务端）" else "服务端未声明接入点。",
+            fontSize = 12.sp,
+            color = c.secondary,
+        )
+    } else {
+        info.clientIntegrationPoints.forEach { p ->
+            PluginRow(name = p.name, kind = "只读", detail = p.source, bad = false)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text("接入点是客户端这边已接的扩展能力，不是主机上已装的插件。", fontSize = 10.sp, color = c.secondary)
+    }
+}
+
+@Composable
+private fun PluginSectionTitle(text: String) {
+    val c = LocalPiColors.current
+    Text(
+        text,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        color = c.primary,
+        modifier = Modifier.padding(bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun PluginRow(name: String, kind: String, detail: String?, bad: Boolean) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(if (bad) c.danger else c.success))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name,
+                    fontSize = 13.sp,
+                    color = c.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(kind, fontSize = 10.sp, color = c.secondary)
+            }
+            if (!detail.isNullOrBlank()) {
+                Text(detail, fontSize = 10.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
 }
 
 @Composable
@@ -1641,7 +1772,6 @@ private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) ->
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InputBar(
     value: String,
@@ -1706,12 +1836,12 @@ private fun InputBar(
             }
         }
         var reasoningMenu by remember { mutableStateOf(false) }
-        // 窄屏（含「ctx」chip 与特大字号）一行放不下四个 chip，横滑看不见最后一个是旧座点；
-        // 改成自动换行，换行后仍保持 8dp 间距。
-        FlowRow(
-            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        // 单行横滑（PLAN §4）：四个 chip 永远不换行，窄屏/特大字号下拉到末尾也能看到。
+        // 可点高度由 chip 自身的 vertical padding（7dp）+ 15sp/12sp 文字撑到 ≥40dp。
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             // 上下文占用 chip：>70% 橙、>85% 红；点开复用用量弹窗（含 tokens/窗口/费用/轮数）
             if (contextUsage != null) {

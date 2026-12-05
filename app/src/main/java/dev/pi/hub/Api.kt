@@ -131,6 +131,43 @@ data class ExtensionsInfo(
     val source: String,
 )
 
+data class ClientIntegrationPoint(val id: String, val name: String, val source: String)
+
+/** 主机侧插件条目（`/v1/plugins` 的 host 段）：只读展示 name + kind。 */
+data class HostPluginEntry(
+    val name: String,
+    /** 来源分类文案：settings 包 / 扩展 / npm 包 / 本地包。 */
+    val kind: String,
+    /** 附加信息（版本、scope、路径），可空。 */
+    val detail: String? = null,
+    val exists: Boolean = true,
+)
+
+/** `GET /v1/plugins` 的 host 段：主机上「AI 装过」的插件（只读，绝不写入）。 */
+data class HostPlugins(
+    val agentDir: String? = null,
+    val settingsPackages: List<HostPluginEntry> = emptyList(),
+    val extensions: List<HostPluginEntry> = emptyList(),
+    val npmPackages: List<HostPluginEntry> = emptyList(),
+    val localPackages: List<HostPluginEntry> = emptyList(),
+    val errors: List<String> = emptyList(),
+    val truncated: Boolean = false,
+) {
+    val total: Int
+        get() = settingsPackages.size + extensions.size + npmPackages.size + localPackages.size
+}
+
+/**
+ * `/v1/plugins`（契约见 PLAN §3）：主机已安装 / 本机 hub 已加载 / 客户端接入点。
+ * [legacy] = 服务端没有 `/v1/plugins`，退回 `/v1/extensions` 拼出来的一份（面板要标注「旧服务端」）。
+ */
+data class PluginsInfo(
+    val host: HostPlugins,
+    val hub: ExtensionsInfo,
+    val clientIntegrationPoints: List<ClientIntegrationPoint>,
+    val legacy: Boolean = false,
+)
+
 fun normalizeBaseUrl(raw: String): String {
     var s = raw.trim()
     if (s.isEmpty()) return s
@@ -149,11 +186,19 @@ private fun httpError(code: Int, raw: String): HubHttpException {
 }
 
 class HubApi(@Volatile var cfg: HubConfig) {
+    // readTimeout 不能是 0（无限）：服务端挂住/链路半开时 execute() 会永久阻塞（A2-P0-3）。
     private val http = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        .build()
+
+    /** `prompt` 专用：服务端会一直等到这轮跑完（最长 5 min），主客户端的 60 s 不够。 */
+    private val httpPrompt = http.newBuilder()
+        .readTimeout(6, TimeUnit.MINUTES)
+        .callTimeout(7, TimeUnit.MINUTES)
         .build()
 
     private fun req(path: String, method: String = "GET", body: JSONObject? = null): Request {
@@ -169,8 +214,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
         return b.build()
     }
 
-    private fun execute(request: Request): JSONObject {
-        http.newCall(request).execute().use { resp ->
+    private fun execute(request: Request, client: OkHttpClient = http): JSONObject {
+        client.newCall(request).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val obj = runCatching { JSONObject(text) }.getOrNull()
             if (!resp.isSuccessful) throw httpError(resp.code, text)
@@ -376,7 +421,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             }
             body.put("images", arr)
         }
-        return execute(req("/v1/sessions/$id/prompt", "POST", body))
+        return execute(req("/v1/sessions/$id/prompt", "POST", body), httpPrompt)
     }
 
     /** 文档附件：原始二进制上传到 hub，返回电脑上的绝对路径。 */
@@ -517,7 +562,12 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
     fun extensions(): ExtensionsInfo {
         val obj = execute(req("/v1/extensions"))
-        val arr = obj.optJSONArray("extensions") ?: JSONArray()
+        return extensionsFrom(obj)
+    }
+
+    private fun extensionsFrom(obj: JSONObject): ExtensionsInfo {
+        // `/v1/extensions` 用 `extensions`，`/v1/plugins` 的 hub 段用 `loaded`（同一形状）
+        val arr = obj.optJSONArray("extensions") ?: obj.optJSONArray("loaded") ?: JSONArray()
         val list = ArrayList<HubExtension>(arr.length())
         for (i in 0 until arr.length()) {
             val e = arr.optJSONObject(i) ?: continue
@@ -530,6 +580,107 @@ class HubApi(@Volatile var cfg: HubConfig) {
         val extras = ArrayList<String>()
         obj.optJSONArray("extras")?.let { a -> for (i in 0 until a.length()) extras += a.optString(i) }
         return ExtensionsInfo(list, extras, obj.optString("source"))
+    }
+
+    /**
+     * `GET /v1/plugins`（PLAN §3）。服务端没有这个路由（旧服务端回 4xx）时回退：
+     * 用 `/v1/extensions` 填 hub 段，host 段为空，并标 `legacy=true`——面板据此显式标注「旧服务端」。
+     */
+    fun plugins(): PluginsInfo {
+        val obj = runCatching { execute(req("/v1/plugins")) }.getOrElse { err ->
+            if (err is HubHttpException && err.code in 400..499) {
+                return PluginsInfo(
+                    host = HostPlugins(),
+                    hub = extensions(),
+                    clientIntegrationPoints = emptyList(),
+                    legacy = true,
+                )
+            }
+            throw err
+        }
+        val hostObj = obj.optJSONObject("host") ?: JSONObject()
+        val errors = ArrayList<String>()
+        obj.optJSONArray("errors")?.let { a ->
+            for (i in 0 until a.length()) {
+                val e = a.optJSONObject(i) ?: continue
+                val path = e.optString("path")
+                val msg = e.optString("error")
+                errors += if (path.isBlank()) msg else "$path: $msg"
+            }
+        }
+        val settings = ArrayList<HostPluginEntry>()
+        hostObj.optJSONArray("settingsPackages")?.let { a ->
+            for (i in 0 until a.length()) {
+                val e = a.optJSONObject(i) ?: continue
+                val source = e.optString("source").ifBlank { e.optString("name") }
+                settings += HostPluginEntry(
+                    name = source.ifBlank { "(未命名)" },
+                    kind = "settings 包",
+                    detail = e.optStringOrNull("scope"),
+                    exists = e.optBoolean("exists", true),
+                )
+            }
+        }
+        val ext = ArrayList<HostPluginEntry>()
+        hostObj.optJSONArray("extensions")?.let { a ->
+            for (i in 0 until a.length()) {
+                val e = a.optJSONObject(i) ?: continue
+                val path = e.optString("path")
+                ext += HostPluginEntry(
+                    name = e.optStringOrNull("name") ?: path.substringAfterLast('/').ifBlank { path },
+                    kind = "扩展·" + (e.optStringOrNull("kind") ?: "unknown"),
+                    detail = path,
+                    exists = e.optBoolean("exists", true),
+                )
+            }
+        }
+        val npm = ArrayList<HostPluginEntry>()
+        hostObj.optJSONArray("npmPackages")?.let { a ->
+            for (i in 0 until a.length()) {
+                val e = a.optJSONObject(i) ?: continue
+                npm += HostPluginEntry(
+                    name = e.optString("name").ifBlank { "(未命名)" },
+                    kind = "npm 包",
+                    detail = e.optStringOrNull("version"),
+                )
+            }
+        }
+        val local = ArrayList<HostPluginEntry>()
+        hostObj.optJSONArray("localPackages")?.let { a ->
+            for (i in 0 until a.length()) {
+                val e = a.optJSONObject(i) ?: continue
+                val path = e.optString("path")
+                local += HostPluginEntry(
+                    name = e.optStringOrNull("name") ?: path.substringAfterLast('/').ifBlank { path },
+                    kind = "本地包",
+                    detail = path,
+                )
+            }
+        }
+        val points = ArrayList<ClientIntegrationPoint>()
+        obj.optJSONArray("clientIntegrationPoints")?.let { a ->
+            for (i in 0 until a.length()) {
+                val p = a.optJSONObject(i) ?: continue
+                points += ClientIntegrationPoint(
+                    id = p.optString("id"),
+                    name = p.optString("name").ifBlank { p.optString("id") },
+                    source = p.optString("source"),
+                )
+            }
+        }
+        return PluginsInfo(
+            host = HostPlugins(
+                agentDir = hostObj.optStringOrNull("agentDir"),
+                settingsPackages = settings,
+                extensions = ext,
+                npmPackages = npm,
+                localPackages = local,
+                errors = errors,
+                truncated = hostObj.optBoolean("truncated"),
+            ),
+            hub = obj.optJSONObject("hub")?.let { extensionsFrom(it) } ?: extensionsFrom(JSONObject()),
+            clientIntegrationPoints = points,
+        )
     }
 
     /**
@@ -548,6 +699,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
         onFrame: () -> Unit = {},
         onCallStarted: (Call) -> Unit = {},
     ) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val selfJob = coroutineContext[kotlinx.coroutines.Job]
+        fun cancelled() = selfJob?.isActive == false
         val request = Request.Builder()
             .url("${cfg.baseUrl}/v1/sessions/$id/events?since=$since")
             .header("authorization", "Bearer ${cfg.token}")
@@ -558,41 +711,48 @@ class HubApi(@Volatile var cfg: HubConfig) {
         val sseClient = http.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
         val call = sseClient.newCall(request)
         onCallStarted(call)
-        call.execute().use { resp ->
-            if (!resp.isSuccessful) {
-                val raw = runCatching { resp.body?.string() }.getOrNull().orEmpty()
-                val msg = runCatching {
-                    JSONObject(raw).optJSONObject("error")?.optString("message")
-                }.getOrNull()?.takeIf { it.isNotBlank() }
-                throw HubHttpException(resp.code, msg ?: "events HTTP ${resp.code}")
-            }
-            val source = resp.body?.source() ?: throw IOException("empty body")
-            var boundarySeen = !firstConnect
-            var data = StringBuilder()
-            var eventId = -1L
-            while (true) {
-                val line = source.readUtf8Line() ?: break
-                onFrame()
-                when {
-                    line.isEmpty() -> {
-                        if (data.isNotEmpty()) {
-                            val raw = data.toString()
-                            data = StringBuilder()
-                            val obj = runCatching { JSONObject(raw) }.getOrNull()
-                            if (obj != null && boundarySeen) onEvent(eventId, obj)
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val raw = runCatching { resp.body?.string() }.getOrNull().orEmpty()
+                    val msg = runCatching {
+                        JSONObject(raw).optJSONObject("error")?.optString("message")
+                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                    throw HubHttpException(resp.code, msg ?: "events HTTP ${resp.code}")
+                }
+                val source = resp.body?.source() ?: throw IOException("empty body")
+                var boundarySeen = !firstConnect
+                var data = StringBuilder()
+                var eventId = -1L
+                while (true) {
+                    // 协程被取消（切会话/新建对话）时阻塞读不会自己返回：这里主动退出（A2-P0-1）
+                    if (cancelled()) break
+                    val line = source.readUtf8Line() ?: break
+                    onFrame()
+                    when {
+                        line.isEmpty() -> {
+                            if (data.isNotEmpty()) {
+                                val raw = data.toString()
+                                data = StringBuilder()
+                                val obj = runCatching { JSONObject(raw) }.getOrNull()
+                                if (obj != null && boundarySeen) onEvent(eventId, obj)
+                            }
+                            eventId = -1L
                         }
-                        eventId = -1L
-                    }
-                    line.startsWith(":") -> {
-                        if (!boundarySeen && line.contains("live")) {
-                            boundarySeen = true
-                            onLive()
+                        line.startsWith(":") -> {
+                            if (!boundarySeen && line.contains("live")) {
+                                boundarySeen = true
+                                onLive()
+                            }
                         }
+                        line.startsWith("id:") -> eventId = line.substring(3).trim().toLongOrNull() ?: -1L
+                        line.startsWith("data:") -> data.append(line.substring(5).trim())
                     }
-                    line.startsWith("id:") -> eventId = line.substring(3).trim().toLongOrNull() ?: -1L
-                    line.startsWith("data:") -> data.append(line.substring(5).trim())
                 }
             }
+        } finally {
+            // 正常断开也要走：把阻塞中的 Call 一并 cancel，socket/IO 线程不会留在后台（A2-P0-1）。
+            call.cancel()
         }
     }
 }
@@ -619,13 +779,15 @@ class Prefs(context: Context) {
     private val p: SharedPreferences = context.getSharedPreferences("pi-hub", Context.MODE_PRIVATE)
 
     var baseUrl: String
-        get() = p.getString("baseUrl", "http://192.168.42.97:6768") ?: ""
+        get() = p.getString("baseUrl", "http://127.0.0.1:6768") ?: ""
         set(v) = p.edit().putString("baseUrl", v).apply()
     var token: String
         get() = p.getString("token", "") ?: ""
         set(v) = p.edit().putString("token", v).apply()
+
+    /** 默认工作目录：不再预设个人路径（出厂值是空，由用户/工作区选择决定）。 */
     var cwd: String
-        get() = p.getString("cwd", "/home/xuqianhui") ?: "/home/xuqianhui"
+        get() = p.getString("cwd", "") ?: ""
         set(v) = p.edit().putString("cwd", v).apply()
     var autoRead: Boolean
         get() = p.getBoolean("autoRead", false)

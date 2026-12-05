@@ -51,7 +51,11 @@
 | 主界面「工作目录」可交互（最近 8 个 + 手动输入） | ✅ 点选即切工作区；`Prefs.recentCwds` |
 | 跟随系统深浅色 + 五档字号（跟随系统/小/标准/大/特大） | ✅ 只缩放 sp（`Density(density, fontScale)`），dp 布局不变；`Prefs.fontScale` |
 | 底栏模型切换（按 provider 分组，显示上下文窗口/推理标记） | ✅ `POST /v1/sessions/:id/model`；chip 显示当前模型别名 |
-| 底栏「插件」弹层（实际加载的扩展） | ✅ `GET /v1/extensions`（path/ok/error + 启动参数 + 来源）；旧服务端退回 `/v1/commands` 的 extension 条目 |
+| 底栏 chip 行（ctx → 推理 → 模型 → 插件） | ✅ 单行 `horizontalScroll` 不换行（窄屏/特大字号可拖到最后一项） |
+| 底栏「插件」弹层（三段只读） | ✅ `GET /v1/plugins`：**主机已安装（只读）**（settings 包/扩展/npm/本地包，含 `errors`）/ **本机 hub 已加载**（ok/error + 启动参数 + 来源）/ **客户端接入点**；旧服务端回退 `/v1/extensions` 并标注「旧服务端」 |
+| 凭据与截图防护 | ✅ token 输入框默认 `PasswordVisualTransformation` + 眼睛切换；`allowBackup="false"`；设置页 `FLAG_SECURE`（退出即 remove） |
+| SSE 连接生命周期 | ✅ `stopSse()` 统一 cancel 阻塞中的 Call（切会话/新建对话/onCleared）；帧时间戳与增量缓冲按订阅（`SseSession`）归属 |
+| 请求超时 | ✅ 主客户端 `readTimeout 30s` + `callTimeout 60s`；`prompt` 单独 6 min/7 min；导出 120 s 兜底复位 |
 | 抽屉返回键语义（打开时按返回 = 关抽屉） | ✅ `BackHandler(enabled = drawerState.isOpen)` |
 | 语音识别、后台通知、多模型切换 | ⬜ 未做（识别用输入法；模型切换已做） |
 
@@ -82,6 +86,8 @@ Gradle wrapper 固定 8.14.3（`gradle/wrapper/gradle-wrapper.properties`）。
 minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）。
 首次启动填服务器地址与 token（`~/.config/pi-hub/token`），或直接写
 `/data/data/dev.pi.hub/shared_prefs/pi-hub.xml`（调试用）。
+地址默认 `http://127.0.0.1:6768`（出厂值不含任何内网 IP），工作目录出厂为空——
+新会话必须先选工作区或在设置里填默认目录，不会静默落到某个个人路径。
 
 ## CI
 
@@ -144,6 +150,9 @@ JDK 21（temurin）+ `gradle/actions/setup-gradle@v4` + `android-actions/setup-a
    `{role,text,toolCalls,ts}`，与文件读取形状一致。
 4. **工具噪音**：历史里成对的 `toolCall`/`toolResult` 合并为一张可展开卡片；`tool_end` 用 preview 覆盖。
 5. **明文 HTTP**：daemon 无 TLS，客户端 `usesCleartextTraffic="true"`；出门请用 Tailscale/WireGuard。
+6. **凭据与截图**：token 存私有 `SharedPreferences` 且 `allowBackup="false"`（不随备份/换机迁移外流）；
+   设置页输框默认密文 + 眼睛切换，该页 `FLAG_SECURE`（退出即 remove，不会把会话页也变安全窗口）。
+   `EncryptedSharedPreferences`（需引 `androidx.security-crypto`）记入下一轮，本版未引依赖。
 
 ## 已验证（P40 Pro / Android 12 / 1200×2640）
 
