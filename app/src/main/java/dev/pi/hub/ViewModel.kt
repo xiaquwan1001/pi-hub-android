@@ -380,17 +380,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshCommands()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { ensureApi().history(session.id, limit = HISTORY_PAGE) }
+                runCatching { ensureApi().historyPage(session.id, limit = HISTORY_PAGE) }
             }
             if (_state.value.currentId != session.id) return@launch
-            result.onSuccess { hist ->
+            result.onSuccess { page ->
+                val hist = page.messages
                 nextKey.set((hist.maxOfOrNull { it.key } ?: 0L) + 1)
                 _state.update {
                     it.copy(
                         messages = hist,
                         loadingHistory = false,
                         // 服务端只支持「尾部 N 条」（没有 before/offset），拉满一页就认为可能还有更早的。
-                        historyTruncated = hist.size >= HISTORY_PAGE,
+                        // 用服务端原始条数判定，不能用展开后的行数（见 Api.HistoryPage 注释）
+                        historyTruncated = page.serverCount >= HISTORY_PAGE,
                         serverOk = true,
                     )
                 }

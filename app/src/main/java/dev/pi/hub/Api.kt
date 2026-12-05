@@ -325,9 +325,21 @@ class HubApi(@Volatile var cfg: HubConfig) {
         return out.distinctBy { it.id }
     }
 
-    fun history(id: String, limit: Int = 0): List<ChatMessage> {
+    /**
+     * 服务端返回的**原始消息条数**（不是展开成 ChatMessage 的行数）。
+     * 助手消息带 toolCalls 时会被展开成多行，工具结果又会并回卡片，所以两者数量不同；
+     * 判定「是否还有更早的」必须用 serverCount，否则 60 条里 25 条助手 + 34 条工具结果
+     * 展开后只有 33 行，会被误判成「没截断」（真机实测：LAZYTEST-61）。
+     */
+    data class HistoryPage(val messages: List<ChatMessage>, val serverCount: Int)
+
+    fun historyPage(id: String, limit: Int = 0): HistoryPage = parseHistory(id, limit)
+
+    fun history(id: String, limit: Int = 0): List<ChatMessage> = parseHistory(id, limit).messages
+
+    private fun parseHistory(id: String, limit: Int): HistoryPage {
         val obj = execute(req("/v1/sessions/$id/history?limit=$limit"))
-        val arr = obj.optJSONArray("messages") ?: return emptyList()
+        val arr = obj.optJSONArray("messages") ?: return HistoryPage(emptyList(), 0)
         val out = ArrayList<ChatMessage>()
         var key = 1L
         for (i in 0 until arr.length()) {
@@ -388,7 +400,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 }
             }
         }
-        return out
+        return HistoryPage(out, arr.length())
     }
 
     fun createSession(cwd: String): SessionItem {

@@ -160,38 +160,38 @@ adb -s <serial> shell pidof dev.pi.hub
 
 ---
 
-## 5 历史懒加载 60 条
+## 5 历史懒加载 60 条（复测 PASS，含一个真 bug）
 
-### 5.1 服务端事实
+### 5.1 首测 FAIL 的根因（L0 复测，2026-12-05 14:05）
+
+- 首测（B3，13:10）看不到按钮；服务端 `curl history?limit=60` = 60 条，与 UI 不符。
+- L0 打开 `01a24117`（改名为 `LAZYTEST-61` 便于定位）+ 临时埋点：请求确实是
+  `GET /v1/sessions/01a24117-.../history?limit=60`，但客户端 `rows=33`。
+- 真因：**判定用错了单位**。服务端返回 60 条**原始消息**，客户端把带 `toolCalls` 的 assistant
+  展开成多行、toolResult 又并回卡片，展开后只有 33 行 → `33 >= 60` 为假 → 按钮不出现。
+  （会话为 live 时 `get_messages` 形状不同，更容易触发这个错配。）
+
+### 5.2 修复
+
+- `Api.kt`：`historyPage()` 返回 `HistoryPage(messages, serverCount)`，`serverCount = arr.length()`；
+  `history()` 仍返回 `messages`（其余调用点不变）。
+- `ViewModel.kt`：`historyTruncated = page.serverCount >= HISTORY_PAGE`（不再用展开后的行数）。
+
+### 5.3 复测（同一台机）
 
 ```bash
-curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://127.0.0.1:6768/v1/sessions/01a24193-4a78-74e1-a952-652bdd9d2182/history?limit=60" \
-  | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["source"],len(d["messages"]))'
-# → file 60
+adb -s <serial> shell input tap 500 1420        # 打开 LAZYTEST-61
+adb -s <serial> shell uiautomator dump /sdcard/s.xml
+grep -c '加载更早的消息' /tmp/s2.xml            # 顶部 → 1
+# bounds: [448,438][753,505]
+adb -s <serial> shell input tap 600 470         # 点「加载更早的消息」
+adb -s <serial> shell uiautomator dump /sdcard/s.xml
+grep -c '加载更早' /tmp/s.xml                   # → 0（已全量替换）
+adb -s <serial> shell logcat -b crash -d | grep -c 'FATAL EXCEPTION'   # → 0
 ```
 
-同目录会话消息数（原始 jsonl 行数）：`01a24443…` 233、`01a243e5…` 375、`01a24193…` 573、`01a24117…` 256，均 >60。
-
-### 5.2 真机结果：**FAIL（未出现「加载更早」）**
-
-```bash
-# 打开会话「# 按 pi-hub-android/.pi/plans/ui-r2/TODO.…」（01a24193）
-adb -s <serial> shell input tap 500 1226
-# 连续下滑到列表顶端（40 次 + 80 次，均 60–100ms/次）
-for i in $(seq 1 40); do adb -s <serial> shell input swipe 1100 500 1100 1900 100; done
-for i in $(seq 1 80); do adb -s <serial> shell input swipe 1100 450 1100 1950 60; done
-adb -s <serial> shell uiautomator dump /sdcard/d.xml
-adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/r3-07-history-60.xml
-grep -c '加载更早的消息' /tmp/pi-hub-ui-r3/r3-07-history-60.xml   # → 0
-```
-
-- 顶端首条消息为 `read / Read image file`（`[53,372][1147,599]`），列表顶 `[53,326]` 之后直接是消息，**没有 `more-history` item**，也没有 `加载更早的消息` 文本。
-- 连续下滑 120 次后位置不再变化（dump 与上一次逐行相同），说明已到列表顶，不是「还没滑到」。
-- 截图 `r3-07-history-60.png`（会话页顶端，无按钮）；dump `r3-07-history-60.xml`。
-- 代码侧存在实现：`Ui.kt:1346-1358`（`if (st.historyTruncated) item(key="more-history")`）、`ViewModel.kt:390-393`（`historyTruncated = hist.size >= HISTORY_PAGE`，`HISTORY_PAGE=60`），但本机未触发。
-- 可能原因（未定）：当前可见会话走了 live `get_messages`（`source=live`，同一会话一次实际返回 0 条 / 60 条不稳定），或本轮安装的进程用 SSE 快照覆盖了 `messages`；需下一轮用非 live 的 disk 会话复测。**不在本文件里下结论。**
-- 本条按「真机未通过」记录，不阻塞 4a/4b/5/P0-1 的 PASS。
+截图 `/tmp/pi-hub-ui-r3/r3-08-history-loadmore.png`。
+结论：**PASS**（首测 FAIL 是客户端判定单位 bug，不是页面/服务端问题）。
 
 ---
 
