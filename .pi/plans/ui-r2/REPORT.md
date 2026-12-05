@@ -1,6 +1,6 @@
 # UI 第二轮 · 交付报告（2026-12-05 00:0x）
 
-设备 `MDX5T20730009849`（华为，唯一设备）。截图全部在 `/tmp/pi-hub-ui-r2/`。
+设备 `<serial>`（华为，唯一设备）。截图全部在 `/tmp/pi-hub-ui-r2/`。
 
 ## 0. 结论先给
 
@@ -17,7 +17,7 @@
 **实测复现**（装 d9fb7ec 的 APK，开抽屉连甩）：
 
 ```
-adb -s MDX5T20730009849 logcat -b crash -d | grep -E 'FATAL|IllegalArgument'
+adb -s <serial> logcat -b crash -d | grep -E 'FATAL|IllegalArgument'
 12-04 23:09:54.984 E AndroidRuntime: FATAL EXCEPTION: main
 12-04 23:09:54.984 E AndroidRuntime: java.lang.IllegalArgumentException: Key "transcript" was already used.
 ```
@@ -160,7 +160,7 @@ adb -s … shell pidof dev.pi.hub → 12514（进程没重启 = 没崩）
 ## 3. 验收与遗留
 
 - 构建：`build-slot run pi-hub-android:r3-final --jobs 8 -- gradle :app:assembleDebug` SUCCESS；静态检查 `.pi/plans/ui-r2/check-lazy-keys.sh` exit 0（7 处 key，不合规 0）。
-- 真机：`adb -s MDX5T20730009849`，装机后短/长流式各跑通，文本完整（`40-sanity.png`），快捷状态更新不丢尾字。
+- 真机：`adb -s <serial>`，装机后短/长流式各跑通，文本完整（`40-sanity.png`），快捷状态更新不丢尾字。
 - 遗留：jank 未降（见 §1 结论）；流式正文拆 flow 是下一轮第一件事；本轮没有引入新的 TODO。
 
 ## 4. 第三轮追加：流式正文拆出 UiState（`StreamDraft`）

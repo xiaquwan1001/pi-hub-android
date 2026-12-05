@@ -1,5 +1,7 @@
 # pi-hub-android
 
+[![CI](https://github.com/xiaquwan1001/pi-hub-android/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaquwan1001/pi-hub-android/actions/workflows/ci.yml)
+
 最小化的安卓客户端：通过 `pi-hub`（HTTP + SSE）访问电脑上的 pi agent。UI 对齐 DeepSeek 原生 App
 （输入框/用户气泡/流式正文/深度思考折叠/抽屉历史），不含 WebView、不含 Flutter、无第三方 UI 框架。
 
@@ -59,18 +61,35 @@
 |---|---|---|---|
 | ![](docs/screenshots/01-home.png) | ![](docs/screenshots/02-drawer.png) | ![](docs/screenshots/03-markdown-table.png) | ![](docs/screenshots/04-streaming.png) |
 
-## 构建 / 安装
+## 下载 APK（Release）
+
+每个 `v*` tag 由 GitHub Actions 云 runner 构建 debug APK 并挂到 Release：
+
+<https://github.com/xiaquwan1001/pi-hub-android/releases/latest>
+
+下载 `pi-hub-android-<tag>.apk`，`adb install -r` 或手机上直接安装（需允许安装未知来源）。
+每次 CI 的 `app-debug-apk` artifact 也能从 Actions 页面下载，两者内容相同（debug 签名，仅供自用）。
+
+## 从源码构建
 
 ```bash
-export JAVA_HOME=$HOME/android-dev/jdk
-export ANDROID_HOME=$HOME/android-dev/sdk
-$HOME/.gradle/wrapper/dists/gradle-8.14.3-bin/*/gradle-8.14.3/bin/gradle :app:assembleDebug
+./gradlew :app:assembleDebug          # 需要 JDK 17+ 与 Android SDK（compileSdk 35）
 adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+Gradle wrapper 固定 8.14.3（`gradle/wrapper/gradle-wrapper.properties`）。
 
 minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）。
 首次启动填服务器地址与 token（`~/.config/pi-hub/token`），或直接写
 `/data/data/dev.pi.hub/shared_prefs/pi-hub.xml`（调试用）。
+
+## CI
+
+`.github/workflows/ci.yml` 只跑 GitHub 云 runner（`ubuntu-latest`，不挂自建 runner）：
+JDK 21（temurin）+ `gradle/actions/setup-gradle@v4` + `android-actions/setup-android@v3`，
+执行 `./gradlew :app:assembleDebug --no-daemon`，上传 `app-debug.apk` artifact。
+推 `v*` tag 时额外建 Release 并附上 `pi-hub-android-<tag>.apk`。
+`concurrency` 同一 ref 去重、`timeout-minutes: 30`；云端不跑真机测试。
 
 ## 推理强度 / 用量 / 分叉 / 工作区
 
@@ -128,7 +147,7 @@ minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）
 
 ## 已验证（P40 Pro / Android 12 / 1200×2640）
 
-- 连接 `192.168.42.97:6768`（USB 网络共享），会话列表 200 条、抽屉分组正确
+- 连接 `127.0.0.1:6768`（USB 网络共享），会话列表 200 条、抽屉分组正确
 - 打开历史会话渲染 user 气泡 / assistant markdown / 工具卡片
 - 新对话首句创建会话 → 流式逐字增长 → settle → 会话出现在抽屉（live 绿点）
 - 停止按钮发出 `abort`，正文停在当前位置并出现复制按钮

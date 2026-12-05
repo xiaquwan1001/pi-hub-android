@@ -5,3 +5,7 @@ local.properties
 *.iml
 .idea/
 .kotlin/
+
+*.keystore
+*.jks
+out/

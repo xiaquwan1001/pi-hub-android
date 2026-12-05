@@ -15,7 +15,7 @@
 
 - 构建：`export JAVA_HOME=$HOME/android-dev/jdk ANDROID_HOME=$HOME/android-dev/sdk`
   `build-slot run pi-hub-android:<任务> --jobs 8 -- $HOME/.gradle/wrapper/dists/gradle-8.14.3-bin/*/gradle-8.14.3/bin/gradle :app:assembleDebug`（禁手写 -j）
-- 真机：`adb -s MDX5T20730009849`（华为，**独占**；`adb devices` 出现别的 serial 先停下问用户）。所有 adb 必须 `-s`。
+- 真机：`adb -s <serial>`（华为，**独占**；`adb devices` 出现别的 serial 先停下问用户）。所有 adb 必须 `-s`。
   截图 `exec-out screencap -p > /tmp/pi-hub-ui-r2/NN-xxx.png`；控件坐标 `uiautomator dump` + `input tap`；长按 `input swipe x y x y 800`。
 - 每个视觉改动都必须**装包截图自查**，不许只报「构建通过」。
 - 回报里每个数字后面附命令（上一轮有子代理把「截断 4 条」自报成「3 条」）。
