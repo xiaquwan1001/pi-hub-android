@@ -132,6 +132,27 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+/** 重组计数（仅在 `setprop debug.pihub.recomp 1` 时打印，验证「delta 只重组当前气泡」）。 */
+object Recomp {
+    private val main = java.util.concurrent.atomic.AtomicInteger()
+    private val list = java.util.concurrent.atomic.AtomicInteger()
+    private val item = java.util.concurrent.atomic.AtomicInteger()
+    private val enabled: Boolean by lazy {
+        runCatching {
+            val cls = Class.forName("android.os.SystemProperties")
+            val get = cls.getMethod("getLong", String::class.java, java.lang.Long.TYPE)
+            (get.invoke(null, "debug.pihub.recomp", 0L) as java.lang.Long).toLong() == 1L
+        }.getOrDefault(false)
+    }
+    fun onMain() { if (enabled) main.incrementAndGet() }
+    fun onList() { if (enabled) list.incrementAndGet() }
+    fun onItem() { if (enabled) item.incrementAndGet() }
+    /** 关闭时返回 null，调用方据此决定是否打日志。 */
+    fun summary(): String? =
+        if (enabled) "main=${main.get()} list=${list.get()} item=${item.get()}" else null
+    fun reset() { main.set(0); list.set(0); item.set(0) }
+}
+
 @Composable
 fun AppRoot(vm: AppViewModel) {
     val st by vm.state.collectAsStateWithLifecycle()
@@ -465,6 +486,7 @@ private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
 
 @Composable
 private fun MainScreen(vm: AppViewModel, st: UiState) {
+    androidx.compose.runtime.SideEffect { Recomp.onMain() }
     val c = LocalPiColors.current
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -1112,6 +1134,7 @@ private fun Suggestion(text: String, onClick: () -> Unit) {
 
 @Composable
 private fun MessageList(st: UiState, vm: AppViewModel) {
+    androidx.compose.runtime.SideEffect { Recomp.onList() }
     val listState = rememberLazyListState()
     val reversed = remember(st.messages) { st.messages.asReversed() }
     // 消息 key → 所属轮 key（轮首条消息的 key）：点哪条都选中整轮
@@ -1191,6 +1214,7 @@ private fun MessageItem(
     onFork: () -> Unit,
     onUsage: () -> Unit,
 ) {
+    androidx.compose.runtime.SideEffect { if (msg.streaming) Recomp.onItem() }
     val c = LocalPiColors.current
     // 只有正在流式的那条气泡订阅草稿 flow；其他气泡不读它，delta 不会触发它们重组。
     val streamDraft by if (msg.role == "assistant" && msg.streaming) {

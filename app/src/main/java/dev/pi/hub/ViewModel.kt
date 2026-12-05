@@ -1024,6 +1024,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             "settled" -> {
+                dev.pi.hub.Recomp.summary()?.let {
+                    android.util.Log.d("RECOMP", "settled $it")
+                    dev.pi.hub.Recomp.reset()
+                }
                 commitDraftIntoMessages()
                 _state.update { s ->
                     s.copy(

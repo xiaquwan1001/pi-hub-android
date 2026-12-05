@@ -184,3 +184,29 @@ adb -s … shell pidof dev.pi.hub → 12514（进程没重启 = 没崩）
 - 结论：**jank 比例从 33.6–45.7%（个别 16.6%）降到 8.8–12.5%，90th 分位 40–53 ms → 27–30 ms**；流内 CPU 没有同步下降
   （本版合批 p50 77%，但该次流更长、deltas 更多），说明拆 flow 的收益在「单帧更短」，不是「总量更少」。
   下一步若要继续压 CPU：Markdown 解析按段落增量（现在是整段重解析）与 `usage` 事件之外的整轮 state 更新。
+
+## 5. 重组计数的确定性 A/B（比 gfxinfo 更可信的判据）
+
+流式 jank 比例逐次波动太大（同版本 22.2% / 27.5% / 31.8%），不足以支撑结论，所以加了直接判据：
+`setprop debug.pihub.recomp 1` 时在 `MainScreen` / `MessageList` / 流式气泡 `MessageItem` 上各挂一个 `SideEffect` 计数，
+`settled` 时打一行 `RECOMP settled main=.. list=.. item=..`（默认关闭，零开销）。
+
+同一台机、同一 prompt（no-tools markdown 文章）：
+
+| 版本 | deltas | flushes | main 重组 | list 重组 | 气泡重组 |
+|---|---|---|---|---|---|
+| 上一版 966e66a（flush 写 UiState） | 376 | 126 | **133** | **130** | 126 |
+| 本版（StreamDraft flow） | 280 | ~119 | **9** | **7** | 119 |
+
+⇒ 每个 flush 不再重组 MainScreen/列表（只剩 usage/status/settled 这类全量事件带来的 9 次），气泡重组次数与 flush 对齐。
+这也解释了为什么 CPU 总量没明显降、但单帧变短：工作从「整屏重建」缩成「一条气泡」。
+gfxinfo 的 jank 比例保留为旁证（本版 8.8–31.8%，上一版 16.6–45.7%），不单独作为结论。
+
+## 6. Markdown 增量解析（CPU 剩余大头之一）
+
+- `Markdown.kt` 新增 `MarkdownBlockCache`：在代码围栏外最后一个空行处切刀，前缀按块缓存，只重解析尾部；
+  每条消息一个实例，文本被整体替换（非追加）时自动重建。
+- 自证：`setprop debug.pihub.mdverify 1` 时每次解析都比对「增量结果 vs 整段 parseMarkdown」，
+  不一致打 `MD_VERIFY mismatch`。真机 3 次流式（含 2 表 + 2 代码块）**0 mismatch**；
+  阴性对照：临时加 `mdsabotage` 故意丢掉尾部 → 同一 prompt 打出 **85 条 mismatch**，证明判据会红。对照代码已删。
+- 渲染回归：表格/代码块/列表/段落截图 `61-md-stream.png`、`70-md-incremental.png`、`80-final-smoke.png`。

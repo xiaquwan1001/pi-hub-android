@@ -184,6 +184,72 @@ private fun inline(text: String, linkColor: Color, codeBg: Color): AnnotatedStri
     }
 }
 
+/**
+ * 流式 markdown 增量解析：只重新解析「最后一个空行之后」的尾巴，已完成的段落按块缓存。
+ *
+ * 依据：本解析器的块边界就是空行（段落/列表/引用/表格都在空行处结束，代码围栏内除外），
+ * 所以在围栏外最后一个空行处切一刀，前缀是稳定的完整块，新增长出来的只是尾巴。
+ * 每条消息一个实例；文本被整体替换（非追加）时自动重建。
+ */
+private class MarkdownBlockCache {
+    private var prefix: String = ""
+    private var blocks: List<MdBlock> = emptyList()
+    private var scanPos = 0
+    private var inFence = false
+    private var cut = 0
+    private var verifyAnnounced = false
+
+    fun blocksFor(text: String): List<MdBlock> {
+        if (text.length < scanPos || !text.startsWith(prefix)) {
+            prefix = ""
+            blocks = emptyList()
+            scanPos = 0
+            inFence = false
+            cut = 0
+        }
+        var i = scanPos
+        while (i < text.length) {
+            val nl = text.indexOf('\n', i)
+            if (nl < 0) break
+            val line = text.substring(i, nl)
+            if (line.trimStart().startsWith("```")) inFence = !inFence
+            if (!inFence && line.isBlank()) cut = nl + 1
+            i = nl + 1
+        }
+        scanPos = i
+        val stable = text.substring(0, cut)
+        if (stable.length > prefix.length && stable.startsWith(prefix)) {
+            val delta = parseMarkdown(stable.substring(prefix.length))
+            blocks = if (delta.isEmpty()) blocks else blocks + delta
+            prefix = stable
+        } else if (cut == 0) {
+            prefix = ""
+            blocks = emptyList()
+        }
+        val tail = text.substring(cut)
+        val result = if (tail.isEmpty()) blocks else blocks + parseMarkdown(tail)
+        if (mdVerify) {
+            if (!verifyAnnounced) {
+                verifyAnnounced = true
+                android.util.Log.d("MD_VERIFY", "active")
+            }
+            val full = parseMarkdown(text)
+            if (full != result) {
+                android.util.Log.e("MD_VERIFY", "mismatch len=${text.length} inc=${result.size} full=${full.size}")
+            }
+        }
+        return result
+    }
+
+    /** 线上自检开关：`adb shell setprop debug.pihub.mdverify 1`，校验增量解析与整段解析一致。 */
+    private val mdVerify: Boolean
+        get() = runCatching {
+            val cls = Class.forName("android.os.SystemProperties")
+            val get = cls.getMethod("getLong", String::class.java, java.lang.Long.TYPE)
+            (get.invoke(null, "debug.pihub.mdverify", 0L) as java.lang.Long).toLong() == 1L
+        }.getOrDefault(false)
+}
+
 @Composable
 fun MarkdownText(
     text: String,
@@ -193,7 +259,8 @@ fun MarkdownText(
     color: Color = Color.Unspecified,
     streaming: Boolean = false,
 ) {
-    val blocks = remember(text) { parseMarkdown(text) }
+    val cache = remember { MarkdownBlockCache() }
+    val blocks = remember(text) { cache.blocksFor(text) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         blocks.forEachIndexed { index, block ->
             // 按 block 缓存：流式期间只有末尾那个 block 内容变化，前面的 block 内容不变 → 复用已构造好的
