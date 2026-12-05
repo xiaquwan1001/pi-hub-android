@@ -124,6 +124,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -156,6 +157,41 @@ object Recomp {
     fun summary(): String? =
         if (enabled) "main=${main.get()} list=${list.get()} item=${item.get()}" else null
     fun reset() { main.set(0); list.set(0); item.set(0) }
+}
+
+/* ---------------------- UI 文案与占位符口径（成文见 docs/UI-CONVENTIONS.md） ---------------------- */
+
+/** 占位符统一透明度；别处不许再写 `copy(alpha = 0.6f/0.7f)` 字面量（UI-CONVENTIONS §1）。 */
+private const val PH_ALPHA = 0.6f
+
+/** 占位符统一字号；主输入框的 overlay 用 16sp 保持既有视觉（UI-CONVENTIONS §1）。 */
+private val PH_FONT_SIZE = 14.sp
+
+/** 卡片/行底色的淡色叠层（非占位符）；原有 0.6f/0.7f 两个值合并到此常量。 */
+private const val SURFACE_TINT_ALPHA = 0.6f
+
+/** 示例路径口径，与 Web `index.html` 的占位符一致（UI-CONVENTIONS §4）。 */
+private const val EXAMPLE_PATH = "/home/me/project"
+
+/**
+ * 所有输入框占位符文案的唯一出处（UI-CONVENTIONS §1/§3）：placeholder lambda 只许引用这里的字符串，
+ * 不许在 lambda 里直接写字面量文案。
+ */
+private object UiCopy {
+    const val serverUrl = "http://127.0.0.1:6768"
+    const val token = "~/.config/pi-hub/token"
+    const val cwd = EXAMPLE_PATH
+    const val pairCode = "6 位配对码"
+    const val searchSessions = "搜索会话…"
+    const val composeMessage = "给 Pi 发送消息…"
+    const val uiInput = "输入…"
+    const val uiEditor = "输入文本…"
+}
+
+/** 输入框占位符统一渲染：`secondary` × [PH_ALPHA]，字号默认 [PH_FONT_SIZE]。 */
+@Composable
+private fun PiPlaceholder(text: String, fontSize: TextUnit = PH_FONT_SIZE) {
+    Text(text, fontSize = fontSize, color = LocalPiColors.current.secondary.copy(alpha = PH_ALPHA))
 }
 
 @Composable
@@ -296,7 +332,7 @@ fun ConnectScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        Field("服务器地址", url, { url = it }, placeholder = "http://127.0.0.1:6768")
+        Field("服务器地址", url, { url = it }, placeholder = UiCopy.serverUrl)
         Spacer(Modifier.height(12.dp))
         // 首选路径：6 位码配对（PLAN auth-simple §1.5）；主令牌退到下面的「高级 / 回退」。
         DevicePairingCard(
@@ -308,7 +344,7 @@ fun ConnectScreen(
             onUnpair = onUnpair,
         )
         Spacer(Modifier.height(12.dp))
-        Field("访问令牌（高级 / 回退）", token, { token = it }, placeholder = "~/.config/pi-hub/token", secret = true)
+        Field("访问令牌（高级 / 回退）", token, { token = it }, placeholder = UiCopy.token, secret = true)
         Spacer(Modifier.height(6.dp))
         Text(
             "已配对时只带设备令牌（Bearer），不再签名；这里的长期令牌只在未配对/回退时用。",
@@ -318,7 +354,7 @@ fun ConnectScreen(
             modifier = Modifier.padding(start = 2.dp),
         )
         Spacer(Modifier.height(12.dp))
-        Field("默认工作目录", cwd, { cwd = it }, placeholder = "/path/to/your/project")
+        Field("默认工作目录", cwd, { cwd = it }, placeholder = UiCopy.cwd)
         Spacer(Modifier.height(20.dp))
 
         // 字号四档：跟随系统 / 小 / 标准 / 大 / 特大（只缩放 sp，dp 布局不变）
@@ -349,7 +385,8 @@ fun ConnectScreen(
         Button(
             onClick = { onConnect(url, token, cwd) },
             // 已配对设备不靠主令牌也能连：token 空但设备令牌在就行（PLAN §4）。
-            enabled = !checking && url.isNotBlank() && (token.isNotBlank() || pairingState == PairingState.Paired),
+            enabled = !checking && url.trim().isNotBlank() &&
+                (token.trim().isNotBlank() || pairingState == PairingState.Paired),
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = c.primary),
@@ -603,7 +640,7 @@ private fun Field(
             value = value,
             onValueChange = onChange,
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(placeholder, fontSize = 14.sp, color = c.secondary.copy(alpha = 0.6f)) },
+            placeholder = { PiPlaceholder(placeholder) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
@@ -711,7 +748,7 @@ private fun DevicePairingCard(
                         onValueChange = { input -> code = input.filter { it.isDigit() }.take(6) },
                         singleLine = true,
                         enabled = !busy,
-                        placeholder = { Text("6 位配对码", fontSize = 15.sp, color = c.secondary) },
+                        placeholder = { PiPlaceholder(UiCopy.pairCode, fontSize = 15.sp) },
                         textStyle = androidx.compose.ui.text.TextStyle(
                             color = c.onBackground,
                             fontSize = 22.sp,
@@ -847,13 +884,7 @@ private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
                         value = text,
                         onValueChange = { text = it },
                         singleLine = true,
-                        placeholder = {
-                            Text(
-                                req.placeholder ?: "输入…",
-                                fontSize = 14.sp,
-                                color = c.secondary.copy(alpha = 0.7f),
-                            )
-                        },
+                        placeholder = { PiPlaceholder(req.placeholder ?: UiCopy.uiInput) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
@@ -863,7 +894,7 @@ private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
                         value = text,
                         onValueChange = { text = it },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("输入文本…", fontSize = 14.sp, color = c.secondary.copy(alpha = 0.7f)) },
+                        placeholder = { PiPlaceholder(req.placeholder ?: UiCopy.uiEditor) },
                         shape = RoundedCornerShape(12.dp),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
                     )
@@ -891,6 +922,7 @@ private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
                             }
                             Button(
                                 onClick = { vm.submitUiValue(req, text) },
+                                enabled = text.trim().isNotBlank(),
                                 colors = ButtonDefaults.buttonColors(containerColor = c.primary),
                             ) { Text("确定") }
                         }
@@ -1330,13 +1362,13 @@ private fun CwdChip(cwd: String, recentCwds: List<String>, onSelectCwd: (String)
                     onValueChange = { manualPath = it },
                     singleLine = true,
                     label = { Text("绝对路径") },
-                    placeholder = { Text("/home/xuqianhui") },
+                    placeholder = { PiPlaceholder(UiCopy.cwd) },
                     shape = RoundedCornerShape(12.dp),
                 )
             },
             confirmButton = {
                 TextButton(
-                    enabled = manualPath.startsWith("/"),
+                    enabled = manualPath.trim().isNotEmpty() && manualPath.trim().startsWith("/"),
                     onClick = {
                         manual = false
                         onSelectCwd(manualPath.trim())
@@ -2126,7 +2158,7 @@ private fun StatusLine(text: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(c.surfaceVariant.copy(alpha = 0.7f))
+            .background(c.surfaceVariant.copy(alpha = SURFACE_TINT_ALPHA))
             .border(1.dp, c.outline)
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2267,6 +2299,8 @@ private fun InputBar(
     val c = LocalPiColors.current
     val context = LocalContext.current
     var attachMenu by remember { mutableStateOf(false) }
+    // 空态提交规则（UI-CONVENTIONS §2）：trim() 非空才可发送。
+    val canSend = value.trim().isNotBlank()
     Column(
         Modifier
             .fillMaxWidth()
@@ -2472,8 +2506,9 @@ private fun InputBar(
                     }
                 }
                 Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                    if (value.isEmpty()) {
-                        Text("给 Pi 发送消息", fontSize = 16.sp, color = c.secondary)
+                    // 手搓 overlay：与发送条件同口径用 isBlank()，只输空格时提示与按钮状态一致。
+                    if (value.isBlank()) {
+                        PiPlaceholder(UiCopy.composeMessage, fontSize = 16.sp)
                     }
                     BasicTextField(
                         value = value,
@@ -2492,11 +2527,11 @@ private fun InputBar(
                         .background(
                             when {
                                 streaming -> c.onBackground
-                                value.isNotBlank() -> c.primary
+                                canSend -> c.primary
                                 else -> c.outline
                             }
                         )
-                        .clickable(enabled = streaming || value.isNotBlank()) {
+                        .clickable(enabled = streaming || canSend) {
                             if (streaming) onStop() else onSend()
                         },
                     contentAlignment = Alignment.Center,
@@ -2504,7 +2539,7 @@ private fun InputBar(
                     Icon(
                         if (streaming) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
                         contentDescription = if (streaming) "停止" else "发送",
-                        tint = if (streaming || value.isNotBlank()) Color.White else c.secondary,
+                        tint = if (streaming || canSend) Color.White else c.secondary,
                         modifier = Modifier.size(19.dp),
                     )
                 }
@@ -2594,7 +2629,7 @@ private fun DrawerContent(
                     value = searchQuery,
                     onValueChange = onSearchChange,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                    placeholder = { Text("搜索会话…", fontSize = 13.sp, color = c.secondary) },
+                    placeholder = { PiPlaceholder(UiCopy.searchSessions, fontSize = 13.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
@@ -2915,7 +2950,7 @@ private fun WorkspaceHeader(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (active) c.surfaceVariant.copy(alpha = 0.6f) else Color.Transparent)
+            .background(if (active) c.surfaceVariant.copy(alpha = SURFACE_TINT_ALPHA) else Color.Transparent)
             .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -3127,7 +3162,7 @@ private fun StatRow(label: String, value: String) {
 @Composable
 private fun AddWorkspaceDialog(error: String?, onDismiss: () -> Unit, onAdd: (String) -> Unit) {
     val c = LocalPiColors.current
-    var path by rememberSaveable { mutableStateOf("/home/xuqianhui/") }
+    var path by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("新建工作区") },
@@ -3144,6 +3179,7 @@ private fun AddWorkspaceDialog(error: String?, onDismiss: () -> Unit, onAdd: (St
                     onValueChange = { path = it },
                     singleLine = true,
                     label = { Text("路径") },
+                    placeholder = { PiPlaceholder(UiCopy.cwd) },
                     shape = RoundedCornerShape(12.dp),
                 )
                 if (error != null) {
@@ -3153,7 +3189,7 @@ private fun AddWorkspaceDialog(error: String?, onDismiss: () -> Unit, onAdd: (St
             }
         },
         confirmButton = {
-            TextButton(onClick = { onAdd(path) }, enabled = path.isNotBlank()) { Text("添加") }
+            TextButton(onClick = { onAdd(path) }, enabled = path.trim().isNotBlank()) { Text("添加") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
