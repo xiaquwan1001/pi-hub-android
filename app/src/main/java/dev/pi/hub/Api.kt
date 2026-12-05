@@ -172,6 +172,21 @@ data class HubDevice(
     val fingerprintShort: String?,
 )
 
+/** `/v1/update` 的单端版本信息（PLAN mobile-r4 C4）：字段全可空，旧服务端可能给不全。 */
+data class UpdateChannel(val current: String?, val latest: String?, val url: String?)
+
+/**
+ * `GET /v1/update`：hub 是客户端唯一的更新源（手机不直连 GitHub）。
+ * 上游失败时服务端仍回 200 + [error]，所以 [error] 非空时要按「无法确认」展示，而不是当成最新版。
+ */
+data class UpdateInfo(
+    val checkedAt: String? = null,
+    val source: String? = null,
+    val error: String? = null,
+    val server: UpdateChannel = UpdateChannel(null, null, null),
+    val android: UpdateChannel = UpdateChannel(null, null, null),
+)
+
 /** 主机侧插件条目（`/v1/plugins` 的 host 段）：只读展示 name + kind。 */
 data class HostPluginEntry(
     val name: String,
@@ -345,6 +360,29 @@ class HubApi(@Volatile var cfg: HubConfig) {
     }
 
     fun health(): JSONObject = execute(req("/v1/health"))
+
+    /**
+     * `GET /v1/update`（见 [UpdateInfo]）。非 2xx / 断网一律抛 IOException（[HubHttpException] 也是
+     * IOException 子类），由调用方降级成「无法检查」，绝不 crash。
+     */
+    fun update(androidVersion: String? = null): UpdateInfo {
+        // 把本机版本报给 hub，服务端才知道 android.current（PLAN mobile-r4 C4）；缺省时服务端回 null。
+        val v = androidVersion?.trim()?.takeIf { it.isNotEmpty() }
+        val path = if (v == null) "/v1/update" else "/v1/update?android=" + URLEncoder.encode(v, "UTF-8")
+        val obj = execute(req(path))
+        fun channel(o: JSONObject?): UpdateChannel = UpdateChannel(
+            current = o?.optStringOrNull("current"),
+            latest = o?.optStringOrNull("latest"),
+            url = o?.optStringOrNull("url"),
+        )
+        return UpdateInfo(
+            checkedAt = obj.optStringOrNull("checkedAt"),
+            source = obj.optStringOrNull("source"),
+            error = obj.optStringOrNull("error"),
+            server = channel(obj.optJSONObject("server")),
+            android = channel(obj.optJSONObject("android")),
+        )
+    }
 
     /** 发起配对（无鉴权）：公钥交给服务端，换回 6 位码让用户在主机上批准。 */
     fun pairRequest(name: String, platform: String, publicKeyBase64: String): PairRequestInfo {
@@ -1037,6 +1075,21 @@ class Prefs(context: Context) {
         deviceId = deviceId.trim(),
         deviceToken = deviceToken.trim(),
     )
+
+    /** 自动检查更新开关（PLAN mobile-r4 C6）：默认开。 */
+    var autoUpdate: Boolean
+        get() = p.getBoolean("pihub_auto_update", DEFAULT_AUTO_UPDATE)
+        set(v) = p.edit().putBoolean("pihub_auto_update", v).apply()
+
+    /** 检查频率的 id（见 [UpdateInterval]）；存字符串是为了以后加档位不丢用户选择。 */
+    var updateInterval: String
+        get() = p.getString("pihub_update_interval", DEFAULT_UPDATE_INTERVAL.id) ?: DEFAULT_UPDATE_INTERVAL.id
+        set(v) = p.edit().putString("pihub_update_interval", v).apply()
+
+    /** 上次成功检查更新的时刻（epoch millis；0 = 从没查过）。 */
+    var lastUpdateCheck: Long
+        get() = p.getLong("pihub_last_update_check", 0L)
+        set(v) = p.edit().putLong("pihub_last_update_check", v).apply()
 
     /** 有服务器地址 + 任一令牌（设备令牌或主令牌）就能连。 */
     fun hasConfig(): Boolean = baseUrl.isNotBlank() && (token.isNotBlank() || deviceToken.isNotBlank())

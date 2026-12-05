@@ -1,0 +1,86 @@
+package dev.pi.hub
+
+/**
+ * 自动检查更新的纯逻辑（PLAN mobile-r4 C6）。
+ *
+ * 这里刻意只用 Kotlin 标准库：版本比较与「是否该查了」的判定要能在 JVM 单测里跑
+ * （[dev.pi.hub.UpdateTest]），不依赖 Android API。
+ */
+
+/** 频率四选一；[id] 是 SharedPreferences 里存的值，改名等于让用户的选择失效。 */
+enum class UpdateInterval(val id: String, val label: String) {
+    LAUNCH("launch", "启动时"),
+    DAILY("daily", "每天"),
+    WEEKLY("weekly", "每周"),
+    OFF("off", "关闭"),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): UpdateInterval =
+            entries.firstOrNull { it.id == raw?.trim()?.lowercase() } ?: DEFAULT_UPDATE_INTERVAL
+    }
+}
+
+/** 默认：开、每天（C6）。 */
+const val DEFAULT_AUTO_UPDATE: Boolean = true
+val DEFAULT_UPDATE_INTERVAL: UpdateInterval = UpdateInterval.DAILY
+
+private const val DAY_MS = 24 * 60 * 60 * 1000L
+
+/**
+ * 版本比较（semver 简化：`x.y.z` + 可选 `-pre`），返回 -1 / 0 / 1。
+ * - 逐段比数字，缺的段按 0 补（`0.2` == `0.2.0`）；
+ * - 同 base 时预发布低于正式版（`0.3.0-rc1` < `0.3.0`）；
+ * - 两边都是预发布就按字符串比（够用：只用来判断「有没有新版」）。
+ */
+fun compareVersions(a: String, b: String): Int {
+    val (aNumbers, aPre) = splitVersion(a)
+    val (bNumbers, bPre) = splitVersion(b)
+    for (i in 0 until maxOf(aNumbers.size, bNumbers.size)) {
+        val x = aNumbers.getOrElse(i) { 0 }
+        val y = bNumbers.getOrElse(i) { 0 }
+        if (x != y) return if (x < y) -1 else 1
+    }
+    if (aPre == null && bPre == null) return 0
+    if (aPre == null) return 1
+    if (bPre == null) return -1
+    return aPre.compareTo(bPre).coerceIn(-1, 1)
+}
+
+/** 去掉可选的 `v` 前缀，按第一个 `-` 切成「数字段」和「预发布标记」。 */
+private fun splitVersion(raw: String): Pair<List<Int>, String?> {
+    val s = raw.trim().removePrefix("v").removePrefix("V")
+    val dash = s.indexOf('-')
+    val base = if (dash >= 0) s.substring(0, dash) else s
+    val pre = if (dash >= 0) s.substring(dash + 1).trim().ifBlank { null } else null
+    val numbers = base.split('.').map { part -> part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 }
+    return numbers to pre
+}
+
+/**
+ * 现在该不该自动检查更新。
+ *
+ * @param lastCheckedMs 上次成功检查的时刻（epoch millis；0 / 负数 = 从没查过）
+ * @param interval 用户选的频率
+ * @param nowMs 现在
+ * @param launchAtMs 本次进程启动时刻；`启动时` 档据此判定「这次启动后还没查过」。
+ *        传 null（无进程启动概念时）就当已到期。
+ *
+ * 时钟回拨（now < lastChecked）按「该查了」处理：否则把系统时间往回调一天就能让检查停摆一天。
+ */
+fun isUpdateDue(
+    lastCheckedMs: Long,
+    interval: UpdateInterval,
+    nowMs: Long,
+    launchAtMs: Long? = null,
+): Boolean {
+    if (interval == UpdateInterval.OFF) return false
+    if (lastCheckedMs <= 0L) return true
+    if (nowMs < lastCheckedMs) return true
+    return when (interval) {
+        UpdateInterval.LAUNCH -> launchAtMs == null || lastCheckedMs < launchAtMs
+        UpdateInterval.DAILY -> nowMs - lastCheckedMs >= DAY_MS
+        UpdateInterval.WEEKLY -> nowMs - lastCheckedMs >= 7 * DAY_MS
+        UpdateInterval.OFF -> false
+    }
+}

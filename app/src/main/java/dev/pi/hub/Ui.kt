@@ -86,6 +86,8 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
@@ -159,11 +161,23 @@ object Recomp {
 @Composable
 fun AppRoot(vm: AppViewModel) {
     val st by vm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     PiTheme {
         // 字号四档：只缩放 sp 文字（fontScale），dp 布局不变
         PiFontScaleProvider(st.fontScale) {
             when {
-                !st.configured || st.showSettings -> ConnectScreen(
+                !st.configured || st.showSettings -> if (st.showAbout) {
+                    // 「关于」是独立一级屏：不进 ConnectScreen，所以没有 FLAG_SECURE（可真机截图）
+                    AboutScreen(
+                        appInfo = st.appInfo,
+                        serverOk = st.serverOk,
+                        onBack = { vm.closeAbout() },
+                        onCheckUpdate = { vm.checkUpdate() },
+                        onSetAutoUpdate = { vm.setAutoUpdate(it) },
+                        onSetUpdateInterval = { vm.setUpdateInterval(it) },
+                        onOpenUrl = { openUrl(context, it) },
+                    )
+                } else ConnectScreen(
                     editing = st.configured,
                     initialUrl = st.baseUrl,
                     initialToken = st.token,
@@ -182,6 +196,8 @@ fun AppRoot(vm: AppViewModel) {
                     onStartPairing = { vm.startPairing() },
                     onCancelPairing = { vm.cancelPairing() },
                     onUnpair = { vm.unpairLocal() },
+                    versionName = st.appInfo.versionName,
+                    onOpenAbout = { vm.openAbout() },
                 )
                 else -> Box(Modifier.fillMaxSize()) {
                     MainScreen(vm, st)
@@ -225,6 +241,8 @@ fun ConnectScreen(
     onStartPairing: () -> Unit,
     onCancelPairing: () -> Unit,
     onUnpair: () -> Unit,
+    versionName: String,
+    onOpenAbout: () -> Unit,
 ) {
     val c = LocalPiColors.current
     // 这一屏含 token / 服务器地址：截图、录屏、最近任务缩略图都不该带出去（A2-P0-4）。
@@ -360,9 +378,216 @@ fun ConnectScreen(
             color = c.secondary,
             lineHeight = 18.sp,
         )
+        Spacer(Modifier.height(24.dp))
+        HorizontalDivider(color = c.outline)
+        Spacer(Modifier.height(8.dp))
+        // 「关于」已经从本屏拆到独立二级页（本屏带 FLAG_SECURE，关于页要能截图）：只留一行入口。
+        AboutEntryRow(versionName = versionName, onOpen = onOpenAbout)
         Spacer(Modifier.height(32.dp))
     }
 }
+
+/* -------------------------------- 关于 -------------------------------- */
+
+private const val PI_HUB_URL = "https://github.com/xiaquwan1001/pi-hub"
+private const val PI_HUB_ANDROID_URL = "https://github.com/xiaquwan1001/pi-hub-android"
+
+/**
+ * 「关于」独立二级页（PLAN mobile-r4 C6）：从设置页/首次连接页尾部的「关于 ›」进来。
+ * 本页**不设** FLAG_SECURE：不含 token/服务器地址，真机截图与 README 样图都从这里取。
+ * 内容：项目地址 / 双端版本 / 自动检查更新开关 / 频率 / 最近检查 / 立即检查 / 结果行。
+ */
+@Composable
+fun AboutScreen(
+    appInfo: AppInfo,
+    serverOk: Boolean,
+    onBack: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onSetAutoUpdate: (Boolean) -> Unit,
+    onSetUpdateInterval: (UpdateInterval) -> Unit,
+    onOpenUrl: (String) -> Unit,
+) {
+    val c = LocalPiColors.current
+    // 二级页：返回键回设置页（不是聊天页，也不把 App 退到后台）。
+    BackHandler(enabled = true) { onBack() }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(c.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Outlined.ArrowBack, contentDescription = "返回", tint = c.onBackground)
+            }
+            Text("关于", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
+        }
+        Spacer(Modifier.height(12.dp))
+        AboutContent(
+            appInfo = appInfo,
+            serverOk = serverOk,
+            onSetAutoUpdate = onSetAutoUpdate,
+            onSetUpdateInterval = onSetUpdateInterval,
+            onCheckUpdate = onCheckUpdate,
+            onOpenUrl = onOpenUrl,
+        )
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
+/** 设置页/首次连接页尾部的「关于 ›」入口：一行可点，右侧带当前客户端版本。 */
+@Composable
+private fun AboutEntryRow(versionName: String, onOpen: () -> Unit) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpen)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("关于", fontSize = 14.sp, color = c.onBackground, modifier = Modifier.weight(1f))
+        Text("v$versionName", fontSize = 13.sp, color = c.secondary)
+        Spacer(Modifier.width(4.dp))
+        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary)
+    }
+}
+
+/** 打开外部链接：没有浏览器/无 handler 时只 Toast，不崩（项目地址与下载链接共用）。 */
+private fun openUrl(context: android.content.Context, url: String) {
+    runCatching {
+        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+    }.onFailure {
+        Toast.makeText(context, "没有可打开链接的应用", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun AboutContent(
+    appInfo: AppInfo,
+    serverOk: Boolean,
+    onSetAutoUpdate: (Boolean) -> Unit,
+    onSetUpdateInterval: (UpdateInterval) -> Unit,
+    onCheckUpdate: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+) {
+    val c = LocalPiColors.current
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 链接单独占行：窄屏/特大字号下也只会换行，不会被右侧值挤成省略号
+        Text("项目地址", fontSize = 13.sp, color = c.secondary)
+        listOf("pi-hub（服务端）" to PI_HUB_URL, "pi-hub-android（客户端）" to PI_HUB_ANDROID_URL).forEach { (label, url) ->
+            Column(Modifier.fillMaxWidth()) {
+                Text(label, fontSize = 12.sp, color = c.secondary)
+                Text(
+                    url,
+                    fontSize = 12.sp,
+                    color = c.primary,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.fillMaxWidth().clickable { onOpenUrl(url) },
+                )
+            }
+        }
+
+        AboutRow("客户端版本", "v${appInfo.versionName} (code ${appInfo.versionCode})")
+        AboutRow(
+            "服务端版本",
+            when {
+                !serverOk -> "未连接"
+                appInfo.serverVersion != null -> "v${appInfo.serverVersion}"
+                else -> "未知（旧服务端）"
+            },
+        )
+
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("自动检查更新", fontSize = 13.sp, color = c.onBackground, modifier = Modifier.weight(1f))
+            Switch(
+                checked = appInfo.autoCheck,
+                onCheckedChange = onSetAutoUpdate,
+                colors = SwitchDefaults.colors(checkedTrackColor = c.primary),
+            )
+        }
+
+        Text("检查频率", fontSize = 13.sp, color = c.secondary)
+        // 四个 chip 单行横滑（与底栏 chip 一致）：窄屏/特大字号不换行也不被裁掉
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            UpdateInterval.entries.forEach { option ->
+                FilterChip(
+                    selected = appInfo.interval == option,
+                    onClick = { onSetUpdateInterval(option) },
+                    enabled = appInfo.autoCheck,
+                    label = { Text(option.label, fontSize = 13.sp) },
+                )
+            }
+        }
+
+        AboutRow("最近检查", formatCheckTime(appInfo.lastCheckMs))
+
+        Button(
+            onClick = onCheckUpdate,
+            enabled = !appInfo.checking,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+        ) {
+            if (appInfo.checking) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("检查中…", fontSize = 14.sp)
+            } else {
+                Text("立即检查", fontSize = 14.sp)
+            }
+        }
+
+        UpdateResultLine(appInfo, onOpenUrl)
+    }
+}
+
+@Composable
+private fun AboutRow(label: String, value: String) {
+    val c = LocalPiColors.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(label, fontSize = 13.sp, color = c.secondary, modifier = Modifier.width(84.dp))
+        Text(value, fontSize = 13.sp, color = c.onBackground, modifier = Modifier.weight(1f))
+    }
+}
+
+/** 结果行：有新版→可点开链接；已是最新→绿字；检查失败→红字写原因（不用弹窗）。 */
+@Composable
+private fun UpdateResultLine(appInfo: AppInfo, onOpenUrl: (String) -> Unit) {
+    val c = LocalPiColors.current
+    val info = appInfo.result
+    val latest = info?.android?.latest
+    val url = info?.android?.url ?: PI_HUB_ANDROID_URL
+    when {
+        appInfo.checking -> Text("正在检查…", fontSize = 12.sp, color = c.secondary)
+        appInfo.error != null -> Text("检查失败：${appInfo.error}", fontSize = 12.sp, color = c.danger, lineHeight = 17.sp)
+        info == null -> Text("还没检查过", fontSize = 12.sp, color = c.secondary)
+        info.error != null -> Text("无法确认最新版本：${info.error}", fontSize = 12.sp, color = c.warn, lineHeight = 17.sp)
+        latest == null -> Text("服务端未提供客户端版本信息", fontSize = 12.sp, color = c.secondary)
+        compareVersions(latest, appInfo.versionName) > 0 -> Text(
+            "发现新版本 v$latest → 下载",
+            fontSize = 12.sp,
+            color = c.primary,
+            modifier = Modifier.clickable { onOpenUrl(url) },
+        )
+        else -> Text("已是最新（v${appInfo.versionName}）", fontSize = 12.sp, color = c.success)
+    }
+}
+
+/** 「最近检查」显示：从未检查 / MM-dd HH:mm（本地时区）。 */
+private fun formatCheckTime(ms: Long): String =
+    if (ms <= 0L) "从未检查"
+    else Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
 
 @Composable
 private fun Field(

@@ -4,6 +4,25 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+/**
+ * release 签名（PLAN mobile-r4 C1）：只从 env 取，keystore 与密码绝不入库。
+ * 四个变量不齐 / keystore 文件不存在 → [releaseSigningMissing] 非空，assembleRelease 明确失败
+ * （见本文件末尾的 checkReleaseSigning），禁止静默产出 app-release-unsigned.apk。
+ */
+val releaseKeystorePath = System.getenv("PIHUB_KEYSTORE")?.trim().orEmpty()
+val releaseStorePassword = System.getenv("PIHUB_STORE_PASSWORD")?.trim().orEmpty()
+val releaseKeyAlias = System.getenv("PIHUB_KEY_ALIAS")?.trim()?.ifBlank { "mykey" } ?: "mykey"
+val releaseKeyPassword = System.getenv("PIHUB_KEY_PASSWORD")?.trim().orEmpty()
+
+val releaseSigningMissing: List<String> = buildList {
+    when {
+        releaseKeystorePath.isEmpty() -> add("PIHUB_KEYSTORE")
+        !File(releaseKeystorePath).exists() -> add("PIHUB_KEYSTORE（文件不存在：$releaseKeystorePath）")
+    }
+    if (releaseStorePassword.isEmpty()) add("PIHUB_STORE_PASSWORD")
+    if (releaseKeyPassword.isEmpty()) add("PIHUB_KEY_PASSWORD")
+}
+
 android {
     namespace = "dev.pi.hub"
     compileSdk = 35
@@ -12,13 +31,26 @@ android {
         applicationId = "dev.pi.hub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+
+    signingConfigs {
+        if (releaseSigningMissing.isEmpty()) {
+            create("release") {
+                storeFile = File(releaseKeystorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            // 缺 env 时为 null：构建在打包前就被 checkReleaseSigning 拦下，不会产出未签名包
+            signingConfig = signingConfigs.findByName("release")
         }
         debug {
             applicationIdSuffix = ""
@@ -34,10 +66,30 @@ android {
     }
     buildFeatures {
         compose = true
+        // 「关于」段的版本号来自 BuildConfig.VERSION_NAME / VERSION_CODE（C6）
+        buildConfig = true
     }
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
     }
+}
+
+/** release 打包前置检查：缺 env 时给出变量名清单并让构建失败（C1）。 */
+val checkReleaseSigning by tasks.registering {
+    doLast {
+        if (releaseSigningMissing.isNotEmpty()) {
+            throw GradleException(
+                "release 签名缺少环境变量：" + releaseSigningMissing.joinToString(", ") +
+                    "（keystore 路径/密码只从 env 注入，见 scripts/release-android.sh）"
+            )
+        }
+    }
+}
+
+// packageRelease / bundleRelease 才真正产出签名产物：必须挂在它们前面，
+// 挂 assembleRelease 会因为依赖先跑完而来不及拦。
+tasks.matching { it.name == "packageRelease" || it.name == "bundleRelease" }.configureEach {
+    dependsOn(checkReleaseSigning)
 }
 
 dependencies {
@@ -54,4 +106,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }

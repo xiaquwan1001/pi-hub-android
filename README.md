@@ -64,9 +64,11 @@
 
 ## 截图
 
-| 首页 | 会话抽屉 | Markdown/表格 | 流式 |
+真机（ELS-AN00，1200×2640）实拍，版本 `v0.2.0`：
+
+| 会话页（Markdown 表格） | 会话抽屉（多工作区） | 关于页（版本 / 更新检查） | 搜索会话 |
 |---|---|---|---|
-| ![](docs/screenshots/01-home.png) | ![](docs/screenshots/02-drawer.png) | ![](docs/screenshots/03-markdown-table.png) | ![](docs/screenshots/04-streaming.png) |
+| ![](docs/screenshots/01-chat.png) | ![](docs/screenshots/02-drawer.png) | ![](docs/screenshots/03-about.png) | ![](docs/screenshots/04-search.png) |
 
 ## 下载 APK（Release）
 

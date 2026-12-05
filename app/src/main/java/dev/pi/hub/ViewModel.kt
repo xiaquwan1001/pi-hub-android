@@ -2,6 +2,7 @@ package dev.pi.hub
 
 import android.app.Application
 import android.net.Uri
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -68,6 +69,24 @@ sealed interface PairingState {
     data class Error(val message: String) : PairingState
 }
 
+/**
+ * 「关于」段的状态（PLAN mobile-r4 C6）：客户端/服务端版本 + 自动检查更新的设置与最近一次结果。
+ * [lastCheckMs] 只记录**成功**检查的时刻：失败也推进的话，断网一次就要等一整个周期才再查。
+ */
+data class AppInfo(
+    val versionName: String = "",
+    val versionCode: Long = 0L,
+    val serverVersion: String? = null,
+    val lastCheckMs: Long = 0L,
+    val autoCheck: Boolean = DEFAULT_AUTO_UPDATE,
+    val interval: UpdateInterval = DEFAULT_UPDATE_INTERVAL,
+    val checking: Boolean = false,
+    /** 最近一次成功检查的结果（null = 还没查过/没查到）。 */
+    val result: UpdateInfo? = null,
+    /** 最近一次检查失败的原因（静默检查也记，但不弹横幅）。 */
+    val error: String? = null,
+)
+
 data class UiState(
     val configured: Boolean = false,
     val checking: Boolean = false,
@@ -107,6 +126,8 @@ data class UiState(
     val attachments: List<PendingAttachment> = emptyList(),
     val speakingKey: Long? = null,
     val showSettings: Boolean = false,
+    /** 「关于」是设置页的二级页：showAbout 压栈在 showSettings 之上，关掉要回设置页而不是聊天页。 */
+    val showAbout: Boolean = false,
     val baseUrl: String = "",
     val token: String = "",
     val cwd: String = "",
@@ -147,6 +168,8 @@ data class UiState(
     val deviceName: String = "",
     /** 配对完成时刻（epoch millis；0 = 未配对）。 */
     val pairedAt: Long = 0L,
+    /** 「关于」段：版本号 + 自动检查更新（C6）。 */
+    val appInfo: AppInfo = AppInfo(),
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -169,9 +192,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             deviceId = prefs.deviceId,
             deviceName = prefs.deviceName,
             pairedAt = prefs.pairedAt,
+            appInfo = initialAppInfo(),
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    /** 本次进程启动时刻：`启动时` 频率据此判定「这次启动后查过没」。 */
+    private val launchAtMs = System.currentTimeMillis()
 
     private var ttsEngine: TtsEngine? = null
     private val tts: TtsEngine
@@ -227,11 +254,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val a = HubApi(prefs.config()).also { api = it }
-                    a.health()
+                    val health = a.health()
                     ConnectData(
                         sessions = a.sessions(limit = SESSIONS_PAGE),
                         models = runCatching { a.models() }.getOrDefault(emptyList()),
                         thinking = runCatching { a.thinking(null) }.getOrNull(),
+                        serverVersion = health.optString("version").takeIf { it.isNotBlank() },
                     )
                 }
             }
@@ -246,6 +274,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         workspaces = mergeWorkspaces(data.sessions, prefs.workspaces),
                         activeCwd = prefs.activeCwd,
                         baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
+                        appInfo = it.appInfo.copy(serverVersion = data.serverVersion),
                     )
                 }
                 refreshCommands()
@@ -271,7 +300,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.cwd = cwd.trim()
         api = null
         _state.update {
-            it.copy(baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd, showSettings = false)
+            it.copy(baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd, showSettings = false, showAbout = false)
         }
         connect()
         refreshSessions()
@@ -434,11 +463,84 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openSettings() {
-        _state.update { it.copy(showSettings = true, error = null) }
+        _state.update { it.copy(showSettings = true, showAbout = false, error = null) }
+        // 打开设置页顺带按 isUpdateDue 做一次**静默**检查：失败只写进「关于」的结果行。
+        maybeAutoCheckUpdate()
+    }
+
+    /* ------------------------ 关于 / 更新检查（C6） ------------------------ */
+
+    /** 已安装包的 versionName / versionCode（PackageManager 是运行时真值，Gradle 改了就来）。 */
+    @Suppress("DEPRECATION") // getPackageInfo(String, Int) 在 33 上被弃用，但 PackageInfoCompat 还吃这个重载
+    private fun initialAppInfo(): AppInfo {
+        val app = getApplication<Application>()
+        val pkg = runCatching { app.packageManager.getPackageInfo(app.packageName, 0) }.getOrNull()
+        return AppInfo(
+            versionName = pkg?.versionName ?: BuildConfig.VERSION_NAME,
+            versionCode = pkg?.let { PackageInfoCompat.getLongVersionCode(it) } ?: BuildConfig.VERSION_CODE.toLong(),
+            lastCheckMs = prefs.lastUpdateCheck,
+            autoCheck = prefs.autoUpdate,
+            interval = UpdateInterval.fromId(prefs.updateInterval),
+        )
+    }
+
+    fun setAutoUpdate(enabled: Boolean) {
+        prefs.autoUpdate = enabled
+        _state.update { it.copy(appInfo = it.appInfo.copy(autoCheck = enabled)) }
+    }
+
+    fun setUpdateInterval(interval: UpdateInterval) {
+        prefs.updateInterval = interval.id
+        _state.update { it.copy(appInfo = it.appInfo.copy(interval = interval)) }
+    }
+
+    /** 「立即检查」：结果/失败原因都落到「关于」的结果行，不弹横幅。 */
+    fun checkUpdate() = runUpdateCheck()
+
+    private fun maybeAutoCheckUpdate() {
+        val info = _state.value.appInfo
+        if (!info.autoCheck || info.checking) return
+        if (!isUpdateDue(info.lastCheckMs, info.interval, System.currentTimeMillis(), launchAtMs)) return
+        runUpdateCheck()
+    }
+
+    private fun runUpdateCheck() {
+        if (_state.value.appInfo.checking) return
+        if (!prefs.hasConfig()) {
+            _state.update { it.copy(appInfo = it.appInfo.copy(error = "未配置服务器地址或令牌")) }
+            return
+        }
+        _state.update { it.copy(appInfo = it.appInfo.copy(checking = true, error = null)) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().update(_state.value.appInfo.versionName.ifBlank { null }) }
+            }
+            result.onSuccess { upd ->
+                val now = System.currentTimeMillis()
+                prefs.lastUpdateCheck = now
+                _state.update {
+                    it.copy(appInfo = it.appInfo.copy(checking = false, result = upd, error = null, lastCheckMs = now))
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(appInfo = it.appInfo.copy(checking = false, error = err.message ?: "检查失败"))
+                }
+            }
+        }
     }
 
     fun closeSettings() {
-        _state.update { it.copy(showSettings = false) }
+        _state.update { it.copy(showSettings = false, showAbout = false) }
+    }
+
+    /** 进「关于」二级页（独立屏，不带 FLAG_SECURE，可真机截图）。 */
+    fun openAbout() {
+        _state.update { it.copy(showAbout = true) }
+    }
+
+    /** 关「关于」：回到设置页，不直接回聊天页。 */
+    fun closeAbout() {
+        _state.update { it.copy(showAbout = false) }
     }
 
     fun clearError() {
@@ -1947,6 +2049,8 @@ private data class ConnectData(
     val sessions: List<SessionItem>,
     val models: List<ModelInfo>,
     val thinking: ThinkingInfo?,
+    /** `/v1/health` 的 `version`（「关于」段显示服务端版本）；旧服务端可能没有。 */
+    val serverVersion: String? = null,
 )
 
 fun workspaceName(path: String): String {
