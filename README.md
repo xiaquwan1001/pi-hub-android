@@ -17,6 +17,7 @@
 | 会话抽屉：按今天/昨天/更早分组、live 绿点、长按删除 | ✅ |
 | 新建对话（首条消息时创建会话，pi 自动命名） | ✅ |
 | 历史读取（文件 / live 两种来源，工具调用合并成卡片） | ✅ |
+| 中间过程整体折叠（思考 + 工具调用合成一个「过程」标签，正文在外） | ✅ |
 | 流式正文 + 思考折叠 + 停止 | ✅ |
 | Markdown：标题 / 粗斜体 / 行内代码 / 代码块 / 列表 / 引用 / 表格 / 链接 | ✅ 轻量自研渲染器 |
 | 复制回答 | ✅ |
@@ -194,8 +195,10 @@ JDK 21（temurin）+ `gradle/actions/setup-gradle@v6`（action 一律 node24 maj
 2. **反向列表**：`LazyColumn(reverseLayout = true)`，第 0 项是底部；长回答流式增长时仍贴底
    （正向列表 `scrollToItem(lastIndex)` 只能对齐到超长消息的顶部）。
 3. **live 会话历史**：`/history` 对 live 会话走 RPC `get_messages`，服务端已规整成
-   `{role,text,toolCalls,ts}`，与文件读取形状一致。
-4. **工具噪音**：历史里成对的 `toolCall`/`toolResult` 合并为一张可展开卡片；`tool_end` 用 preview 覆盖。
+   `{role,text,thinking,toolCallId,toolCalls,ts}`，与文件读取形状一致。
+4. **工具噪音**：历史里成对的 `toolCall`/`toolResult` 合并为一张可展开卡片（按 `toolCallId` 配对）；
+   `tool_end` 用 preview 覆盖。展示层 `buildDisplayItems()` 把「思考 + 中间工具」折成一个「过程」标签，
+   正文在标签外——纯函数、单测见 `ProcessGroupTest`。
 5. **明文 HTTP**：daemon 无 TLS，客户端 `usesCleartextTraffic="true"`；出门请用 Tailscale/WireGuard。
 6. **凭据与截图**：token 存私有 `SharedPreferences` 且 `allowBackup="false"`（不随备份/换机迁移外流）；
    设置页输框默认密文 + 眼睛切换，该页 `FLAG_SECURE`（退出即 remove，不会把会话页也变安全窗口）。
