@@ -1,0 +1,261 @@
+# 真机验收 · B3（第三轮）
+
+- 时间：2026-12-05 12:40–13:40
+- 设备：`<serial>`（ELS-AN00，`wm size` 1200×2640，density 530dpi），`adb -s <serial>`
+- 客户端：HEAD `85c3e1a`，APK `app/build/outputs/apk/debug/app-debug.apk`
+  - `md5sum` = `ccd10eccdaba592412df1ae742addba3`，17 570 826 B（12:38:08）
+  - `dumpsys package dev.pi.hub | grep lastUpdateTime` = `2026-12-05 12:40:59`（`install -r` Success）
+- 服务端：本机 `127.0.0.1:6768`，`/v1/sessions` 可用；`/v1/plugins` 可用（`host.settingsPackages=6`、`host.extensions=9`、`host.npmPackages=10`、`host.localPackages=0`）
+- 截图与 dump：`/tmp/pi-hub-ui-r3/r3-*`（本轮 30 张 PNG，含下面引用的 10 张；另有同名 xml dump）
+- 参考 App：`com.deepseek.chat` 只读，未登录、未发消息
+
+---
+
+## 1 需求 4a：底栏 chip 单行（可横滑）
+
+### 1.1 四个 chip 同一 `bounds.top`
+
+命令（会话页，默认字号，宽 1200）：
+
+```bash
+adb -s <serial> shell uiautomator dump /sdcard/d.xml
+adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/r3-01-chips-single-row.xml
+```
+
+解析结果（`r3-01-chips-single-row.xml`）：
+
+| chip | bounds | bounds.top |
+|---|---|---|
+| `ctx 0.9%` | `[143,2293][304,2373]` | **2293** |
+| `推理 低` | `[460,2293][596,2373]` | **2293** |
+| `ustc-dsf` | `[802,2293][965,2373]` | **2293** |
+| `插件` | `[1121,2293][1160,2373]` | **2293** |
+
+四者 `bounds.top` 全等于 **2293** ⇒ 单行、无换行。截图 `r3-01-chips-single-row.png` 显示第 4 个 chip 在右边缘被裁切（`插件` 只剩「插」的可见宽度），说明容器宽于屏幕且不换行。
+
+### 1.2 横向滚动后最后一项露出
+
+命令（在 chip 行内从右向左滑 250px ≥ 200px 要求）：
+
+```bash
+adb -s <serial> shell input swipe 1050 2333 700 2333 300
+adb -s <serial> shell uiautomator dump /sdcard/d.xml
+adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/r3-02-chips-scrolled.xml
+```
+
+结果（`r3-02-chips-scrolled.xml`）：
+
+| chip | 滚动前 bounds | 滚动后 bounds | 位移 |
+|---|---|---|---|
+| `ctx 0.9%` | `[143,2293][304,2373]` | `[66,2293][227,2373]` | 左移 77px |
+| `推理 低` | `[460,2293][596,2373]` | `[383,2293][519,2373]` | 左移 77px |
+| `ustc-dsf` | `[802,2293][965,2373]` | `[725,2293][888,2373]` | 左移 77px |
+| `插件` | `[1121,2293][1160,2373]`（裁切） | `[1044,2293][1127,2373]`（完整） | 左移 77px，不再裁切 |
+
+四者 `bounds.top` 仍全为 **2293**。截图 `r3-02-chips-scrolled.png`。
+
+### 1.3 窄屏剪裁反证（不换行）
+
+```bash
+adb -s <serial> shell wm size 600x2640
+# wm size 只改显示宽度，不 force-stop；背景 Activity 收到 config change
+adb -s <serial> shell uiautomator dump /sdcard/d.xml
+adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/r3-narrow-session.xml
+```
+
+- `r3-narrow-session.xml`：`推理 低` `[143,2213][279,2293]`、`ustc-dsf` `[485,2213][560,2293]`，`插件` **不在可见树**；`HorizontalScrollView` 节点 `[40,2173][560,2359]`。
+- 再 `input swipe 500 2253 250 2253 300`，`ustc-dsf` 从 `[485,2213][560,2293]` 变为 `[208,2213][371,2293]`，`插件` 出现在 `[527,2213][560,2293]` ⇒ 横向滚动工作、内容不换行。
+- 截图 `r3-narrow-session.png`、`r3-02-chips-scrolled.png`；已恢复 `wm size reset`（1200×2640）并复核 4 个 chip top=2293。
+
+### 1.4 断言
+
+- PASS：4 个 chip 同 top 2293；滑动 250px 后最后一项完整、其他项同步左移；旧实现 `FlowRow` 的 2 行换行不再出现。
+- 说明：`ctx` chip 由 `contextUsage != null` 决定（`Ui.kt:1920`），本机 `/v1/sessions/*/stats` 的 `contextUsage` 在 6 个会话中全为 `null`（服务端未返回），故部分会话只有 3 个 chip；本轮有 `ctx 0.9%`/`ctx 1.9%` 的会话用于四 chip 断言。
+
+---
+
+## 2 需求 5：插件面板三段
+
+命令（点底栏「插件」chip）：
+
+```bash
+adb -s <serial> shell input tap 1140 2333
+adb -s <serial> shell uiautomator dump /sdcard/d.xml
+adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/r3-03a-plugins-host.xml
+adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r3/r3-03a-plugins-host.png
+# 面板内上滑两次 → 中段；再上滑两次 → 底部
+adb -s <serial> shell uiautomator dump /sdcard/d.xml
+adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/r3-03b-plugins-hubcenter.xml
+```
+
+三段标题与条目（`r3-03a` / `r3-03c` / `r3-03b` 三个 dump 合并计数）：
+
+| 段 | dump 中计数 | 关键条目 |
+|---|---|---|
+| `主机已安装（只读）` | 1 | `@agentoom/pi-extension-manager`、`@inobit/pi-undo`、`better-custom-provider`、`session-lock`、`firefox-browser-prompt` |
+| `本机 hub 已加载` | 1 | `index.ts` / `已加载`；`/home/xuqianhui/.pi/agent/npm/node_modules/better-custom-provider/index.ts`；`启动参数：--mode, rpc, --no-extensions` |
+| `客户端接入点` | 1 | `斜杠命令` `/v1/commands`、`扩展 UI 对话框` `/v1/sessions/:id/ui/:uiId`、`hub 扩展加载` `PI_HUB_EXTENSIONS`；三项均 `只读` |
+
+- 主机段至少 1 个 npm 包 + 1 个本地扩展名：`better-custom-provider`、`session-lock`（`r3-03c-plugins-locals.xml` 命中 `session-lock`）。
+- `grep -c '没有加载任何插件' r3-03a-plugins-host.xml r3-03b-plugins-hubcenter.xml` = `0 / 0`（旧版误导文案不再出现）。
+- 截图 `r3-03-plugins-3sections.png` 是同一面板上/中/下三次 `screencap` 的纵向拼接（`r3-03a` + `r3-03c` + `r3-03b`），因为 1200×2640 一屏放不下三段；三段原始截图都在 `/tmp/pi-hub-ui-r3/`。
+
+结果：PASS。
+
+---
+
+## 3 需求 4b：消息单击 / 长按
+
+### 3.1 单击 300ms 不进多选
+
+```bash
+adb -s <serial> shell input swipe 120 617 120 617 300
+adb -s <serial> shell uiautomator dump /sdcard/d.xml
+adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/r3-04-tap-no-select.xml
+```
+
+- dump 中 `已选` = 0 条；`复制全文/朗读/用量统计/分叉会话/选择此轮/分享此轮` = 0 条。
+- 截图 `r3-04-tap-no-select.png`；会话仍停留原页面（`mCurrentFocus=dev.pi.hub/.MainActivity`）。
+
+### 3.2 长按 500ms 出菜单
+
+```bash
+adb -s <serial> shell input swipe 120 617 120 617 500
+adb -s <serial> shell uiautomator dump /sdcard/d.xml
+adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/r3-05-longpress-menu.xml
+```
+
+- 菜单 6 项全部出现：`复制全文`、`朗读`、`用量统计`、`分叉会话`、`选择此轮`、`分享此轮`（≥4 项要求）。
+- 截图 `r3-05-longpress-menu.png`。
+
+### 3.3 会话行单击=打开、长按=多选
+
+```bash
+adb -s <serial> shell input tap 95 240            # 开抽屉
+adb -s <serial> shell input swipe 500 1097 500 1097 500   # 会话行长按
+adb -s <serial> shell uiautomator dump /sdcard/d.xml
+adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/r3-06-drawer-longpress.xml
+```
+
+- 长按后出现多选工具条：`已选 1`、`全选`、`取消`，且 `查看全部 143 个会话 ›` 仍在。截图 `r3-06-drawer-longpress.png`。
+- 单击同一条会话行（`input swipe 500 1097 500 1097 300`）→ 会话页打开，标题 `只回复两个字：收到`，dump `click-open.xml`、截图 `click-open.png`。
+- 结果：PASS。
+
+---
+
+## 4 P0-1：设置页返回键
+
+```bash
+adb -s <serial> shell pidof dev.pi.hub            # 15778
+# 抽屉 → 服务器设置
+adb -s <serial> shell input keyevent KEYCODE_BACK
+adb -s <serial> shell dumpsys window | grep mCurrentFocus
+adb -s <serial> shell pidof dev.pi.hub
+```
+
+- 返回前：`mCurrentFocus=dev.pi.hub/dev.pi.hub.MainActivity`，pid `15778`
+- 返回后：`mCurrentFocus=Window{b7a34be u0 dev.pi.hub/dev.pi.hub.MainActivity}`，pid `15778`
+- 返回后 dump 出现消息页元素（`ctx 0.9%` 等），未退到 `com.deepseek.chat`。
+- 截图 `r3-05b-settings-back.png`，dump `r3-05b-settings-back.xml`。结果：PASS。
+
+---
+
+## 5 历史懒加载 60 条
+
+### 5.1 服务端事实
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "http://127.0.0.1:6768/v1/sessions/01a24193-4a78-74e1-a952-652bdd9d2182/history?limit=60" \
+  | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["source"],len(d["messages"]))'
+# → file 60
+```
+
+同目录会话消息数（原始 jsonl 行数）：`01a24443…` 233、`01a243e5…` 375、`01a24193…` 573、`01a24117…` 256，均 >60。
+
+### 5.2 真机结果：**FAIL（未出现「加载更早」）**
+
+```bash
+# 打开会话「# 按 pi-hub-android/.pi/plans/ui-r2/TODO.…」（01a24193）
+adb -s <serial> shell input tap 500 1226
+# 连续下滑到列表顶端（40 次 + 80 次，均 60–100ms/次）
+for i in $(seq 1 40); do adb -s <serial> shell input swipe 1100 500 1100 1900 100; done
+for i in $(seq 1 80); do adb -s <serial> shell input swipe 1100 450 1100 1950 60; done
+adb -s <serial> shell uiautomator dump /sdcard/d.xml
+adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/r3-07-history-60.xml
+grep -c '加载更早的消息' /tmp/pi-hub-ui-r3/r3-07-history-60.xml   # → 0
+```
+
+- 顶端首条消息为 `read / Read image file`（`[53,372][1147,599]`），列表顶 `[53,326]` 之后直接是消息，**没有 `more-history` item**，也没有 `加载更早的消息` 文本。
+- 连续下滑 120 次后位置不再变化（dump 与上一次逐行相同），说明已到列表顶，不是「还没滑到」。
+- 截图 `r3-07-history-60.png`（会话页顶端，无按钮）；dump `r3-07-history-60.xml`。
+- 代码侧存在实现：`Ui.kt:1346-1358`（`if (st.historyTruncated) item(key="more-history")`）、`ViewModel.kt:390-393`（`historyTruncated = hist.size >= HISTORY_PAGE`，`HISTORY_PAGE=60`），但本机未触发。
+- 可能原因（未定）：当前可见会话走了 live `get_messages`（`source=live`，同一会话一次实际返回 0 条 / 60 条不稳定），或本轮安装的进程用 SSE 快照覆盖了 `messages`；需下一轮用非 live 的 disk 会话复测。**不在本文件里下结论。**
+- 本条按「真机未通过」记录，不阻塞 4a/4b/5/P0-1 的 PASS。
+
+---
+
+## 6 性能 spot-check
+
+口径：`adb -s <serial> shell "top -d 1 -n N -o PID,%CPU,ARGS -b"`，取 `dev.pi.hub` 行。
+
+### 6.1 空闲 30s
+
+```bash
+adb -s <serial> shell top -d 1 -n 30 -o PID,%CPU,ARGS -b > /tmp/pi-hub-ui-r3/r3-idle-top.txt
+```
+
+- 30 个样本：`0.0` ×27，`2.0` ×1，`4.0` ×2 ⇒ **中位 0.0%**（上一轮报告 0.0%，一致）。
+
+### 6.2 流式期间
+
+```bash
+# 新对话 → 输入「Explain sSE in 3 sentences.」→ 点发送（1080,1622）
+adb -s <serial> shell top -d 1 -n 30 -o PID,%CPU,ARGS -b > /tmp/pi-hub-ui-r3/r3-stream-top.txt
+```
+
+- 30s 窗口：`107, 88, 77, 75, 83, 81, 72, 13, 12, 12, 15, 13, 6, 10, 7, 96, 28, 5, 4, 5, ...`
+  ⇒ 流式活跃段前 7 个样本中位 **81%**（71–107），8s 后回落到 4–6%。
+- 第二次「List 3 SSE events.」（20s 窗口）：`71.4, 32, 22, 4, 4, 5, ...`，中位 5%，前 3 样本 71.4/32/22。
+- 与上一轮报告「流式 63–134%、中位 ~78（旧）/ 71–145%、中位 ~82」对比：**峰值段中位 81% ≈ 82%，没有明显下降；但本轮短回答只持续约 7–8s，30s 窗口整体中位降到 8.5%。** 不能据此宣称流式 CPU 大幅下降。
+- 截图 `r3-08-streaming.png`、`r3-09-stream-done.png`、`r3-10-streaming2.png`。
+
+### 6.3 gfxinfo
+
+```bash
+adb -s <serial> shell dumpsys gfxinfo dev.pi.hub > /tmp/pi-hub-ui-r3/r3-gfxinfo.txt
+```
+
+- `Total frames rendered: 8071`；`Janky frames: 1240 (15.36%)`（legacy 17.04%）
+- `50th 9ms / 90th 18ms / 99th 61ms`；`Number Missed Vsync: 73`
+- 上一轮报告：jank 8.8–12.5%，90th 27–30ms。**本轮 15.36% 略高于上轮，但这是累计 8071 帧（含此前多会话滚动与整轮操作）的总账，不是同一段操作对比；不能直接判回归。**
+- `adb -s <serial> logcat -b crash -d | grep -c FATAL` = **0**（本轮无 crash 日志，`r3-crash.log` 0 行）。
+
+---
+
+## 7 未通过 / 未测
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| 历史 >60 条时首屏「加载更早的消息」 | **FAIL（真机未出现）** | 见 §5.2；API 返回 60，代码有 item，但顶端无按钮 |
+| `ctx` chip 与「模型」chip 图标区分 | 未测 | 只做 4a bounds；两者图标仍需 A2 P1 复核 |
+| 超大字号（App 内「特大」`fontScale=xlarge`）下的 4a | 未测 | 只在系统 `font_scale=2.0` 下抓过 `r3-xlarge-empty.png`（3 chip 仍单行，未含 ctx），未做 4 chip 组合；`wm size` 窄屏反证已覆盖换行 |
+| 消息长按用户气泡（右侧） | 未测 | 只验了左侧助手气泡；`MessageItem` 用户分支也有 `combinedClickable`（`Ui.kt:1459`），未改 |
+| 真机流式 45s 长回答 | 未测 | 本轮短回答 7s 结束；流式 CPU 峰值段只覆盖 7–8 个样本 |
+| 参考 App 手势差分 | 不重测 | A3 `GESTURE-REF.md` 已完成；本轮不登录、不发消息 |
+| 设置页 `FLAG_SECURE` 截屏 | 未测 | 设置页含 token，截图 `r3-05b-settings-back.png` 是返回**之后**的消息页；设置页本身未截屏 |
+
+---
+
+## 8 复现命令汇总
+
+```bash
+APK=/home/xuqianhui/pi-hub-suite/pi-hub-android/app/build/outputs/apk/debug/app-debug.apk
+adb -s <serial> install -r "$APK"
+adb -s <serial> shell dumpsys package dev.pi.hub | grep -E 'lastUpdateTime|versionName'
+adb -s <serial> shell am start -n dev.pi.hub/.MainActivity
+adb -s <serial> shell input keyevent KEYCODE_WAKEUP
+adb -s <serial> shell uiautomator dump /sdcard/d.xml
+adb -s <serial> pull /sdcard/d.xml /tmp/pi-hub-ui-r3/
+adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r3/r3-xx.png
+```

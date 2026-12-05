@@ -56,6 +56,9 @@
 | 凭据与截图防护 | ✅ token 输入框默认 `PasswordVisualTransformation` + 眼睛切换；`allowBackup="false"`；设置页 `FLAG_SECURE`（退出即 remove） |
 | SSE 连接生命周期 | ✅ `stopSse()` 统一 cancel 阻塞中的 Call（切会话/新建对话/onCleared）；帧时间戳与增量缓冲按订阅（`SseSession`）归属 |
 | 请求超时 | ✅ 主客户端 `readTimeout 30s` + `callTimeout 60s`；`prompt` 单独 6 min/7 min；导出 120 s 兜底复位 |
+| 消息手势（对齐参考 App） | ✅ 单击无动作；长按 400ms 弹锚定菜单（复制全文/朗读/用量统计/分叉会话/选择此轮/分享此轮），常驻图标已移除 |
+| 历史懒加载 | ✅ 打开会话只拉最近 60 条，列表顶部「加载更早的消息」再全量替换（不整页转圈） |
+| 设置页返回键 | ✅ 编辑态 `BackHandler` 回抽屉，不再退出 App；编辑态隐藏品牌块 |
 | 抽屉返回键语义（打开时按返回 = 关抽屉） | ✅ `BackHandler(enabled = drawerState.isOpen)` |
 | 语音识别、后台通知、多模型切换 | ⬜ 未做（识别用输入法；模型切换已做） |
 
