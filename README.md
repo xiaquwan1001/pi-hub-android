@@ -88,9 +88,43 @@ Gradle wrapper 固定 8.14.3（`gradle/wrapper/gradle-wrapper.properties`）。
 
 minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）。
 首次启动填服务器地址与 token（`~/.config/pi-hub/token`），或直接写
-`/data/data/dev.pi.hub/shared_prefs/pi-hub.xml`（调试用）。
+`/data/data/dev.pi.hub/shared_prefs/pi-hub.xml`（调试用）；推荐用「设备配对」（见下节）而不是手抄令牌。
 地址默认 `http://127.0.0.1:6768`（出厂值不含任何内网 IP），工作目录出厂为空——
 新会话必须先选工作区或在设置里填默认目录，不会静默落到某个个人路径。
+
+## 设备配对（SSH 一次性鉴权）
+
+不再靠「把长期令牌抄到手机上」：手机在 Android Keystore 里生成一把**不可导出**的 EC P-256 私钥，
+配对时只把公钥交给电脑，之后每个请求都带「设备令牌 + 签名」
+（`x-pi-device` / `x-pi-ts` / `x-pi-nonce` / `x-pi-sig`，签名覆盖 `METHOD`、`PATH?QUERY`、时间戳、nonce
+与 `SHA256(body)`）。令牌文件被复制到别的机器上验不过签名，丢手机可以单独吊销一台。
+
+1. 手机「服务器设置 → 设备配对」点「开始配对」，屏幕显示 6 位码（5 分钟内有效）。
+2. 在**电脑上**批准（必须是 SSH 会话或本机 TTY——手机端不跑 SSH、也不能远程批准）：
+
+   ```bash
+   ssh <你的电脑>
+   cd /path/to/pi-hub
+   pi-hub pair                       # 看谁在申请：pairId 短码 / code / 设备名 / 平台 / 时间
+   pi-hub pair --approve 123456      # 批准；设备令牌只在这台电脑上打印一次
+   ```
+
+   手机 2 s 一次轮询，批准后自动变「已配对」并对这个 hub 发起连接。
+3. 管理与吊销：
+
+   ```bash
+   pi-hub devices                    # 已配对设备（id / name / platform / lastSeenAt / 是否吊销）
+   pi-hub devices --revoke <id|name> # 吊销；手机下一次请求即 401 device_revoked，需重新配对
+   ```
+
+补充说明：
+
+- 主令牌（`~/.config/pi-hub/token`）仍然有效且**不签名**，curl / CI / 旧客户端不受影响；
+  设置页的「访问令牌（高级 / 回退）」就是它——配对出问题还能连回来，不会被锁在外面。
+- 「解除本机配对」只清手机上的 `deviceId` / `deviceToken`；服务端 `~/.config/pi-hub/devices.json`
+  里的记录还在，要彻底作废得在电脑上 `pi-hub devices --revoke`。
+- 服务端要求 `x-pi-ts` 偏差 ≤180 s，所以手机和电脑的时钟都要准。
+- 卸载重装/清数据 = Keystore 私钥丢失，旧设备令牌随之失效，重新配对即可。
 
 ## CI
 
@@ -156,6 +190,7 @@ JDK 21（temurin）+ `gradle/actions/setup-gradle@v4` + `android-actions/setup-a
 6. **凭据与截图**：token 存私有 `SharedPreferences` 且 `allowBackup="false"`（不随备份/换机迁移外流）；
    设置页输框默认密文 + 眼睛切换，该页 `FLAG_SECURE`（退出即 remove，不会把会话页也变安全窗口）。
    `EncryptedSharedPreferences`（需引 `androidx.security-crypto`）记入下一轮，本版未引依赖。
+   设备令牌同样只存私有 SharedPreferences，但真正卡住嗅探/拷贝的是 Keystore 里的签名私钥（见「设备配对」）。
 
 ## 已验证（P40 Pro / Android 12 / 1200×2640）
 

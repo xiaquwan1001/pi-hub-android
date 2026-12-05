@@ -175,6 +175,13 @@ fun AppRoot(vm: AppViewModel) {
                     onSetFontScale = { vm.setFontScale(it) },
                     onConnect = { u, t, c -> vm.saveConfig(u, t, c) },
                     onBack = { vm.closeSettings() },
+                    pairingState = st.pairingState,
+                    deviceId = st.deviceId,
+                    deviceName = st.deviceName,
+                    pairedAt = st.pairedAt,
+                    onStartPairing = { vm.startPairing() },
+                    onCancelPairing = { vm.cancelPairing() },
+                    onUnpair = { vm.unpairLocal() },
                 )
                 else -> Box(Modifier.fillMaxSize()) {
                     MainScreen(vm, st)
@@ -211,6 +218,13 @@ fun ConnectScreen(
     onSetFontScale: (String) -> Unit,
     onConnect: (String, String, String) -> Unit,
     onBack: () -> Unit,
+    pairingState: PairingState,
+    deviceId: String,
+    deviceName: String,
+    pairedAt: Long,
+    onStartPairing: () -> Unit,
+    onCancelPairing: () -> Unit,
+    onUnpair: () -> Unit,
 ) {
     val c = LocalPiColors.current
     // 这一屏含 token / 服务器地址：截图、录屏、最近任务缩略图都不该带出去（A2-P0-4）。
@@ -268,7 +282,26 @@ fun ConnectScreen(
 
         Field("服务器地址", url, { url = it }, placeholder = "http://127.0.0.1:6768")
         Spacer(Modifier.height(12.dp))
-        Field("访问令牌", token, { token = it }, placeholder = "~/.config/pi-hub/token", secret = true)
+        // 首选路径：硬件密钥配对（PLAN §4）；主令牌退到下面的「高级 / 回退」。
+        DevicePairingCard(
+            state = pairingState,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            pairedAt = pairedAt,
+            onStart = onStartPairing,
+            onCancel = onCancelPairing,
+            onUnpair = onUnpair,
+        )
+        Spacer(Modifier.height(12.dp))
+        Field("访问令牌（高级 / 回退）", token, { token = it }, placeholder = "~/.config/pi-hub/token", secret = true)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "已配对时用设备令牌 + Keystore 签名（每个请求都验签）；这里的长期令牌只在未配对/回退时用，不签名。",
+            fontSize = 12.sp,
+            color = c.secondary,
+            lineHeight = 17.sp,
+            modifier = Modifier.padding(start = 2.dp),
+        )
         Spacer(Modifier.height(12.dp))
         Field("默认工作目录", cwd, { cwd = it }, placeholder = "/path/to/your/project")
         Spacer(Modifier.height(20.dp))
@@ -300,7 +333,8 @@ fun ConnectScreen(
 
         Button(
             onClick = { onConnect(url, token, cwd) },
-            enabled = !checking && token.isNotBlank() && url.isNotBlank(),
+            // 已配对设备不靠主令牌也能连：token 空但设备令牌在就行（PLAN §4）。
+            enabled = !checking && url.isNotBlank() && (token.isNotBlank() || pairingState == PairingState.Paired),
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = c.primary),
@@ -370,6 +404,152 @@ private fun Field(
             } else null,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
         )
+    }
+}
+
+/* ------------------------------- 设备配对 ------------------------------- */
+
+/**
+ * 设置页「设备配对」卡片（PLAN §4）：未配对 / 等待批准（6 位码 + 倒计时）/ 已配对。
+ * 批准动作只能在电脑上做（SSH 或本机 TTY），手机端只发 request + 轮询 status。
+ */
+@Composable
+private fun DevicePairingCard(
+    state: PairingState,
+    deviceId: String,
+    deviceName: String,
+    pairedAt: Long,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+    onUnpair: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    Surface(
+        color = c.surface,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(14.dp)),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.Memory,
+                    contentDescription = null,
+                    tint = c.primary,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(7.dp))
+                Text("设备配对", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    when (state) {
+                        is PairingState.Paired -> "已配对"
+                        is PairingState.Waiting -> "等待批准"
+                        is PairingState.Error -> "配对失败"
+                        PairingState.Idle -> "未配对"
+                    },
+                    fontSize = 11.sp,
+                    color = if (state is PairingState.Paired) c.success else c.secondary,
+                )
+            }
+
+            when (state) {
+                PairingState.Idle -> {
+                    Text(
+                        "在手机上生成一把不可导出的硬件密钥，配对后每个请求都用它签名（换机/把令牌拷走都用不了）。",
+                        fontSize = 12.sp,
+                        color = c.secondary,
+                        lineHeight = 17.sp,
+                    )
+                    Text(
+                        "开始后在电脑的 SSH 会话里执行：pi-hub pair --approve <6 位码>",
+                        fontSize = 12.sp,
+                        color = c.onBackground,
+                        lineHeight = 17.sp,
+                    )
+                    Button(
+                        onClick = onStart,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+                    ) { Text("开始配对", fontSize = 14.sp) }
+                }
+
+                is PairingState.Waiting -> {
+                    if (state.code.isBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                Modifier.size(14.dp),
+                                color = c.primary,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("正在申请配对码…", fontSize = 13.sp, color = c.onBackground)
+                        }
+                    } else {
+                        var leftMs by remember(state.expiresAt) {
+                            mutableStateOf((state.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L))
+                        }
+                        // 倒计时以服务端 expiresAt 为准（本地只负责每秒重画）
+                        LaunchedEffect(state.expiresAt) {
+                            while (true) {
+                                leftMs = (state.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                                if (leftMs == 0L) break
+                                delay(500)
+                            }
+                        }
+                        Text(
+                            state.code,
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 8.sp,
+                            color = c.onBackground,
+                        )
+                        Text(
+                            "在电脑上执行：pi-hub pair --approve ${state.code}",
+                            fontSize = 12.sp,
+                            color = c.onBackground,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            "剩余 ${leftMs / 60_000}:${String.format("%02d", (leftMs / 1000) % 60)} · 批准后手机自动完成",
+                            fontSize = 12.sp,
+                            color = c.secondary,
+                        )
+                        TextButton(onClick = onCancel) { Text("取消", fontSize = 13.sp) }
+                    }
+                }
+
+                is PairingState.Paired -> {
+                    Text(
+                        "${deviceName.ifBlank { "本机" }} · ${deviceId.take(8)}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.onBackground,
+                    )
+                    if (pairedAt > 0) {
+                        val whenText = java.time.Instant.ofEpochMilli(pairedAt)
+                            .atZone(ZoneId.systemDefault())
+                            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                        Text("配对于 $whenText（设备令牌 + 签名）", fontSize = 12.sp, color = c.secondary)
+                    }
+                    Text(
+                        "服务端记录仍在：丢了手机/要彻底作废，在电脑上执行 pi-hub devices --revoke ${deviceId.take(8)}",
+                        fontSize = 12.sp,
+                        color = c.secondary,
+                        lineHeight = 17.sp,
+                    )
+                    TextButton(onClick = onUnpair) { Text("解除本机配对", color = c.danger, fontSize = 13.sp) }
+                }
+
+                is PairingState.Error -> {
+                    Text(state.message, fontSize = 12.sp, color = c.danger, lineHeight = 17.sp)
+                    Button(
+                        onClick = onStart,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+                    ) { Text("重新配对", fontSize = 14.sp) }
+                }
+            }
+        }
     }
 }
 

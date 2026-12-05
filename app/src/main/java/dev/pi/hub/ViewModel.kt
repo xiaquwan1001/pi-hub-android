@@ -57,6 +57,17 @@ private class SseSession(val id: String) {
 /** 底栏横幅配色：notify 的 notifyType/level 与客户端本地提示共用。 */
 enum class BannerLevel { INFO, WARN, ERROR }
 
+/**
+ * 设备配对状态（PLAN §4）。Waiting 里 code 为空 = 正在向服务端申请配对码；
+ * [Waiting.expiresAt] 是主机时钟的 epoch millis（已按 5 min TTL 截断）。
+ */
+sealed interface PairingState {
+    data object Idle : PairingState
+    data class Waiting(val code: String, val expiresAt: Long) : PairingState
+    data object Paired : PairingState
+    data class Error(val message: String) : PairingState
+}
+
 data class UiState(
     val configured: Boolean = false,
     val checking: Boolean = false,
@@ -130,6 +141,12 @@ data class UiState(
     val sharePreview: String? = null,
     /** 待分享 markdown 的本地文件路径（cacheDir/share 下的 .md），点「分享」时走 ACTION_SEND。 */
     val sharePreviewPath: String? = null,
+    /** 设备配对状态 + 设备身份（配对卡片用；deviceToken 持久化后才算 paired）。 */
+    val pairingState: PairingState = PairingState.Idle,
+    val deviceId: String = "",
+    val deviceName: String = "",
+    /** 配对完成时刻（epoch millis；0 = 未配对）。 */
+    val pairedAt: Long = 0L,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -148,6 +165,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             workspaces = prefs.workspaces
                 .filterNot { it in prefs.hiddenWorkspaces }
                 .map { Workspace(it, workspaceName(it), true) },
+            pairingState = if (prefs.deviceToken.isNotBlank()) PairingState.Paired else PairingState.Idle,
+            deviceId = prefs.deviceId,
+            deviceName = prefs.deviceName,
+            pairedAt = prefs.pairedAt,
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -162,6 +183,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var api: HubApi? = null
     private var sseJob: Job? = null
     private var leaseJob: Job? = null
+    /** 配对轮询任务（2 s 一次、≤ 5 min）；[cancelPairing] 取消它。 */
+    private var pairingJob: Job? = null
     private var sseReady = CompletableDeferred<Unit>()
     /** 消息 key 的唯一来源：SSE 回调在 IO 线程、send() 在主线程，必须原子取号（A2-P0-2）。 */
     private val nextKey = java.util.concurrent.atomic.AtomicLong(1L)
@@ -228,11 +251,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 refreshCommands()
                 rememberCwds(data.sessions)
             }.onFailure { err ->
+                // 设备令牌被吊销 / 密钥失配 / 时钟偏差：401 时给「重新配对」提示（PLAN §6 真机项）
+                val authHint = deviceAuthHint(err)
                 _state.update {
                     it.copy(
                         checking = false,
                         serverOk = false,
-                        error = if (silent) null else (err.message ?: "连接失败"),
+                        error = authHint ?: if (silent) null else (err.message ?: "连接失败"),
                         baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
                     )
                 }
@@ -250,6 +275,162 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         connect()
         refreshSessions()
+    }
+
+    /* ------------------------------ 设备配对 ------------------------------ */
+
+    /**
+     * 发起配对（PLAN §4）：Keystore 公钥 → `POST /v1/pair/request` 拿 6 位码 →
+     * 2 s 轮询 `/v1/pair/status`，直到批准/拒绝/过期或 5 min 到点。
+     */
+    fun startPairing() {
+        if (pairingJob?.isActive == true) return
+        if (prefs.baseUrl.isBlank()) {
+            _state.update { it.copy(pairingState = PairingState.Error("先在设置里填服务器地址")) }
+            return
+        }
+        _state.update { it.copy(pairingState = PairingState.Waiting(code = "", expiresAt = 0L)) }
+        pairingJob = viewModelScope.launch {
+            try {
+                val info = withContext(Dispatchers.IO) {
+                    HubApi(prefs.config()).pairRequest(
+                        name = prefs.deviceName,
+                        platform = "android ${android.os.Build.VERSION.RELEASE}",
+                        publicKeyBase64 = DeviceKey.publicKeyBase64(),
+                    )
+                }
+                val deadline = pairingDeadline(info.expiresAt)
+                _state.update { it.copy(pairingState = PairingState.Waiting(info.code, deadline)) }
+                pollPairing(info.pairId, info.code, deadline)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                _state.update { it.copy(pairingState = PairingState.Error(pairingErrorMessage(err))) }
+            }
+        }
+    }
+
+    private suspend fun pollPairing(pairId: String, code: String, deadline: Long) {
+        val client = HubApi(prefs.config())
+        while (true) {
+            delay(PAIRING_POLL_MS)
+            if (System.currentTimeMillis() >= deadline) {
+                _state.update { it.copy(pairingState = PairingState.Error("配对码已过期，请重新开始")) }
+                return
+            }
+            val status = withContext(Dispatchers.IO) { client.pairStatus(pairId) }
+            when (status.status) {
+                "approved" -> {
+                    val deviceId = status.deviceId
+                    val deviceToken = status.token
+                    if (deviceId.isNullOrBlank() || deviceToken.isNullOrBlank()) {
+                        _state.update {
+                            it.copy(pairingState = PairingState.Error("已批准，但没拿到设备令牌；请在电脑上重新执行 pi-hub pair --approve"))
+                        }
+                        return
+                    }
+                    completePairing(deviceId, deviceToken, status.deviceName ?: prefs.deviceName)
+                    return
+                }
+                "denied" -> {
+                    _state.update { it.copy(pairingState = PairingState.Error("配对已被拒绝（码 $code 已作废）")) }
+                    return
+                }
+                "expired" -> {
+                    _state.update { it.copy(pairingState = PairingState.Error("配对码已过期，请重新开始")) }
+                    return
+                }
+                // pending / 服务端还不知道这个 pairId：继续轮询到 deadline
+                else -> Unit
+            }
+        }
+    }
+
+    private suspend fun completePairing(deviceId: String, deviceToken: String, deviceName: String) {
+        prefs.deviceId = deviceId
+        prefs.deviceToken = deviceToken
+        prefs.deviceName = deviceName
+        prefs.pairedAt = System.currentTimeMillis()
+        api = null
+        _state.update {
+            it.copy(
+                pairingState = PairingState.Paired,
+                deviceId = deviceId,
+                deviceName = deviceName,
+                pairedAt = prefs.pairedAt,
+                configured = prefs.hasConfig(),
+                token = prefs.token,
+            )
+        }
+        connect(silent = true)
+    }
+
+    fun cancelPairing() {
+        pairingJob?.cancel()
+        pairingJob = null
+        _state.update {
+            if (it.pairingState is PairingState.Waiting) it.copy(pairingState = PairingState.Idle) else it
+        }
+    }
+
+    /**
+     * 只解除本机：清 deviceId/deviceToken 并重连。服务端 `devices.json` 里的记录还在，
+     * 要彻底删得在电脑上执行 `pi-hub devices --revoke <id|name>`。
+     */
+    fun unpairLocal() {
+        pairingJob?.cancel()
+        pairingJob = null
+        prefs.deviceId = ""
+        prefs.deviceToken = ""
+        prefs.pairedAt = 0L
+        api = null
+        _state.update {
+            it.copy(
+                pairingState = PairingState.Idle,
+                deviceId = "",
+                pairedAt = 0L,
+                configured = prefs.hasConfig(),
+                serverOk = false,
+                error = null,
+            )
+        }
+        if (prefs.hasConfig()) connect(silent = true)
+    }
+
+    /** 服务端 `expiresAt` 是主机时钟的 ISO 串：解析不了就用 5 min 兜底，且不超过本地 5 min。 */
+    private fun pairingDeadline(expiresAt: String): Long {
+        val now = System.currentTimeMillis()
+        val cap = now + PAIRING_TTL_MS
+        val parsed = runCatching { java.time.Instant.parse(expiresAt).toEpochMilli() }.getOrNull()
+        if (parsed == null) return cap
+        // 主机比手机慢时不至于一开局就判过期：至少给 15 s 让人点批准。
+        return minOf(parsed, cap).coerceAtLeast(now + 15_000L)
+    }
+
+    private fun pairingErrorMessage(err: Throwable): String = when (err) {
+        is DeviceKeyUnavailableException -> "设备密钥不可用（Keystore）：${err.message ?: "请重装后重新配对"}"
+        is HubHttpException -> when (err.errorCode) {
+            "rate_limited" -> "申请太频繁（每 IP 10 次/分），稍后再试"
+            "invalid_public_key" -> "公钥被服务端拒绝（需 EC P-256），请重装后重试"
+            else -> err.message ?: "配对失败"
+        }
+        else -> err.message ?: "配对失败"
+    }
+
+    /**
+     * 401 设备鉴权错误的可操作提示（PLAN §6 真机项：吊销后手机必须提示重新配对，
+     * `x-pi-ts` 偏差不能默默失败）。其他错误返回 null，由调用方用原消息。
+     */
+    private fun deviceAuthHint(err: Throwable): String? {
+        val http = err as? HubHttpException ?: return null
+        if (http.code != 401) return null
+        return when (http.errorCode) {
+            "device_revoked" -> "设备已被吊销：在设置里「解除本机配对」后重新配对"
+            "bad_signature" -> "设备签名无效（密钥或令牌不匹配）：解除本机配对后重新配对"
+            "stale_timestamp" -> "手机与电脑时钟相差超过 3 分钟，校准时间后重试"
+            "replay" -> "请求被重放保护拒绝一次，重试即可"
+            else -> null
+        }
     }
 
     fun openSettings() {
@@ -1736,6 +1917,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
+        /** 配对轮询间隔（PLAN §4）与码 TTL（PLAN §3）。 */
+        const val PAIRING_POLL_MS = 2_000L
+        const val PAIRING_TTL_MS = 5 * 60_000L
         /** 服务端每 15 s 一帧心跳；连续 75 s 没任何帧即判链路半开。 */
         const val FRAME_SILENCE_MS = 75_000L
         const val FRAME_CHECK_MS = 5_000L

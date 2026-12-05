@@ -2,20 +2,37 @@ package dev.pi.hub
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
+import android.util.Base64
+import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import okhttp3.Call
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
-data class HubConfig(val baseUrl: String, val token: String, val cwd: String)
+/**
+ * [token] 是实际发出的 Bearer（设备令牌优先，见 [Prefs.config]）；
+ * [deviceToken] 非空时 [HubApi] 的拦截器会额外附加 PLAN §2 的四个签名头。
+ */
+data class HubConfig(
+    val baseUrl: String,
+    val token: String,
+    val cwd: String,
+    val deviceId: String = "",
+    val deviceToken: String = "",
+)
 
 data class SessionItem(
     val id: String,
@@ -133,6 +150,28 @@ data class ExtensionsInfo(
 
 data class ClientIntegrationPoint(val id: String, val name: String, val source: String)
 
+/** `POST /v1/pair/request` 的返回（PLAN §3）：[expiresAt] 是 ISO 时间串，TTL 5 min。 */
+data class PairRequestInfo(val pairId: String, val code: String, val expiresAt: String)
+
+/** `GET /v1/pair/status`：status ∈ pending | approved | denied | expired；token 只交付一次。 */
+data class PairStatus(
+    val status: String,
+    val deviceId: String? = null,
+    val token: String? = null,
+    val deviceName: String? = null,
+)
+
+/** `GET /v1/devices` 的一行（主令牌才能看； revoked 后签名一律 401）。 */
+data class HubDevice(
+    val id: String,
+    val name: String,
+    val platform: String?,
+    val createdAt: String?,
+    val lastSeenAt: String?,
+    val revoked: Boolean,
+    val fingerprintShort: String?,
+)
+
 /** 主机侧插件条目（`/v1/plugins` 的 host 段）：只读展示 name + kind。 */
 data class HostPluginEntry(
     val name: String,
@@ -177,6 +216,86 @@ fun normalizeBaseUrl(raw: String): String {
 
 class HubHttpException(val code: Int, message: String, val errorCode: String? = null) : IOException(message)
 
+/** PLAN §2：空 body 的 SHA256_HEX（GET 用）。 */
+private const val EMPTY_BODY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+private val SIGNATURE_RANDOM = SecureRandom()
+
+private fun sha256Hex(bytes: ByteArray): String {
+    if (bytes.isEmpty()) return EMPTY_BODY_SHA256
+    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+    val hex = CharArray(digest.size * 2)
+    for (i in digest.indices) {
+        val v = digest[i].toInt() and 0xff
+        hex[i * 2] = "0123456789abcdef"[v ushr 4]
+        hex[i * 2 + 1] = "0123456789abcdef"[v and 0x0f]
+    }
+    return String(hex)
+}
+
+/** 16 B 随机数 → base64url（22 字符，匹配服务端 `[A-Za-z0-9_-]{16,64}`）。 */
+private fun newNonce(): String {
+    val bytes = ByteArray(16)
+    SIGNATURE_RANDOM.nextBytes(bytes)
+    return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+}
+
+/**
+ * 设备签名拦截器（PLAN §2）：JSON / 上传 / SSE 全都走这里。
+ *
+ * 签名原文（UTF-8，`\n` 分隔，末尾无换行）：
+ * ```
+ * PIHUB1
+ * <METHOD>
+ * <PATH_WITH_QUERY>
+ * <TS>
+ * <NONCE>
+ * <SHA256_HEX(body)>
+ * ```
+ * body 只能读一次：先整块读进 Buffer 算哈希，再把副本包回 RequestBody（content-type 不变）。
+ * 没有设备令牌就原样放行（主令牌、不签名）——配对坏掉时还能用长令牌，不会把用户锁在外面。
+ */
+private class DeviceSignatureInterceptor(private val config: () -> HubConfig) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val cfg = config()
+        val deviceToken = cfg.deviceToken.trim()
+        if (deviceToken.isEmpty()) return chain.proceed(request)
+
+        val original = request.body
+        val bodyBytes = if (original == null) {
+            ByteArray(0)
+        } else {
+            val buffer = Buffer()
+            original.writeTo(buffer)
+            buffer.readByteArray()
+        }
+        val url = request.url
+        val pathWithQuery = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "")
+        val ts = System.currentTimeMillis().toString()
+        val nonce = newNonce()
+        val payload = buildString {
+            append("PIHUB1\n")
+            append(request.method).append('\n')
+            append(pathWithQuery).append('\n')
+            append(ts).append('\n')
+            append(nonce).append('\n')
+            append(sha256Hex(bodyBytes))
+        }
+        val sig = Base64.encodeToString(DeviceKey.sign(payload), Base64.NO_WRAP)
+        val builder = request.newBuilder()
+            .header("authorization", "Bearer $deviceToken")
+            .header("x-pi-device", cfg.deviceId)
+            .header("x-pi-ts", ts)
+            .header("x-pi-nonce", nonce)
+            .header("x-pi-sig", sig)
+        if (original != null) {
+            builder.method(request.method, bodyBytes.toRequestBody(original.contentType()))
+        }
+        return chain.proceed(builder.build())
+    }
+}
+
 /** 解析 `{"error":{"message","code"}}`，拿不到就退回状态码。 */
 private fun httpError(code: Int, raw: String): HubHttpException {
     val err = runCatching { JSONObject(raw).optJSONObject("error") }.getOrNull()
@@ -188,6 +307,8 @@ private fun httpError(code: Int, raw: String): HubHttpException {
 class HubApi(@Volatile var cfg: HubConfig) {
     // readTimeout 不能是 0（无限）：服务端挂住/链路半开时 execute() 会永久阻塞（A2-P0-3）。
     private val http = OkHttpClient.Builder()
+        // 设备令牌 + Keystore 签名（PLAN §2）；httpPrompt / SSE 都是它的 newBuilder()，同样生效。
+        .addInterceptor(DeviceSignatureInterceptor { cfg })
         .connectTimeout(12, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -224,6 +345,54 @@ class HubApi(@Volatile var cfg: HubConfig) {
     }
 
     fun health(): JSONObject = execute(req("/v1/health"))
+
+    /** 发起配对（无鉴权）：公钥交给服务端，换回 6 位码让用户在主机上批准。 */
+    fun pairRequest(name: String, platform: String, publicKeyBase64: String): PairRequestInfo {
+        val body = JSONObject()
+            .put("name", name)
+            .put("platform", platform)
+            .put("publicKey", publicKeyBase64)
+        val obj = execute(req("/v1/pair/request", "POST", body))
+        val pairId = obj.optString("pairId")
+        val code = obj.optString("code")
+        if (pairId.isBlank() || code.isBlank()) throw IOException("配对失败：服务端未返回配对码")
+        return PairRequestInfo(pairId = pairId, code = code, expiresAt = obj.optString("expiresAt"))
+    }
+
+    /** 手机端轮询配对结果；approved 时带 deviceId + 一次性 deviceToken（过期再取是 410）。 */
+    fun pairStatus(pairId: String): PairStatus {
+        val obj = execute(req("/v1/pair/status?pairId=${URLEncoder.encode(pairId, "UTF-8")}"))
+        return PairStatus(
+            status = obj.optString("status"),
+            deviceId = obj.optStringOrNull("deviceId"),
+            token = obj.optStringOrNull("token"),
+            deviceName = obj.optStringOrNull("deviceName"),
+        )
+    }
+
+    /** `GET /v1/devices`（要主令牌）：已配对设备列表， revoked=true 表示已吐。 */
+    fun devices(): List<HubDevice> {
+        val arr = execute(req("/v1/devices")).optJSONArray("devices") ?: return emptyList()
+        val out = ArrayList<HubDevice>(arr.length())
+        for (i in 0 until arr.length()) {
+            val d = arr.optJSONObject(i) ?: continue
+            out += HubDevice(
+                id = d.optString("id"),
+                name = d.optString("name"),
+                platform = d.optStringOrNull("platform"),
+                createdAt = d.optStringOrNull("createdAt"),
+                lastSeenAt = d.optStringOrNull("lastSeenAt"),
+                revoked = d.optBoolean("revoked"),
+                fingerprintShort = d.optStringOrNull("fingerprintShort"),
+            )
+        }
+        return out
+    }
+
+    /** `DELETE /v1/devices/:id`（要主令牌）：吊销一台设备，之后它的签名一律 401 device_revoked。 */
+    fun revokeDevice(id: String) {
+        execute(req("/v1/devices/${URLEncoder.encode(id, "UTF-8")}", "DELETE"))
+    }
 
     fun models(): List<ModelInfo> {
         val obj = execute(req("/v1/models"))
@@ -797,6 +966,27 @@ class Prefs(context: Context) {
         get() = p.getString("token", "") ?: ""
         set(v) = p.edit().putString("token", v).apply()
 
+    /** 服务端配对时分配的设备 id（签名头 `x-pi-device`）。 */
+    var deviceId: String
+        get() = p.getString("deviceId", "") ?: ""
+        set(v) = p.edit().putString("deviceId", v).apply()
+
+    /** 设备令牌：配对批准后一次性下发；有它才签名，没有就退回主令牌不签名。 */
+    var deviceToken: String
+        get() = p.getString("deviceToken", "") ?: ""
+        set(v) = p.edit().putString("deviceToken", v).apply()
+
+    /** 配对时上报给服务端的设备名（展示用；默认机型）。 */
+    var deviceName: String
+        get() = p.getString("deviceName", "")?.ifBlank { Build.MODEL ?: "Android" }
+            ?: (Build.MODEL ?: "Android")
+        set(v) = p.edit().putString("deviceName", v).apply()
+
+    /** 配对完成时刻（epoch millis；0 = 未配对）。 */
+    var pairedAt: Long
+        get() = p.getLong("pairedAt", 0L)
+        set(v) = p.edit().putLong("pairedAt", v).apply()
+
     /** 默认工作目录：不再预设个人路径（出厂值是空，由用户/工作区选择决定）。 */
     var cwd: String
         get() = p.getString("cwd", "") ?: ""
@@ -839,6 +1029,15 @@ class Prefs(context: Context) {
         get() = p.getString("fontScale", "follow") ?: "follow"
         set(v) = p.edit().putString("fontScale", v).apply()
 
-    fun config(): HubConfig = HubConfig(normalizeBaseUrl(baseUrl), token.trim(), cwd.trim())
-    fun hasConfig(): Boolean = token.isNotBlank() && baseUrl.isNotBlank()
+    /** 设备令牌优先（PLAN §4）；没有设备令牌时退回主令牌且不签名。 */
+    fun config(): HubConfig = HubConfig(
+        baseUrl = normalizeBaseUrl(baseUrl),
+        token = deviceToken.trim().ifBlank { token.trim() },
+        cwd = cwd.trim(),
+        deviceId = deviceId.trim(),
+        deviceToken = deviceToken.trim(),
+    )
+
+    /** 有服务器地址 + 任一令牌（设备令牌或主令牌）就能连。 */
+    fun hasConfig(): Boolean = baseUrl.isNotBlank() && (token.isNotBlank() || deviceToken.isNotBlank())
 }
