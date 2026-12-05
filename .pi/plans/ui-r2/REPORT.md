@@ -111,3 +111,54 @@ adb -s … shell pidof dev.pi.hub → 12514（进程没重启 = 没崩）
 2. 冷启动：装包后首测 +130 ms，稳定后与改前持平（1092 vs 1099 ms，见 §1 表）——不是回归，但也没收益。
 3. 抽屉列表顶部内容会钻到「工作区」标签下面（LazyColumn 正常的上边缘裁切），视觉上略糙，未修。
 4. 底栏 chip 行（ctx / 推理 / 模型 / 插件）在窄屏上需要横滑才能看到最后一个。
+
+---
+
+# 第三轮（2026-12-05 09:50–10:20）：流式合批 + 两处视觉糙点 + 服务启动修复
+
+承接 §4 遗留 1（流式重组）与 3/4（两处视觉糙点）。冷启动按 §4 结论不再动。
+
+## 0. 前置修复：pi-hub 重启后 spawn pi ENOENT（不在原计划内，但阻塞一切）
+
+- 现象：`POST /v1/sessions` 报 `spawn_error`，`GET /v1/models|commands` 全部 `spawn pi ENOENT`；手机端「已连接」但建会话/模型列表全挂。
+- 根因：`systemd/pi-hub.service` 没有显式 PATH，**开机后**服务继承的是 systemd 默认 PATH，不含 `~/.pi/agent/bin`（昨晚手工 restart 时继承的是登录会话 PATH，所以看不出来）。
+- 修法：unit 加 `Environment=PATH=%h/.pi/agent/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`（repo 与 `~/.config/systemd/user/` 两处同步），`daemon-reload` + `restart`。
+- 验收：`/v1/models` 200；`POST /v1/sessions` 201；`gate.sh --all` fails=0 skips=0 PASS。
+
+## 1. 流式合批（§4 遗留 1）
+
+- 实现（`ViewModel.kt`）：`text_delta`/`thinking_delta` 先进 `pendingText/pendingThinking`，最多每 33 ms 落一次 `UiState`；
+  除增量外的任何事件（`text_end`/`assistant_message`/`tool_*`/`settled`…）都是屏障，先 flush 再处理；切会话/新建对话清缓冲。
+- 对照开关（可复现 A/B，保留在代码里）：`adb shell setprop debug.pihub.deltaflush 0` = 老行为（逐 delta），`33` = 合批。
+- 观测：debug 包 logcat `PIHUB_PERF`（`delta n=` / `flush text=`，release 不打）。
+
+同一台机、同一 prompt（900 词 SSE 文章）、同一 thinking 档、键盘全程展开：
+
+| 运行 | 模式 | deltas | flushes | 合并比 | 流时长 | 流内 CPU 均值 | frames / janky |
+|---|---|---|---|---|---|---|---|
+| 短回答 | 无合批 | 23 | 22 | 1.0× | — | — | — |
+| 短回答 | 合批 | ~23 | 4 | 5.8× | — | — | — |
+| a3 | 无合批 | 444 | 444 | 1.0× | 12.3 s | 116.0% | 665 / 268 |
+| a5 | 无合批 | 571 | 572 | 1.0× | 12.9 s | 93.3% | 697 / 116 |
+| b3 | 合批 | 796 | 224 | 3.6× | 17.1 s | 81.9% | 685 / 266 |
+| b4 | 合批 | 393 | 131 | 3.0× | 8.1 s | 92.5% | 619 / 211 |
+
+结论（按上面的数字，不加推断）：
+- **状态更新确实降了**：长回答 3.0–3.6×（回答越长、delta 越密，33 ms 能吞掉的越多），短回答 5.8×。
+- 流内 CPU 均值从 93–116% 降到 82–93%；b3 那一条 delta 密度更高（46/s vs 44/s）却比 a5 更低，方向一致。
+- **jank 比例没有改善**（16–40% vs 34–39%，样本噪声大于差异）：单帧大头仍是「最后一条消息的 Text 逐帧重排 + MainScreen 整屏重组」，
+  合批只降低频率、不降低单次成本。下一轮要动的是把流式正文从 `UiState` 拆出去（独立 StateFlow 只喂最后一条气泡），
+  以及 `messages` 之外的状态用单独 flow，别让 Scaffold/抽屉跟着换对象。本轮不做（结构性改动，需要新的基线）。
+
+## 2. 两处视觉糙点
+
+- 抽屉列表上下边缘渐隐（`Ui.kt` DrawerContent）：滚到一半的工作区头/会话行以前贴着「工作区」标签和底部分隔线**硬切**；
+  现在列表外包一层 `drawWithContent`，滚动时顶部 16 dp 从 `surface` 渐隐到透明、底部同理。截图 `30-drawer-fade.png` / `34-drawer-list.png`。
+- 底栏 chip 行：`Row(horizontalScroll)` → `FlowRow`（自动换行），chip 横向内边距 12→10 dp、间距 8→6 dp。
+  实测窄屏/长模型别名时四个 chip 全部可见（换行到第二行），不再需要横滑去看「插件」。截图 `36-session-chips.png`（两行）、`40-sanity.png`（一行放下）。
+
+## 3. 验收与遗留
+
+- 构建：`build-slot run pi-hub-android:r3-final --jobs 8 -- gradle :app:assembleDebug` SUCCESS；静态检查 `.pi/plans/ui-r2/check-lazy-keys.sh` exit 0（7 处 key，不合规 0）。
+- 真机：`adb -s MDX5T20730009849`，装机后短/长流式各跑通，文本完整（`40-sanity.png`），快捷状态更新不丢尾字。
+- 遗留：jank 未降（见 §1 结论）；流式正文拆 flow 是下一轮第一件事；本轮没有引入新的 TODO。

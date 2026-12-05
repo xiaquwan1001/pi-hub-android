@@ -143,6 +143,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var sseReady = CompletableDeferred<Unit>()
     private var nextKey = 1L
     private var lastSeq = 0L
+    // 流式增量缓冲区（见 queueDelta/flushPendingDeltas）：SSE 回调在 IO 线程，UI 合并在主线程。
+    private val pendingLock = Any()
+    private val pendingText = StringBuilder()
+    private val pendingThinking = StringBuilder()
+    private var pendingOwner: String? = null
+    private var flushJob: Job? = null
     private var commandsAt = 0L
     /** 上次拉会话列表的时刻（5 s 节流，见 SESSIONS_THROTTLE_MS）。 */
     private var lastSessionsFetchAt = 0L
@@ -321,6 +327,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         sseJob?.cancel()
         stopLeaseLoop()
         clearUiRequests()
+        resetPendingDeltas()
         lastSeq = 0L
         sseReady = CompletableDeferred()
         _state.update {
@@ -370,6 +377,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         sseJob?.cancel()
         stopLeaseLoop()
         clearUiRequests()
+        resetPendingDeltas()
         lastSeq = 0L
         nextKey = 1L
         _state.update {
@@ -839,8 +847,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun applyEvent(id: String, e: JSONObject) {
+        val type = e.optString("type")
+        // 除流式增量以外的任何事件都是「屏障」：先把缓存的增量落地，保证顺序（text_end 会用全文覆盖，
+        // 但也可能先来 tool_call/status 之类，不能让它跑到已收到的文本前面）。
+        if (type != "text_delta" && type != "thinking_delta") flushPendingDeltas()
         if (_state.value.currentId != id) return
-        when (e.optString("type")) {
+        when (type) {
             "user_message" -> {
                 val text = e.optString("text")
                 if (text.isBlank()) return
@@ -860,8 +872,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
-            "text_delta" -> appendAssistant(e.optString("delta"), thinking = false)
-            "thinking_delta" -> appendAssistant(e.optString("delta"), thinking = true)
+            "text_delta" -> queueDelta(id, e.optString("delta"), thinking = false)
+            "thinking_delta" -> queueDelta(id, e.optString("delta"), thinking = true)
 
             "text_end" -> setLastAssistant(text = e.optString("text"))
             "thinking_end" -> setLastAssistant(reasoning = e.optString("text"))
@@ -1082,26 +1094,116 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun appendAssistant(delta: String, thinking: Boolean) {
+    /**
+     * 流式增量合批：每个 text_delta/thinking_delta 都换一次 UiState 会让 MainScreen（Scaffold/抽屉/底栏）
+     * 整屏重组，实测流式期间 CPU 中位 ~80%。这里把增量先攒进缓冲区，最多每 [DELTA_FLUSH_MS] 落一次状态，
+     * 传输层的 token 频率（~30-100/s）被压到约 30 次/秒的重组上限，且不改变最终文本。
+     */
+    private fun queueDelta(id: String, delta: String, thinking: Boolean) {
         if (delta.isEmpty()) return
+        if (perfDebug) android.util.Log.d("PIHUB_PERF", "delta n=${delta.length}")
+        val interval = deltaFlushMs()
+        if (interval <= 0L) {
+            // A/B 对照开关：`adb shell setprop debug.pihub.deltaflush 0` = 关闭合批（老行为，逐 delta 更新）
+            appendDeltaNow(id, delta, thinking)
+            return
+        }
+        synchronized(pendingLock) {
+            if (pendingOwner != id) {
+                pendingText.setLength(0)
+                pendingThinking.setLength(0)
+                pendingOwner = id
+            }
+            (if (thinking) pendingThinking else pendingText).append(delta)
+        }
+        if (flushJob?.isActive != true) {
+            flushJob = viewModelScope.launch {
+                // 循环到缓冲真的空：flush 期间新到的增量不会滞留到下一次事件/屏障。
+                while (isActive) {
+                    delay(interval)
+                    flushPendingDeltas()
+                    val empty = synchronized(pendingLock) {
+                        pendingText.isEmpty() && pendingThinking.isEmpty()
+                    }
+                    if (empty) break
+                }
+            }
+        }
+    }
+
+    /** 把缓冲区里攒的增量一次并进最后一条 streaming assistant 消息；空缓冲或会话已切换则丢弃。 */
+    private fun flushPendingDeltas() {
+        val owner: String?
+        val text: String
+        val thinking: String
+        synchronized(pendingLock) {
+            owner = pendingOwner
+            text = pendingText.toString()
+            thinking = pendingThinking.toString()
+            pendingText.setLength(0)
+            pendingThinking.setLength(0)
+            pendingOwner = null
+        }
+        if (owner == null || (text.isEmpty() && thinking.isEmpty())) return
+        if (perfDebug) android.util.Log.d("PIHUB_PERF", "flush text=${text.length} think=${thinking.length}")
+        if (_state.value.currentId != owner) return
         _state.update { s ->
             val idx = s.messages.indexOfLast { it.role == "assistant" && it.streaming }
             if (idx < 0) {
-                val msg = ChatMessage(
-                    nextKey++, "assistant", streaming = true,
-                    text = if (thinking) "" else delta,
-                    reasoning = if (thinking) delta else "",
+                s.copy(
+                    messages = s.messages + ChatMessage(
+                        nextKey++, "assistant", streaming = true,
+                        text = text, reasoning = thinking,
+                    ),
+                    statusText = if (thinking.isNotEmpty() && text.isEmpty()) s.statusText else null,
+                    streaming = true,
                 )
-                return@update s.copy(messages = s.messages + msg, streaming = true)
+            } else {
+                val old = s.messages[idx]
+                s.copy(
+                    statusText = if (text.isEmpty()) s.statusText else null,
+                    messages = s.messages.toMutableList().also {
+                        it[idx] = old.copy(
+                            text = old.text + text,
+                            reasoning = old.reasoning + thinking,
+                        )
+                    },
+                )
             }
-            val old = s.messages[idx]
-            s.copy(
-                statusText = if (thinking) s.statusText else null,
-                messages = s.messages.toMutableList().also {
-                    it[idx] = if (thinking) old.copy(reasoning = old.reasoning + delta)
-                    else old.copy(text = old.text + delta)
-                },
-            )
+        }
+    }
+
+    /** 关闭合批时的老路径：来一个 delta 就落一次状态（A/B 对照用）。 */
+    private fun appendDeltaNow(id: String, delta: String, thinking: Boolean) {
+        synchronized(pendingLock) {
+            if (pendingOwner != id) {
+                pendingText.setLength(0)
+                pendingThinking.setLength(0)
+                pendingOwner = id
+            }
+            (if (thinking) pendingThinking else pendingText).append(delta)
+        }
+        flushPendingDeltas()
+    }
+
+    /** 只在可调试包打性能日志（release 静默）。 */
+    private val perfDebug: Boolean
+        get() = (getApplication<Application>().applicationInfo.flags and
+            android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    /** 合批间隔（ms），可由 `adb shell setprop debug.pihub.deltaflush <ms>` 覆盖；<=0 关闭合批。 */
+    private fun deltaFlushMs(): Long = runCatching {
+        val cls = Class.forName("android.os.SystemProperties")
+        val get = cls.getMethod("getLong", String::class.java, java.lang.Long.TYPE)
+        (get.invoke(null, "debug.pihub.deltaflush", DELTA_FLUSH_MS) as java.lang.Long).toLong()
+    }.getOrDefault(DELTA_FLUSH_MS)
+
+    /** 丢缓冲（切会话/新建对话时），防止上一会话的增量串到新会话。 */
+    private fun resetPendingDeltas() {
+        synchronized(pendingLock) {
+            pendingText.setLength(0)
+            pendingThinking.setLength(0)
+            pendingOwner = null
         }
     }
 
@@ -1497,6 +1599,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val FULL_SESSIONS_LIMIT = 1000
         /** 会话列表刷新节流：多个事件源短时间连着触发时，5 s 内只拉一次。 */
         const val SESSIONS_THROTTLE_MS = 5_000L
+        /** 流式增量合批间隔（≈30 fps）：压低整屏重组频率，又不让文字看起来一顿一顿。 */
+        const val DELTA_FLUSH_MS = 33L
     }
 }
 

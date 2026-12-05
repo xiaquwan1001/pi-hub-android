@@ -15,6 +15,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -102,6 +104,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -1590,6 +1596,7 @@ private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) ->
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InputBar(
     value: String,
@@ -1654,10 +1661,12 @@ private fun InputBar(
             }
         }
         var reasoningMenu by remember { mutableStateOf(false) }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // 窄屏（含「ctx」chip 与特大字号）一行放不下四个 chip，横滑看不见最后一个是旧座点；
+        // 改成自动换行，换行后仍保持 8dp 间距。
+        FlowRow(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // 上下文占用 chip：>70% 橙、>85% 红；点开复用用量弹窗（含 tokens/窗口/费用/轮数）
             if (contextUsage != null) {
@@ -1673,7 +1682,7 @@ private fun InputBar(
                     color = if (pct > 70.0) tint.copy(alpha = 0.12f) else c.surfaceVariant,
                 ) {
                     Row(
-                        Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
@@ -1695,7 +1704,7 @@ private fun InputBar(
                     color = if (active) c.userBubble else c.surfaceVariant,
                 ) {
                     Row(
-                        Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
@@ -1742,7 +1751,7 @@ private fun InputBar(
                 color = c.surfaceVariant,
             ) {
                 Row(
-                    Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -1762,7 +1771,7 @@ private fun InputBar(
                 color = c.surfaceVariant,
             ) {
                 Row(
-                    Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -1974,10 +1983,18 @@ private fun DrawerContent(
                 }
             }
         } else {
+            // 顶/底边缘渐隐：滚到一半的工作区头或会话行不再贴着「工作区」标签、底部分隔线硬切。
+            val scrolledBack by remember {
+                derivedStateOf {
+                    listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            val scrolledForward by remember { derivedStateOf { listState.canScrollForward } }
+            Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(
-                Modifier.fillMaxWidth().weight(1f),
+                Modifier.fillMaxSize(),
                 state = listState,
-                contentPadding = PaddingValues(bottom = 12.dp),
+                contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
             ) {
                 groups.forEach { (ws, sessions) ->
                     val active = ws.path == st.activeCwd && ws.path.isNotBlank()
@@ -2018,6 +2035,32 @@ private fun DrawerContent(
                         }
                     }
                 }
+            }
+            Box(
+                Modifier.matchParentSize().drawWithContent {
+                    drawContent()
+                    val fade = 16.dp.toPx()
+                    if (scrolledBack) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to c.surface, 1f to Color.Transparent,
+                                startY = 0f, endY = fade,
+                            ),
+                            size = Size(size.width, fade),
+                        )
+                    }
+                    if (scrolledForward) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent, 1f to c.surface,
+                                startY = size.height - fade, endY = size.height,
+                            ),
+                            topLeft = Offset(0f, size.height - fade),
+                            size = Size(size.width, fade),
+                        )
+                    }
+                }
+            )
             }
         }
         HorizontalDivider(color = c.outline)
