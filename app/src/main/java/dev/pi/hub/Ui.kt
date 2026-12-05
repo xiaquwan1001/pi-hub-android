@@ -124,6 +124,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -1130,6 +1133,13 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
     LaunchedEffect(st.messages.size, last?.text?.length, last?.reasoning?.length, st.streaming) {
         if (reversed.isNotEmpty()) followSignal.value++
     }
+    // 流式草稿独立订阅：只在协程里看长度变化，不读进 composition，列表本身不因 delta 重组。
+    LaunchedEffect(vm) {
+        vm.draft
+            .map { (it?.text?.length ?: 0) + (it?.reasoning?.length ?: 0) }
+            .distinctUntilChanged()
+            .collect { if (reversed.isNotEmpty()) followSignal.value++ }
+    }
     LaunchedEffect(followSignal) {
         followSignal.collect {
             delay(80)
@@ -1154,6 +1164,7 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
             }
             MessageItem(
                 msg,
+                draftFlow = vm.draft,
                 speaking = st.speakingKey == msg.key,
                 canFork = st.currentId != null && !st.streaming,
                 selected = turnKey != null && turnKey in st.selectedTurnKeys,
@@ -1170,6 +1181,7 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
 @Composable
 private fun MessageItem(
     msg: ChatMessage,
+    draftFlow: StateFlow<StreamDraft?>,
     speaking: Boolean,
     canFork: Boolean,
     selected: Boolean = false,
@@ -1180,6 +1192,15 @@ private fun MessageItem(
     onUsage: () -> Unit,
 ) {
     val c = LocalPiColors.current
+    // 只有正在流式的那条气泡订阅草稿 flow；其他气泡不读它，delta 不会触发它们重组。
+    val streamDraft by if (msg.role == "assistant" && msg.streaming) {
+        draftFlow.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf<StreamDraft?>(null) }
+    }
+    val view = if (streamDraft?.key == msg.key) {
+        msg.copy(text = streamDraft!!.text, reasoning = streamDraft!!.reasoning)
+    } else msg
     when (msg.role) {
         "user" -> {
             val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.8f).dp
@@ -1218,10 +1239,10 @@ private fun MessageItem(
         }
 
         "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (msg.reasoning.isNotBlank()) {
-                ReasoningBlock(msg)
+            if (view.reasoning.isNotBlank()) {
+                ReasoningBlock(view)
             }
-            if (msg.text.isNotBlank() || msg.streaming || selected) {
+            if (view.text.isNotBlank() || view.streaming || selected) {
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -1239,29 +1260,29 @@ private fun MessageItem(
                             )
                         }
                     }
-                    if (msg.text.isNotBlank()) {
+                    if (view.text.isNotBlank()) {
                         MarkdownText(
-                            text = msg.text,
+                            text = view.text,
                             linkColor = c.primary,
                             codeBg = c.codeBg,
                             color = c.onBackground,
-                            streaming = msg.streaming,
+                            streaming = view.streaming,
                         )
-                    } else if (msg.streaming) {
+                    } else if (view.streaming) {
                         TypingDots()
                     }
                 }
             }
-            if (msg.streaming && msg.usage != null) {
+            if (view.streaming && view.usage != null) {
                 Text(
-                    "生成中 · ${formatTokens(msg.usage.totalTokens)} tokens",
+                    "生成中 · ${formatTokens(view.usage.totalTokens)} tokens",
                     fontSize = 11.sp,
                     color = c.secondary,
                 )
             }
-            if (!msg.streaming && (msg.text.isNotBlank() || msg.usage != null)) {
+            if (!view.streaming && (view.text.isNotBlank() || view.usage != null)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (msg.text.isNotBlank()) {
+                    if (view.text.isNotBlank()) {
                         IconButton(onClick = onSpeak, modifier = Modifier.size(30.dp)) {
                             Icon(
                                 if (speaking) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
@@ -1270,7 +1291,7 @@ private fun MessageItem(
                                 modifier = Modifier.size(17.dp),
                             )
                         }
-                        CopyButton(msg.text)
+                        CopyButton(view.text)
                     }
                     if (canFork) {
                         IconButton(onClick = onFork, modifier = Modifier.size(30.dp)) {
@@ -1282,7 +1303,7 @@ private fun MessageItem(
                             )
                         }
                     }
-                    if (msg.usage != null) {
+                    if (view.usage != null) {
                         IconButton(onClick = onUsage, modifier = Modifier.size(30.dp)) {
                             Icon(
                                 Icons.Outlined.QueryStats,

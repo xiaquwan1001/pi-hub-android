@@ -35,6 +35,9 @@ data class UiRequest(
     val receivedAt: Long,
 )
 
+/** 流式中的正文草稿：只在独立 flow 里更新，不进 UiState，避免每个 delta 触发整屏重组。 */
+data class StreamDraft(val key: Long, val text: String, val reasoning: String)
+
 /** 底栏横幅配色：notify 的 notifyType/level 与客户端本地提示共用。 */
 enum class BannerLevel { INFO, WARN, ERROR }
 
@@ -149,6 +152,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val pendingThinking = StringBuilder()
     private var pendingOwner: String? = null
     private var flushJob: Job? = null
+    /** 流式正文草稿：MessageList 里的流式气泡单独订阅，其余 UI 不跟着变。 */
+    private val _draft = MutableStateFlow<StreamDraft?>(null)
+    val draft: StateFlow<StreamDraft?> = _draft.asStateFlow()
     private var commandsAt = 0L
     /** 上次拉会话列表的时刻（5 s 节流，见 SESSIONS_THROTTLE_MS）。 */
     private var lastSessionsFetchAt = 0L
@@ -632,6 +638,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(draftRestore = restored.joinToString("\n")) }
             }
             withContext(Dispatchers.IO) { runCatching { ensureApi().abort(id) } }
+            commitDraftIntoMessages()
             _state.update { it.copy(streaming = false, statusText = null) }
         }
     }
@@ -907,6 +914,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ))
                     } else s
                 }
+                // 全文已落 messages，草稿使命结束。
+                _draft.value = null
             }
 
             "tool_call", "tool_start" -> {
@@ -1015,6 +1024,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             "settled" -> {
+                commitDraftIntoMessages()
                 _state.update { s ->
                     s.copy(
                         streaming = false, statusText = null,
@@ -1147,29 +1157,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (owner == null || (text.isEmpty() && thinking.isEmpty())) return
         if (perfDebug) android.util.Log.d("PIHUB_PERF", "flush text=${text.length} think=${thinking.length}")
         if (_state.value.currentId != owner) return
-        _state.update { s ->
-            val idx = s.messages.indexOfLast { it.role == "assistant" && it.streaming }
-            if (idx < 0) {
+        // 第一条增量才需要动 UiState（补一条 streaming 占位）；之后只更新草稿 flow。
+        var msg = _state.value.messages.lastOrNull { it.role == "assistant" && it.streaming }
+        if (msg == null) {
+            val created = ChatMessage(nextKey++, "assistant", streaming = true)
+            _state.update { s ->
                 s.copy(
-                    messages = s.messages + ChatMessage(
-                        nextKey++, "assistant", streaming = true,
-                        text = text, reasoning = thinking,
-                    ),
-                    statusText = if (thinking.isNotEmpty() && text.isEmpty()) s.statusText else null,
+                    messages = s.messages + created,
+                    statusText = if (text.isEmpty()) s.statusText else null,
                     streaming = true,
                 )
-            } else {
-                val old = s.messages[idx]
-                s.copy(
-                    statusText = if (text.isEmpty()) s.statusText else null,
-                    messages = s.messages.toMutableList().also {
-                        it[idx] = old.copy(
-                            text = old.text + text,
-                            reasoning = old.reasoning + thinking,
-                        )
-                    },
-                )
             }
+            msg = created
+        }
+        if (text.isNotEmpty()) {
+            _state.update { s -> if (s.statusText == null) s else s.copy(statusText = null) }
+        }
+        val key = msg.key
+        val baseText = msg.text
+        val baseReasoning = msg.reasoning
+        _draft.update { cur ->
+            val t0 = if (cur?.key == key) cur.text else baseText
+            val r0 = if (cur?.key == key) cur.reasoning else baseReasoning
+            StreamDraft(key, t0 + text, r0 + thinking)
+        }
+    }
+
+    /** 把草稿的最终内容并回 messages（settled/abort 兜底：正常情况下 assistant_message 已经写过）。 */
+    private fun commitDraftIntoMessages() {
+        val d = _draft.value ?: return
+        _draft.value = null
+        _state.update { s ->
+            s.copy(messages = s.messages.map { m ->
+                if (m.key != d.key) m
+                else m.copy(
+                    text = d.text.ifBlank { m.text },
+                    reasoning = d.reasoning.ifBlank { m.reasoning },
+                    streaming = false,
+                )
+            })
         }
     }
 
@@ -1205,6 +1231,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             pendingThinking.setLength(0)
             pendingOwner = null
         }
+        _draft.value = null
     }
 
     fun refreshThinking(sessionId: String? = _state.value.currentId) {
@@ -1584,6 +1611,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     reasoning = reasoning?.takeIf { t -> t.isNotBlank() } ?: old.reasoning,
                 )
             })
+        }
+        // 草稿是流式气泡的显示真源：end 事件带来的全文也要同步进去，否则气泡会回退到增量前的样子。
+        if (!text.isNullOrBlank() || !reasoning.isNullOrBlank()) {
+            _draft.update { d ->
+                d?.copy(
+                    text = text?.takeIf { it.isNotBlank() } ?: d.text,
+                    reasoning = reasoning?.takeIf { it.isNotBlank() } ?: d.reasoning,
+                )
+            }
         }
     }
 

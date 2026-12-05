@@ -162,3 +162,25 @@ adb -s … shell pidof dev.pi.hub → 12514（进程没重启 = 没崩）
 - 构建：`build-slot run pi-hub-android:r3-final --jobs 8 -- gradle :app:assembleDebug` SUCCESS；静态检查 `.pi/plans/ui-r2/check-lazy-keys.sh` exit 0（7 处 key，不合规 0）。
 - 真机：`adb -s MDX5T20730009849`，装机后短/长流式各跑通，文本完整（`40-sanity.png`），快捷状态更新不丢尾字。
 - 遗留：jank 未降（见 §1 结论）；流式正文拆 flow 是下一轮第一件事；本轮没有引入新的 TODO。
+
+## 4. 第三轮追加：流式正文拆出 UiState（`StreamDraft`）
+
+- 实现：`AppViewModel.draft: StateFlow<StreamDraft?>`（`key/text/reasoning`）。增量只更新它，`UiState.messages` 只在
+  第一条增量补一条 streaming 占位、以及 `assistant_message`/`settled`/`abort` 时落最终文本。
+  UI 侧只有**正在流式的那一条气泡**订阅草稿（`MessageItem` 内按 `msg.streaming` 条件订阅），列表滚动跟随用协程
+  观察草稿长度，不读进 composition ⇒ 每个 delta 不再触发 MainScreen/抽屉/底栏重组。
+- 一致性：`text_end`/`thinking_end` 同步全文进草稿；`assistant_message` 清草稿；`settled`/`abort` 兜底把草稿并回
+  messages（否则中途停止会丢最后一段）。真机实测：正常结束文本完整（`51-flow-settled.png`），第 6 秒点停止
+  保留已出文本（`52-abort-midstream.png`），无尾字丢失。
+- 实测（同机同 prompt、同 thinking 档；`gfxinfo` 在发送前 reset，`top` 45 s）：
+
+| 版本 | 模式 | deltas / flushes | frames | janky | 90th / 95th |
+|---|---|---|---|---|---|
+| 上一版（每次 flush 换 UiState）b3/b4 | 合批 | 796/224、393/131 | 685、619 | 266 (38.8%)、211 (34.0%) | 48/53、48/53 ms |
+| 上一版 a5 | 无合批 | 571/572 | 697 | 116 (16.6%) | 40/53 ms |
+| 本版（拆 flow） | 合批 | 1031/353 | 2329 | **206 (8.84%)** | **27/34 ms** |
+| 本版（拆 flow） | 无合批 | 909/909 | 845 | 106 (12.54%) | 30/38 ms |
+
+- 结论：**jank 比例从 33.6–45.7%（个别 16.6%）降到 8.8–12.5%，90th 分位 40–53 ms → 27–30 ms**；流内 CPU 没有同步下降
+  （本版合批 p50 77%，但该次流更长、deltas 更多），说明拆 flow 的收益在「单帧更短」，不是「总量更少」。
+  下一步若要继续压 CPU：Markdown 解析按段落增量（现在是整段重解析）与 `usage` 事件之外的整轮 state 更新。
