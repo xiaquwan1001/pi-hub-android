@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    // AGP 9 的 built-in Kotlin 接管编译：org.jetbrains.kotlin.android 在 AGP 9 上会直接报
+    // "no longer required / cannot add extension with name 'kotlin'"。
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -31,8 +32,8 @@ android {
         applicationId = "dev.pi.hub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
     }
 
     signingConfigs {
@@ -61,9 +62,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+    // AGP 9 删掉了 android.kotlinOptions{}：jvmTarget 默认取 compileOptions.targetCompatibility（17）。
     buildFeatures {
         compose = true
         // 「关于」段的版本号来自 BuildConfig.VERSION_NAME / VERSION_CODE（C6）
@@ -75,7 +74,8 @@ android {
 }
 
 /** release 打包前置检查：缺 env 时给出变量名清单并让构建失败（C1）。 */
-val checkReleaseSigning by tasks.registering {
+// 不用 `by tasks.registering`：该委托语法在 Gradle 9 已废弃（Gradle 10 移除）。
+val checkReleaseSigning = tasks.register("checkReleaseSigning") {
     doLast {
         if (releaseSigningMissing.isNotEmpty()) {
             throw GradleException(

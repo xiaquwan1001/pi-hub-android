@@ -86,7 +86,11 @@
 adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Gradle wrapper 固定 8.14.3（`gradle/wrapper/gradle-wrapper.properties`）。
+Gradle wrapper 固定 **9.9.3**（`gradle/wrapper/gradle-wrapper.properties`，带 sha256 校验），
+AGP **9.5.3**（要求 Gradle ≥9.6、build-tools ≥36.0.0）。AGP 9 自带 Kotlin 编译（built-in Kotlin）：
+`org.jetbrains.kotlin.android` 插件已从构建里移除，只保留 compose 编译器插件（2.2.21，它的版本
+同时把内置 KGP 对齐到 2.2.21）；`android.kotlinOptions{}` 也已移除，jvmTarget 跟随
+`compileOptions.targetCompatibility`（17）。compileSdk / targetSdk 仍是 35，升级不动运行时行为。
 
 minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）。
 首次启动填服务器地址与 token（`~/.config/pi-hub/token`），或直接写
@@ -133,8 +137,10 @@ minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）
 ## CI
 
 `.github/workflows/ci.yml` 只跑 GitHub 云 runner（`ubuntu-latest`，不挂自建 runner）：
-JDK 21（temurin）+ `gradle/actions/setup-gradle@v4` + `android-actions/setup-android@v3`，
-执行 `./gradlew :app:assembleDebug --no-daemon`，上传 `app-debug.apk` artifact。
+JDK 21（temurin）+ `gradle/actions/setup-gradle@v6`（action 一律 node24 major，避免
+"Node.js 20 is deprecated" 注解），SDK 用 runner 预装的（缺 `platforms;android-35` 或
+`build-tools;36.0.0` 时用 sdkmanager 补），执行 `./gradlew :app:assembleDebug --no-daemon`，
+上传 `app-debug.apk` artifact。
 推 `v*` tag 时额外建 Release 并附上 `pi-hub-android-<tag>.apk`。
 `concurrency` 同一 ref 去重、`timeout-minutes: 30`；云端不跑真机测试。
 

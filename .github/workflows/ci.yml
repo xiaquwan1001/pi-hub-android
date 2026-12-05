@@ -31,14 +31,15 @@ jobs:
 
       # 直接用 runner 预装 SDK：android-actions/setup-android@v3 在 ubuntu-latest 上会调
       # `sdkmanager tools`（已废弃包）而失败，故不用它；缺插件时再补装。
+      # AGP 9.5 要求 build-tools ≥ 36.0.0（compileSdk 仍是 35），所以两个包一起核。
       - name: Android SDK (runner preinstalled)
         run: |
           set -euo pipefail
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          if [ ! -d "$ANDROID_HOME/platforms/android-35" ]; then
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-              "platforms;android-35" "build-tools;35.0.0" >/dev/null
+              "platforms;android-35" "build-tools;36.0.0" >/dev/null
           fi
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
 
@@ -82,9 +83,9 @@ jobs:
           set -euo pipefail
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          if [ ! -d "$ANDROID_HOME/platforms/android-35" ]; then
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-              "platforms;android-35" "build-tools;35.0.0" >/dev/null
+              "platforms;android-35" "build-tools;36.0.0" >/dev/null
           fi
 
       - name: Check signing secrets
