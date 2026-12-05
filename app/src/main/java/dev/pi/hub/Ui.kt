@@ -47,16 +47,15 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
@@ -221,6 +220,9 @@ fun ConnectScreen(
         activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
     }
+    // 编辑态（从抽屉进设置）是页内二级页：返回键必须回会话页，不能把 App 退到后台（P0-1）。
+    // 首次连接页（editing=false）不拦返回键，保持系统默认。
+    BackHandler(enabled = editing) { onBack() }
     var url by rememberSaveable { mutableStateOf(initialUrl.ifBlank { "http://127.0.0.1:6768" }) }
     var token by rememberSaveable { mutableStateOf(initialToken) }
     // 默认工作目录不再预设个人路径（出厂为空，由用户/工作区决定）
@@ -243,21 +245,26 @@ fun ConnectScreen(
                 Text("服务器设置", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
             }
         }
-        Spacer(Modifier.height(if (editing) 12.dp else 80.dp))
-        Box(
-            Modifier
-                .size(64.dp)
-                .clip(CircleShape)
-                .background(c.primary),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("π", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Medium)
+        // 品牌块只在首次连接页出现：编辑态首屏要能看全 3 个输入框 + 字号（§3.1#11）。
+        if (!editing) {
+            Spacer(Modifier.height(80.dp))
+            Box(
+                Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(c.primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("π", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("Pi", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
+            Spacer(Modifier.height(6.dp))
+            Text("连接你电脑上的 Agent", fontSize = 14.sp, color = c.secondary)
+            Spacer(Modifier.height(32.dp))
+        } else {
+            Spacer(Modifier.height(12.dp))
         }
-        Spacer(Modifier.height(16.dp))
-        Text("Pi", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
-        Spacer(Modifier.height(6.dp))
-        Text("连接你电脑上的 Agent", fontSize = 14.sp, color = c.secondary)
-        Spacer(Modifier.height(32.dp))
 
         Field("服务器地址", url, { url = it }, placeholder = "http://127.0.0.1:6768")
         Spacer(Modifier.height(12.dp))
@@ -854,16 +861,12 @@ private fun EmptyState(st: UiState, onSuggestion: (String) -> Unit, onSelectCwd:
         Spacer(Modifier.height(20.dp))
         Text("有什么可以帮您的？", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
         Spacer(Modifier.height(10.dp))
-        Text(
-            if (st.serverOk) {
-                val ws = workspaceName(st.activeCwd.ifBlank { st.cwd })
-                "已连接 · 工作区 $ws"
-            } else "未连接服务器",
-            fontSize = 13.sp,
-            color = c.secondary,
-        )
-        if (st.serverOk) {
+        // 连接状态已在抽屉状态点/错误横幅上；空态不再重复一遍「已连接 · 工作区 X」，只留 chip（§3.1#8）。
+        if (!st.serverOk) {
+            Text("未连接服务器", fontSize = 13.sp, color = c.secondary)
             Spacer(Modifier.height(8.dp))
+        }
+        if (st.serverOk) {
             CwdChip(
                 cwd = st.activeCwd.ifBlank { st.cwd },
                 // 当前目录也在列表里（首次启动 recentCwds 是空的，只给「手动输入路径」会像 bug）
@@ -982,15 +985,22 @@ private fun ModelSheet(
     onDismiss: () -> Unit,
 ) {
     val c = LocalPiColors.current
+    // 上下文窗口：全部相同→合并到标题一行（否则每行都重复同一个数字，零信息量，§3.1#5）。
+    val uniformContext: Long? = models.mapNotNull { it.contextWindow }.distinct().singleOrNull()
+        ?.takeIf { ctx -> models.all { it.contextWindow == ctx } }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("选择模型") },
+        title = {
+            Text(if (uniformContext != null) "选择模型 · 上下文 ${formatTokens(uniformContext)}" else "选择模型")
+        },
         text = {
             if (models.isEmpty()) {
                 Text("模型列表为空（服务端还没返回 /v1/models）。", fontSize = 13.sp, color = c.secondary)
             } else {
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     models.groupBy { it.provider }.forEach { (provider, list) ->
+                        // 「推理」徽章只在同 provider 内非全部模型支持时才有信息量（§3.1#4）。
+                        val showReasoningBadge = list.any { !it.reasoning }
                         item(key = "mdl-provider-$provider") {
                             Text(
                                 provider,
@@ -1017,15 +1027,17 @@ private fun ModelSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    model.contextWindow?.let {
-                                        Text(
-                                            formatTokens(it),
-                                            fontSize = 11.sp,
-                                            color = c.secondary,
-                                        )
+                                    if (uniformContext == null) {
+                                        model.contextWindow?.let {
+                                            Text(
+                                                formatTokens(it),
+                                                fontSize = 11.sp,
+                                                color = c.secondary,
+                                            )
+                                        }
                                     }
                                 }
-                                if (model.reasoning) {
+                                if (showReasoningBadge && model.reasoning) {
                                     Text(
                                         "推理",
                                         fontSize = 10.sp,
@@ -1075,7 +1087,7 @@ private fun ExtensionsSheet(
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 when {
-                    plugins != null -> PluginsBody(plugins)
+                    // 错误优先：拉取失败时绝不能接着显示上一次的旧列表（A4 P0-4）。
                     pluginsError != null -> {
                         Text(pluginsError, fontSize = 13.sp, color = c.danger)
                         if (fallbackCommands.isNotEmpty()) {
@@ -1099,6 +1111,7 @@ private fun ExtensionsSheet(
                             )
                         }
                     }
+                    plugins != null -> PluginsBody(plugins)
                     else -> {
                         Text("加载中…", fontSize = 13.sp, color = c.secondary)
                         Spacer(Modifier.height(4.dp))
@@ -1311,7 +1324,7 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
     ) {
         items(reversed, key = { it.key }) { msg ->
             val turnKey = turnKeyByMsg[msg.key]
-            val onTurnClick: (() -> Unit)? = when {
+            val onSelectTurn: (() -> Unit)? = when {
                 turnKey == null -> null
                 st.turnSelection -> ({ vm.toggleTurnSelection(turnKey) })
                 else -> ({ vm.startTurnSelection(turnKey) })
@@ -1322,16 +1335,36 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
                 speaking = st.speakingKey == msg.key,
                 canFork = st.currentId != null && !st.streaming,
                 selected = turnKey != null && turnKey in st.selectedTurnKeys,
-                onTurnClick = onTurnClick,
+                onSelectTurn = onSelectTurn,
+                onShareTurn = if (turnKey != null) ({ vm.shareTurn(turnKey) }) else null,
                 onExpand = { vm.toggleExpand(msg.key) },
                 onSpeak = { vm.speakMessage(msg) },
                 onFork = { vm.forkFromMessage(msg) },
                 onUsage = { vm.showUsage() },
             )
         }
+        // 懒加载：首屏只拉最近 HISTORY_PAGE 条，尾部（视觉上在顶部，因为 reverseLayout）给「加载更早」。
+        // key 用 more- 前缀（check-lazy-keys.sh 白名单）；全量替换后旧条目 key 不变，滚动位置不跳。
+        if (st.historyTruncated) {
+            item(key = "more-history") {
+                Box(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (st.loadingMoreHistory) {
+                        CircularProgressIndicator(Modifier.size(16.dp), color = LocalPiColors.current.primary, strokeWidth = 2.dp)
+                    } else {
+                        TextButton(onClick = { vm.loadFullHistory() }) {
+                            Text("加载更早的消息", fontSize = 13.sp, color = LocalPiColors.current.primary)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageItem(
     msg: ChatMessage,
@@ -1339,7 +1372,8 @@ private fun MessageItem(
     speaking: Boolean,
     canFork: Boolean,
     selected: Boolean = false,
-    onTurnClick: (() -> Unit)? = null,
+    onSelectTurn: (() -> Unit)? = null,
+    onShareTurn: (() -> Unit)? = null,
     onExpand: () -> Unit,
     onSpeak: () -> Unit,
     onFork: () -> Unit,
@@ -1359,73 +1393,108 @@ private fun MessageItem(
     when (msg.role) {
         "user" -> {
             val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.8f).dp
+            var menuOpen by remember(msg.key) { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Surface(
-                    color = c.userBubble,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .widthIn(max = maxWidth)
-                        .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(18.dp)) else Modifier)
-                        .then(if (onTurnClick != null) Modifier.clickable { onTurnClick() } else Modifier),
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.Top,
+                Box {
+                    Surface(
+                        color = c.userBubble,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .widthIn(max = maxWidth)
+                            .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(18.dp)) else Modifier)
+                            // 单击什么都不做（阅读时点一下不应该改变状态）；长按 400ms（平台默认，与参考 App 一致）
+                            // 才开锚定菜单。多选入口在菜单里的「选择此轮」。
+                            .combinedClickable(onClick = {}, onLongClick = { menuOpen = true }),
                     ) {
-                        Text(
-                            msg.text,
-                            fontSize = 16.sp,
-                            lineHeight = 25.sp,
-                            color = c.userText,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (selected) {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                Icons.Outlined.CheckCircle,
-                                contentDescription = "已选中",
-                                tint = c.primary,
-                                modifier = Modifier.size(16.dp),
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Text(
+                                msg.text,
+                                fontSize = 16.sp,
+                                lineHeight = 25.sp,
+                                color = c.userText,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
+                            if (selected) {
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    Icons.Outlined.CheckCircle,
+                                    contentDescription = "已选中",
+                                    tint = c.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
+                    MessageActionMenu(
+                        expanded = menuOpen,
+                        text = msg.text,
+                        speaking = speaking,
+                        canFork = canFork,
+                        hasUsage = false,
+                        onSpeak = onSpeak,
+                        onFork = onFork,
+                        onUsage = onUsage,
+                        onSelectTurn = onSelectTurn,
+                        onShareTurn = onShareTurn,
+                        onDismiss = { menuOpen = false },
+                    )
                 }
             }
         }
 
         "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            var menuOpen by remember(msg.key) { mutableStateOf(false) }
             if (view.reasoning.isNotBlank()) {
                 ReasoningBlock(view)
             }
             if (view.text.isNotBlank() || view.streaming || selected) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(12.dp)) else Modifier)
-                        .then(if (onTurnClick != null) Modifier.clickable { onTurnClick() } else Modifier)
-                        .padding(if (selected) 10.dp else 0.dp)
-                ) {
-                    if (selected) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            Icon(
-                                Icons.Outlined.CheckCircle,
-                                contentDescription = "已选中",
-                                tint = c.primary,
-                                modifier = Modifier.size(16.dp),
+                Box {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(12.dp)) else Modifier)
+                            // 同用户气泡：单击无动作，长按出菜单（P0-3）。
+                            .combinedClickable(onClick = {}, onLongClick = { menuOpen = true })
+                            .padding(if (selected) 10.dp else 0.dp)
+                    ) {
+                        if (selected) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Icon(
+                                    Icons.Outlined.CheckCircle,
+                                    contentDescription = "已选中",
+                                    tint = c.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        if (view.text.isNotBlank()) {
+                            MarkdownText(
+                                text = view.text,
+                                linkColor = c.primary,
+                                codeBg = c.codeBg,
+                                color = c.onBackground,
+                                streaming = view.streaming,
                             )
+                        } else if (view.streaming) {
+                            TypingDots()
                         }
                     }
-                    if (view.text.isNotBlank()) {
-                        MarkdownText(
-                            text = view.text,
-                            linkColor = c.primary,
-                            codeBg = c.codeBg,
-                            color = c.onBackground,
-                            streaming = view.streaming,
-                        )
-                    } else if (view.streaming) {
-                        TypingDots()
-                    }
+                    MessageActionMenu(
+                        expanded = menuOpen,
+                        text = msg.text,
+                        speaking = speaking,
+                        canFork = canFork,
+                        hasUsage = msg.usage != null,
+                        onSpeak = onSpeak,
+                        onFork = onFork,
+                        onUsage = onUsage,
+                        onSelectTurn = onSelectTurn,
+                        onShareTurn = onShareTurn,
+                        onDismiss = { menuOpen = false },
+                    )
                 }
             }
             if (view.streaming && view.usage != null) {
@@ -1435,40 +1504,10 @@ private fun MessageItem(
                     color = c.secondary,
                 )
             }
-            if (!view.streaming && (view.text.isNotBlank() || view.usage != null)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (view.text.isNotBlank()) {
-                        IconButton(onClick = onSpeak, modifier = Modifier.size(30.dp)) {
-                            Icon(
-                                if (speaking) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
-                                contentDescription = if (speaking) "停止朗读" else "朗读",
-                                tint = if (speaking) c.primary else c.secondary,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                        CopyButton(view.text)
-                    }
-                    if (canFork) {
-                        IconButton(onClick = onFork, modifier = Modifier.size(30.dp)) {
-                            Icon(
-                                Icons.Outlined.CallSplit,
-                                contentDescription = "分叉会话",
-                                tint = c.secondary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                    if (view.usage != null) {
-                        IconButton(onClick = onUsage, modifier = Modifier.size(30.dp)) {
-                            Icon(
-                                Icons.Outlined.QueryStats,
-                                contentDescription = "用量统计",
-                                tint = c.secondary,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                    }
-                }
+            // 常驻工具行已删除（4 个图标 × N 条 = 噪音）：全部动作进长按菜单（§3.1#1）；
+            // 只保留一个非可点的「朗读中」提示，否则全局朗读在单条上无法停止。
+            if (!view.streaming && speaking) {
+                Text("朗读中 · 长按可停止", fontSize = 11.sp, color = c.primary)
             }
         }
 
@@ -1488,16 +1527,65 @@ private fun MessageItem(
     }
 }
 
+/**
+ * 消息长按上下文菜单（P0-3）：单击无动作，长按 ~400ms（平台默认，与参考 App 同阈值）才弹锚定菜单。
+ * 复制全文 / 朗读 / 用量 / 分叉 / 选择此轮 / 分享此轮，替代原来每条消息常驻的 4 个图标。
+ */
 @Composable
-private fun CopyButton(text: String) {
-    val c = LocalPiColors.current
+private fun MessageActionMenu(
+    expanded: Boolean,
+    text: String,
+    speaking: Boolean,
+    canFork: Boolean,
+    hasUsage: Boolean,
+    onSpeak: () -> Unit,
+    onFork: () -> Unit,
+    onUsage: () -> Unit,
+    onSelectTurn: (() -> Unit)?,
+    onShareTurn: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    IconButton(onClick = {
-        clipboard.setText(AnnotatedString(text))
-        Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
-    }, modifier = Modifier.size(30.dp)) {
-        Icon(Icons.Outlined.ContentCopy, contentDescription = "复制", tint = c.secondary, modifier = Modifier.size(16.dp))
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (text.isNotBlank()) {
+            DropdownMenuItem(
+                text = { Text("复制全文", fontSize = 14.sp) },
+                onClick = {
+                    clipboard.setText(AnnotatedString(text))
+                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(if (speaking) "停止朗读" else "朗读", fontSize = 14.sp) },
+                onClick = { onDismiss(); onSpeak() },
+            )
+        }
+        if (hasUsage) {
+            DropdownMenuItem(
+                text = { Text("用量统计", fontSize = 14.sp) },
+                onClick = { onDismiss(); onUsage() },
+            )
+        }
+        if (canFork) {
+            DropdownMenuItem(
+                text = { Text("分叉会话", fontSize = 14.sp) },
+                onClick = { onDismiss(); onFork() },
+            )
+        }
+        if (onSelectTurn != null) {
+            DropdownMenuItem(
+                text = { Text("选择此轮", fontSize = 14.sp) },
+                onClick = { onDismiss(); onSelectTurn() },
+            )
+        }
+        if (onShareTurn != null) {
+            DropdownMenuItem(
+                text = { Text("分享此轮", fontSize = 14.sp) },
+                onClick = { onDismiss(); onShareTurn() },
+            )
+        }
     }
 }
 
@@ -1677,6 +1765,14 @@ private fun StatusLine(text: String) {
 @Composable
 private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     val c = LocalPiColors.current
+    // 8 s 后自动消失（§3.1#9）：只隐横幅，不清 st.error——抽屉状态点仍为红、状态弹窗里仍能回看
+    // 最近错误。点 ✕ 才是用户主动清除（vm.clearError()）。
+    var visible by remember(message) { mutableStateOf(true) }
+    LaunchedEffect(message) {
+        delay(8_000)
+        visible = false
+    }
+    if (!visible) return
     Row(
         Modifier
             .fillMaxWidth()
@@ -1919,7 +2015,8 @@ private fun InputBar(
                     }
                 }
             }
-            // 模型 chip：显示当前模型尾部（≤18 字符），点开模型选择弹层
+            // 模型 chip：显示当前模型尾部（≤18 字符），点开模型选择弹层。
+            // 图标用 Memory 区分于「推理」chip 的 Psychology（§3.2#17：两个 chip 一眼可分）。
             Surface(
                 onClick = onOpenModelSheet,
                 shape = RoundedCornerShape(18.dp),
@@ -1930,7 +2027,7 @@ private fun InputBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        Icons.Outlined.Psychology,
+                        Icons.Outlined.Memory,
                         contentDescription = null,
                         tint = c.secondary,
                         modifier = Modifier.size(15.dp),
@@ -2499,14 +2596,7 @@ private fun WorkspaceHeader(
                 Icon(Icons.Outlined.MoreVert, contentDescription = "工作区选项", tint = c.secondary, modifier = Modifier.size(17.dp))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(
-                    text = { Text("在此工作区新对话") },
-                    enabled = workspace.path.isNotBlank(),
-                    onClick = {
-                        menu = false
-                        onNewChat()
-                    },
-                )
+                // 「在此工作区新对话」不在这里重复：header 上的 + 已可见且同作用域（§3.2#14）。
                 DropdownMenuItem(
                     text = { Text("查看全部会话（$count）") },
                     enabled = count > 0,
@@ -2722,7 +2812,8 @@ private fun SessionRow(
                 }
             )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            // 密度：竖 padding 9→6dp，抽屉首屏可见会话数 ≥10（§3.1#2）。
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selecting) {
@@ -2751,10 +2842,10 @@ private fun SessionRow(
             }
             val sub = session.preview?.takeIf { it.isNotBlank() && it != session.title }
             if (sub != null) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(1.dp))
                 Text(
                     sub,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     color = c.secondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

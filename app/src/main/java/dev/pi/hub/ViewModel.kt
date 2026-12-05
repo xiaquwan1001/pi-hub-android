@@ -72,6 +72,9 @@ data class UiState(
     val statusText: String? = null,
     val error: String? = null,
     val loadingHistory: Boolean = false,
+    /** 首屏只拉了最近 HISTORY_PAGE 条，还有更早的没载入（消息列表尾部显示「加载更早」）。 */
+    val historyTruncated: Boolean = false,
+    val loadingMoreHistory: Boolean = false,
     val thinkingLevel: String = "medium",
     val thinkingLevels: List<String> = listOf("off", "low", "medium", "high"),
     val models: List<ModelInfo> = emptyList(),
@@ -357,6 +360,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 streaming = session.status == "running" || session.status == "thinking",
                 statusText = null,
                 loadingHistory = true,
+                historyTruncated = false,
+                loadingMoreHistory = false,
                 error = null,
                 showSettings = false,
                 activeCwd = cwd ?: it.activeCwd,
@@ -375,16 +380,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshCommands()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { ensureApi().history(session.id) }
+                runCatching { ensureApi().history(session.id, limit = HISTORY_PAGE) }
             }
             if (_state.value.currentId != session.id) return@launch
             result.onSuccess { hist ->
                 nextKey.set((hist.maxOfOrNull { it.key } ?: 0L) + 1)
-                _state.update { it.copy(messages = hist, loadingHistory = false, serverOk = true) }
+                _state.update {
+                    it.copy(
+                        messages = hist,
+                        loadingHistory = false,
+                        // 服务端只支持「尾部 N 条」（没有 before/offset），拉满一页就认为可能还有更早的。
+                        historyTruncated = hist.size >= HISTORY_PAGE,
+                        serverOk = true,
+                    )
+                }
             }.onFailure { err ->
-                _state.update { it.copy(loadingHistory = false, error = err.message) }
+                _state.update { it.copy(loadingHistory = false, historyTruncated = false, error = err.message) }
             }
             startSse(session.id)
+        }
+    }
+
+    /**
+     * 加载更早的消息：服务端没 before/offset，只能 `limit=0` 全量重拉后整体替换。
+     * LazyColumn 用消息 key 做 item key，更早的条目追加在列表尾部（reverseLayout 下 = 视觉顶部），
+     * 已可见条目的 index（从底部算）不变 ⇒ 滚动位置不跳；加载中不整页转圈（列表内只有小 spinner）。
+     */
+    fun loadFullHistory() {
+        val id = _state.value.currentId ?: return
+        if (_state.value.loadingMoreHistory || !_state.value.historyTruncated) return
+        _state.update { it.copy(loadingMoreHistory = true) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().history(id, limit = 0) }
+            }
+            if (_state.value.currentId != id) return@launch
+            result.onSuccess { hist ->
+                nextKey.set(maxOf(nextKey.get(), (hist.maxOfOrNull { it.key } ?: 0L) + 1))
+                _state.update {
+                    it.copy(messages = hist, loadingMoreHistory = false, historyTruncated = false)
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(loadingMoreHistory = false) }
+                warn("加载更早的消息失败：${err.message ?: "未知错误"}")
+            }
         }
     }
 
@@ -1397,7 +1436,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 底栏「插件」弹层：拉 `/v1/plugins`（主机已安装 + hub 已加载 + 接入点），再补拉模型表。 */
     fun refreshExtensions() {
-        if (!prefs.hasConfig()) return
+        if (!prefs.hasConfig()) {
+            // 没有连接参数就不发请求：不静默返回，否则弹层会停在上一次的旧列表上（A4 P0-3）。
+            _state.update { it.copy(plugins = null, pluginsError = "未配置服务器地址或令牌") }
+            return
+        }
+        // 每次打开先清空上上次的结果：失败时不能接着显示旧列表（错误优先于旧数据）。
+        _state.update { it.copy(plugins = null, pluginsError = null) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { Pair(ensureApi().plugins(), ensureApi().models()) }
@@ -1615,12 +1660,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 轮次级分享：按原顺序输出选中轮，保留 markdown 原文。 */
     fun shareSelectedTurns() {
-        val st = _state.value
-        val keys = st.selectedTurnKeys
+        val keys = _state.value.selectedTurnKeys
         if (keys.isEmpty()) {
             warn("还没有选中轮次")
             return
         }
+        publishTurnShare(keys)
+    }
+
+    /** 单轮分享（消息长按菜单「分享此轮」）：不改多选态，直接生成预览。 */
+    fun shareTurn(turnKey: Long) = publishTurnShare(setOf(turnKey))
+
+    private fun publishTurnShare(keys: Set<Long>) {
+        val st = _state.value
         val title = st.currentTitle.ifBlank { "会话" }
         val text = buildTurnShareMarkdown(title, st.messages, keys)
         viewModelScope.launch {
@@ -1689,6 +1741,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val LEASE_INTERVAL_MS = 30_000L
         /** 抽屉首屏只拉一页（服务端支持 limit/before 游标）。 */
         const val SESSIONS_PAGE = 50
+        /** 打开会话时首屏只拉最近这么多条；更早的点「加载更早」再全量替换（P0-4 懒加载）。 */
+        const val HISTORY_PAGE = 60
         /** “全量”拉取上限（导出/二级页需要）。 */
         const val FULL_SESSIONS_LIMIT = 1000
         /** 会话列表刷新节流：多个事件源短时间连着触发时，5 s 内只拉一次。 */
