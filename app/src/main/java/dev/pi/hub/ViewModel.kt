@@ -2023,6 +2023,89 @@ internal fun buildTurns(messages: List<ChatMessage>): List<Pair<Long, List<ChatM
     return turns.map { (key, msgs) -> key to msgs.toList() }
 }
 
+/** 展示层条目：一条消息本身，或一整段可折叠的「过程」（思考 + 工具调用/输出）。 */
+internal sealed interface DisplayItem {
+    val key: Long
+
+    data class Single(val msg: ChatMessage) : DisplayItem {
+        override val key: Long get() = msg.key
+    }
+
+    data class Process(val group: ProcessGroup) : DisplayItem {
+        override val key: Long get() = group.key
+    }
+}
+
+/**
+ * 一段中间过程（参考 paseo）：思考 + 中间工具调用/输出整段折叠成**一个**标签。
+ * `key` 取组内首条消息的 key（LazyColumn 稳定 key）；`active` = 这段还在长（流式中且是列表尾部）。
+ * 只影响展示：messages 本身一条不丢，分叉/分享/选择仍按原消息走。
+ */
+internal data class ProcessGroup(
+    val key: Long,
+    val messages: List<ChatMessage>,
+    val toolCount: Int,
+    val reasoningCount: Int,
+    val active: Boolean,
+)
+
+/**
+ * 消息列表 → 展示条目（纯函数，单测在 `ProcessGroupTest`）。
+ *
+ * 判定：user / error / **正文非空的 assistant** 独立成条；其余（tool、toolResult、
+ * 正文为空的 assistant）归入当前过程组。尾部的 assistant（正文还空着）一律独立成条：
+ * 它代表正在写的回答（思考流式可见，与旧体验一致），后面挂上工具（不再是尾部）就折进过程组。
+ */
+internal fun buildDisplayItems(messages: List<ChatMessage>, streaming: Boolean): List<DisplayItem> {
+    val out = ArrayList<DisplayItem>()
+    val pending = ArrayList<ChatMessage>()
+    val lastKey = messages.lastOrNull()?.key
+
+    fun flush() {
+        if (pending.isEmpty()) return
+        out += DisplayItem.Process(
+            ProcessGroup(
+                key = pending.first().key,
+                messages = pending.toList(),
+                toolCount = pending.count { it.role == "tool" },
+                reasoningCount = pending.count { it.reasoning.isNotBlank() },
+                active = streaming && pending.last().key == lastKey,
+            )
+        )
+        pending.clear()
+    }
+
+    messages.forEach { msg ->
+        val isProcess = when (msg.role) {
+            "tool", "toolResult" -> true
+            "assistant" -> msg.text.isBlank() && msg.key != lastKey
+            else -> false
+        }
+        if (isProcess) {
+            pending += msg
+        } else {
+            flush()
+            out += DisplayItem.Single(msg)
+        }
+    }
+    flush()
+    return out
+}
+
+/** 过程组静态标题：`过程 · 思考 + 3 个工具`（没有思考/工具时只显示「过程」）。 */
+internal fun processLabel(group: ProcessGroup): String {
+    val parts = ArrayList<String>()
+    if (group.reasoningCount > 0) parts += "思考"
+    if (group.toolCount > 0) parts += "${group.toolCount} 个工具"
+    return if (parts.isEmpty()) "过程" else "过程 · " + parts.joinToString(" + ")
+}
+
+/** 运行中的实时标题：最后一个未完成的工具名 → `运行 bash…`；否则 `思考中…`。 */
+internal fun processRunningLabel(group: ProcessGroup): String {
+    val running = group.messages.lastOrNull { it.role == "tool" && !it.toolDone }
+    return if (running != null) "运行 ${running.toolName?.takeIf { it.isNotBlank() } ?: "tool"}…" else "思考中…"
+}
+
 /** 分享内容里单条消息对应的 markdown 行；工具调用折叠成一行，其他角色跳过。 */
 internal fun shareLineFor(msg: ChatMessage): String? = when (msg.role) {
     "user" -> msg.text.trim().takeIf { it.isNotBlank() }?.let { "**你**: $it" }

@@ -471,24 +471,29 @@ class HubApi(@Volatile var cfg: HubConfig) {
             val provider = m.optStringOrNull("provider")
             val durationMs = if (m.isNull("durationMs")) null else m.optLong("durationMs")
             var text = m.optString("text")
+            var thinking = m.optString("thinking")
             var calls = m.optJSONArray("toolCalls")
             if (text.isBlank() && calls == null) {
                 // 兼容 pi RPC get_messages 的原始 content 数组形状
                 val content = m.optJSONArray("content")
                 if (content != null) {
                     val parts = ArrayList<String>()
+                    val thinkParts = ArrayList<String>()
                     val tc = ArrayList<JSONObject>()
                     for (k in 0 until content.length()) {
                         val b = content.optJSONObject(k) ?: continue
                         when (b.optString("type")) {
                             "text" -> b.optString("text").takeIf { it.isNotBlank() }?.let { parts += it }
+                            "thinking" -> b.optString("thinking").takeIf { it.isNotBlank() }?.let { thinkParts += it }
                             "toolCall" -> tc += b
                         }
                     }
                     text = parts.joinToString("\n")
+                    if (thinking.isBlank()) thinking = thinkParts.joinToString("\n")
                     if (tc.isNotEmpty()) calls = JSONArray(tc)
                 }
             }
+            val toolCallId = m.optStringOrNull("toolCallId")
             when (role) {
                 "user" -> if (text.isNotBlank()) out += ChatMessage(key++, "user", text, entryId = entryId)
                 "assistant" -> {
@@ -505,15 +510,24 @@ class HubApi(@Volatile var cfg: HubConfig) {
                     }
                     if (text.isNotBlank()) out += ChatMessage(
                         key++, "assistant", text,
+                        // 思考跟着它所在的那条 assistant 走：重开会话后「过程」折叠块里仍有思考正文
+                        reasoning = thinking,
                         entryId = entryId, usage = usage, model = model,
                         provider = provider, durationMs = durationMs,
+                    ) else if (thinking.isNotBlank()) out += ChatMessage(
+                        // 只带思考/工具的那条中间消息：自己占一行（无正文），由展示层折进「过程」
+                        key++, "assistant", reasoning = thinking, entryId = entryId,
                     )
                 }
                 "toolResult" -> if (text.isNotBlank()) {
-                    // 合并进上一条工具卡片，避免历史里出现成对的工具噪音
-                    val prev = out.lastOrNull()
-                    if (prev != null && prev.role == "tool") {
-                        out[out.lastIndex] = prev.copy(text = text, toolDone = true)
+                    // 按 toolCallId 并回对应的工具卡片（没有 id 的旧会话才回落到「上一个工具」），
+                    // 避免一张工具卡片只有一个工具却有多个结果时全部堆到最后一行。
+                    val idx = when {
+                        toolCallId != null -> out.indexOfLast { it.role == "tool" && it.toolId == toolCallId }
+                        else -> out.indexOfLast { it.role == "tool" }
+                    }
+                    if (idx >= 0) {
+                        out[idx] = out[idx].copy(text = text, toolDone = true)
                     } else {
                         out += ChatMessage(key++, "toolResult", text, toolDone = true)
                     }

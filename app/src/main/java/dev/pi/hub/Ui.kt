@@ -1686,7 +1686,10 @@ private fun Suggestion(text: String, onClick: () -> Unit) {
 private fun MessageList(st: UiState, vm: AppViewModel) {
     androidx.compose.runtime.SideEffect { Recomp.onList() }
     val listState = rememberLazyListState()
-    val reversed = remember(st.messages) { st.messages.asReversed() }
+    // 展示层：同一轮的思考 + 工具调用合成一个可折叠的「过程」标签（buildDisplayItems 纯函数）。
+    // st.messages 本身不变，分享/分叉/选择仍按原消息走。
+    val display = remember(st.messages, st.streaming) { buildDisplayItems(st.messages, st.streaming) }
+    val reversed = remember(display) { display.asReversed() }
     // 消息 key → 所属轮 key（轮首条消息的 key）：点哪条都选中整轮
     val turnKeyByMsg = remember(st.messages) {
         val map = HashMap<Long, Long>()
@@ -1728,26 +1731,36 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        items(reversed, key = { it.key }) { msg ->
-            val turnKey = turnKeyByMsg[msg.key]
+        items(reversed, key = { it.key }) { item ->
+            val turnKey = turnKeyByMsg[when (item) {
+                is DisplayItem.Single -> item.msg.key
+                is DisplayItem.Process -> item.group.key
+            }]
             val onSelectTurn: (() -> Unit)? = when {
                 turnKey == null -> null
                 st.turnSelection -> ({ vm.toggleTurnSelection(turnKey) })
                 else -> ({ vm.startTurnSelection(turnKey) })
             }
-            MessageItem(
-                msg,
-                draftFlow = vm.draft,
-                speaking = st.speakingKey == msg.key,
-                canFork = st.currentId != null && !st.streaming,
-                selected = turnKey != null && turnKey in st.selectedTurnKeys,
-                onSelectTurn = onSelectTurn,
-                onShareTurn = if (turnKey != null) ({ vm.shareTurn(turnKey) }) else null,
-                onExpand = { vm.toggleExpand(msg.key) },
-                onSpeak = { vm.speakMessage(msg) },
-                onFork = { vm.forkFromMessage(msg) },
-                onUsage = { vm.showUsage() },
-            )
+            when (item) {
+                is DisplayItem.Single -> MessageItem(
+                    item.msg,
+                    draftFlow = vm.draft,
+                    speaking = st.speakingKey == item.msg.key,
+                    canFork = st.currentId != null && !st.streaming,
+                    selected = turnKey != null && turnKey in st.selectedTurnKeys,
+                    onSelectTurn = onSelectTurn,
+                    onShareTurn = if (turnKey != null) ({ vm.shareTurn(turnKey) }) else null,
+                    onExpand = { vm.toggleExpand(item.msg.key) },
+                    onSpeak = { vm.speakMessage(item.msg) },
+                    onFork = { vm.forkFromMessage(item.msg) },
+                    onUsage = { vm.showUsage() },
+                )
+                is DisplayItem.Process -> ProcessItem(
+                    group = item.group,
+                    draftFlow = vm.draft,
+                    onExpand = { vm.toggleExpand(it) },
+                )
+            }
         }
         // 懒加载：首屏只拉最近 HISTORY_PAGE 条，尾部（视觉上在顶部，因为 reverseLayout）给「加载更早」。
         // key 用 more- 前缀（check-lazy-keys.sh 白名单）；全量替换后旧条目 key 不变，滚动位置不跳。
@@ -1917,8 +1930,7 @@ private fun MessageItem(
             }
         }
 
-        "tool" -> ToolRow(msg, onExpand)
-        "toolResult" -> ToolResultRow(msg, onExpand)
+        "tool", "toolResult" -> Unit // 工具与工具输出已由 ProcessItem 统一折叠，不再单独成框
         "error" -> Surface(
             color = c.danger.copy(alpha = 0.08f),
             shape = RoundedCornerShape(12.dp),
@@ -1930,6 +1942,91 @@ private fun MessageItem(
                 modifier = Modifier.padding(12.dp),
             )
         }
+    }
+}
+
+/**
+ * 「过程」块（参考 paseo）：把一次折叠前的思考 + 中间工具调用/输出收进**一个**可折叠标签，
+ * 正文汇报留在标签外面。默认折叠；运行中（active）默认展开，实时输出与旧体验一致；
+ * 用户手动点过之后以手动为准。
+ */
+@Composable
+private fun ProcessItem(
+    group: ProcessGroup,
+    draftFlow: StateFlow<StreamDraft?>,
+    onExpand: (Long) -> Unit,
+) {
+    val c = LocalPiColors.current
+    // null = 跟默认（运行中展开、结束后折叠）；非 null = 用户手动点过
+    var override by remember(group.key) { mutableStateOf<Boolean?>(null) }
+    val expanded = override ?: group.active
+    // 只有正在流式的那条 assistant 读草稿 flow：其余行不订阅，token 不会触发整组重组
+    val liveReasoningKey = group.messages.lastOrNull { it.role == "assistant" && it.streaming }?.key
+    Column(Modifier.fillMaxWidth()) {
+        Surface(
+            color = c.surfaceVariant.copy(alpha = SURFACE_TINT_ALPHA),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().clickable { override = !expanded },
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (group.active) {
+                    CircularProgressIndicator(Modifier.size(13.dp), color = c.secondary, strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        Icons.Outlined.Psychology,
+                        contentDescription = null,
+                        tint = c.secondary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (group.active) processRunningLabel(group) else processLabel(group),
+                    fontSize = 13.sp,
+                    color = c.secondary,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.weight(1f))
+                Icon(
+                    if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (expanded) "收起过程" else "展开过程",
+                    tint = c.secondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 4.dp, top = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                group.messages.forEach { msg ->
+                    when (msg.role) {
+                        "assistant" -> if (msg.reasoning.isNotBlank()) {
+                            ProcessReasoning(msg, draftFlow = draftFlow, live = msg.key == liveReasoningKey)
+                        }
+                        "tool" -> ToolRow(msg) { onExpand(msg.key) }
+                        "toolResult" -> ToolResultRow(msg) { onExpand(msg.key) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 过程组里的一段思考正文（流式的那条直接读草稿 flow）。 */
+@Composable
+private fun ProcessReasoning(msg: ChatMessage, draftFlow: StateFlow<StreamDraft?>, live: Boolean) {
+    val c = LocalPiColors.current
+    val draft by if (live) draftFlow.collectAsStateWithLifecycle() else remember { mutableStateOf<StreamDraft?>(null) }
+    val text = if (live && draft?.key == msg.key && draft!!.reasoning.isNotBlank()) draft!!.reasoning else msg.reasoning
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Text("思考", fontSize = 11.sp, color = c.secondary)
+        Spacer(Modifier.height(2.dp))
+        Text(text, fontSize = 13.sp, lineHeight = 20.sp, color = c.secondary, modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -2050,51 +2147,55 @@ private fun TypingDots() {
 @Composable
 private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
     val c = LocalPiColors.current
-    Surface(
-        color = c.surfaceVariant,
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth().clickable { onExpand() },
+    // 不再用 Surface 包一个个框：它们现在是同一个「过程」标签里的行（参考 paseo），
+    // 每个框单独一张卡就是用户说的「一个个独立、不能折叠的框」。
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onExpand() }
+            .padding(horizontal = 4.dp, vertical = 6.dp),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Build, contentDescription = null, tint = c.secondary, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    (msg.toolName ?: "tool") + if (msg.toolDone) "" else " · 执行中…",
-                    fontSize = 13.sp,
-                    color = c.secondary,
-                    fontWeight = FontWeight.Medium,
-                )
-                if (!msg.toolDone && msg.elapsedMs != null) {
-                    // 重连补状态帧给的 elapsedMs：直接显示，不自己累加时钟
-                    Spacer(Modifier.width(6.dp))
-                    Text("已运行 ${elapsedLabel(msg.elapsedMs)}", fontSize = 11.sp, color = c.secondary)
-                }
-                Spacer(Modifier.weight(1f))
-                Icon(
-                    if (msg.expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = null, tint = c.secondary, modifier = Modifier.size(14.dp),
-                )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Build, contentDescription = null, tint = c.secondary, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(7.dp))
+            Text(
+                (msg.toolName ?: "tool") + if (msg.toolDone) "" else " · 执行中…",
+                fontSize = 12.sp,
+                color = c.secondary,
+                fontWeight = FontWeight.Medium,
+            )
+            if (!msg.toolDone && msg.elapsedMs != null) {
+                // 重连补状态帧给的 elapsedMs：直接显示，不自己累加时钟
+                Spacer(Modifier.width(6.dp))
+                Text("已运行 ${elapsedLabel(msg.elapsedMs)}", fontSize = 11.sp, color = c.secondary)
             }
-            if (msg.expanded && msg.text.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    msg.text,
-                    fontSize = 12.sp,
-                    color = c.secondary,
-                    lineHeight = 17.sp,
-                )
-            } else if (msg.text.isNotBlank()) {
-                // 折叠时也给一行摘要，tool_progress 的实时输出才可见
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    msg.text.lineSequence().first(),
-                    fontSize = 11.sp,
-                    color = c.secondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Spacer(Modifier.weight(1f))
+            Icon(
+                if (msg.expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null, tint = c.secondary, modifier = Modifier.size(14.dp),
+            )
+        }
+        if (msg.expanded && msg.text.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                msg.text,
+                fontSize = 12.sp,
+                color = c.secondary,
+                lineHeight = 17.sp,
+                modifier = Modifier.padding(start = 20.dp),
+            )
+        } else if (msg.text.isNotBlank()) {
+            // 折叠时也给一行摘要，tool_progress 的实时输出才可见
+            Spacer(Modifier.height(2.dp))
+            Text(
+                msg.text.lineSequence().first(),
+                fontSize = 11.sp,
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 20.dp),
+            )
         }
     }
 }
