@@ -46,12 +46,16 @@ data class SessionItem(
     val live: Boolean,
     val status: String?,
 ) {
+    /**
+     * 列表标题回退链 `name → preview → 新会话`（PLAN ui-r10 F2）：没命名的会话显示首条用户发言
+     * （服务端把首条用户消息放进 `preview`），绝不暴露裸 id；只取首行、去空白、超 40 字省略。
+     */
     val title: String
-        get() = (name?.takeIf { it.isNotBlank() }
-            ?: preview?.takeIf { it.isNotBlank() }
-            ?: id).lineSequence().first().trim().let {
-            if (it.length > 40) it.take(40) + "…" else it
-        }
+        get() = sequenceOf(name, preview)
+            .mapNotNull { raw -> raw?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } }
+            .firstOrNull()
+            ?.let { if (it.length > 40) it.take(40) + "…" else it }
+            ?: "新会话"
 
     val updatedMs: Long
         get() = runCatching { Instant.parse(updatedAt).toEpochMilli() }.getOrDefault(0L)

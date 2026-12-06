@@ -1299,6 +1299,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     val scope = rememberCoroutineScope()
     // 抽屉打开时按返回键 = 关抽屉（否则会直接退出 App，实测）
     BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
+    // F3 新鲜度：抽屉一打开就强制刷一次会话列表，不等 20 s 轮询 —— 主机侧新建的会话/新 cwd 立刻出现。
+    LaunchedEffect(drawerState.isOpen) {
+        if (drawerState.isOpen) vm.refreshSessions(force = true)
+    }
     var input by rememberSaveable { mutableStateOf("") }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchVisible by remember { mutableStateOf(false) }
@@ -1309,6 +1313,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     var sheetTarget by remember { mutableStateOf<ActionSheetTarget?>(null) }
     // 会话长按菜单「重命名」需要一个文本输入框；记住目标，对话框与浮层分开渲染。
     var renameTarget by remember { mutableStateOf<SessionItem?>(null) }
+    // 会话长按菜单「删除」的二次确认目标（F6）。
+    var deleteTarget by remember { mutableStateOf<SessionItem?>(null) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
     val localPathSources = remember(st.recentCwds, st.workspaces, st.sessions, st.activeCwd, st.cwd) { pathSources(st) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -1524,15 +1530,18 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     when (val target = sheetTarget) {
         is ActionSheetTarget.SessionTarget -> ActionSheet(
             anchor = target.anchor,
-            title = target.item.title,
-            subtitle = target.item.cwd?.let { pathDisplayLabel(it, st.home) },
-            // 与网页顶栏 ⋯ 同构的 5 项（r9 P0-1）：重命名 / 复制为新分支 / 导出 / 压缩 / 多选。
+            // F6：菜单不再重复标题/仓库地址（行本身已经写了），只留动作。
+            title = null,
+            subtitle = null,
+            // 顺序（PLAN ui-r10 F6）：重命名 / 复制为新分支 / 导出 / 分享 / 删除 / 压缩 / 多选。
             actions = listOf(
                 SheetAction("重命名") { renameTarget = target.item },
                 SheetAction("复制为新分支") { vm.forkSession(target.item.id) },
-                SheetAction("导出会话（HTML）") { vm.exportSession(target.item.id) },
+                SheetAction("导出会话（HTML）") { vm.exportSession(target.item.id, share = false) },
+                SheetAction("分享") { vm.shareSession(target.item.id) },
+                SheetAction("删除") { deleteTarget = target.item },
                 SheetAction("压缩上下文") { vm.compactSession(target.item.id) },
-                SheetAction("多选（分享 / 删除）") {
+                SheetAction("多选（选择会话）") {
                     vm.startSessionSelection(target.item.id)
                 },
             ),
@@ -1573,6 +1582,18 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             onConfirm = { name ->
                 vm.renameSession(target.id, name)
                 renameTarget = null
+            },
+        )
+    }
+
+    // 删除会话的二次确认（F6：菜单里的「删除」不直接删）
+    deleteTarget?.let { target ->
+        DeleteSessionDialog(
+            title = target.title,
+            onDismiss = { deleteTarget = null },
+            onConfirm = {
+                vm.deleteSession(target.id)
+                deleteTarget = null
             },
         )
     }
@@ -3884,6 +3905,28 @@ private fun RenameSessionDialog(initial: String, onDismiss: () -> Unit, onConfir
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = c.secondary) } },
+    )
+}
+
+/** 删除会话二次确认（F6）：菜单里的「删除」只打开它，点「删除」才真发 DELETE。 */
+@Composable
+private fun DeleteSessionDialog(title: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("删除会话") },
+        text = {
+            Text(
+                "「$title」将从主机上永久删除（含历史记录），不能撤销。",
+                fontSize = 13.sp,
+                color = LocalPiColors.current.onBackground,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("删除", color = LocalPiColors.current.danger)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = LocalPiColors.current.secondary) } },
     )
 }
 
