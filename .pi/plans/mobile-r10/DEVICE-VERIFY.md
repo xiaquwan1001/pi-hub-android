@@ -166,3 +166,23 @@ adb -s MDX5T20730009849 shell input tap 400 530     # 点正文 → dump 里思�
 - 真机未覆盖：`stale_history_cursor` 的 UI 回退路径（改由服务端单测 + `check-ui` 静态检查覆盖；
   客户端逻辑见 `ViewModel.loadEarlier` 的 `stale` 分支）
 - 真机未覆盖：老服务端（无 `hasMore`）的 `limit=0` 回退分支（同上，静态检查 + 代码路径）
+
+---
+
+## 7 发布包复测（v0.7.0 signed APK + 真实 hub）
+
+验收完 debug 包后，装上 CI 出的签名包并接回真实 hub：
+
+```bash
+gh release download v0.7.0 -R xiaquwan1001/pi-hub-android -p '*release.apk'
+aapt2 dump badging …  # package: versionCode='8' versionName='0.7.0'
+adb -s MDX5T20730009849 uninstall dev.pi.hub && adb -s MDX5T20730009849 install -r pi-hub-android-v0.7.0-release.apk
+adb -s MDX5T20730009849 reverse tcp:6768 tcp:6768
+pi-hub pair-code   # 966194（一次性，5 min）
+```
+
+- 配对成功 → 主界面「未选模型 · 空闲」，侧栏能看到真实会话库
+- 打开一条真实长会话（`~/pi-hub-suite`，1 小时前）：历史正常渲染，`ctx 24%` 等 chip 正常
+- 连续上翻 15 次：出现 `过程 · 思考 + 3 个工具`（历史默认折叠），`adb logcat -b crash` 无记录 ⇒
+  真实数据下 `before` 分页与缓存路径同样可用
+- 截图：`/tmp/pi-hub-ui-r10/r10-24-real-session.png`
