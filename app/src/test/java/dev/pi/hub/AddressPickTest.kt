@@ -193,6 +193,52 @@ class AddressPickTest {
         assertEquals(listOf(a), addHostAddress(listOf(a), a + "/"))
     }
 
+    // ---------- 端口（用户反馈：端口要能像 IP 一样单独配） ----------
+
+    @Test
+    fun portOfReadsExplicitPortOnly() {
+        assertEquals("6768", portOf("http://1.2.3.4:6768"))
+        assertEquals("8443", portOf("https://hub.example.com:8443/hub"))
+        assertEquals(null, portOf("http://1.2.3.4"))
+        assertEquals(null, portOf("https://xuqianhui.tail7a2807.ts.net"))
+        assertEquals("6768", portOf("[::1]:6768"))
+        assertEquals(null, portOf("[::1]"))
+    }
+
+    @Test
+    fun normalizePortKeepsOnlyValidPorts() {
+        assertEquals("6768", normalizePort(" 6768 "))
+        assertEquals("80", normalizePort("80"))
+        assertEquals(null, normalizePort(""))
+        assertEquals(null, normalizePort("0"))
+        assertEquals(null, normalizePort("65536"))
+        assertEquals(null, normalizePort("abc"))
+        assertEquals("65535", normalizePort("65535"))
+        // 超界仍是非法（截断到 5 位也不该放过 99999）
+        assertEquals(null, normalizePort("99999"))
+        assertEquals(null, normalizePort("999999"))
+    }
+
+    @Test
+    fun withDefaultPortOnlyFillsPlainHttp() {
+        assertEquals("http://1.2.3.4:6768", withDefaultPort("1.2.3.4", "6768"))
+        assertEquals("http://1.2.3.4:6768", withDefaultPort("http://1.2.3.4", "6768"))
+        // 已写端口不动
+        assertEquals("http://1.2.3.4:9000", withDefaultPort("http://1.2.3.4:9000", "6768"))
+        // https 不补端口（Funnel/反代是 443，补了会打不开）
+        assertEquals("https://x.ts.net", withDefaultPort("https://x.ts.net", "6768"))
+        // 端口非法就当没配
+        assertEquals("http://1.2.3.4", withDefaultPort("http://1.2.3.4", "abc"))
+    }
+
+    @Test
+    fun withPortReplacesOrAddsPort() {
+        assertEquals("http://1.2.3.4:9000", withPort("http://1.2.3.4:6768", "9000"))
+        assertEquals("http://1.2.3.4:9000", withPort("http://1.2.3.4", "9000"))
+        assertEquals("https://hub.example.com:9443/hub", withPort("https://hub.example.com:8443/hub", "9443"))
+        assertEquals("[::1]:9000", withPort("[::1]:6768", "9000").removePrefix("http://"))
+    }
+
     @Test
     fun addNormalizesBareAddress() {
         assertEquals(listOf(a, "http://10.0.0.5:6768"), addHostAddress(listOf(a), "10.0.0.5:6768"))

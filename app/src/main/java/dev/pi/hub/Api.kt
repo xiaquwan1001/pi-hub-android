@@ -1259,6 +1259,14 @@ class Prefs(context: Context) {
         get() = p.getBoolean("autoAddress", true)
         set(v) = p.edit().putBoolean("autoAddress", v).apply()
 
+    /**
+     * 默认端口（用户反馈：端口应该像 IP 一样能单独配）。
+     * 只对「没写端口的 http 地址」生效；https 地址不补（443 由 scheme 隐含）。
+     */
+    var defaultPort: String
+        get() = p.getString("defaultPort", "6768")?.ifBlank { "6768" } ?: "6768"
+        set(v) = p.edit().putString("defaultPort", v.trim()).apply()
+
     /** 设备令牌优先（PLAN auth-simple §1.5）；没有设备令牌时退回主令牌（同样只带 Bearer）。 */
     fun config(): HubConfig = HubConfig(
         baseUrl = normalizeBaseUrl(baseUrl),

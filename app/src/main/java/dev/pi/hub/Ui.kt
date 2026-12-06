@@ -278,6 +278,8 @@ fun AppRoot(vm: AppViewModel) {
                     onUpdateHostAddress = { old, new -> vm.updateHostAddress(old, new) },
                     onProbeAddresses = { vm.probeAllAddresses() },
                     onSetAutoAddress = { vm.setAutoAddress(it) },
+                    defaultPort = st.defaultPort,
+                    onSetDefaultPort = { vm.setDefaultPort(it) },
                     reachSuggestions = st.reachSuggestions,
                     reachLoading = st.reachLoading,
                     reachError = st.reachError,
@@ -349,6 +351,9 @@ fun ConnectScreen(
     onUpdateHostAddress: (String, String) -> Unit = { _, _ -> },
     onProbeAddresses: () -> Unit = {},
     onSetAutoAddress: (Boolean) -> Unit = {},
+    /** 默认端口：像改 IP 一样能单独配（http 地址没写端口就用它）。 */
+    defaultPort: String = "6768",
+    onSetDefaultPort: (String) -> Unit = {},
     /** `/v1/reach` 的「还能这样连」建议（null = 没请求过）；空表 = 没有新地址。 */
     reachSuggestions: List<ReachCandidate>? = null,
     reachLoading: Boolean = false,
@@ -390,6 +395,8 @@ fun ConnectScreen(
     var cwd by rememberSaveable { mutableStateOf(initialCwd) }
     // 「添加地址」输入框（F1）：只往列表里加，不直接改生效地址。
     var newAddress by rememberSaveable { mutableStateOf("") }
+    // 「端口」输入框（用户反馈：端口要能像 IP 一样单独配）：本地留一份文本，合法值才往上落盘。
+    var portText by rememberSaveable(defaultPort) { mutableStateOf(defaultPort) }
     // 行内编辑中的地址（null = 没在编辑）：空手滑写错 IP 的常见场景，不能逼用户删了重加。
     var editingAddress by rememberSaveable { mutableStateOf<String?>(null) }
     var editingAddressText by rememberSaveable { mutableStateOf("") }
@@ -524,6 +531,35 @@ fun ConnectScreen(
                 )
             }
             Spacer(Modifier.height(6.dp))
+            // 端口与地址分开配：只影响「没写端口的 http 地址 / 用着旧默认端口的地址」，https 不动。
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("端口", fontSize = 13.sp, color = c.secondary, modifier = Modifier.width(48.dp))
+                OutlinedTextField(
+                    value = portText,
+                    onValueChange = { input ->
+                        portText = input.filter { it.isDigit() }.take(5)
+                        if (normalizePort(portText) != null) onSetDefaultPort(portText)
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                    ),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = c.onBackground,
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    modifier = Modifier.width(110.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "http 地址没写端口就用它",
+                    fontSize = 11.sp,
+                    color = if (normalizePort(portText) == null) c.danger else c.secondary,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onProbeAddresses, enabled = !probingAddresses) {
                     Text(if (probingAddresses) "测速中…" else "全部测速", fontSize = 13.sp)
@@ -546,6 +582,33 @@ fun ConnectScreen(
             )
         } else {
             Field("服务器地址", url, { url = it }, placeholder = UiCopy.serverUrl)
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = portText,
+                    onValueChange = { input ->
+                        portText = input.filter { it.isDigit() }.take(5)
+                        if (normalizePort(portText) != null) onSetDefaultPort(portText)
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                    ),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = c.onBackground,
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    modifier = Modifier.width(110.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "端口（地址里没写就用它）",
+                    fontSize = 11.sp,
+                    color = if (normalizePort(portText) == null) c.danger else c.secondary,
+                )
+            }
         }
         Spacer(Modifier.height(12.dp))
         // 首选路径：6 位码配对（PLAN auth-simple §1.5）；主令牌退到下面的「高级 / 回退」。

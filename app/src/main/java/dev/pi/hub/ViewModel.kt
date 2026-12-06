@@ -146,6 +146,8 @@ data class UiState(
     val baseUrl: String = "",
     /** 多地址（F1）：已保存的地址（含生效地址，首个地址之外的都靠「添加」进来）。 */
     val hostAddresses: List<String> = emptyList(),
+    /** 默认端口：像改 IP 一样能单独配（http 地址没写端口就用它；https 的 443 不动）。 */
+    val defaultPort: String = "6768",
     /** 最近一次全部测速的结果（F1）：空 = 还没测过；设置页据此显示延迟徽标。 */
     val addressProbes: List<AddressProbe> = emptyList(),
     val probingAddresses: Boolean = false,
@@ -228,6 +230,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             fontScaleManual = prefs.fontScaleManual,
             // 未配置（无令牌）时列表保持空：Prefs.baseUrl 的出厂默认 127.0.0.1 不该冒充一个地址。
             hostAddresses = if (prefs.hasConfig()) addHostAddress(prefs.hostAddresses, prefs.baseUrl) else prefs.hostAddresses,
+            defaultPort = prefs.defaultPort,
             autoAddress = prefs.autoAddress,
             recentCwds = prefs.recentCwds,
             activeCwd = prefs.activeCwd,
@@ -372,7 +375,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveConfig(baseUrl: String, token: String, cwd: String) {
-        prefs.baseUrl = normalizeBaseUrl(baseUrl)
+        // 端口与地址分开配（用户反馈）：地址里没写端口就套上用「端口」框里那个
+        prefs.baseUrl = withDefaultPort(normalizeBaseUrl(baseUrl), prefs.defaultPort)
         prefs.token = token.trim()
         prefs.cwd = cwd.trim()
         // 保存即把该地址收进多地址列表（F1）：下次测速/切换就在这一行里选。
@@ -397,7 +401,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 生效地址只在 [selectHostAddress] / [probeAllAddresses] 判定后才动。
      */
     fun addHostAddressEntry(raw: String) {
-        val list = addHostAddress(prefs.hostAddresses, raw)
+        val list = addHostAddress(prefs.hostAddresses, withDefaultPort(raw, prefs.defaultPort))
         if (list == prefs.hostAddresses) return
         prefs.hostAddresses = list
         _state.update { it.copy(hostAddresses = list) }
@@ -446,6 +450,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (wasActive) {
+            api = null
+            connect(silent = true)
+            _state.value.currentId?.let { startSse(it) }
+        }
+    }
+
+    /**
+     * 「端口」输入框（用户反馈：端口要能像 IP 一样单独配）。
+     * 只改**用着默认端口的那些地址**（含没写端口的 http 地址）；其它端口与 https（443）一律不动，
+     * 免得把 Funnel/反代的 `https://host` 改成 `https://host:6768` 直接打不开。
+     */
+    fun setDefaultPort(raw: String) {
+        val port = normalizePort(raw) ?: return
+        val oldPort = prefs.defaultPort
+        if (port == oldPort) {
+            prefs.defaultPort = port
+            _state.update { it.copy(defaultPort = port) }
+            return
+        }
+        val list = prefs.hostAddresses.map { addr ->
+            when {
+                portOf(addr) == oldPort -> withPort(addr, port)
+                portOf(addr) == null && !addr.startsWith("https://", ignoreCase = true) -> withPort(addr, port)
+                else -> addr
+            }
+        }.distinct()
+        val oldBase = normalizeBaseUrl(prefs.baseUrl)
+        val newBase = when {
+            portOf(oldBase) == oldPort -> withPort(oldBase, port)
+            portOf(oldBase) == null && !oldBase.startsWith("https://", ignoreCase = true) -> withPort(oldBase, port)
+            else -> oldBase
+        }
+        prefs.defaultPort = port
+        prefs.hostAddresses = list
+        val changed = newBase != oldBase
+        if (changed) prefs.baseUrl = newBase
+        _state.update {
+            it.copy(
+                defaultPort = port,
+                hostAddresses = list,
+                baseUrl = if (changed) newBase else it.baseUrl,
+                addressProbes = emptyList(),
+            )
+        }
+        if (changed) {
             api = null
             connect(silent = true)
             _state.value.currentId?.let { startSse(it) }
@@ -550,7 +599,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(pairingState = PairingState.Error("配对码是 6 位数字，看电脑上显示的那一组")) }
             return
         }
-        val url = normalizeBaseUrl(baseUrl)
+        val url = withDefaultPort(normalizeBaseUrl(baseUrl), prefs.defaultPort)
         if (url.isBlank()) {
             _state.update { it.copy(pairingState = PairingState.Error("先填服务器地址")) }
             return

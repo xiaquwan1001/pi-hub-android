@@ -64,6 +64,57 @@ fun normalizeBaseUrl(raw: String): String {
 }
 
 /**
+ * 取地址里显式写的端口（`1.2.3.4:6768` → `6768`；IPv6 认 `[::1]:6768`）。
+ * 没写端口 / 只写了 scheme → null（https 的 443 不当作"写了端口"）。
+ */
+fun portOf(url: String): String? {
+    val rest = normalizeBaseUrl(url).substringAfter("://", "")
+    if (rest.isEmpty()) return null
+    val authority = rest.substringBefore('/').substringBefore('?')
+    val tail = if (authority.contains(']')) authority.substringAfter("]:", "") else authority.substringAfter(':', "")
+    return tail.takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } }
+}
+
+/** 端口合法化：1..65535，非法/空 → null（调用方按错输入处理，不落盘）。 */
+fun normalizePort(raw: String): String? {
+    val digits = raw.trim().filter { it.isDigit() }.take(5)
+    val n = digits.toIntOrNull() ?: return null
+    return if (n in 1..65535) n.toString() else null
+}
+
+/**
+ * 把默认端口套到一个地址上：**只对没写端口的 http 地址**生效。
+ * https 不带端口就是 443（Funnel/反代全是这种地址），硬塞 `:6768` 会直接打不开。
+ */
+fun withDefaultPort(url: String, port: String): String {
+    val base = normalizeBaseUrl(url)
+    if (base.isEmpty()) return base
+    val p = normalizePort(port) ?: return base
+    if (portOf(base) != null) return base
+    if (base.startsWith("https://", ignoreCase = true)) return base
+    return "$base:$p"
+}
+
+/** 显式换成某个端口（无端口也补上；IPv6 字面量保留方括号）。 */
+fun withPort(url: String, port: String): String {
+    val base = normalizeBaseUrl(url)
+    val p = normalizePort(port) ?: return base
+    val schemeEnd = base.indexOf("://")
+    if (schemeEnd < 0) return base
+    val scheme = base.substring(0, schemeEnd + 3)
+    val rest = base.substring(schemeEnd + 3)
+    if (rest.isEmpty()) return base
+    val authority = rest.substringBefore('/')
+    val tail = rest.substring(authority.length)
+    val host = if (authority.startsWith("[")) {
+        authority.substringBefore(']') + "]"
+    } else {
+        authority.substringBeforeLast(':', authority)
+    }
+    return scheme + host + ":" + p + tail
+}
+
+/**
  * 往地址表里加一个地址（F1）：`normalizeBaseUrl` 后去重，已有就返回原表（顺序不变，避免列表跳动）。
  * 返回新表，调用方负责落盘。
  */
