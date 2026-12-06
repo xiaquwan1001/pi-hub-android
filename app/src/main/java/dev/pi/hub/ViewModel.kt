@@ -169,6 +169,13 @@ data class UiState(
     val statusOverrides: Map<String, String> = emptyMap(),
     /** 停止时从队列拿回来、待塞回输入框的文本。 */
     val draftRestore: String? = null,
+    /** 长按「编辑并发送」进入内联编辑态的那条消息 key（null = 没有在编辑；同一时刻只允许一条）。 */
+    val editingMessageKey: Long? = null,
+    /**
+     * 「更早一页」成功插到列表前面的次数（只增不减）。MessageList 用它当触发点恢复滚动锚点：
+     * 全量重拉（[reloadAllHistory]，key 会重排）不算一页，不参与锚点恢复。
+     */
+    val olderPagesLoaded: Int = 0,
     /** 导出完成、待分享的本地 HTML 路径。 */
     val shareFile: String? = null,
     val exporting: Boolean = false,
@@ -776,6 +783,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 turnSelection = false,
                 selectedTurnKeys = emptySet(),
                 expandedWorkspace = null,
+                editingMessageKey = null,
             )
         }
         refreshSessions()
@@ -893,6 +901,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 loadingMoreHistory = false,
                 historyTruncated = hasMore,
                 historyFromCache = false,
+                // 只增不减：MessageList 据此在「更早一页」落地后按 key 回到原来的可见偏移
+                olderPagesLoaded = it.olderPagesLoaded + 1,
             )
         }
         saveCache(id, sessionRaw, hasMore, sessionRaw.size)
@@ -2105,6 +2115,85 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 长按消息菜单里的「编辑并发送」入口：给了 entryId 的 user 消息才开内联编辑器。
+     * 生成中（streaming）不开，只给一句提示（排队语义不适用于 fork，见 PLAN ui-r11 §2 F1）。
+     */
+    fun startEditMessage(msg: ChatMessage) {
+        val plan = editResendPlan(msg.role, msg.entryId, _state.value.streaming, forked = false)
+        if (plan.mode == EditResendMode.FORK) {
+            _state.update { it.copy(editingMessageKey = msg.key, error = null) }
+        } else {
+            _state.update { it.copy(warnBanner = plan.hint, warnLevel = BannerLevel.WARN) }
+        }
+    }
+
+    fun cancelEditMessage() {
+        _state.update { it.copy(editingMessageKey = null) }
+    }
+
+    /**
+     * 原地编辑并发送（PLAN ui-r11 §2 F1）：在 [entryId] 上 fork 出一个新分支（**不是** clone）→
+     * 切到新会话（[openSession] 内部重建 SSE，旧流由服务端 rekey）→ 立刻把编辑后的文本发出去。
+     * 取消/404/超时都不吞输入：文本回到该会话的草稿，并给一行明确原因。
+     */
+    fun editAndResend(entryId: String?, newText: String) {
+        val typed = newText.trim()
+        if (typed.isEmpty()) return
+        // 草稿键先记下：fork 失败时 currentId 还是老会话，文本才能回到用户刚才打字的那个输入框。
+        val draftKeyBefore = draftKey()
+        val plan = editResendPlan("user", entryId, _state.value.streaming, forked = false)
+        if (plan.mode != EditResendMode.FORK || !plan.needFork) {
+            setDraft(draftKeyBefore, typed)
+            _state.update {
+                it.copy(editingMessageKey = null, warnBanner = plan.hint, warnLevel = BannerLevel.WARN)
+            }
+            return
+        }
+        val id = _state.value.currentId
+        if (id == null) {
+            setDraft(draftKeyBefore, typed)
+            _state.update {
+                it.copy(
+                    editingMessageKey = null,
+                    warnBanner = EDIT_RESEND_NO_ENTRY_HINT,
+                    warnLevel = BannerLevel.WARN,
+                )
+            }
+            return
+        }
+        _state.update { it.copy(editingMessageKey = null, statusText = "正在创建分支…", warnBanner = null) }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    withTimeoutOrNull(EDIT_FORK_TIMEOUT_MS) { ensureApi().fork(id, entryId, clone = false) }
+                }
+            }
+            val session = res.getOrNull()
+            if (session == null) {
+                // null = 扩展取消或超时；404 = 老会话里这条没有 entryId，服务端不认。
+                val notSupported = (res.exceptionOrNull() as? HubHttpException)?.code == 404
+                val reason = if (notSupported) {
+                    EDIT_RESEND_NO_ENTRY_HINT
+                } else {
+                    val detail = res.exceptionOrNull()?.message
+                    if (detail.isNullOrBlank()) "分支没有建成（取消或超时）" else detail
+                }
+                setDraft(draftKeyBefore, typed)
+                _state.update {
+                    it.copy(
+                        statusText = null,
+                        error = "编辑发送失败：$reason（文本已放回输入框）",
+                    )
+                }
+                return@launch
+            }
+            openSession(session)
+            // 新分支已就绪：直接把编辑后的文本发出去（send 会等新的 SSE ready）。
+            send(typed)
+        }
+    }
+
     fun showUsage() {
         _state.update { it.copy(showUsage = true) }
     }
@@ -2584,9 +2673,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val EXPORT_TIMEOUT_MS = 120_000L
         /** 路径联想输入防抖：连打时只发最后一次目录列举请求。 */
         const val PATH_LISTING_DEBOUNCE_MS = 250L
+        /** 「编辑并发送」的 fork 本地兜底：超时就把文本放回草稿，不把编辑器永远挂着。 */
+        const val EDIT_FORK_TIMEOUT_MS = 30_000L
     }
 }
 
+/** 「编辑并发送」不能做时的提示：无 entryId 的老会话 / 正在生成中。 */
+internal const val EDIT_RESEND_NO_ENTRY_HINT = "这条消息不支持原地编辑（老会话没有 entryId）"
+internal const val EDIT_RESEND_STREAMING_HINT = "正在生成中，先停止再编辑发送"
+
+/**
+ * r11 F1「编辑并发送」的三种去向：
+ * [FORK] = 可以编辑（fork 成新分支后重发）；[NOT_SUPPORTED] = 只能给提示；[DISABLED] = 生成中禁用。
+ */
+internal enum class EditResendMode { FORK, NOT_SUPPORTED, DISABLED }
+
+/** [needFork] = 这条编辑还没 fork 过（false = 已经在新分支上，直接发送）；[hint] 只在不能编辑时给。 */
+internal data class EditResendPlan(
+    val mode: EditResendMode,
+    val needFork: Boolean,
+    val hint: String? = null,
+)
+
+/**
+ * 长按菜单/内联编辑器能不能走「fork 这条 entryId 再发送」：只对 user 消息且带 entryId 成立。
+ * 生成中一律禁用（fork 会与正在跑的这轮抢同一个会话）；老会话的 live 消息没有 entryId，只能提示。
+ */
+internal fun editResendPlan(
+    role: String?,
+    entryId: String?,
+    streaming: Boolean,
+    forked: Boolean,
+): EditResendPlan {
+    if (streaming) return EditResendPlan(EditResendMode.DISABLED, needFork = false, hint = EDIT_RESEND_STREAMING_HINT)
+    if (role != "user" || entryId.isNullOrBlank()) {
+        return EditResendPlan(EditResendMode.NOT_SUPPORTED, needFork = false, hint = EDIT_RESEND_NO_ENTRY_HINT)
+    }
+    return EditResendPlan(EditResendMode.FORK, needFork = !forked)
+}
 
 private data class ConnectData(
     val sessions: List<SessionItem>,
