@@ -1288,7 +1288,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val apiNow = ensureApi()
                 val (promptText, images) = composePrompt(apiNow, body, atts) { }
                 withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
-                    withContext(Dispatchers.IO) { apiNow.prompt(id, promptText, images) }
+                    // 执行中发送：必须带 streamingBehavior=followUp，不然 pi 直接 409 prompt_rejected。
+                    withContext(Dispatchers.IO) {
+                        apiNow.prompt(id, promptText, images, streamingBehavior = "followUp")
+                    }
                 } ?: run {
                     // 排队失败不能把用户刚打的字吞掉：回填到该会话草稿（输入框由 Ui 的 draftRestore 接）。
                     _state.update {

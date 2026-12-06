@@ -598,8 +598,18 @@ class HubApi(@Volatile var cfg: HubConfig) {
         )
     }
 
-    fun prompt(id: String, text: String, images: List<ImagePayload> = emptyList()): JSONObject {
+    /**
+     * @param streamingBehavior 执行中发送必须显式声明 `followUp`（服务端只认 steer/followUp，
+     *   不传会被 pi 以 409 prompt_rejected 拒掉）；空闲发送传 null。
+     */
+    fun prompt(
+        id: String,
+        text: String,
+        images: List<ImagePayload> = emptyList(),
+        streamingBehavior: String? = null,
+    ): JSONObject {
         val body = JSONObject().put("text", text)
+        if (streamingBehavior != null) body.put("streamingBehavior", streamingBehavior)
         if (images.isNotEmpty()) {
             val arr = JSONArray()
             images.forEach { img ->
