@@ -5,6 +5,28 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.6.0 — 2026-12-06（versionCode 7）
+
+跨端一致性修复（按 `.pi/plans/consistency-audit/AUDIT.md` 的 P0/P1）。对应提交：`0a2c47f`。
+
+**新功能**
+- 会话长按菜单补齐成与网页同构 5 项：重命名（新 `RenameSessionDialog`）/ 复制为新分支 / 导出会话 /
+  压缩上下文 / 多选 —— 之前只有「多选（分享/删除）」1 项
+- 工具卡补「完成 · 耗时」「失败」红与参数段：`toolResult` 带 `isError`，工具行透传
+  `durationMs/isError/toolArgs`，正文分「参数 / 输出」两段（真机实测 完成·22ms / 1.0s / 1m48s、失败·85ms）
+- 顶栏补副行 `cwd · model · status` + 连接状态点
+- 会话行显示相对时间（`formatTimeRel` 纯函数 + `FormatTimeTest`）
+- 思考块补「N 字」；列表滚动时触点菜单自动关闭
+
+**视觉/文案对齐**
+- 深色 token 换成与网页同一套：bg `#0f1115` / surface `#151922` / surfaceVariant `#1b2130` /
+  line `#262d3b` / accent `#5aa9ff` / danger `#ff6b6b`
+- 推理强度 7 档改为 `关 / 极简 / 低 / 中 / 高 / 极高 / 最大`（与网页 `web/model.js` 同一张表）
+- 文案统一：缓存命中 / 速率 / 思考过程
+
+**验收**：`check-ui.sh` 21 条断言 0 失败（17–21 各用坏样本证红后还原）；`assembleDebug` + `testDebugUnitTest`
+通过；真机 release 同签名覆盖安装（配对保留）；套件根 `gate.sh --lane all` PASS。
+
 ## v0.5.0 — 2026-12-06（versionCode 6）
 
 「过程」折叠 + 路径联想 + 统一触点菜单 + 使用教程屏。客户端侧共 6 个提交：
