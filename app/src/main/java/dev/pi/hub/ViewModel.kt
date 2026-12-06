@@ -664,17 +664,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         if (!force && now - lastSessionsFetchAt < SESSIONS_THROTTLE_MS) return
         val full = _state.value.sessionsFull
-        // quiet = 前台 20 s 轮询：全量档（用户按过「查看全部」）时降频到 60 s，
-        // 免得每 20 s 拉 1000 行；失败也不弹裸错误横幅（R3）。
-        if (quiet && full && now - lastQuietFullFetchAt < QUIET_FULL_MIN_MS) return
-        if (quiet && full) lastQuietFullFetchAt = now
+        // quiet = 前台 20 s 轮询。全量档（用户按过「查看全部」）时：每轮只拉最新 50 行
+        // （新鲜度 ≤20s），每 60s 才补一次 1000 行全量（保深度）。旧实现整轮降到 60s，
+        // 真机实测出现 28–36s 才看到主机侧新会话（F3 边界不稳），所以改成「页刷新 + 定期全量 + 合并」。
+        val wantFull = full && (!quiet || now - lastQuietFullFetchAt >= QUIET_FULL_MIN_MS)
+        if (wantFull) lastQuietFullFetchAt = now
         lastSessionsFetchAt = now
         if (!quiet) _state.update { it.copy(sessionsLoading = true) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { ensureApi().sessions(limit = if (full) FULL_SESSIONS_LIMIT else SESSIONS_PAGE) }
+                runCatching { ensureApi().sessions(limit = if (wantFull) FULL_SESSIONS_LIMIT else SESSIONS_PAGE) }
             }
-            result.onSuccess { list ->
+            result.onSuccess { fresh ->
+                // 只拉到首页（50 行）而本地是全量档 ⇒ 把老行按 id 拼回去并按 updatedAt 重排，
+                // 不能因为一次轻量刷新就把「查看全部」里的老会话丢掉。
+                val list = if (full && !wantFull) mergeSessionPage(fresh, _state.value.sessions) else fresh
                 rememberCwds(list)
                 _state.update {
                     it.copy(
