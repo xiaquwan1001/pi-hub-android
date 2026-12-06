@@ -104,6 +104,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -150,6 +151,7 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -2250,6 +2252,11 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     }
     LaunchedEffect(nearTop, st.historyTruncated, st.loadingMoreHistory, st.currentId) {
         if (nearTop && st.historyTruncated && !st.loadingMoreHistory) {
+            // 惯性滑动（fling）还没停时取样，锚点会在新页落地前继续飘走（V3 实测残留 93px）。
+            // 等滚动稳定到一帧不动的状态再记录 + 加载，取样帧 == 用户看到的帧。
+            if (listState.isScrollInProgress) {
+                runCatching { snapshotFlow { listState.isScrollInProgress }.first { !it } }
+            }
             recordPagingAnchor()
             vm.loadEarlier()
         }
