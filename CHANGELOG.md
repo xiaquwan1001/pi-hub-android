@@ -5,6 +5,14 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.11.1 — 2026-12-06（versionCode 14）
+
+**「添加地址」预览与真实落盘对齐**
+- v0.11.0 的坑：输入框下的「将使用 …」预览只用 `normalizeBaseUrl`，没套上「端口」框，
+  于是输入 `10.1.2.3` 预览成 `http://10.1.2.3`、实际却存成 `http://10.1.2.3:9000`。
+  现在预览/去重判断都走 `withDefaultPort`（真机 P40 Pro 复验：端口 9000 时预览是
+  `将使用 http://10.1.2.3:9000`）
+
 ## v0.11.0 — 2026-12-06（versionCode 13）
 
 **端口单独配（用户反馈：端口应该像 IP 一样能配）**
