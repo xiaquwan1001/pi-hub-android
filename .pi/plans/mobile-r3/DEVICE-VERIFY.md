@@ -334,3 +334,25 @@ adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r3/r3-xx.png
 `PI_HUB_HOST=127.0.0.1` 覆盖时就报 `0.0.0.0:6768`（**没人监听那个地址**）。现在 `/v1/health` 多一个
 `listen: {host, port}`（`server.address()` 真值），`status` 以它为准 —— 实测同一条命令从
 `http://0.0.0.0:6768（手机填 …）` 变成 `http://127.0.0.1:6768（只在回环：手机要连见 pi-hub tutorial）`。
+
+## §5 vivo V2454A（Android 17）配对与地址设置修复（v0.10.1，2026-12-06 22:1x）
+
+前置：`adb -s 10AF5J0FHQ0039G`，release 同签名覆盖安装（配对数据保留），hub 为 Funnel 模式
+（`PI_HUB_HOST=127.0.0.1` + `tailscale funnel --bg http://127.0.0.1:6768`）。
+
+| 用例 | 操作 | dump / 证据 |
+|---|---|---|
+| 地址行内可编辑 | 点行尾「编辑地址」`tap 1056 811` | 该行变成输入框 + `保存`/`取消`（`text="http://100.126.217.90:6768" bounds=[115,699][738,977]`，`保存` `[815,776][989,900]`） |
+| 编辑保存 + 前缀补全 | 改成 `10.9.9.9:6768` → `保存` | 列表出现 `text="http://10.9.9.9:6768"`（自动补 `http://`，原地替换、没有多一行）；改回后恢复 `http://100.126.217.90:6768` |
+| 只输 IP 时的提示 | 添加框输入 `10.0.0.5:6768` | 新增一行 `text="将使用 http://10.0.0.5:6768"` |
+| 重复地址提示 | 输入 `https://xuqianhui.tail7a2807.ts.net/` | `text="这条已经在列表里，重复的不会再加一条"` |
+| 配对失败文案（单处、中文） | 生效地址切到不可达的 `http://100.126.217.90`，输 `123456` → `配对` | 只有一处红字：`text="连不上 http://100.126.217.90：请求超时（确认电脑上 `pi-hub serve` 在跑、地址端口对）"`；不再有 OkHttp 原文 `failed to connect to /… after 12000ms`，也没有第二条重复红字 |
+| 测速不再误判公网地址 | 设置页进入后自动测速 | 修复前 `https://xuqianhui.tail7a2807.ts.net` 恒为 `超时`；修复后读得到 `2881 ms` / `11175 ms`（同一地址 5G 下 TLS 握手实测 1.7–10.6 s，故按 scheme 给 8 s/20 s 档） |
+| 配对成功 + 重启保持 | 输新码配对 → 主页 → force-stop 重启 | `已配对 · V2454A · 763fcbfc`，hub `devices.json lastSeenAt` 更新；重启后仍已配对且连上会话列表 |
+
+截图：`/tmp/pi-hub-ui-r3/v2454a-settings-fixed.png`（地址行 + 编辑入口 + 已配对）、
+`/tmp/pi-hub-ui-r3/v2454a-pair-main.png`（配对后已连接）。
+
+根因（上一轮定位，供后续排查）：手机填的是 tailnet IP `100.126.217.90:6768`，而 hub 只监听
+`127.0.0.1`（Funnel 模式），该地址无人监听 → 手机侧一律「超时」，hub 日志里连一条 `pair claim` 都没有。
+Funnel 入口（`https://xuqianhui.tail7a2807.ts.net`）从手机可达，改地址后配对即成功。
