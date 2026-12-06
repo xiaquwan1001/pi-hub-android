@@ -280,3 +280,25 @@ adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r3/r3-xx.png
 | 点菜单项动作仍接通 | `input tap 759 413` | `r3-94-export-result.png` + `r3-95-warn-banner.png`：弹出橙色 `⚠ 还没有可导出的会话`（当前无会话，属预期分支），证明 `onExport` 触发链路未断 |
 
 静态门：`bash /home/xuqianhui/pi-hub-suite/.pi/plans/mobile-r3/gate.sh --lane all` = PASS（含「APK 比 Ui.kt 新」），`bash .pi/plans/mobile-r3/check-ui.sh` = 0。
+
+---
+
+## 10 教程屏「从易到难」（2026-12-06 20:39，r13 onboarding）
+
+需求：教程屏与新增的服务端 `docs/FIRST-RUN.md`、网页教程 `/tutorial.html` 用**同一难度顺序**，
+并给每张卡加难度标签、补 Tailscale Funnel（区分 Serve 只在 tailnet 内 / Funnel 挂公网）。
+
+改动（`app/src/main/java/dev/pi/hub/Tutorial.kt`）：`TutorialScenario` 新增 `level` 字段；顺序改为
+同一 WiFi（简单）→ 手机热点（简单）→ Tailscale（中等）→ USB adb reverse（中等）→ 公网反代/Funnel（较难）；
+标题通栏改成「从易到难：不同网络下怎么接、怎么配对」；公网卡补 `tailscale funnel --bg http://127.0.0.1:6768`
+与「Serve vs Funnel」安全边界。
+
+真机证据（`MDX5T20730009849`，debug APK sha256 前 12 位 `638684deeaed`，`install -r` Success）：
+
+| 步骤 | 命令 | 结果 |
+|---|---|---|
+| 进设置 → 使用教程 | 抽屉 `tap 66 190` → `tap 330 2482` → 滚到底 `tap 400 2450` | `r3-33-tutorial.png`：标题「从易到难：不同网络下怎么接、怎么配对」；首卡「简单 · 同一 WiFi」默认展开 |
+| 五张卡顺序与标签 | 连续上滑后读 uiautomator | `r3-34-tutorial-list.png` + dump：`简单 · 同一 WiFi` → `中等 · Tailscale / 组网` → `中等 · USB 数据线（adb reverse）` → `较难 · 公网反代 / Tailscale Funnel（HTTPS）`（热点卡在 WiFi 与 Tailscale 之间） |
+| 公网卡展开有 funnel 命令 | `tap 500 770` | `r3-36-proxy-expanded.png` + dump 命中 `tailscale serve --bg …# 只给 tailnet 内` 与 `tailscale funnel --bg …# 给公网（会同时开 serve）` |
+
+静态门：`bash .pi/plans/mobile-r3/check-ui.sh` = 0（含「12 教程屏五场景齐全」）；`compileDebugKotlin` BUILD SUCCESSFUL。
