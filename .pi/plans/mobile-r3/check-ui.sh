@@ -80,6 +80,122 @@ else
   skip "6 缺 check-lazy-keys.sh"
 fi
 
+# ---------- mobile-r6：路径选择体验 / 抽屉冗余入口 / 长按一致 ----------
+# 7) 路径展示统一走纯函数（1a/1b）：只允许一处实现 + 展示处调用
+missing=""
+for fn in 'internal fun shortenPath(' 'internal fun pathDisplayLabel(' 'internal fun resolveHomePath(' \
+          'internal fun guessHome(' 'internal fun localPathSuggestions(' 'internal fun completeDirPath('; do
+  grep -qF "$fn" "$UI" || missing="$missing ${fn#internal fun }"
+done
+if [ -z "$missing" ]; then pass "7 路径纯函数齐（shortenPath/pathDisplayLabel/resolveHomePath/guessHome/localPathSuggestions/completeDirPath）"; else
+  fail "7 路径纯函数缺:$missing"
+fi
+n_disp=$(grep -cF 'pathDisplayLabel(' "$UI")
+n_short=$(grep -cF 'shortenPath(' "$UI")
+if [ "${n_disp:-0}" -ge 3 ] && [ "${n_short:-0}" -ge 2 ]; then
+  pass "7b 展示处调用 pathDisplayLabel=$n_disp shortenPath=$n_short"
+else
+  fail "7b 展示处没统一走缩略函数（pathDisplayLabel=$n_disp<3 或 shortenPath=$n_short<2）"
+fi
+
+# 8) 联想候选（1c/1d）：共享输入组件 + 降级文案 + 粘贴入口
+missing=""
+for needle in 'private fun PathField(' 'private fun PathSuggestionList(' 'private fun PathCandidateRow(' \
+              'internal fun pathInputDir(' '未开启主机目录联想' '已退化为本地候选' '粘贴路径' '点一下补全'; do
+  grep -qF "$needle" "$UI" || missing="$missing $needle"
+done
+n_field=$(grep -cF 'PathField(' "$UI")
+if [ -z "$missing" ] && [ "${n_field:-0}" -ge 3 ]; then
+  pass "8 联想候选齐（PathField 调用 $n_field 处，含降级文案与粘贴入口）"
+else
+  fail "8 联想候选缺:$missing（PathField=$n_field<3 或组件缺失）"
+fi
+
+# 9) 抽屉里不再有「导出并分享当前会话」整行（#2）：只允许出现在标题行 ⋮ 菜单里
+bad_row=$(grep -cF 'DrawerAction("导出' "$UI")
+occ=$(grep -cF '导出并分享当前会话' "$UI")
+in_menu=$(python3 - "$UI" <<'PYEOF'
+import sys
+s = open(sys.argv[1], encoding='utf-8').read()
+menu = s.find('private fun DrawerOverflowMenu(')
+hit = s.find('Text("导出并分享当前会话"')
+print(1 if menu >= 0 and hit > menu else 0)
+PYEOF
+)
+if [ "${bad_row:-0}" -eq 0 ] && [ "$in_menu" = 1 ]; then
+  pass "9 抽屉无独立导出整行（仅标题行 ⋮ 一处）"
+else
+  fail "9 抽屉仍有独立导出入口（DrawerAction导出=$bad_row 文案$occ 处、首次出现位于⋮内=$in_menu）"
+fi
+
+# 10) 长按 / ⋮ 统一到一个动作浮层（#3）
+AS=$(grep -cF 'private fun ActionSheet(' "$UI")
+AS_CALLS=$(grep -cF 'ActionSheet(' "$UI")
+WS_DUMP=$(mktemp)
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP"' EXIT
+awk '/private fun WorkspaceHeader\(/,/^@Composable/' "$UI" > "$WS_DUMP"
+if [ "${AS:-0}" -eq 1 ] && [ "${AS_CALLS:-0}" -ge 3 ]; then
+  pass "10 动作浮层唯一（定义 1 处，调用 $AS_CALLS 处）"
+else
+  fail "10 动作浮层不唯一或未被复用（定义=$AS 调用=$AS_CALLS<3）"
+fi
+if grep -q 'DropdownMenu(' "$WS_DUMP"; then
+  fail "10b 工作区头仍用 DropdownMenu（要求走 ActionSheet）"
+else
+  pass "10b 工作区头不再有 DropdownMenu"
+fi
+if grep -q 'onLongClick = onMenu' "$WS_DUMP"; then
+  pass "10c 工作区头长按 → 动作浮层"
+else
+  fail "10c 工作区长按未接动作浮层"
+fi
+if grep -qF 'onLongClick = { vm.startSessionSelection' "$UI"; then
+  fail "10d 会话长按仍直接进全屏选择模式"
+else
+  pass "10d 会话长按不再直接进选择模式"
+fi
+if grep -qF '多选（分享 / 删除）' "$UI"; then
+  pass "10e 「多选」是浮层里的一项"
+else
+  fail "10e 浮层里没有「多选」项"
+fi
+
+# 11) 路径纯函数单测存在且覆盖 1a/1b/1d
+T="$REPO/app/src/test/java/dev/pi/hub/PathDisplayTest.kt"
+if [ -f "$T" ]; then
+  n_t=$(grep -c '@Test' "$T")
+  missing=""
+  for needle in 'shortenPath' 'pathDisplayLabel' 'resolveHomePath' 'localPathSuggestions' 'pathInputDir'; do
+    grep -qF "$needle" "$T" || missing="$missing $needle"
+  done
+  if [ -z "$missing" ] && [ "${n_t:-0}" -ge 8 ]; then
+    pass "11 路径单测 $n_t 条（shortenPath/pathDisplayLabel/resolveHomePath/localPathSuggestions 均覆盖）"
+  else
+    fail "11 路径单测覆盖不足（@Test=$n_t<8 或缺:$missing）"
+  fi
+else
+  fail "11 缺 $T"
+fi
+
+# 12) 教程屏（TUTORIAL-R1）：五个网络场景 + 令牌来源 + 复制入口都在，且不引新依赖
+TUT="$REPO/app/src/main/java/dev/pi/hub/Tutorial.kt"
+if [ -f "$TUT" ]; then
+  missing=""
+  for needle in '"lan"' '"hotspot"' '"tailscale"' '"tunnel"' '"proxy"' \
+                'pi-hub pair-code' 'pi-hub web-login' 'pi-hub token' \
+                'adb reverse tcp:6768 tcp:6768' 'PI_HUB_TRUST_FORWARDED_FOR=1' \
+                'LocalClipboardManager' 'fun TutorialScreen('; do
+    grep -qF "$needle" "$TUT" || missing="$missing $needle"
+  done
+  [ -z "$missing" ] && pass "12 教程屏五场景齐全" || fail "12 教程屏缺:$missing"
+  grep -qE '^package dev\.pi\.hub$' "$TUT" || fail "12 教程屏 package 不是 dev.pi.hub"
+  if grep -qE '^import (retrofit|okhttp3\.internal|androidx\.navigation|dagger|io\.ktor)' "$TUT"; then
+    fail "12 教程屏引了新依赖"
+  fi
+else
+  fail "12 缺 $TUT"
+fi
+
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1
 [ "$SKIP" -ne 0 ] && exit 77

@@ -120,6 +120,10 @@ data class UiState(
     val fontScale: String = "follow",
     /** 最近使用过的 cwd（主界面「工作目录」下拉，最近使用倒序）。 */
     val recentCwds: List<String> = emptyList(),
+    /** 主机 home（服务端列举响应里的 `home`，或从已知绝对路径认出的 `/home/<user>`）；路径 `~` 缩写用。 */
+    val home: String? = null,
+    /** 路径输入框联想状态（`/v1/workspace?path=&list=1`）；不支持/失败 ⇒ unsupported。 */
+    val pathListing: PathListing = PathListing(),
     /** `/v1/plugins` 的结果（null = 没拉/失败）；三段：主机已安装 / hub 已加载 / 客户端接入点。 */
     val plugins: PluginsInfo? = null,
     val pluginsError: String? = null,
@@ -128,6 +132,8 @@ data class UiState(
     val showSettings: Boolean = false,
     /** 「关于」是设置页的二级页：showAbout 压栈在 showSettings 之上，关掉要回设置页而不是聊天页。 */
     val showAbout: Boolean = false,
+    /** 「使用教程」与「关于」同级：同样是设置页的二级页，关掉回设置页。 */
+    val showTutorial: Boolean = false,
     val baseUrl: String = "",
     val token: String = "",
     val cwd: String = "",
@@ -197,6 +203,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    init {
+        // 首次没有服务端 home 时，从缓存的最近路径猜一个，路径 `~` 缩写不用等联网。
+        refreshHome()
+    }
+
     /** 本次进程启动时刻：`启动时` 频率据此判定「这次启动后查过没」。 */
     private val launchAtMs = System.currentTimeMillis()
 
@@ -209,6 +220,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var api: HubApi? = null
     private var sseJob: Job? = null
+    /** 联想请求代次（连打输入框时只应用最后一次的结果）。 */
+    private var pathListingSeq = 0
+    private var pathListingJob: Job? = null
     private var leaseJob: Job? = null
     /** claim 请求在途时保存的 Job（防连点）；`null` = 当前没有配对请求。 */
     private var pairingJob: Job? = null
@@ -300,7 +314,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.cwd = cwd.trim()
         api = null
         _state.update {
-            it.copy(baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd, showSettings = false, showAbout = false)
+            it.copy(baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd, showSettings = false, showAbout = false, showTutorial = false)
         }
         connect()
         refreshSessions()
@@ -417,7 +431,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openSettings() {
-        _state.update { it.copy(showSettings = true, showAbout = false, error = null) }
+        _state.update { it.copy(showSettings = true, showAbout = false, showTutorial = false, error = null) }
         // 打开设置页顺带按 isUpdateDue 做一次**静默**检查：失败只写进「关于」的结果行。
         maybeAutoCheckUpdate()
     }
@@ -484,7 +498,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeSettings() {
-        _state.update { it.copy(showSettings = false, showAbout = false) }
+        _state.update { it.copy(showSettings = false, showAbout = false, showTutorial = false) }
     }
 
     /** 进「关于」二级页（独立屏，不带 FLAG_SECURE，可真机截图）。 */
@@ -495,6 +509,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 关「关于」：回到设置页，不直接回聊天页。 */
     fun closeAbout() {
         _state.update { it.copy(showAbout = false) }
+    }
+
+    /** 进「使用教程」二级页（与「关于」同级，退出回设置页）。 */
+    fun openTutorial() {
+        _state.update { it.copy(showTutorial = true) }
+    }
+
+    fun closeTutorial() {
+        _state.update { it.copy(showTutorial = false) }
     }
 
     fun clearError() {
@@ -523,6 +546,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         workspaces = mergeWorkspaces(list, prefs.workspaces),
                     )
                 }
+                refreshHome()
             }.onFailure { err ->
                 _state.update {
                     it.copy(sessionsLoading = false, serverOk = false, error = err.message)
@@ -1636,6 +1660,77 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.activeCwd = path
         rememberRecentCwd(path)
         _state.update { it.copy(activeCwd = path) }
+        refreshHome()
+    }
+
+    /**
+     * 路径输入框联想：列 [rawDir] 的一级目录（`/v1/workspace?path=&list=1`，契约 PLAN mobile-r6 §5）。
+     * `~` 先在客户端展开；404/字段缺失/超时一律 `unsupported = true`，UI 退化为本地候选。
+     */
+    fun listPathDir(rawDir: String) {
+        val st0 = _state.value
+        if (!prefs.hasConfig()) {
+            _state.update { it.copy(pathListing = PathListing(unsupported = true)) }
+            return
+        }
+        // 输入只敲到一半（`~/pi-hu`）也要能列：把文本拆成「列哪个目录 + 段前缀过滤」。
+        val (typedDir, _) = pathInputDir(rawDir, st0.home)
+        val dir = resolveHomePath(typedDir, st0.home).trim()
+            .ifEmpty { st0.home ?: st0.activeCwd.ifBlank { st0.cwd } }
+        if (dir.isEmpty()) {
+            _state.update { it.copy(pathListing = PathListing(error = "不知道主机 home，无从列目录")) }
+            return
+        }
+        val seq = ++pathListingSeq
+        _state.update { it.copy(pathListing = PathListing(dir = dir, loading = true)) }
+        // 连打输入框：取消上一个待发的请求，只留最后一次（否则一长串请求排队，候选区一直转圈）。
+        pathListingJob?.cancel()
+        pathListingJob = viewModelScope.launch {
+            delay(PATH_LISTING_DEBOUNCE_MS)
+            val result = withContext(Dispatchers.IO) { runCatching { ensureApi().listWorkspace(dir) } }
+            // 极少数晚到的响应：seq 已经变了就不落盘。
+            if (seq != pathListingSeq) return@launch
+            result.onSuccess { obj ->
+                val arr = obj.optJSONArray("entries")
+                val entries = if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val name = o.optString("name")
+                    if (name.isBlank()) null else PathEntry(name = name, isDir = o.optBoolean("isDir"))
+                }
+                _state.update {
+                    it.copy(
+                        pathListing = PathListing(
+                            dir = obj.optString("path").ifBlank { dir },
+                            entries = entries,
+                            loading = false,
+                            // 老服务端忽略 list：没有 entries 字段 ⇒ 退化本地候选
+                            unsupported = arr == null,
+                        ),
+                    )
+                }
+                refreshHome(obj.optString("home").takeIf { it.isNotBlank() })
+            }.onFailure { err ->
+                // 404/403/401/超时都退化为本地候选，但把真实原因写出来（不冒充「老服务端」）。
+                val code = (err as? HubHttpException)?.code
+                val reason = when {
+                    code == 404 -> "目录不存在"
+                    code == 403 -> "主机拒绝访问该目录"
+                    code == 401 -> "未登录主机（令牌无效）"
+                    err is java.io.IOException -> "主机目录联想超时/断网"
+                    else -> "主机目录联想失败"
+                }
+                _state.update { it.copy(pathListing = PathListing(dir = dir, loading = false, error = reason)) }
+            }
+        }
+    }
+
+    /** home 优先取服务端给的，否则从已知绝对路径认 `/home/<user>`（猜不到就保持 null）。 */
+    private fun refreshHome(serverHome: String? = null) {
+        val st0 = _state.value
+        val sources = listOf(st0.cwd, st0.activeCwd) + st0.recentCwds +
+            st0.workspaces.map { it.path } + st0.sessions.mapNotNull { it.cwd }
+        val home = guessHome(sources, serverHome ?: st0.home) ?: return
+        if (home != st0.home) _state.update { it.copy(home = home) }
     }
 
     /** 设置页字号档位：follow / small / normal / large / xlarge。 */
@@ -1992,6 +2087,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val PROMPT_TIMEOUT_MS = 7 * 60_000L
         /** 导出（export + 下载）的本地兜底：超时就复位 exporting 并报错，不再无限「正在导出…」。 */
         const val EXPORT_TIMEOUT_MS = 120_000L
+        /** 路径联想输入防抖：连打时只发最后一次目录列举请求。 */
+        const val PATH_LISTING_DEBOUNCE_MS = 250L
     }
 }
 

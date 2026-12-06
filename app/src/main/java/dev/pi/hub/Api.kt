@@ -108,6 +108,23 @@ data class ChatMessage(
 
 data class Workspace(val path: String, val name: String, val custom: Boolean = false)
 
+/** `/v1/workspace?path=<dir>&list=1` 的一级条目（PLAN mobile-r6 §5：`name` 不带路径）。 */
+data class PathEntry(val name: String, val isDir: Boolean)
+
+/**
+ * 路径输入框联想状态。[dir] 是最近一次列举的目录；[unsupported] = 主机没给 `entries`
+ * （老服务端）、404 或超时 ⇒ UI 退化为本地候选并标「（未开启主机目录联想）」。
+ */
+data class PathListing(
+    val dir: String = "",
+    val entries: List<PathEntry> = emptyList(),
+    val loading: Boolean = false,
+    /** 老服务端：响应里没有 `entries` 字段 ⇒ 候选区标「（未开启主机目录联想）」。 */
+    val unsupported: Boolean = false,
+    /** 具体失败原因（404/403/401/超时…）⇒ 退化为本地候选并把原因写在候选区，不假装成功。 */
+    val error: String? = null,
+)
+
 /** `GET /v1/sessions/:id/stats` 的 `contextUsage`：percent 是 0–100。 */
 data class ContextUsage(val tokens: Long, val contextWindow: Long, val percent: Double)
 
@@ -410,6 +427,15 @@ class HubApi(@Volatile var cfg: HubConfig) {
     fun checkWorkspace(path: String): JSONObject {
         val encoded = URLEncoder.encode(path, "UTF-8")
         return execute(req("/v1/workspace?path=$encoded"))
+    }
+
+    /**
+     * `GET /v1/workspace?path=<dir>&list=1`：列一级目录/文件（契约见 PLAN mobile-r6 §5）。
+     * 老服务端忽略 `list`，响应里没有 `entries`；404/超时直接抛 IOException，由调用方降级。
+     */
+    fun listWorkspace(path: String): JSONObject {
+        val encoded = URLEncoder.encode(path, "UTF-8")
+        return execute(req("/v1/workspace?path=$encoded&list=1"))
     }
 
     fun sessions(limit: Int? = null, before: String? = null): List<SessionItem> {

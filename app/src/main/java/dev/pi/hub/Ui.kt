@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -94,6 +95,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -103,6 +106,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -127,6 +131,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -158,6 +164,9 @@ object Recomp {
         if (enabled) "main=${main.get()} list=${list.get()} item=${item.get()}" else null
     fun reset() { main.set(0); list.set(0); item.set(0) }
 }
+
+/** 主机 home（`~` 缩写用）；未知为 null —— 所有路径展示函数都要能接受 null 并原样返回。 */
+private val LocalPiHome = staticCompositionLocalOf<String?> { null }
 
 /* ---------------------- UI 文案与占位符口径（成文见 docs/UI-CONVENTIONS.md） ---------------------- */
 
@@ -202,7 +211,14 @@ fun AppRoot(vm: AppViewModel) {
         // 字号四档：只缩放 sp 文字（fontScale），dp 布局不变
         PiFontScaleProvider(st.fontScale) {
             when {
-                !st.configured || st.showSettings -> if (st.showAbout) {
+                !st.configured || st.showSettings -> if (st.showTutorial) {
+                    // 「使用教程」二级屏：不含 token/地址，可不设 FLAG_SECURE（与「关于」同口径）
+                    TutorialScreen(
+                        serverAddress = st.baseUrl,
+                        paired = st.pairingState is PairingState.Paired,
+                        onBack = { vm.closeTutorial() },
+                    )
+                } else if (st.showAbout) {
                     // 「关于」是独立一级屏：不进 ConnectScreen，所以没有 FLAG_SECURE（可真机截图）
                     AboutScreen(
                         appInfo = st.appInfo,
@@ -233,6 +249,7 @@ fun AppRoot(vm: AppViewModel) {
                     onUnpair = { vm.unpairLocal() },
                     versionName = st.appInfo.versionName,
                     onOpenAbout = { vm.openAbout() },
+                    onOpenTutorial = { vm.openTutorial() },
                 )
                 else -> Box(Modifier.fillMaxSize()) {
                     MainScreen(vm, st)
@@ -277,6 +294,7 @@ fun ConnectScreen(
     onUnpair: () -> Unit,
     versionName: String,
     onOpenAbout: () -> Unit,
+    onOpenTutorial: () -> Unit,
 ) {
     val c = LocalPiColors.current
     // 这一屏含 token / 服务器地址：截图、录屏、最近任务缩略图都不该带出去（A2-P0-4）。
@@ -417,6 +435,8 @@ fun ConnectScreen(
         Spacer(Modifier.height(8.dp))
         // 「关于」已经从本屏拆到独立二级页（本屏带 FLAG_SECURE，关于页要能截图）：只留一行入口。
         AboutEntryRow(versionName = versionName, onOpen = onOpenAbout)
+        // 教程入口：「配对 / 换网络」是这一屏最需要的帮助，紧接在「关于」下面
+        TutorialEntryRow(onOpen = onOpenTutorial)
         Spacer(Modifier.height(32.dp))
     }
 }
@@ -487,6 +507,25 @@ private fun AboutEntryRow(versionName: String, onOpen: () -> Unit) {
     ) {
         Text("关于", fontSize = 14.sp, color = c.onBackground, modifier = Modifier.weight(1f))
         Text("v$versionName", fontSize = 13.sp, color = c.secondary)
+        Spacer(Modifier.width(4.dp))
+        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary)
+    }
+}
+
+/** 设置页尾部的「使用教程 ›」入口：复用 AboutEntryRow 的一行样式，不新造控件。 */
+@Composable
+private fun TutorialEntryRow(onOpen: () -> Unit) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpen)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("使用教程", fontSize = 14.sp, color = c.onBackground, modifier = Modifier.weight(1f))
+        Text("配对 / 换网络", fontSize = 12.sp, color = c.secondary)
         Spacer(Modifier.width(4.dp))
         Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary)
     }
@@ -955,7 +994,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     var showAddWorkspace by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
     var showExtensionsSheet by remember { mutableStateOf(false) }
+    // #3：会话长按 / 工作区长按 / 工作区 ⋮ 共用一个动作浮层，目标只记在这里。
+    var sheetTarget by remember { mutableStateOf<ActionSheetTarget?>(null) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
+    val localPathSources = remember(st.recentCwds, st.workspaces, st.sessions, st.activeCwd, st.cwd) { pathSources(st) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { vm.addAttachment(it, true) }
     }
@@ -963,6 +1005,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         uri?.let { vm.addAttachment(it, false) }
     }
 
+    // home 是路径 `~` 缩写的唯一来源：包住整个 MainScreen（含各 Dialog），否则弹窗里拿到 null
+    CompositionLocalProvider(LocalPiHome provides st.home) {
     Box(Modifier.fillMaxSize()) {
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -986,7 +1030,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         vm.openSession(s)
                         scope.launch { drawerState.close() }
                     },
-                    onLongPressSession = { s -> vm.startSessionSelection(s.id) },
+                    onSessionMenu = { s -> sheetTarget = ActionSheetTarget.SessionTarget(s) },
+                    onWorkspaceMenu = { ws, count -> sheetTarget = ActionSheetTarget.WorkspaceTarget(ws, count) },
                     onToggleSession = { s -> vm.toggleSessionSelection(s.id) },
                     onSelectAllSessions = { ids -> vm.selectAllSessions(ids) },
                     onCancelSelection = { vm.cancelSessionSelection() },
@@ -996,11 +1041,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         vm.expandWorkspace(ws)
                         scope.launch { drawerState.close() }
                     },
-                    onExportWorkspace = { path -> vm.startWorkspaceExport(path) },
-                    onHideWorkspace = { path -> vm.hideWorkspace(path) },
                     onToggleCollapsed = { path -> vm.toggleWorkspaceCollapsed(path) },
                     onAddWorkspace = { showAddWorkspace = true },
-                    onRemoveWorkspace = { vm.removeWorkspace(it) },
                     onSettings = {
                         vm.openSettings()
                         scope.launch { drawerState.close() }
@@ -1091,6 +1133,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         st,
                         onSuggestion = { input = it },
                         onSelectCwd = { vm.selectWorkspace(it) },
+                        onRequestListing = { vm.listPathDir(it) },
                     )
                     else -> MessageList(st, vm)
                 }
@@ -1113,7 +1156,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     vm.openSession(s)
                     vm.closeExpandedWorkspace()
                 },
-                onLongPressSession = { s -> vm.startSessionSelection(s.id) },
+                onSessionMenu = { s -> sheetTarget = ActionSheetTarget.SessionTarget(s) },
                 onToggleSession = { s -> vm.toggleSessionSelection(s.id) },
                 onSelectAllSessions = { ids -> vm.selectAllSessions(ids) },
                 onCancelSelection = { vm.cancelSessionSelection() },
@@ -1150,13 +1193,54 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     }
     if (showAddWorkspace) {
         AddWorkspaceDialog(
+            st = st,
             error = st.error,
+            sources = localPathSources,
+            onRequestListing = { vm.listPathDir(it) },
             onDismiss = { showAddWorkspace = false },
             onAdd = { path ->
                 vm.addWorkspace(path)
                 showAddWorkspace = false
             },
         )
+    }
+    // #3：唯一的动作浮层。会话/工作区两组项顺序固定，圆角/宽度/动画都来自 ActionSheet。
+    when (val target = sheetTarget) {
+        is ActionSheetTarget.SessionTarget -> ActionSheet(
+            title = target.item.title,
+            subtitle = target.item.cwd?.let { pathDisplayLabel(it, st.home) },
+            actions = listOf(
+                SheetAction("多选（分享 / 删除）") {
+                    vm.startSessionSelection(target.item.id)
+                },
+            ),
+            onDismiss = { sheetTarget = null },
+        )
+        is ActionSheetTarget.WorkspaceTarget -> ActionSheet(
+            title = target.item.name,
+            subtitle = target.item.path.takeIf { it.isNotBlank() }?.let { pathDisplayLabel(it, st.home) },
+            actions = listOf(
+                SheetAction("查看全部会话（${target.count}）", enabled = target.count > 0) {
+                    vm.expandWorkspace(target.item)
+                    scope.launch { drawerState.close() }
+                },
+                SheetAction("导出并分享此工作区", enabled = target.count > 0) {
+                    vm.startWorkspaceExport(target.item.path)
+                },
+                SheetAction("复制工作区路径", enabled = target.item.path.isNotBlank()) {
+                    clipboard.setText(AnnotatedString(target.item.path))
+                    Toast.makeText(context, "已复制路径", Toast.LENGTH_SHORT).show()
+                },
+                SheetAction(
+                    if (target.item.custom) "从侧边栏移除" else "隐藏此工作区",
+                    enabled = target.item.path.isNotBlank(),
+                ) {
+                    if (target.item.custom) vm.removeWorkspace(target.item.path) else vm.hideWorkspace(target.item.path)
+                },
+            ),
+            onDismiss = { sheetTarget = null },
+        )
+        null -> {}
     }
 
     if (showModelSheet) {
@@ -1194,6 +1278,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             },
             onDismiss = { vm.clearSharePreview() },
         )
+    }
     }
 }
 
@@ -1251,7 +1336,12 @@ private fun ChatTopBar(
 }
 
 @Composable
-private fun EmptyState(st: UiState, onSuggestion: (String) -> Unit, onSelectCwd: (String) -> Unit) {
+private fun EmptyState(
+    st: UiState,
+    onSuggestion: (String) -> Unit,
+    onSelectCwd: (String) -> Unit,
+    onRequestListing: (String) -> Unit,
+) {
     val c = LocalPiColors.current
     Column(
         Modifier.fillMaxSize().padding(horizontal = 32.dp),
@@ -1279,6 +1369,9 @@ private fun EmptyState(st: UiState, onSuggestion: (String) -> Unit, onSelectCwd:
                 recentCwds = (st.recentCwds + st.activeCwd.ifBlank { st.cwd })
                     .filter { it.isNotBlank() }
                     .distinct(),
+                listing = st.pathListing,
+                sources = pathSources(st),
+                onRequestListing = onRequestListing,
                 onSelectCwd = onSelectCwd,
             )
         }
@@ -1289,10 +1382,20 @@ private fun EmptyState(st: UiState, onSuggestion: (String) -> Unit, onSelectCwd:
     }
 }
 
-/** 工作目录 chip：点开最近使用下拉，底部「手动输入路径…」弹 AlertDialog。 */
+/**
+ * 工作目录 chip：点开最近使用下拉（每条两行：末段 + 缩短后的父目录），底部「手动输入路径…」弹带联想的输入框。
+ */
 @Composable
-private fun CwdChip(cwd: String, recentCwds: List<String>, onSelectCwd: (String) -> Unit) {
+private fun CwdChip(
+    cwd: String,
+    recentCwds: List<String>,
+    listing: PathListing,
+    sources: List<String>,
+    onRequestListing: (String) -> Unit,
+    onSelectCwd: (String) -> Unit,
+) {
     val c = LocalPiColors.current
+    val home = LocalPiHome.current
     var menu by remember { mutableStateOf(false) }
     var manual by remember { mutableStateOf(false) }
     var manualPath by remember { mutableStateOf("") }
@@ -1308,7 +1411,8 @@ private fun CwdChip(cwd: String, recentCwds: List<String>, onSelectCwd: (String)
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    cwd,
+                    // `~` 缩写 + 末两段（1a/1b）：窄屏 chip 只看末段也有信息量
+                    pathDisplayLabel(cwd, home),
                     fontSize = 11.sp,
                     color = c.secondary,
                     maxLines = 1,
@@ -1328,12 +1432,23 @@ private fun CwdChip(cwd: String, recentCwds: List<String>, onSelectCwd: (String)
             recentCwds.forEach { path ->
                 DropdownMenuItem(
                     text = {
-                        Text(
-                            path,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Column {
+                            Text(
+                                pathLeaf(path),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = c.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                pathDisplayLabel(pathParent(path).ifBlank { path }, home),
+                                fontSize = 10.sp,
+                                color = c.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     },
                     onClick = {
                         menu = false
@@ -1348,6 +1463,8 @@ private fun CwdChip(cwd: String, recentCwds: List<String>, onSelectCwd: (String)
                     menu = false
                     manualPath = ""
                     manual = true
+                    // 一打开就列当前目录，联想不用等用户敲第一字
+                    onRequestListing("")
                 },
             )
         }
@@ -1357,21 +1474,23 @@ private fun CwdChip(cwd: String, recentCwds: List<String>, onSelectCwd: (String)
             onDismissRequest = { manual = false },
             title = { Text("切换工作目录") },
             text = {
-                OutlinedTextField(
+                PathField(
                     value = manualPath,
                     onValueChange = { manualPath = it },
-                    singleLine = true,
-                    label = { Text("绝对路径") },
-                    placeholder = { PiPlaceholder(UiCopy.cwd) },
-                    shape = RoundedCornerShape(12.dp),
+                    home = home,
+                    listing = listing,
+                    sources = sources,
+                    onRequestListing = onRequestListing,
                 )
             },
             confirmButton = {
+                val resolved = resolveHomePath(manualPath, home).trim()
                 TextButton(
-                    enabled = manualPath.trim().isNotEmpty() && manualPath.trim().startsWith("/"),
+                    enabled = resolved.isNotEmpty() && resolved.startsWith("/"),
                     onClick = {
                         manual = false
-                        onSelectCwd(manualPath.trim())
+                        // 1d 定死：`~` 在客户端展开成绝对路径再提交（服务端不做 shell 展开）
+                        onSelectCwd(resolved)
                     },
                 ) { Text("切换") }
             },
@@ -1559,7 +1678,13 @@ private fun PluginsBody(info: PluginsInfo) {
         Text("主机未配置 pi 包或扩展（~/.pi/agent 下没有 settings 包/npm 包/本地包）。", fontSize = 12.sp, color = c.secondary)
     } else {
         host.agentDir?.let {
-            Text("目录 $it", fontSize = 10.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "目录 " + pathDisplayLabel(it, LocalPiHome.current),
+                fontSize = 10.sp,
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Spacer(Modifier.height(4.dp))
         }
         (host.settingsPackages + host.extensions + host.npmPackages + host.localPackages).forEach { e ->
@@ -2658,18 +2783,16 @@ private fun DrawerContent(
     onToggleSearch: () -> Unit,
     onNewChat: (String?) -> Unit,
     onOpen: (SessionItem) -> Unit,
-    onLongPressSession: (SessionItem) -> Unit,
+    onSessionMenu: (SessionItem) -> Unit,
+    onWorkspaceMenu: (Workspace, Int) -> Unit,
     onToggleSession: (SessionItem) -> Unit,
     onSelectAllSessions: (List<String>) -> Unit,
     onCancelSelection: () -> Unit,
     onShareSessions: () -> Unit,
     onDeleteSessions: () -> Unit,
     onExpandWorkspace: (Workspace) -> Unit,
-    onExportWorkspace: (String) -> Unit,
-    onHideWorkspace: (String) -> Unit,
     onToggleCollapsed: (String) -> Unit,
     onAddWorkspace: () -> Unit,
-    onRemoveWorkspace: (String) -> Unit,
     onSettings: () -> Unit,
     onExport: () -> Unit,
 ) {
@@ -2798,9 +2921,7 @@ private fun DrawerContent(
                             onToggleCollapsed = { onToggleCollapsed(ws.path) },
                             onNewChat = { onNewChat(ws.path) },
                             onViewAll = { onExpandWorkspace(ws) },
-                            onExport = { onExportWorkspace(ws.path) },
-                            onRemove = { onRemoveWorkspace(ws.path) },
-                            onHide = { onHideWorkspace(ws.path) },
+                            onMenu = { onWorkspaceMenu(ws, sessions.size) },
                         )
                     }
                     if (!collapsed) {
@@ -2811,7 +2932,7 @@ private fun DrawerContent(
                                 selecting = st.sessionSelection,
                                 selected = s.id in st.selectedSessionIds,
                                 onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
-                                onLongClick = { onLongPressSession(s) },
+                                onLongClick = { onSessionMenu(s) },
                             )
                         }
                         if (truncated) {
@@ -2884,14 +3005,16 @@ private fun DrawerContent(
                 Icon(Icons.Outlined.Settings, contentDescription = null, tint = c.secondary, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(10.dp))
                 Text("服务器设置", fontSize = 13.sp, color = c.secondary)
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                // 固定 140dp 上限在特大字下会与左边标签重叠：改成吃剩余宽度、尾部省略
                 Text(
                     st.baseUrl.removePrefix("http://").removePrefix("https://"),
                     fontSize = 11.sp,
                     color = c.secondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 140.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -3062,6 +3185,7 @@ internal fun workspacePreviewLimit(total: Int, active: Boolean): Int {
     return minOf(total, minOf(7, maxOf(3, bumped)))
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WorkspaceHeader(
     workspace: Workspace,
@@ -3071,19 +3195,16 @@ private fun WorkspaceHeader(
     onToggleCollapsed: () -> Unit,
     onNewChat: () -> Unit,
     onViewAll: () -> Unit,
-    onExport: (String) -> Unit,
-    onRemove: () -> Unit,
-    onHide: () -> Unit,
+    onMenu: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
     val count = sessions.size
-    var menu by remember { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
             .background(if (active) c.surfaceVariant.copy(alpha = SURFACE_TINT_ALPHA) else Color.Transparent)
+            // #3：长按工作区头和点右侧 ⋮ 弹同一个动作浮层（与会话长按同构）。
+            .combinedClickable(onClick = {}, onLongClick = onMenu)
             .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -3110,7 +3231,8 @@ private fun WorkspaceHeader(
             )
             if (workspace.path.isNotBlank()) {
                 Text(
-                    workspace.path,
+                    // 1a：工作区副标题也走 `~` 缩写 + 末两段（窄屏不再只看到根前缀）
+                    pathDisplayLabel(workspace.path, LocalPiHome.current),
                     fontSize = 10.sp,
                     color = c.secondary,
                     maxLines = 1,
@@ -3132,47 +3254,9 @@ private fun WorkspaceHeader(
                 Icon(Icons.Outlined.Add, contentDescription = "在此工作区新对话", tint = c.secondary, modifier = Modifier.size(17.dp))
             }
         }
-        // 所有工作区都有 ⋮（含从 cwd 派生出来的、以及「未分类」）
-        Box {
-            IconButton(onClick = { menu = true }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Outlined.MoreVert, contentDescription = "工作区选项", tint = c.secondary, modifier = Modifier.size(17.dp))
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                // 「在此工作区新对话」不在这里重复：header 上的 + 已可见且同作用域（§3.2#14）。
-                DropdownMenuItem(
-                    text = { Text("查看全部会话（$count）") },
-                    enabled = count > 0,
-                    onClick = {
-                        menu = false
-                        onViewAll()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("导出并分享此工作区") },
-                    enabled = count > 0,
-                    onClick = {
-                        menu = false
-                        onExport(workspace.path)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("复制工作区路径") },
-                    enabled = workspace.path.isNotBlank(),
-                    onClick = {
-                        menu = false
-                        clipboard.setText(AnnotatedString(workspace.path))
-                        Toast.makeText(context, "已复制路径", Toast.LENGTH_SHORT).show()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(if (workspace.custom) "从侧边栏移除" else "隐藏此工作区") },
-                    enabled = workspace.path.isNotBlank(),
-                    onClick = {
-                        menu = false
-                        if (workspace.custom) onRemove() else onHide()
-                    },
-                )
-            }
+        // 所有工作区都有 ⋮（含从 cwd 派生出来的、以及「未分类」）；菜单项落在 ActionSheet 里
+        IconButton(onClick = onMenu, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Outlined.MoreVert, contentDescription = "工作区选项（共 $count 个会话）", tint = c.secondary, modifier = Modifier.size(17.dp))
         }
     }
 }
@@ -3293,27 +3377,37 @@ private fun StatRow(label: String, value: String) {
 }
 
 @Composable
-private fun AddWorkspaceDialog(error: String?, onDismiss: () -> Unit, onAdd: (String) -> Unit) {
+private fun AddWorkspaceDialog(
+    st: UiState,
+    error: String?,
+    sources: List<String>,
+    onRequestListing: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onAdd: (String) -> Unit,
+) {
     val c = LocalPiColors.current
     var path by rememberSaveable { mutableStateOf("") }
+    // 一打开就列 home：联想是主路径，不必先敲一个字符（1c）
+    LaunchedEffect(Unit) { onRequestListing("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("新建工作区") },
         text = {
             Column {
                 Text(
-                    "填电脑上的绝对路径（目录必须存在）。工作区就是会话的 cwd。",
+                    "填电脑上的路径（目录必须存在，支持 ~）。工作区就是会话的 cwd。",
                     fontSize = 12.sp,
                     color = c.secondary,
                 )
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
+                // 与主界面「手动输入路径」共用同一个带联想的输入框（1c）
+                PathField(
                     value = path,
                     onValueChange = { path = it },
-                    singleLine = true,
-                    label = { Text("路径") },
-                    placeholder = { PiPlaceholder(UiCopy.cwd) },
-                    shape = RoundedCornerShape(12.dp),
+                    home = st.home,
+                    listing = st.pathListing,
+                    sources = sources,
+                    onRequestListing = onRequestListing,
                 )
                 if (error != null) {
                     Spacer(Modifier.height(8.dp))
@@ -3322,7 +3416,11 @@ private fun AddWorkspaceDialog(error: String?, onDismiss: () -> Unit, onAdd: (St
             }
         },
         confirmButton = {
-            TextButton(onClick = { onAdd(path) }, enabled = path.trim().isNotBlank()) { Text("添加") }
+            val resolved = resolveHomePath(path, st.home).trim()
+            TextButton(
+                onClick = { onAdd(resolved) },
+                enabled = resolved.isNotBlank() && resolved.startsWith("/"),
+            ) { Text("添加") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
@@ -3429,7 +3527,7 @@ private fun WorkspaceSessionsOverlay(
     workspace: Workspace,
     st: UiState,
     onOpen: (SessionItem) -> Unit,
-    onLongPressSession: (SessionItem) -> Unit,
+    onSessionMenu: (SessionItem) -> Unit,
     onToggleSession: (SessionItem) -> Unit,
     onSelectAllSessions: (List<String>) -> Unit,
     onCancelSelection: () -> Unit,
@@ -3460,7 +3558,8 @@ private fun WorkspaceSessionsOverlay(
                     )
                     if (workspace.path.isNotBlank()) {
                         Text(
-                            workspace.path,
+                            // `~` 缩写 + 末两段（1a）：二级页标题下不再从根目录开始截断
+                            pathDisplayLabel(workspace.path, LocalPiHome.current),
                             fontSize = 11.sp,
                             color = c.secondary,
                             maxLines = 1,
@@ -3494,7 +3593,7 @@ private fun WorkspaceSessionsOverlay(
                         selecting = st.sessionSelection,
                         selected = s.id in st.selectedSessionIds,
                         onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
-                        onLongClick = { onLongPressSession(s) },
+                        onLongClick = { onSessionMenu(s) },
                     )
                 }
             }
@@ -3555,4 +3654,444 @@ fun reasoningLabel(level: String): String = when (level) {
     "xhigh" -> "极高"
     "max" -> "最大"
     else -> level
+}
+
+/* --------------------- 路径展示与联想（纯函数；单测 PathDisplayTest） --------------------- */
+
+/**
+ * `/home/x/a/b` → `~/a/b`（1a）。home 未知或不匹配时原样返回，绝不吞掉路径。
+ */
+internal fun shortenPath(path: String, home: String?): String {
+    val p = path.trim()
+    if (p.isEmpty()) return p
+    val h = home?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return p
+    if (p == h) return "~"
+    if (p.startsWith("$h/")) return "~" + p.removePrefix(h)
+    return p
+}
+
+/** 路径末段（候选主行 label）；根 `/` 返回 `/`。 */
+internal fun pathLeaf(path: String): String {
+    val p = path.trim().trimEnd('/')
+    if (p.isEmpty()) return path.trim()
+    val i = p.lastIndexOf('/')
+    return if (i < 0) p else p.substring(i + 1)
+}
+
+/** 上级目录（绝对路径）；根或单段返回空串。 */
+internal fun pathParent(path: String): String {
+    val p = path.trim().trimEnd('/')
+    val i = p.lastIndexOf('/')
+    return if (i <= 0) "" else p.substring(0, i)
+}
+
+/**
+ * 窄屏路径标签（1b）：`~` 缩写后只保留末两段，中间用 `…` 省略（`~/…/foo/bar`）。
+ * 末两段以内原样返回，保证「看得出是哪一层」；home 未知时按绝对路径同样缩到末两段。
+ */
+internal fun pathDisplayLabel(path: String, home: String?): String {
+    val raw = path.trim()
+    if (raw.isEmpty()) return raw
+    val shortened = shortenPath(raw, home)
+    if (shortened == "~" || shortened == "/") return shortened
+    val homeBased = shortened.startsWith("~/")
+    val body = shortened.removePrefix("~/").removePrefix("/")
+    val segs = body.split('/').filter { it.isNotEmpty() }
+    if (segs.size <= 2) return shortened
+    val prefix = when {
+        homeBased -> "~/"
+        shortened.startsWith("/") -> "/"
+        else -> ""
+    }
+    return prefix + "…/" + segs.takeLast(2).joinToString("/")
+}
+
+/**
+ * 提交前把 `~` / `~/foo` 展开成 home（1d 定死：客户端展开，服务端不做 shell 展开）。
+ * home 未知时原样返回，由服务端决定是否能解析。
+ */
+internal fun resolveHomePath(input: String, home: String?): String {
+    val p = input.trim()
+    val h = home?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+    return when {
+        p == "~" -> h ?: p
+        p.startsWith("~/") -> h?.let { it + p.removePrefix("~") } ?: p
+        else -> p
+    }
+}
+
+/**
+ * 把输入框文本拆成「要列哪个目录」+「最后一段前缀」（1c 真联想：敲一半也能列）：
+ * `~/pi-hu` → (`~`, `pi-hu`)；`/home/x/` → (`/home/x`, "")；`/home/x` → (`/home`, `x`)；
+ * `remake` → (`<home>`, `remake`)；空串 → (`<home>`, "")。home 未知时目录为空串（无从列）。
+ */
+internal fun pathInputDir(input: String, home: String?): Pair<String, String> {
+    val raw = input.trim()
+    if (raw.isEmpty()) return (home ?: "") to ""
+    if (raw == "~" || raw == "/") return raw to ""
+    if (raw.endsWith("/")) {
+        val dir = resolveHomePath(raw.trimEnd('/'), home).ifEmpty { "/" }
+        return dir to ""
+    }
+    if (!raw.contains('/')) {
+        // 只有一段：按 home 下的一级名理解（本地候选另有末段包含匹配）
+        return (home ?: "") to raw
+    }
+    val resolved = resolveHomePath(raw, home)
+    val dir = pathParent(resolved).ifEmpty { "/" }
+    return dir to pathLeaf(resolved)
+}
+
+/**
+ * 主机 home 的最佳猜测：服务端给的最优先，否则从已知绝对路径里认 `/home/<user>`、`/Users/<user>`、`/root`。
+ * 猜不到返回 null（路径展示退化为原样）。
+ */
+internal fun guessHome(paths: List<String>, serverHome: String?): String? {
+    serverHome?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }?.let { return it }
+    val re = Regex("^(/home/[^/]+|/Users/[^/]+|/root)(/|$)")
+    for (p in paths) {
+        val hit = re.find(p.trim()) ?: continue
+        return hit.groupValues[1]
+    }
+    return null
+}
+
+/**
+ * 退化联想（1d）：主机目录列举不可用时，从「最近使用 + 会话 cwd + 工作区」（含其各级父目录）
+ * 里按前缀过滤。查询是绝对路径（或 `~/…`）按路径前缀匹配；只输片段时按末段包含匹配。
+ */
+internal fun localPathSuggestions(
+    query: String,
+    sources: List<String>,
+    home: String?,
+    limit: Int = 8,
+): List<String> {
+    val candidates = LinkedHashSet<String>()
+    for (s in sources) {
+        var p = s.trim().trimEnd('/')
+        if (p.isEmpty() || !p.startsWith("/")) continue
+        candidates += p
+        var parent = pathParent(p)
+        while (parent.isNotEmpty()) {
+            candidates += parent
+            parent = pathParent(parent)
+        }
+    }
+    val resolved = resolveHomePath(query, home).trim().trimEnd('/')
+    val filtered = if (resolved.isEmpty()) {
+        candidates.toList()
+    } else if (resolved.startsWith("/")) {
+        candidates.filter { it.startsWith(resolved) || it == resolved }
+    } else {
+        candidates.filter { it.substringAfterLast('/').contains(resolved, ignoreCase = true) }
+    }
+    return filtered.take(limit)
+}
+
+/** 点候选项后的补全值：目录统一补上尾 `/`，方便接着往里敲。 */
+internal fun completeDirPath(path: String): String {
+    val p = path.trim()
+    if (p.isEmpty() || p == "/") return "/"
+    return p.trimEnd('/') + "/"
+}
+
+/** 本地候选来源：最近使用 + 会话 cwd + 工作区（去重，保持优先级顺序）。 */
+internal fun pathSources(st: UiState): List<String> =
+    (listOf(st.activeCwd, st.cwd) + st.recentCwds + st.workspaces.map { it.path } +
+        st.sessions.mapNotNull { it.cwd })
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinct()
+
+/**
+ * 两行候选（1b）：主行末段加粗（+ 来源标签），次行 `~` 缩写的父目录。
+ * 比单行截断重要：窄屏/特大字号下也能看清「是哪一层、从哪来」。
+ */
+@Composable
+private fun PathCandidateRow(path: String, hint: String?, onClick: () -> Unit) {
+    val c = LocalPiColors.current
+    val home = LocalPiHome.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    pathLeaf(path),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (hint != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        hint,
+                        fontSize = 9.sp,
+                        color = c.secondary,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(c.surfaceVariant)
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Text(
+                pathDisplayLabel(pathParent(path).ifBlank { path }, home),
+                fontSize = 10.sp,
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        Text("补全", fontSize = 10.sp, color = c.primary, maxLines = 1)
+    }
+}
+
+/**
+ * 联想候选列表（1c/1d）：本地来源始终给（不敲 `/`、`_`、`-` 也能选到），
+ * 主机目录列举可用时再列该目录下的子目录；不可用就只给本地并注明「（未开启主机目录联想）」。
+ */
+@Composable
+private fun PathSuggestionList(
+    query: String,
+    listing: PathListing,
+    sources: List<String>,
+    onPick: (String) -> Unit,
+) {
+    val c = LocalPiColors.current
+    val home = LocalPiHome.current
+    // 真联想：先把输入拆成「目录 + 段前缀」，主机的 entries 按段前缀过滤（敲一半就能选）
+    val (typedDir, fragment) = pathInputDir(query, home)
+    val resolvedDir = resolveHomePath(typedDir, home).trimEnd('/').ifEmpty { "/" }
+    val hostDir = listing.dir.trimEnd('/').ifEmpty { "/" }
+    val hostReady = !listing.unsupported && !listing.loading && listing.error == null && hostDir == resolvedDir
+    val hostEntries = if (hostReady) {
+        listing.entries
+            .filter { it.isDir }
+            // 点开头的目录只在明确输入 `.` 时才列，避免候选被 .cache/.git 淹没
+            .filter { fragment.startsWith(".") || !it.name.startsWith(".") }
+            .filter { fragment.isEmpty() || it.name.startsWith(fragment, ignoreCase = true) }
+            .take(60)
+    } else {
+        emptyList()
+    }
+    val locals = localPathSuggestions(query, sources, home)
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            "候选（点一下补全）",
+            fontSize = 10.sp,
+            color = c.secondary,
+            modifier = Modifier.padding(start = 2.dp, bottom = 2.dp),
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 212.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            // 主机目录优先（真联想是主路径），已用路径排在后面兜底。
+            // 补全值统一缩成 `~/…`：窄屏少敲十几个字符，输符号的成本也省了（1d）。
+            hostEntries.forEach { e ->
+                val full = resolvedDir.trimEnd('/') + "/" + e.name
+                PathCandidateRow(path = full, hint = "目录") {
+                    onPick(completeDirPath(shortenPath(full, home)))
+                }
+            }
+            locals.forEach { p ->
+                PathCandidateRow(path = p, hint = "已用") {
+                    onPick(completeDirPath(shortenPath(p, home)))
+                }
+            }
+        }
+        val note = when {
+            listing.loading -> "正在读取主机目录…"
+            listing.unsupported -> "（未开启主机目录联想）"
+            listing.error != null -> "（${listing.error}，已退化为本地候选）"
+            hostEntries.isEmpty() && locals.isEmpty() -> "没有匹配的目录，可直接输入绝对路径"
+            else -> null
+        }
+        if (note != null) {
+            Text(
+                note,
+                fontSize = 10.sp,
+                color = c.secondary,
+                modifier = Modifier.padding(start = 2.dp, top = 2.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 路径输入框（1c/1d）：输入即联想、点候选补完到该目录、右侧「粘贴」省掉 `/ _ -` 的键盘输入。
+ * 主界面「手动输入路径」与「新建工作区」共用这一个实现。
+ */
+@Composable
+private fun PathField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    home: String?,
+    listing: PathListing,
+    sources: List<String>,
+    onRequestListing: (String) -> Unit,
+) {
+    val c = LocalPiColors.current
+    val clipboard = LocalClipboardManager.current
+    Column(Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {
+                onValueChange(it)
+                onRequestListing(it)
+            },
+            singleLine = true,
+            label = { Text("路径（~ 代表 home）") },
+            placeholder = { PiPlaceholder(UiCopy.cwd) },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+            trailingIcon = {
+                IconButton(onClick = {
+                    val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                    if (pasted.isNotEmpty()) {
+                        onValueChange(pasted)
+                        onRequestListing(pasted)
+                    }
+                }) {
+                    Icon(Icons.Outlined.ContentPaste, contentDescription = "粘贴路径", tint = c.secondary)
+                }
+            },
+        )
+        Spacer(Modifier.height(6.dp))
+        PathSuggestionList(
+            query = value,
+            listing = listing,
+            sources = sources,
+            onPick = { completed ->
+                onValueChange(completed)
+                onRequestListing(completed)
+            },
+        )
+    }
+}
+
+/* ----------------------------- 动作浮层（#3） ----------------------------- */
+
+/** #3：同一个动作浮层服务的两类目标。 */
+private sealed interface ActionSheetTarget {
+    data class SessionTarget(val item: SessionItem) : ActionSheetTarget
+    data class WorkspaceTarget(val item: Workspace, val count: Int) : ActionSheetTarget
+}
+
+/** 动作浮层里的一项；[enabled] = false 时置灰且不响应。 */
+private data class SheetAction(
+    val label: String,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit,
+)
+
+/**
+ * 全应用唯一的动作浮层（#3）：会话长按、工作区长按、工作区 ⋮ 都调它。
+ * 圆角 18dp / 最大宽 340dp / 同一套淡入缩放（Dialog 默认动画）/ 固定「动作 → 取消」顺序。
+ */
+@Composable
+private fun ActionSheet(
+    title: String,
+    subtitle: String?,
+    actions: List<SheetAction>,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                Modifier
+                    .padding(horizontal = 28.dp)
+                    .fillMaxWidth()
+                    .widthIn(max = 340.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(c.surface)
+                    // 吃掉卡片内的点击，别落到遮罩上（否则一点卡片就关）
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .padding(vertical = 4.dp),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp)) {
+                    Text(
+                        title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            subtitle,
+                            fontSize = 11.sp,
+                            color = c.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                HorizontalDivider(color = c.outline)
+                actions.forEach { action ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = action.enabled) {
+                                action.onClick()
+                                onDismiss()
+                            }
+                            .padding(horizontal = 18.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            action.label,
+                            fontSize = 14.sp,
+                            color = if (action.enabled) c.onBackground else c.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                HorizontalDivider(color = c.outline)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 18.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("取消", fontSize = 14.sp, color = c.secondary)
+                }
+            }
+        }
+    }
 }
