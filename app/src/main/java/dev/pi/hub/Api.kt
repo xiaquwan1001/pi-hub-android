@@ -12,6 +12,11 @@ import java.security.SecureRandom
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -243,6 +248,41 @@ fun normalizeBaseUrl(raw: String): String {
 }
 
 class HubHttpException(val code: Int, message: String, val errorCode: String? = null) : IOException(message)
+
+/** 地址探测的专用客户端：单地址 2 s 超时（F1）；不参与正常请求的重试/长超时口径。 */
+private val addressProbeClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .callTimeout(2, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+}
+
+/**
+ * 多地址测速（PLAN ui-r10 F1）：对每个地址并发 `GET {url}/v1/health`，记录毫秒数或判不可达。
+ * 不改服务端、不加新路由；异常一律折成 `reachable=false`，绝不抛给调用方。
+ */
+suspend fun probeAddresses(urls: List<String>, token: String): List<AddressProbe> =
+    withContext(Dispatchers.IO) {
+        coroutineScope {
+            urls.map { raw ->
+                val url = normalizeBaseUrl(raw)
+                async {
+                    val start = System.currentTimeMillis()
+                    val ok = runCatching {
+                        val request = Request.Builder()
+                            .url("$url/v1/health")
+                            .header("accept", "application/json")
+                            .apply { if (token.isNotBlank()) header("authorization", "Bearer $token") }
+                            .build()
+                        addressProbeClient.newCall(request).execute().use { it.isSuccessful }
+                    }.getOrDefault(false)
+                    AddressProbe(url, if (ok) System.currentTimeMillis() - start else null, ok)
+                }
+            }.awaitAll()
+        }
+    }
 
 /**
  * 设备长期令牌的生成规则（PLAN auth-simple §1.2）：32 字节随机 → base64url 无填充 = 43 字符，
@@ -1014,10 +1054,34 @@ class Prefs(context: Context) {
         get() = p.getStringSet("collapsedWorkspaces", emptySet())?.toSet() ?: emptySet()
         set(v) = p.edit().putStringSet("collapsedWorkspaces", v.toSet()).apply()
 
-    /** 字号档位：follow / small / normal / large / xlarge。 */
+    /** 字号档位：follow / small / normal / large / xlarge / xxlarge。 */
     var fontScale: String
         get() = p.getString("fontScale", "follow") ?: "follow"
         set(v) = p.edit().putString("fontScale", v).apply()
+
+    /**
+     * 手动字号档位（PLAN ui-r10 F5）：与「跟随系统」开关分开记忆 —— 关掉开关时回到这里，
+     * 所以在 follow 期间改档位也要写它。默认 normal。
+     */
+    var fontScaleManual: String
+        get() = p.getString("fontScaleManual", "normal") ?: "normal"
+        set(v) = p.edit().putString("fontScaleManual", v).apply()
+
+    /**
+     * 一个主机的多个地址（PLAN ui-r10 F1）：normalizeBaseUrl 后存、去重，含当前生效地址。
+     * 空表 = 单地址老行为（列表里只展示 [baseUrl]）。
+     */
+    var hostAddresses: List<String>
+        get() = p.getString("hostAddresses", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
+        set(v) = p.edit().putString(
+            "hostAddresses",
+            v.map { normalizeBaseUrl(it) }.filter { it.isNotBlank() }.distinct().joinToString("\n"),
+        ).apply()
+
+    /** 自动选最快地址（F1）：默认开；关掉后只在当前地址不可达时回退。 */
+    var autoAddress: Boolean
+        get() = p.getBoolean("autoAddress", true)
+        set(v) = p.edit().putBoolean("autoAddress", v).apply()
 
     /** 设备令牌优先（PLAN auth-simple §1.5）；没有设备令牌时退回主令牌（同样只带 Bearer）。 */
     fun config(): HubConfig = HubConfig(

@@ -123,8 +123,10 @@ data class UiState(
     val autoRead: Boolean = false,
     /** 侧边栏里收起（只显示工作区头）的工作区路径。 */
     val collapsedWorkspaces: Set<String> = emptySet(),
-    /** 字号档位：follow / small / normal / large / xlarge。 */
+    /** 字号档位：follow / small / normal / large / xlarge / xxlarge。 */
     val fontScale: String = "follow",
+    /** 手动字号档位（F5）：「跟随系统」关掉时回到它。 */
+    val fontScaleManual: String = "normal",
     /** 最近使用过的 cwd（主界面「工作目录」下拉，最近使用倒序）。 */
     val recentCwds: List<String> = emptyList(),
     /** 主机 home（服务端列举响应里的 `home`，或从已知绝对路径认出的 `/home/<user>`）；路径 `~` 缩写用。 */
@@ -142,6 +144,13 @@ data class UiState(
     /** 「使用教程」与「关于」同级：同样是设置页的二级页，关掉回设置页。 */
     val showTutorial: Boolean = false,
     val baseUrl: String = "",
+    /** 多地址（F1）：已保存的地址（含生效地址，首个地址之外的都靠「添加」进来）。 */
+    val hostAddresses: List<String> = emptyList(),
+    /** 最近一次全部测速的结果（F1）：空 = 还没测过；设置页据此显示延迟徽标。 */
+    val addressProbes: List<AddressProbe> = emptyList(),
+    val probingAddresses: Boolean = false,
+    /** 自动选最快地址（F1）；关掉后只在当前地址不可达时回退。 */
+    val autoAddress: Boolean = true,
     val token: String = "",
     val cwd: String = "",
     /** 服务端 /stats 的上下文占用；失败/未拉到时为 null（仅不显示，不报错）。 */
@@ -196,6 +205,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             autoRead = prefs.autoRead,
             collapsedWorkspaces = prefs.collapsedWorkspaces,
             fontScale = prefs.fontScale,
+            fontScaleManual = prefs.fontScaleManual,
+            // 未配置（无令牌）时列表保持空：Prefs.baseUrl 的出厂默认 127.0.0.1 不该冒充一个地址。
+            hostAddresses = if (prefs.hasConfig()) addHostAddress(prefs.hostAddresses, prefs.baseUrl) else prefs.hostAddresses,
+            autoAddress = prefs.autoAddress,
             recentCwds = prefs.recentCwds,
             activeCwd = prefs.activeCwd,
             workspaces = prefs.workspaces
@@ -332,12 +345,93 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.baseUrl = normalizeBaseUrl(baseUrl)
         prefs.token = token.trim()
         prefs.cwd = cwd.trim()
+        // 保存即把该地址收进多地址列表（F1）：下次测速/切换就在这一行里选。
+        prefs.hostAddresses = addHostAddress(prefs.hostAddresses, prefs.baseUrl)
         api = null
         _state.update {
-            it.copy(baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd, showSettings = false, showAbout = false, showTutorial = false)
+            it.copy(
+                baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
+                hostAddresses = prefs.hostAddresses,
+                showSettings = false, showAbout = false, showTutorial = false,
+            )
         }
         connect()
         refreshSessions()
+        probeAllAddresses()
+    }
+
+    /* ---------------------------- 多地址（F1） ---------------------------- */
+
+    /**
+     * 「添加地址」：normalize 后入列表并落盘，但**不**切换生效地址。
+     * 生效地址只在 [selectHostAddress] / [probeAllAddresses] 判定后才动。
+     */
+    fun addHostAddressEntry(raw: String) {
+        val list = addHostAddress(prefs.hostAddresses, raw)
+        if (list == prefs.hostAddresses) return
+        prefs.hostAddresses = list
+        _state.update { it.copy(hostAddresses = list) }
+    }
+
+    /**
+     * 手动选用地址（点列表行）：立即写 `prefs.baseUrl` 并重建 api（同地址不重连）；
+     * `baseUrl` 仍是「当前生效地址」的唯一真源（PLAN F1）。
+     */
+    fun selectHostAddress(raw: String) {
+        val url = normalizeBaseUrl(raw)
+        if (url.isBlank()) return
+        val list = addHostAddress(prefs.hostAddresses, url)
+        val changed = normalizeBaseUrl(prefs.baseUrl) != url
+        prefs.hostAddresses = list
+        if (changed) prefs.baseUrl = url
+        _state.update { it.copy(baseUrl = url, hostAddresses = list) }
+        if (changed) {
+            api = null
+            connect(silent = true)
+        }
+    }
+
+    /** 删除一个地址（只剩一个时 UI 也禁用删除）；删的是生效地址就切到表里下一个。 */
+    fun removeHostAddress(raw: String) {
+        val url = normalizeBaseUrl(raw)
+        val list = prefs.hostAddresses.map { normalizeBaseUrl(it) }
+            .filter { it.isNotBlank() && it != url }
+        if (list.isEmpty()) return
+        prefs.hostAddresses = list
+        _state.update {
+            it.copy(
+                hostAddresses = list,
+                addressProbes = it.addressProbes.filterNot { p -> normalizeBaseUrl(p.url) == url },
+            )
+        }
+        if (normalizeBaseUrl(prefs.baseUrl) == url) selectHostAddress(list.first())
+    }
+
+    /** 「自动选最快」开关（F1）：只落盘，下一次测速才影响选路。 */
+    fun setAutoAddress(enabled: Boolean) {
+        prefs.autoAddress = enabled
+        _state.update { it.copy(autoAddress = enabled) }
+    }
+
+    /**
+     * 全部测速（F1）：并发 `GET /v1/health` → 写延迟徽标 → 按 [pickAddress] 决定是否切生效地址。
+     * 触发点：设置页可见 / 点「全部测速」/ [saveConfig] / 回前台（见 AppRoot 的 lifecycle 观察）。
+     */
+    fun probeAllAddresses() {
+        if (_state.value.probingAddresses) return
+        val urls = _state.value.hostAddresses
+            .ifEmpty { listOf(normalizeBaseUrl(prefs.baseUrl)) }
+            .filter { it.isNotBlank() }
+        if (urls.isEmpty()) return
+        _state.update { it.copy(probingAddresses = true) }
+        viewModelScope.launch {
+            val probes = runCatching { probeAddresses(urls, prefs.config().token) }
+                .getOrDefault(emptyList())
+            _state.update { it.copy(probingAddresses = false, addressProbes = probes) }
+            if (probes.isEmpty()) return@launch
+            val picked = pickAddress(probes, prefs.baseUrl, prefs.autoAddress)
+            if (normalizeBaseUrl(picked) != normalizeBaseUrl(prefs.baseUrl)) selectHostAddress(picked)
+        }
     }
 
     /* ------------------------------ 设备配对 ------------------------------ */
@@ -360,7 +454,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // 地址先落盘：配好之后立刻就能连（不必再回设置页点一次「保存」）。
         prefs.baseUrl = url
-        _state.update { it.copy(pairingState = PairingState.Pairing, baseUrl = prefs.baseUrl) }
+        // 配对用的地址也收进多地址表（F1）：配对完成后设置页列表里就有它。
+        prefs.hostAddresses = addHostAddress(prefs.hostAddresses, url)
+        _state.update {
+            it.copy(
+                pairingState = PairingState.Pairing,
+                baseUrl = prefs.baseUrl,
+                hostAddresses = prefs.hostAddresses,
+            )
+        }
         pairingJob = viewModelScope.launch {
             try {
                 val token = newDeviceToken()
@@ -1975,10 +2077,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (home != st0.home) _state.update { it.copy(home = home) }
     }
 
-    /** 设置页字号档位：follow / small / normal / large / xlarge。 */
+    /** 设置页字号档位：follow / small / normal / large / xlarge / xxlarge。 */
     fun setFontScale(mode: String) {
+        if (mode == "follow") {
+            prefs.fontScale = "follow"
+            _state.update { it.copy(fontScale = "follow") }
+            return
+        }
+        // 手动档位独立记忆（F5）：关掉「跟随系统」时回到这一档，而不是回到默认。
+        prefs.fontScaleManual = mode
         prefs.fontScale = mode
-        _state.update { it.copy(fontScale = mode) }
+        _state.update { it.copy(fontScale = mode, fontScaleManual = mode) }
+    }
+
+    /** 「跟随系统」开关（F5）：关掉时立刻应用记住的手动档位。 */
+    fun setFontScaleFollow(follow: Boolean) {
+        if (follow) {
+            setFontScale("follow")
+        } else {
+            setFontScale(prefs.fontScaleManual.ifBlank { "normal" })
+        }
     }
 
     /** 侧边栏工作区折叠/展开（持久化到 Prefs.collapsedWorkspaces）。 */

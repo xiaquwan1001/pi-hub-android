@@ -17,6 +17,7 @@ fun PiFontScaleProvider(mode: String, content: @Composable () -> Unit) {
         "normal" -> 1f
         "large" -> 1.15f
         "xlarge" -> 1.3f
+        "xxlarge" -> 1.45f
         else -> 1f
     }
     CompositionLocalProvider(
