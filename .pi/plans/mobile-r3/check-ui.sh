@@ -154,10 +154,11 @@ if grep -qF 'onLongClick = { vm.startSessionSelection' "$UI"; then
 else
   pass "10d 会话长按不再直接进选择模式"
 fi
-if grep -qF '多选（分享 / 删除）' "$UI"; then
+# r10 F6：「多选」仍是浮层里的一项（标签改名为「多选（选择会话）」），分享/删除已独立成项。
+if grep -qF '多选（选择会话）' "$UI"; then
   pass "10e 「多选」是浮层里的一项"
 else
-  fail "10e 浮层里没有「多选」项"
+  fail "10e 浮层里没有「多选」项（期望「多选（选择会话）」）"
 fi
 
 # 11) 路径纯函数单测存在且覆盖 1a/1b/1d
@@ -282,13 +283,13 @@ print(s[start:end if end > start else len(s)])
 PYEOF
 n_sess_actions=$(grep -cF 'SheetAction(' "$SESS_DUMP")
 missing=""
-for label in '"重命名"' '"复制为新分支"' '"导出会话（HTML）"' '"压缩上下文"' '"多选（分享 / 删除）"'; do
+for label in '"重命名"' '"复制为新分支"' '"导出会话（HTML）"' '"分享"' '"删除"' '"压缩上下文"' '"多选（选择会话）"'; do
   grep -qF "SheetAction($label" "$SESS_DUMP" || missing="$missing $label"
 done
-if [ "${n_sess_actions:-0}" -ge 5 ] && [ -z "$missing" ]; then
-  pass "17 会话长按菜单 $n_sess_actions 项（重命名/复制为新分支/导出/压缩/多选 齐）"
+if [ "${n_sess_actions:-0}" -ge 7 ] && [ -z "$missing" ]; then
+  pass "17 会话长按菜单 $n_sess_actions 项（重命名/复制为新分支/导出/分享/删除/压缩/多选 齐）"
 else
-  fail "17 会话长按菜单项不足（SheetAction=$n_sess_actions<5 或缺:$missing）"
+  fail "17 会话长按菜单项不足（SheetAction=$n_sess_actions<7 或缺:$missing）"
 fi
 
 # 18) 工具卡三类字段：耗时 / 失败色 / 参数段，一路从契约透传到渲染
