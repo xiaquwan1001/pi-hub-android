@@ -214,6 +214,33 @@ data class UpdateInfo(
     val android: UpdateChannel = UpdateChannel(null, null, null),
 )
 
+/**
+ * `GET /v1/reach` 的一条候选（服务端 `src/reach.mjs` 的 `candidates`）：
+ * [mode] = loopback / usb / lan / tailscale / funnel；[usable] = 现在真能连；
+ * [hint] 是「现在不通就先做这一步」的具体命令（给设置页直接展示）。
+ */
+data class ReachCandidate(
+    val mode: String,
+    val label: String,
+    val url: String,
+    val usable: Boolean,
+    val hint: String,
+)
+
+/**
+ * `GET /v1/reach`：这台 hub 现在能从哪些地址连上（服务端按难度排序）。
+ * [firstRun] = 服务端还没配对过任何设备（客户端据此决定要不要引导用户去配对）。
+ */
+data class ReachInfo(
+    val port: Int? = null,
+    val host: String? = null,
+    val listeningLoopbackOnly: Boolean = false,
+    /** 服务端给的一句「现在该怎么连」（只监听回环时是 USB/Tailscale 两条路）。 */
+    val nextStep: String? = null,
+    val firstRun: Boolean = false,
+    val candidates: List<ReachCandidate> = emptyList(),
+)
+
 /** 主机侧插件条目（`/v1/plugins` 的 host 段）：只读展示 name + kind。 */
 data class HostPluginEntry(
     val name: String,
@@ -379,6 +406,36 @@ class HubApi(@Volatile var cfg: HubConfig) {
             error = obj.optStringOrNull("error"),
             server = channel(obj.optJSONObject("server")),
             android = channel(obj.optJSONObject("android")),
+        )
+    }
+
+    /**
+     * `GET /v1/reach`（服务端 ≥ 0.10.0）：把「这台服务器还能从哪些地址连」交给客户端，
+     * 设置页据此一键加地址，不用用户自己去 `hostname -I` / `tailscale ip -4` 抄。
+     * 旧服务端是 404 → [HubHttpException]，调用方降级成「旧服务端不支持」。
+     */
+    fun reach(): ReachInfo {
+        val obj = execute(req("/v1/reach"))
+        val arr = obj.optJSONArray("candidates") ?: JSONArray()
+        val list = ArrayList<ReachCandidate>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val url = o.optStringOrNull("url") ?: continue
+            list += ReachCandidate(
+                mode = o.optStringOrNull("mode") ?: "",
+                label = o.optStringOrNull("label") ?: "",
+                url = url,
+                usable = o.optBoolean("usable", false),
+                hint = o.optStringOrNull("hint") ?: "",
+            )
+        }
+        return ReachInfo(
+            port = obj.optInt("port").takeIf { it > 0 },
+            host = obj.optStringOrNull("host"),
+            listeningLoopbackOnly = obj.optBoolean("listeningLoopbackOnly", false),
+            nextStep = obj.optStringOrNull("nextStep"),
+            firstRun = obj.optBoolean("firstRun", false),
+            candidates = list,
         )
     }
 

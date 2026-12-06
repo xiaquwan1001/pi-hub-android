@@ -101,4 +101,53 @@ class AddressPickTest {
         assertEquals(base, addHostAddress(base, "   "))
         assertEquals(emptyList<String>(), addHostAddress(emptyList(), ""))
     }
+
+    // ---------- /v1/reach 建议地址（onboarding-r13） ----------
+
+    private fun cand(mode: String, url: String, usable: Boolean = true) =
+        ReachCandidate(mode = mode, label = mode, url = url, usable = usable, hint = "hint-$mode")
+
+    @Test
+    fun suggestSkipsUnusableAndLoopback() {
+        val got = suggestReachAddresses(
+            existing = listOf(a),
+            candidates = listOf(
+                cand("loopback", "http://127.0.0.1:6768"),
+                cand("usb", "http://127.0.0.1:6768", usable = false),
+                cand("lan", b),
+                cand("funnel", "https://x.ts.net", usable = false),
+            ),
+        )
+        assertEquals(1, got.size)
+        assertEquals(b, got[0].url)
+    }
+
+    @Test
+    fun suggestDedupesAgainstExistingAddresses() {
+        // b 已存在（尾部斜杠也算同一个）：不该再建议一次
+        val got = suggestReachAddresses(listOf(a, "$b/"), listOf(cand("tailscale", b), cand("lan", c)))
+        assertEquals(listOf(c), got.map { it.url })
+    }
+
+    @Test
+    fun suggestKeepsServerOrderAndNormalizes() {
+        val got = suggestReachAddresses(emptyList(), listOf(cand("lan", b + "/"), cand("tailscale", c)))
+        assertEquals(listOf(b, c), got.map { it.url })
+    }
+
+    @Test
+    fun suggestEmptyWhenNothingLeft() {
+        assertEquals(emptyList<ReachCandidate>(), suggestReachAddresses(listOf(a, b), listOf(cand("lan", a), cand("lan", b))))
+        assertEquals(emptyList<ReachCandidate>(), suggestReachAddresses(emptyList(), emptyList()))
+    }
+
+    @Test
+    fun reachModeLabelsAreHumanReadable() {
+        assertEquals("局域网", reachModeLabel("lan"))
+        assertEquals("Tailscale", reachModeLabel("tailscale"))
+        assertEquals("公网 HTTPS", reachModeLabel("funnel"))
+        assertEquals("USB 转发", reachModeLabel("usb"))
+        assertEquals("本机回环", reachModeLabel("loopback"))
+        assertEquals("future-mode", reachModeLabel("future-mode"))
+    }
 }

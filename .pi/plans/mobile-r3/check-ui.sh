@@ -496,6 +496,26 @@ else
   fail "27 缺 $PAGING_TEST"
 fi
 
+# 28) 「从服务器获取可用地址」（onboarding-r13）：/v1/reach 接线 + 纯函数 + 真机可见入口
+API="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+PICK="$REPO/app/src/main/java/dev/pi/hub/AddressPick.kt"
+PICK_TEST="$REPO/app/src/test/java/dev/pi/hub/AddressPickTest.kt"
+missing=""
+grep -qF 'fun reach(): ReachInfo' "$API" || missing="$missing Api.kt:reach()"
+grep -qF '"/v1/reach"' "$API" || missing="$missing Api.kt:/v1/reach"
+grep -qF 'fun suggestReachAddresses(' "$PICK" || missing="$missing AddressPick.kt:suggestReachAddresses"
+grep -qF 'fun reachModeLabel(' "$PICK" || missing="$missing AddressPick.kt:reachModeLabel"
+grep -qF 'private fun ReachSuggestionSection(' "$UI" || missing="$missing Ui.kt:ReachSuggestionSection"
+grep -qF 'onLoadReach = { vm.loadReachSuggestions() }' "$UI" || missing="$missing Ui.kt:接线"
+grep -qF 'fun loadReachSuggestions()' "$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt" || missing="$missing ViewModel.kt:loadReachSuggestions"
+grep -qF 'suggestReachAddresses' "$PICK_TEST" || missing="$missing AddressPickTest:suggestReachAddresses"
+n_reach=$(grep -c '@Test' "$PICK_TEST" 2>/dev/null || echo 0)
+if [ -z "$missing" ] && [ "${n_reach:-0}" -ge 12 ]; then
+  pass "28 /v1/reach 建议地址接线齐全（纯函数 + 单测 $n_reach 条 + 设置页入口）"
+else
+  fail "28 /v1/reach 接线缺:$missing（@Test=$n_reach<12）"
+fi
+
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1
 [ "$SKIP" -ne 0 ] && exit 77

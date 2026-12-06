@@ -46,3 +46,35 @@ fun addHostAddress(existing: List<String>, raw: String): List<String> {
     if (url in norm) return norm
     return norm + url
 }
+
+/**
+ * 服务端 `/v1/reach` 的候选 → 「值得加进地址表」的建议（PLAN onboarding-r13）。
+ *
+ * 规则（都只做纯计算，不碰网络/Compose，便于单测）：
+ * - 只要 `usable=true` 的：`usable=false` 是「先做这一步」的路（USB 转发没建、Funnel 没开），
+ *   加进地址表只会让自动选路多一个必然超时的候选；
+ * - 跳过 `loopback`：手机上的 127.0.0.1 指手机自己（只有 USB 转发场景例外，但 App 的地址表
+ *   里留一条 127.0.0.1 会在没插线时反复超时）；
+ * - 按 `normalizeBaseUrl` 去重（含已存在的地址），保持服务端给的难度顺序。
+ */
+fun suggestReachAddresses(existing: List<String>, candidates: List<ReachCandidate>): List<ReachCandidate> {
+    val seen = existing.map { normalizeBaseUrl(it) }.filter { it.isNotBlank() }.toMutableSet()
+    val out = ArrayList<ReachCandidate>()
+    for (c in candidates) {
+        if (!c.usable || c.mode == "loopback") continue
+        val url = normalizeBaseUrl(c.url)
+        if (url.isBlank() || !seen.add(url)) continue
+        out += c.copy(url = url)
+    }
+    return out
+}
+
+/** `/v1/reach` 的 mode → 设置页/对话框用的中文短标签（未知 mode 原样返回，不吞）。 */
+fun reachModeLabel(mode: String): String = when (mode) {
+    "loopback" -> "本机回环"
+    "lan" -> "局域网"
+    "tailscale" -> "Tailscale"
+    "funnel" -> "公网 HTTPS"
+    "usb" -> "USB 转发"
+    else -> mode
+}

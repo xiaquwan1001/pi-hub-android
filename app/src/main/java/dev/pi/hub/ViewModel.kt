@@ -151,6 +151,15 @@ data class UiState(
     val probingAddresses: Boolean = false,
     /** 自动选最快地址（F1）；关掉后只在当前地址不可达时回退。 */
     val autoAddress: Boolean = true,
+    /**
+     * 服务端 `/v1/reach` 给出的「还能这样连」的地址（onboarding-r13）：
+     * null = 还没请求过；空表 = 请求成功但没有新地址（都已存在/都不适用）。
+     */
+    val reachSuggestions: List<ReachCandidate>? = null,
+    val reachLoading: Boolean = false,
+    val reachError: String? = null,
+    /** 服务端的一句话建议（只监听回环时告诉用户走 USB/Tailscale），与建议地址一起展示。 */
+    val reachNextStep: String? = null,
     val token: String = "",
     val cwd: String = "",
     /** 服务端 /stats 的上下文占用；失败/未拉到时为 null（仅不显示，不报错）。 */
@@ -456,6 +465,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val picked = pickAddress(probes, prefs.baseUrl, prefs.autoAddress)
             if (normalizeBaseUrl(picked) != normalizeBaseUrl(prefs.baseUrl)) selectHostAddress(picked)
         }
+    }
+
+    /**
+     * 「从服务器获取可用地址」（onboarding-r13）：拉 `/v1/reach`，用服务端实测的候选做建议。
+     *
+     * 为什么不让用户自己 `hostname -I`：新手最容易在这一步填错（docker0 地址、热点网段、多网卡）。
+     * 只在**已连通**时才有意义（/v1/reach 需要令牌），旧服务端是 404 → 明确提示。
+     */
+    fun loadReachSuggestions() {
+        if (_state.value.reachLoading) return
+        if (!prefs.hasConfig()) {
+            _state.update { it.copy(reachSuggestions = null, reachError = "未配置服务器地址或令牌") }
+            return
+        }
+        _state.update { it.copy(reachLoading = true, reachError = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { ensureApi().reach() } }
+            result.onSuccess { info ->
+                val fresh = suggestReachAddresses(prefs.hostAddresses, info.candidates)
+                _state.update {
+                    it.copy(reachLoading = false, reachSuggestions = fresh, reachError = null, reachNextStep = info.nextStep)
+                }
+            }.onFailure { err ->
+                val msg = if (err is HubHttpException && err.code == 404) {
+                    "服务端不支持（需要 pi-hub ≥ 0.10.0，升级后重启 hub）"
+                } else {
+                    err.message ?: "获取失败"
+                }
+                _state.update { it.copy(reachLoading = false, reachSuggestions = null, reachError = msg, reachNextStep = null) }
+            }
+        }
+    }
+
+    /** 采纳一条建议：加进地址表并重新测速（不自动切换，切不切由 [probeAllAddresses] 的选路决定）。 */
+    fun adoptReachSuggestion(raw: String) {
+        addHostAddressEntry(raw)
+        _state.update { st -> st.copy(reachSuggestions = st.reachSuggestions?.filterNot { it.url == normalizeBaseUrl(raw) }) }
+        probeAllAddresses()
+    }
+
+    fun dismissReachSuggestions() {
+        _state.update { it.copy(reachSuggestions = null, reachError = null, reachNextStep = null) }
     }
 
     /* ------------------------------ 设备配对 ------------------------------ */

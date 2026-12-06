@@ -276,6 +276,13 @@ fun AppRoot(vm: AppViewModel) {
                     onRemoveHostAddress = { vm.removeHostAddress(it) },
                     onProbeAddresses = { vm.probeAllAddresses() },
                     onSetAutoAddress = { vm.setAutoAddress(it) },
+                    reachSuggestions = st.reachSuggestions,
+                    reachLoading = st.reachLoading,
+                    reachError = st.reachError,
+                    reachNextStep = st.reachNextStep,
+                    onLoadReach = { vm.loadReachSuggestions() },
+                    onAdoptReach = { vm.adoptReachSuggestion(it) },
+                    onDismissReach = { vm.dismissReachSuggestions() },
                     onBack = { vm.closeSettings() },
                     pairingState = st.pairingState,
                     deviceId = st.deviceId,
@@ -338,6 +345,14 @@ fun ConnectScreen(
     onRemoveHostAddress: (String) -> Unit = {},
     onProbeAddresses: () -> Unit = {},
     onSetAutoAddress: (Boolean) -> Unit = {},
+    /** `/v1/reach` 的「还能这样连」建议（null = 没请求过）；空表 = 没有新地址。 */
+    reachSuggestions: List<ReachCandidate>? = null,
+    reachLoading: Boolean = false,
+    reachError: String? = null,
+    reachNextStep: String? = null,
+    onLoadReach: () -> Unit = {},
+    onAdoptReach: (String) -> Unit = {},
+    onDismissReach: () -> Unit = {},
     pairingState: PairingState,
     deviceId: String,
     deviceName: String,
@@ -459,6 +474,17 @@ fun ConnectScreen(
                 Spacer(Modifier.width(6.dp))
                 Switch(checked = autoAddress, onCheckedChange = onSetAutoAddress)
             }
+            // 「还能怎么连」：地址来自服务端 /v1/reach（它自己按网卡实测，跳过 docker0 这类连不上的网桥）。
+            // 新手最容易在「手机该填哪个 IP」卡住，这里让他一点就加，不用去电脑上抄 hostname -I。
+            ReachSuggestionSection(
+                suggestions = reachSuggestions,
+                loading = reachLoading,
+                error = reachError,
+                nextStep = reachNextStep,
+                onLoad = onLoadReach,
+                onAdopt = onAdoptReach,
+                onDismiss = onDismissReach,
+            )
         } else {
             Field("服务器地址", url, { url = it }, placeholder = UiCopy.serverUrl)
         }
@@ -709,6 +735,77 @@ private fun AboutEntryRow(versionName: String, onOpen: () -> Unit) {
         Text("v$versionName", fontSize = 13.sp, color = c.secondary)
         Spacer(Modifier.width(4.dp))
         Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary)
+    }
+}
+
+/**
+ * 「从服务器获取可用地址」（onboarding-r13）：服务端 `/v1/reach` 的候选，一条一行 + 「添加」。
+ * 只显示 `usable` 的非回环地址（过滤在 [suggestReachAddresses]，纯函数有单测）；
+ * `error` 非空时优先显示错误（旧服务端 404 → 提示升级），失败不显示旧列表。
+ */
+@Composable
+private fun ReachSuggestionSection(
+    suggestions: List<ReachCandidate>?,
+    loading: Boolean,
+    error: String?,
+    nextStep: String?,
+    onLoad: () -> Unit,
+    onAdopt: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onLoad, enabled = !loading) {
+            Text(if (loading) "获取中…" else "从服务器获取可用地址", fontSize = 13.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        if (suggestions != null || error != null) {
+            TextButton(onClick = onDismiss) { Text("收起", fontSize = 12.sp, color = c.secondary) }
+        }
+    }
+    if (error != null) {
+        Text(error, fontSize = 12.sp, color = c.danger, lineHeight = 17.sp, modifier = Modifier.padding(start = 2.dp))
+    }
+    if (suggestions != null) {
+        if (suggestions.isEmpty()) {
+            // 服务端说「只监听回环」时，把它的建议（USB / Tailscale）抬到前面：
+            // 只说「没有新地址」在这里等于没说 —— 用户要的是「那我该怎么办」。
+            if (!nextStep.isNullOrBlank()) {
+                Text(
+                    nextStep,
+                    fontSize = 12.sp,
+                    color = c.onBackground,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+            }
+            // 有服务端建议时不再补这句：紧跟一句「没有新地址」只会让人以为出错了。
+            if (nextStep.isNullOrBlank()) {
+                Text(
+                    "没有新的可用地址（已有的都覆盖了）",
+                    fontSize = 12.sp,
+                    color = c.secondary,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+            }
+        }
+        suggestions.forEach { cand ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                    Text(
+                        reachModeLabel(cand.mode) + " · " + cand.url,
+                        fontSize = 13.sp,
+                        color = c.onBackground,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    if (cand.hint.isNotBlank()) {
+                        Text(cand.hint, fontSize = 11.sp, color = c.secondary, lineHeight = 15.sp)
+                    }
+                }
+                TextButton(onClick = { onAdopt(cand.url) }) { Text("添加", fontSize = 13.sp) }
+            }
+        }
     }
 }
 

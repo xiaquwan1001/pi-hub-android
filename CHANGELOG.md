@@ -5,6 +5,16 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.10.0 — 2026-12-06（versionCode 11）
+
+**设置页「从服务器获取可用地址」（对齐服务端 `/v1/reach`）**
+- 设置页地址区新增「从服务器获取可用地址」：拉服务端 `/v1/reach`，把**实测可用**的地址逐条列出（局域网 / Tailscale），
+  一点「添加」就进地址表并自动测速；不需要用户去电脑上抄 `hostname -I` / `tailscale ip -4`
+- 过滤规则收在纯函数 `suggestReachAddresses`（只留 `usable` 且非回环、与已有地址去重、保持服务端难度顺序），
+  单测 5 条；`reachModeLabel` 负责中文短标签
+- 服务端只监听回环时，展示它的 `nextStep`（USB `adb reverse` / `tailscale serve` 两条路），而不是干巴巴一句「没有新地址」
+- 旧服务端（无 `/v1/reach`，< 0.10.0）→ 明确提示「升级 pi-hub 后重启」，不当作网络故障
+
 ## v0.9.0 — 2026-12-06（versionCode 10）
 
 **教程屏：从易到难（对齐服务端首次部署文档）**

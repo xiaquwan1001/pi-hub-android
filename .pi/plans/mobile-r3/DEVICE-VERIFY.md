@@ -302,3 +302,35 @@ adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r3/r3-xx.png
 | 公网卡展开有 funnel 命令 | `tap 500 770` | `r3-36-proxy-expanded.png` + dump 命中 `tailscale serve --bg …# 只给 tailnet 内` 与 `tailscale funnel --bg …# 给公网（会同时开 serve）` |
 
 静态门：`bash .pi/plans/mobile-r3/check-ui.sh` = 0（含「12 教程屏五场景齐全」）；`compileDebugKotlin` BUILD SUCCESSFUL。
+
+---
+
+## 11 设置页「从服务器获取可用地址」（2026-12-06 20:5x，onboarding-r13）
+
+需求：新手在「手机该填哪个 IP」上最容易卡住（docker0 / 热点网段 / 多网卡）。服务端 0.10.0 新增
+`GET /v1/reach`（按真实网卡实测、跳过虚拟网桥、单独识别 Tailscale 段），客户端在设置页一键拉取候选并「添加」。
+
+改动：`Api.kt`（`ReachInfo`/`ReachCandidate` + `HubApi.reach()`）、`AddressPick.kt`
+（`suggestReachAddresses` / `reachModeLabel` 纯函数）、`ViewModel.kt`
+（`loadReachSuggestions` / `adoptReachSuggestion` / `dismissReachSuggestions` + 三个 state 字段）、
+`Ui.kt`（`ReachSuggestionSection`，接线在 `ConnectScreen` 调用点）、`AddressPickTest.kt`（+5 条）。
+
+真机证据（`ELS-AN00` / `MDX5T20730009849`，debug APK sha256 前 12 位 `f923fb626299`，`install -r` Success）。
+**注意：设置页有 `FLAG_SECURE`，`screencap` 只会拿到黑图（属预期），所以证据是 uiautomator dump 的文本**。
+
+| 步骤 | 命令 | 结果 |
+|---|---|---|
+| 前置：hub 走 USB 反向转发可达 | `adb -s … reverse tcp:6768 tcp:6768` | `adb reverse --list` → `UsbFfs tcp:6768 tcp:6768`；设置页地址行显示 `5 ms` |
+| 入口存在 | 抽屉 → 服务器设置 | dump：`text="从服务器获取可用地址" [120,1064][555,1131]` |
+| 点它（当前 hub 只监听回环） | `tap 337 1097` | dump 增量：`收起` + `手机要连：从易到难 = USB 数据线 / 同一 WiFi（pi-hub listen --host 0.0.0.0）/ Tailscale` —— 服务端 `nextStep` 原文，**这句话只可能来自 `/v1/reach`**，证明请求打通 |
+| 只监听回环时不列无用地址 | 同上 | 只出现 `nextStep` 一行，没有 `没有新的可用地址（已有的都覆盖了）`（后者已按 `nextStep` 非空跳过） |
+| 静态门 | `bash .pi/plans/mobile-r3/check-ui.sh` | `PASS 28 /v1/reach 建议地址接线齐全（纯函数 + 单测 17 条 + 设置页入口）`，fails=0 |
+
+未覆盖（诚实说明）：**「有多条可用地址 → 逐条点添加」这一支只有单元测试**
+（`suggestReachAddresses` 5 条：过滤 unusable/loopback、与已有地址去重、保序、空表、未知 mode 标签）；
+真机当前 hub 是回环监听（systemd `PI_HUB_HOST=127.0.0.1`），构造该分支要改用户 systemd 配置或临时改 App 地址，未做。
+
+配套服务端修复（同批，真机发现）：`pi-hub status` 以前打 listen.json 里的地址，被 systemd 的
+`PI_HUB_HOST=127.0.0.1` 覆盖时就报 `0.0.0.0:6768`（**没人监听那个地址**）。现在 `/v1/health` 多一个
+`listen: {host, port}`（`server.address()` 真值），`status` 以它为准 —— 实测同一条命令从
+`http://0.0.0.0:6768（手机填 …）` 变成 `http://127.0.0.1:6768（只在回环：手机要连见 pi-hub tutorial）`。
