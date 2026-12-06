@@ -1058,6 +1058,11 @@ class Prefs(context: Context) {
         get() = p.getStringSet("collapsedWorkspaces", emptySet())?.toSet() ?: emptySet()
         set(v) = p.edit().putStringSet("collapsedWorkspaces", v.toSet()).apply()
 
+    /** 输入框草稿（按会话 / 工作区隔离，见 [draftKeyOf]）：key → 正文。 */
+    var drafts: Map<String, String>
+        get() = decodeDrafts(p.getString("drafts", "") ?: "")
+        set(v) = p.edit().putString("drafts", encodeDrafts(v)).apply()
+
     /** 字号档位：follow / small / normal / large / xlarge / xxlarge。 */
     var fontScale: String
         get() = p.getString("fontScale", "follow") ?: "follow"

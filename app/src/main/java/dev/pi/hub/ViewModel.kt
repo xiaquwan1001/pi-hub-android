@@ -259,6 +259,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var commandsAt = 0L
     /** 上次拉会话列表的时刻（5 s 节流，见 SESSIONS_THROTTLE_MS）。 */
     private var lastSessionsFetchAt = 0L
+    /** 输入框草稿（按会话 / 工作区隔离）：内存是权威，落盘 300ms 去抖。 */
+    private val _drafts = MutableStateFlow(prefs.drafts)
+    val drafts: StateFlow<Map<String, String>> = _drafts.asStateFlow()
+    private var draftsSaveJob: Job? = null
     /** 全量档（sessionsFull）下最后一次 quiet 轮询的时刻：降到 60 s 一次（R3）。 */
     private var lastQuietFullFetchAt = 0L
     /** 本地会话历史缓存（`filesDir/history-cache`，开关关掉后不再读写）。 */
@@ -2123,6 +2127,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val home = guessHome(sources, serverHome ?: st0.home) ?: return
         if (home != st0.home) _state.update { it.copy(home = home) }
     }
+
+    /** 当前会话 / 新会话窗口的草稿键（纯函数见 [draftKeyOf]）。 */
+    fun draftKey(): String = draftKeyOf(_state.value.currentId, _state.value.activeCwd, prefs.cwd)
+
+    fun draftOf(key: String): String = _drafts.value[key].orEmpty()
+
+    /** 写一份草稿：空白即删除（不发空行）；落盘 300ms 去抖，避免每敲一个字都写 prefs。 */
+    fun setDraft(key: String, text: String) {
+        val cur = _drafts.value
+        val next = if (text.isBlank()) cur - key else cur + (key to text)
+        if (next == cur) return
+        _drafts.value = next
+        draftsSaveJob?.cancel()
+        draftsSaveJob = viewModelScope.launch {
+            delay(300)
+            prefs.drafts = _drafts.value
+        }
+    }
+
+    fun clearDraft(key: String) = setDraft(key, "")
 
     /** 设置页字号档位：follow / small / normal / large / xlarge / xxlarge。 */
     fun setFontScale(mode: String) {

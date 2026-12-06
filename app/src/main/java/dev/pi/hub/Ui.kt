@@ -120,9 +120,12 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -1303,7 +1306,17 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) vm.refreshSessions(force = true)
     }
-    var input by rememberSaveable { mutableStateOf("") }
+    // r10 F7：输入草稿按会话隔离（会话 id / 新会话窗口按工作区）。内存权威在 ViewModel，
+    // 这里只是当前键的编辑副本；rememberSaveable 让旋转/切后台不丢正在打的那段。
+    val drafts by vm.drafts.collectAsStateWithLifecycle()
+    val draftKey = draftKeyOf(st.currentId, st.activeCwd, st.cwd)
+    var input by rememberSaveable(draftKey) { mutableStateOf(drafts[draftKey].orEmpty()) }
+    // 切会话：把该会话暂存的草稿读进来（没有就空）——这就是「各自独立的缓存副本」。
+    LaunchedEffect(draftKey) { input = vm.draftOf(draftKey) }
+    // 发送后焦点/光标回到输入框（终端式交互），并把列表拍回底部。
+    val inputFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var snapToBottom by remember { mutableStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchVisible by remember { mutableStateOf(false) }
     var showAddWorkspace by remember { mutableStateOf(false) }
@@ -1412,7 +1425,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     }
                     InputBar(
                         value = input,
-                        onValueChange = { input = it },
+                        focusRequester = inputFocus,
+                        onValueChange = {
+                            input = it
+                            vm.setDraft(draftKey, it)
+                        },
                         streaming = st.streaming,
                         thinkingLevel = st.thinkingLevel,
                         thinkingLevels = st.thinkingLevels,
@@ -1420,7 +1437,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         commands = st.commands,
                         contextUsage = st.contextUsage,
                         onOpenUsage = { vm.showUsage() },
-                        onPickCommand = { name -> input = "/$name " },
+                        onPickCommand = { name ->
+                            val t = "/$name "
+                            input = t
+                            vm.setDraft(draftKey, t)
+                        },
                         onSelectThinking = { vm.setThinkingLevel(it) },
                         currentModel = st.currentModel,
                         onOpenModelSheet = { showModelSheet = true },
@@ -1438,7 +1459,13 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         onSend = {
                             val text = input
                             input = ""
+                            vm.clearDraft(draftKey)
                             vm.send(text)
+                            // 发出后焦点回到底部输入框（键盘保持，接着打下一句）
+                            runCatching { inputFocus.requestFocus() }
+                            keyboard?.show()
+                            // 用户自己发的那条一定在最新：把列表拍回底部，不等流式信号
+                            snapToBottom++
                         },
                         onStop = { vm.abort() },
                     )
@@ -1453,11 +1480,14 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     }
                     st.messages.isEmpty() -> EmptyState(
                         st,
-                        onSuggestion = { input = it },
+                        onSuggestion = {
+                            input = it
+                            vm.setDraft(draftKey, it)
+                        },
                         onSelectCwd = { vm.selectWorkspace(it) },
                         onRequestListing = { vm.listPathDir(it) },
                     )
-                    else -> MessageList(st, vm)
+                    else -> MessageList(st, vm, snapToBottom)
                 }
                 if (st.loadingHistory && st.messages.isNotEmpty()) {
                     CircularProgressIndicator(
@@ -1490,9 +1520,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     }
 
     // 停止时从队列拿回的文本塞回输入框（换行分隔、保留用户已输入的内容）
-    LaunchedEffect(st.draftRestore) {
+    LaunchedEffect(st.draftRestore, draftKey) {
         val restored = st.draftRestore ?: return@LaunchedEffect
-        input = if (input.isBlank()) restored else input.trimEnd() + "\n" + restored
+        val merged = if (input.isBlank()) restored else input.trimEnd() + "\n" + restored
+        input = merged
+        vm.setDraft(draftKey, merged)
         vm.consumeDraftRestore()
     }
 
@@ -2179,7 +2211,7 @@ private fun Suggestion(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MessageList(st: UiState, vm: AppViewModel) {
+private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     androidx.compose.runtime.SideEffect { Recomp.onList() }
     val listState = rememberLazyListState()
     // 展示层：同一轮的思考 + 工具调用合成一个可折叠的「过程」标签（buildDisplayItems 纯函数）。
@@ -2211,6 +2243,10 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
             .map { (it?.text?.length ?: 0) + (it?.reasoning?.length ?: 0) }
             .distinctUntilChanged()
             .collect { if (reversed.isNotEmpty()) followSignal.value++ }
+    }
+    // 用户刚发出自己那条（r10 F7）：无论之前滚到哪，都把列表拍回底部（终端式「焦点回到底部」）。
+    LaunchedEffect(snapToBottom) {
+        if (snapToBottom > 0 && reversed.isNotEmpty()) runCatching { listState.scrollToItem(0) }
     }
     LaunchedEffect(followSignal) {
         followSignal.collect {
@@ -2993,6 +3029,7 @@ private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) ->
 @Composable
 private fun InputBar(
     value: String,
+    focusRequester: FocusRequester,
     onValueChange: (String) -> Unit,
     streaming: Boolean,
     thinkingLevel: String,
@@ -3232,7 +3269,7 @@ private fun InputBar(
                         textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = c.onBackground),
                         cursorBrush = SolidColor(c.primary),
                         maxLines = 6,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                     )
                 }
                 Spacer(Modifier.width(6.dp))
