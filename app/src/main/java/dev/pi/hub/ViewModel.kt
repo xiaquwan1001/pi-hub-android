@@ -2228,7 +2228,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             openSession(session)
             // 新分支已就绪：直接把编辑后的文本发出去（send 会等新的 SSE ready）。
+            // 编辑发送只发这段文本：输入区挂着的附件不跟着走，发送后再放回去（不静默丢弃）。
+            val pendingAttachments = _state.value.attachments
+            if (pendingAttachments.isNotEmpty()) _state.update { it.copy(attachments = emptyList()) }
             send(typed)
+            if (pendingAttachments.isNotEmpty()) _state.update { it.copy(attachments = it.attachments + pendingAttachments) }
         }
     }
 
