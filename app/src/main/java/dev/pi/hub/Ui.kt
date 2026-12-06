@@ -1425,8 +1425,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     InputBar(
                         value = input,
                         focusRequester = inputFocus,
-                        statusText = (listOfNotNull(st.statusText) + st.statusOverrides.values.filter { it.isNotBlank() })
-                            .takeIf { it.isNotEmpty() }?.joinToString(" · "),
+                        // 只显示 hub 自己的会话状态；扩展 setStatus 上报（如 "auto on"）不再进这条线：
+                        // 它会常驻成第二条「底栏」，正是用户要求去掉的固定栏。
+                        statusText = st.statusText?.takeIf { it.isNotBlank() },
                         onValueChange = {
                             input = it
                             vm.setDraft(draftKey, it)
