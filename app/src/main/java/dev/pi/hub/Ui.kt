@@ -1423,6 +1423,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     InputBar(
                         value = input,
                         focusRequester = inputFocus,
+                        statusText = (listOfNotNull(st.statusText) + st.statusOverrides.values.filter { it.isNotBlank() })
+                            .takeIf { it.isNotEmpty() }?.joinToString(" · "),
                         onValueChange = {
                             input = it
                             vm.setDraft(draftKey, it)
@@ -2220,6 +2222,22 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
             if (atBottom && !alreadyThere) runCatching { listState.scrollToItem(0) }
         }
     }
+    var pagingAnchor by remember { mutableStateOf<PagingAnchor?>(null) }
+    // 锚点必须在**触发加载的那一帧**记录：本机/局域网响应很快时 loadingMoreHistory 的
+    // true→false 可能落在同一帧，事后再读 firstVisibleItemIndex 就晚了（R2 F-06）。
+    // 整屏只剩「加载更早」占位行时（小屏/超大字号）用 more-history 回落，别直接放弃。
+    val recordPagingAnchor: () -> Unit = {
+        if (pagingAnchor == null) {
+            val index = listState.firstVisibleItemIndex
+            val item = reversed.getOrNull(index)
+            pagingAnchor = PagingAnchor(
+                anchorKey = item?.key ?: "more-history",
+                index = index,
+                offsetPx = listState.firstVisibleItemScrollOffset,
+                size = reversed.size,
+            )
+        }
+    }
     // 往上翻到「加载更早」那一条可见时就自动拉一页（不用点按钮）：
     // 判据是 layoutInfo 里出现 index >= display.size 的条目（display 之后只有 more-history 一项）。
     // loadingMoreHistory 参与判断，避免一次滚动连发多页请求。
@@ -2231,23 +2249,14 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
         }
     }
     LaunchedEffect(nearTop, st.historyTruncated, st.loadingMoreHistory, st.currentId) {
-        if (nearTop && st.historyTruncated && !st.loadingMoreHistory) vm.loadEarlier()
+        if (nearTop && st.historyTruncated && !st.loadingMoreHistory) {
+            recordPagingAnchor()
+            vm.loadEarlier()
+        }
     }
     // 分页焦点（r11 F2）：LazyColumn 按 index 记住位置，更早一页插进来后视图会跟着新内容一起往上跳。
     // 加载前把「第一条可见消息的 key + 偏移」记下来；新页落地（olderPagesLoaded 只增）后按 key
     // 回到同一个偏移。全量重拉会重排 key，不算一页（ViewModel 只在 applyOlderPage 里加计数）。
-    var pagingAnchor by remember { mutableStateOf<PagingAnchor?>(null) }
-    LaunchedEffect(st.loadingMoreHistory) {
-        if (!st.loadingMoreHistory) return@LaunchedEffect
-        val index = listState.firstVisibleItemIndex
-        val item = reversed.getOrNull(index) ?: return@LaunchedEffect
-        pagingAnchor = PagingAnchor(
-            anchorKey = item.key,
-            index = index,
-            offsetPx = listState.firstVisibleItemScrollOffset,
-            size = reversed.size,
-        )
-    }
     LaunchedEffect(st.olderPagesLoaded) {
         val anchor = pagingAnchor ?: return@LaunchedEffect
         if (st.olderPagesLoaded == 0 || reversed.size <= anchor.size) return@LaunchedEffect
@@ -2315,7 +2324,10 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                     if (st.loadingMoreHistory) {
                         CircularProgressIndicator(Modifier.size(16.dp), color = LocalPiColors.current.primary, strokeWidth = 2.dp)
                     } else {
-                        TextButton(onClick = { vm.loadEarlier() }) {
+                        TextButton(onClick = {
+                            recordPagingAnchor()
+                            vm.loadEarlier()
+                        }) {
                             Text("加载更早的消息", fontSize = 13.sp, color = LocalPiColors.current.primary)
                         }
                     }
@@ -3014,7 +3026,7 @@ internal fun shouldFollowBottom(firstVisibleIndex: Int, offsetPx: Int): Boolean 
  * 「加载更早」前的可见锚点（r11 F2）：第 [index] 项的 key、它当时的滚动偏移，以及当时的条目数。
  * 新页落地后按 [key] 找回新 index，再用同一个 [offsetPx] 还原，屏幕第一行内容不变。
  */
-private data class PagingAnchor(val anchorKey: Long, val index: Int, val offsetPx: Int, val size: Int)
+private data class PagingAnchor(val anchorKey: Any, val index: Int, val offsetPx: Int, val size: Int)
 
 /**
  * r11 F2 分页焦点：列表是 reverseLayout（第 0 项 = 最底部），更早的一页插在**索引更大**
@@ -3118,6 +3130,8 @@ private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) ->
 private fun InputBar(
     value: String,
     focusRequester: FocusRequester,
+    /** 会话内状态（思考中/压缩上下文…/扩展 setStatus）：非空时才渲染一行，空闲时零高度（R2 F-05）。 */
+    statusText: String? = null,
     onValueChange: (String) -> Unit,
     streaming: Boolean,
     thinkingLevel: String,
@@ -3305,6 +3319,16 @@ private fun InputBar(
                     Text("插件", fontSize = 12.sp, color = c.secondary)
                 }
             }
+        }
+        if (!statusText.isNullOrBlank()) {
+            Text(
+                statusText,
+                fontSize = 11.sp,
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 4.dp),
+            )
         }
         val slashQuery = slashQueryOf(value)
         val candidates = remember(slashQuery, commands) {

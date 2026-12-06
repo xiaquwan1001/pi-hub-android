@@ -25,11 +25,17 @@ class MainActivity : ComponentActivity() {
         // ON_PAUSE/进后台立刻停 —— repeatOnLifecycle(RESUMED) 的进入/离开正是这两个时机。
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                vm.refreshSessions(force = true)
-                while (isActive) {
-                    delay(SESSION_POLL_MS)
-                    // quiet：网络抖动不弹错误横幅，全量档自动降到 60 s 一次（R3）。
-                    vm.refreshSessions(force = true, quiet = true)
+                // 前台标记：后台收到的 settled/turn_end 不算「已读」（R2 F-03）。
+                vm.setAppResumed(true)
+                try {
+                    vm.refreshSessions(force = true)
+                    while (isActive) {
+                        delay(SESSION_POLL_MS)
+                        // quiet：网络抖动不弹错误横幅，全量档自动降到 60 s 一次（R3）。
+                        vm.refreshSessions(force = true, quiet = true)
+                    }
+                } finally {
+                    vm.setAppResumed(false)
                 }
             }
         }

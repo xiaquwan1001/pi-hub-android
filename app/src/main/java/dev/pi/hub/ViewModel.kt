@@ -275,6 +275,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _drafts = MutableStateFlow(prefs.drafts)
     val drafts: StateFlow<Map<String, String>> = _drafts.asStateFlow()
     private var draftsSaveJob: Job? = null
+    /** 前台标记（见 setAppResumed）：后台收到 settled 不算已读。 */
+    private var appResumed: Boolean = true
     /** 全量档（sessionsFull）下最后一次 quiet 轮询的时刻：降到 60 s 一次（R3）。 */
     private var lastQuietFullFetchAt = 0L
     /** 本地会话历史缓存（`filesDir/history-cache`，开关关掉后不再读写）。 */
@@ -344,6 +346,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshCommands()
                 rememberCwds(data.sessions)
+                seedReadAtIfEmpty(data.sessions)
             }.onFailure { err ->
                 // 设备令牌被吊销 / 密钥失配 / 时钟偏差：401 时给「重新配对」提示（PLAN §6 真机项）
                 val authHint = deviceAuthHint(err)
@@ -692,6 +695,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 不能因为一次轻量刷新就把「查看全部」里的老会话丢掉。
                 val list = if (full && !wantFull) mergeSessionPage(fresh, _state.value.sessions) else fresh
                 rememberCwds(list)
+                seedReadAtIfEmpty(list)
                 _state.update {
                     it.copy(
                         sessions = list, sessionsLoading = false, serverOk = true,
@@ -1195,11 +1199,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 记「这个会话刚在前台看过了」（抽屉三态图标的未读判定）：打开会话时写一次，
      * 当前会话收到 `settled` / `turn_end` 时再写一次（用户就在这个会话里，回答看完即已读）。
      */
+    /**
+     * 前台标记（R2 F-03）：settled/turn_end 只有在用户真的看着 App 时才算「已读」；
+     * 后台 SSE 还活着不代表用户读过。MainActivity 的 repeatOnLifecycle(RESUMED) 里置位。
+     */
+    fun setAppResumed(resumed: Boolean) {
+        appResumed = resumed
+    }
+
+    /**
+     * 升级后第一次拿到列表时用各自的 `updatedMs` 播种已读表（R2 F-04）：
+     * 否则本地 readAt 为空 ⇒ 所有历史会话一次性全变绿点（全未读）。
+     * 只播种「表里完全没有记录」的会话，新会话仍然正常显示未读。
+     */
+    private fun seedReadAtIfEmpty(sessions: List<SessionItem>) {
+        if (sessions.isEmpty()) return
+        val cur = _state.value.readAt
+        if (cur.isNotEmpty()) return
+        val seeded = sessions.takeLast(READ_AT_MAX_ENTRIES).associate { it.id to it.updatedMs }
+        prefs.readAt = seeded
+        _state.update { it.copy(readAt = seeded) }
+    }
+
     fun markSessionRead(id: String?) {
         val key = id?.trim().orEmpty()
         if (key.isEmpty()) return
         val cur = _state.value.readAt
-        val next = withReadAt(cur, key, System.currentTimeMillis())
+        // 本机时钟可能比服务器慢几秒：用 max(now, 该会话 updatedMs) 记已读，
+        // 否则「刚读完」的会话会一直挂着绿点（R2 F-04）。
+        val serverMs = _state.value.sessions.firstOrNull { it.id == key }?.updatedMs ?: 0L
+        val next = withReadAt(cur, key, maxOf(System.currentTimeMillis(), serverMs))
         if (next == cur) return
         prefs.readAt = next
         _state.update { it.copy(readAt = next) }
@@ -1900,13 +1929,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.value.messages.lastOrNull { it.role == "assistant" && it.text.isNotBlank() }
                         ?.let { startSpeaking(it) }
                 }
-                markSessionRead(id)
+                if (appResumed) markSessionRead(id)
                 refreshSessions()
                 refreshStats(id)
             }
 
             // 一轮结束（pi 的 turn_end）：与 settled 同口径 —— 前台看完了，抽屉上不再算未读。
-            "turn_end" -> markSessionRead(id)
+            "turn_end" -> if (appResumed) markSessionRead(id)
 
             "status" -> {
                 val status = e.optString("status")
