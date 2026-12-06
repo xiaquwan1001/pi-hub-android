@@ -98,7 +98,7 @@ fun TutorialScreen(
             Text("使用教程", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
         }
         Spacer(Modifier.height(8.dp))
-        Text("不同网络下怎么接、怎么配对", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
+        Text("从易到难：不同网络下怎么接、怎么配对", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
         Spacer(Modifier.height(6.dp))
         Text(
             "当前服务器地址：" + serverAddress.ifBlank { "（还没填）" },
@@ -133,6 +133,8 @@ fun TutorialScreen(
 /** 一个网络场景。字段顺序即屏上顺序：适用 → 主机 → 手机 → 配对 → 安全 → 排查。 */
 private data class TutorialScenario(
     val id: String,
+    /** 难度标签（从易到难）：屏上直接标在标题前，新手不用读完五种就知道先试哪个。 */
+    val level: String,
     val title: String,
     val whenToUse: String,
     val host: List<String>,
@@ -143,10 +145,16 @@ private data class TutorialScenario(
     val defaultOpen: Boolean = false,
 )
 
-/** 五种网络场景（文案短句，窄屏只换行不截断；对错都由 server 侧真实实现兜底）。 */
+/**
+ * 五种网络场景，**按从易到难排序**（与服务端 docs/FIRST-RUN.md、网页教程同一顺序口径）：
+ * 同一 WiFi → 手机热点 → Tailscale → USB 数据线（adb reverse）→ 公网反代 / Funnel。
+ * 与网页教程 web/tutorial.html 的 §1–§5 同一顺序（服务端 docs/FIRST-RUN.md 是这份顺序的详版）。
+ * 文案短句，窄屏只换行不截断；对错都由 server 侧真实实现兜底。
+ */
 private val TUTORIAL_SCENARIOS = listOf(
     TutorialScenario(
         id = "lan",
+        level = "简单",
         title = "同一 WiFi",
         whenToUse = "手机和电脑连同一个路由器",
         host = listOf(
@@ -168,7 +176,8 @@ private val TUTORIAL_SCENARIOS = listOf(
     ),
     TutorialScenario(
         id = "hotspot",
-        title = "手机热点 / USB 共享",
+        level = "简单",
+        title = "手机热点（没有共同 WiFi 时）",
         whenToUse = "没有共同 WiFi，用手机开热点给电脑",
         host = listOf(
             "pi-hub listen --host 0.0.0.0 --port 6768",
@@ -186,7 +195,8 @@ private val TUTORIAL_SCENARIOS = listOf(
     ),
     TutorialScenario(
         id = "tailscale",
-        title = "Tailscale / 组网",
+        level = "中等",
+        title = "Tailscale / 组网（外网也能连）",
         whenToUse = "不在同一网络，手机电脑都装了 Tailscale",
         host = listOf(
             "tailscale ip -4   # 形如 100.126.217.90",
@@ -204,8 +214,9 @@ private val TUTORIAL_SCENARIOS = listOf(
     ),
     TutorialScenario(
         id = "tunnel",
-        title = "SSH 隧道 / USB 调试",
-        whenToUse = "电脑只听回环，一个端口都不对外开",
+        level = "中等",
+        title = "USB 数据线（adb reverse）",
+        whenToUse = "电脑只听回环、手机就在手边：一根线，一个端口都不用对外开",
         host = listOf(
             "pi-hub listen --host 127.0.0.1 --port 6768",
             "pi-hub serve",
@@ -223,15 +234,17 @@ private val TUTORIAL_SCENARIOS = listOf(
     ),
     TutorialScenario(
         id = "proxy",
-        title = "公网反代 + HTTPS",
-        whenToUse = "要给别人临时用，必须有 https 域名",
+        level = "较难",
+        title = "公网反代 / Tailscale Funnel（HTTPS）",
+        whenToUse = "要在任何网络下用、或临时给别人用：必须走 https 域名",
         host = listOf(
             "pi-hub listen --host 127.0.0.1 --port 6768",
             "PI_HUB_TRUST_FORWARDED_FOR=1 PI_HUB_PROXY_CIDRS=127.0.0.1/32 pi-hub serve",
-            "tailscale serve --bg http://127.0.0.1:6768",
+            "tailscale serve --bg http://127.0.0.1:6768   # 只给 tailnet 内",
+            "tailscale funnel --bg http://127.0.0.1:6768  # 给公网（会同时开 serve）",
             "pi-hub pair-code   # 必须在电脑本机执行",
         ),
-        phone = "地址填 https://<域名>/（端口就是 443，不写）。",
+        phone = "地址填 https://<机器名>.<tailnet>.ts.net/ 或自己的 https://<域名>/（端口就是 443，不写）。",
         pairing = "输 6 位配对码；一次性登录码用 pi-hub web-login 在电脑上生成。",
         security = "TLS 只在反代终止；公网暴露等于把 shell 挂出去，建议同时开 TOTP 与访问控制。",
         checks = listOf(
@@ -299,7 +312,12 @@ private fun ScenarioCard(scenario: TutorialScenario, paired: Boolean) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(scenario.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
+                    Text(
+                        scenario.level + " · " + scenario.title,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.onBackground,
+                    )
                     Text(scenario.whenToUse, fontSize = 12.sp, color = c.secondary, lineHeight = 16.sp)
                 }
                 Icon(

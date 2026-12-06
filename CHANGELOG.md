@@ -5,6 +5,15 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.9.0 — 2026-12-06（versionCode 10）
+
+**教程屏：从易到难（对齐服务端首次部署文档）**
+- 五个网络场景加难度标签（简单/中等/较难）并按「同一 WiFi → 手机热点 → Tailscale → USB（adb reverse）→
+  公网反代/Funnel」排序；标题改成「从易到难：不同网络下怎么接、怎么配对」
+- 公网场景补 `tailscale funnel --bg http://127.0.0.1:6768`，并区分 Serve（只在 tailnet 内）与
+  Funnel（挂公网）的安全边界：先把 Serve 跑通、确认 TOTP/访问控制再开 Funnel
+- 顺序与服务端 `docs/FIRST-RUN.md`、网页教程 `/tutorial.html` 的 §1–§5 一致
+
 ## v0.8.0 — 2026-12-06（versionCode 9）
 
 **会话操作（r11）**
