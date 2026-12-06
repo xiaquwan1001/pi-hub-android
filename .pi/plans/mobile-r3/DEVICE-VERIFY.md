@@ -356,3 +356,23 @@ adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r3/r3-xx.png
 根因（上一轮定位，供后续排查）：手机填的是 tailnet IP `100.126.217.90:6768`，而 hub 只监听
 `127.0.0.1`（Funnel 模式），该地址无人监听 → 手机侧一律「超时」，hub 日志里连一条 `pair claim` 都没有。
 Funnel 入口（`https://xuqianhui.tail7a2807.ts.net`）从手机可达，改地址后配对即成功。
+
+## §6 华为 P40 Pro（ELS-AN00 / MDX5T20730009849，Android 12）v0.11.1 复验
+
+> 自 2026-12-06 起真机回归统一用这台 P40 Pro（vivo V2454A 退出测试；它的地址表里还留着两条
+> 永远超时的 tailnet 占位地址，等再次接线时再删）。
+
+前置：`adb -s MDX5T20730009849`，release 同签名安装（旧包 v0.9.0 是另一把钥匙签名 ⇒ 先 `uninstall`
+再装，数据清空后重新配对）。hub 是 Funnel 模式（只听回环 + `tailscale funnel`），手机走公网 HTTPS。
+
+| 用例 | 操作 | dump / 证据 |
+|---|---|---|
+| 首次连接页的端口框 | 全新安装首次进入 | `服务器地址 http://127.0.0.1:6768` + `端口 6768` + `端口（地址里没写就用它）` |
+| 用公网地址配对 | 地址填 `https://xuqianhui.tail7a2807.ts.net`，输码配对 | `已配对 · ELS-AN00 · 3fa76b60`；hub `pair claim 3fa76b60…`、`lastSeenAt=2026-12-06T14:38:30Z` 持续刷新 |
+| 公网地址能被测通 | 设置页自动测速 | `https://xuqianhui.tail7a2807.ts.net` → `3923 ms` / `4291 ms`（v0.10.1 前恒为「超时」） |
+| 端口不影响 https | 端口框 6768 → 9000 | 地址行仍是 `https://xuqianhui.tail7a2807.ts.net`（没有被改成 `:9000`），仍已连接 |
+| 新地址套默认端口 | 端口 9000，添加框输 `10.1.2.3` | 预览 `将使用 http://10.1.2.3:9000`（v0.11.1 修的就是这条：v0.11.0 预览少了端口） |
+| 服务端发现 Funnel（新特性） | 设置页点「从服务器获取可用地址」 | `手机要连：填 https://xuqianhui.tail7a2807.ts.net（公网 HTTPS 已就绪，不用改监听地址）` —— 这句只能来自 `/v1/reach` 的 `publicEntry` |
+
+诚实说明：启动后第一次 `/v1/sessions` 走公网要 4–10 s，主页在这几秒里仍显示「未连接服务器」，
+之后自动变正常；截图为 `/tmp/pi-hub-ui-r3/v2454a-*` 之外的 `p40-*`（本轮未落盘截图，证据是上面的 dump）。
