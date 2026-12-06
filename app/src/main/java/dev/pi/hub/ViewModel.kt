@@ -1290,8 +1290,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
                     withContext(Dispatchers.IO) { apiNow.prompt(id, promptText, images) }
                 } ?: run {
+                    // 排队失败不能把用户刚打的字吞掉：回填到该会话草稿（输入框由 Ui 的 draftRestore 接）。
                     _state.update {
-                        it.copy(error = "排队发送超时（${PROMPT_TIMEOUT_MS / 60_000} 分钟无响应），请检查服务端")
+                        it.copy(
+                            draftRestore = body,
+                            error = "排队发送超时（${PROMPT_TIMEOUT_MS / 60_000} 分钟无响应），请检查服务端",
+                        )
                     }
                     return@launch
                 }
@@ -1299,8 +1303,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // 只上错误横幅：往正在流的列表里插一条 error 气泡会打断当前回合的呈现。
-                _state.update { it.copy(error = e.message ?: "排队发送失败") }
+                // 只上错误横幅 + 回填文字：往正在流的列表里插 error 气泡会打断当前回合的呈现，
+                // 但用户刚打的字也不能吞（F9 复核补强）。
+                _state.update { it.copy(draftRestore = body, error = e.message ?: "排队发送失败") }
             }
         }
     }
