@@ -45,6 +45,11 @@ data class SessionItem(
     val createdAt: String?,
     val live: Boolean,
     val status: String?,
+    /**
+     * 服务端给这一行的收尾状态（PLAN ui-r11 §2 S）：`running` / `done` / `aborted` / `error`。
+     * 老服务端没有这个字段 ⇒ null（按 done 处理，抽屉上不显示红点）。
+     */
+    val lastStatus: String? = null,
 ) {
     /**
      * 列表标题回退链 `name → preview → 新会话`（PLAN ui-r10 F2）：没命名的会话显示首条用户发言
@@ -521,6 +526,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 createdAt = s.optStringOrNull("createdAt"),
                 live = s.optBoolean("live"),
                 status = s.optStringOrNull("status"),
+                lastStatus = s.optStringOrNull("lastStatus"),
             )
         }
         // 服务端旧版本会把同一 id 吐多次（不同项目目录下同名会话文件、
@@ -1004,6 +1010,86 @@ fun parseUsage(obj: JSONObject?): UsageInfo? {
 private fun JSONObject.optStringOrNull(name: String): String? =
     if (isNull(name)) null else optString(name).takeIf { it.isNotEmpty() }
 
+/**
+ * 「已读时间戳」表（PLAN ui-r11 E2）：会话 id → 本地已读的 epoch millis（抽屉三态图标据此判未读）。
+ * 会话可能成千上万，表必须封顶，只留最近读过的 [READ_AT_MAX_ENTRIES] 条。
+ *
+ * 与 [encodeDrafts] 同一套手写编码（`key \t 毫秒`，键里的 `\` / `\n` / `\t` / `\r` 转义）：
+ * `org.json` 在 JVM 单测里是空桩，纯字符串才能离线测。
+ */
+internal const val READ_AT_MAX_ENTRIES = 200
+
+internal fun encodeReadAt(map: Map<String, Long>): String {
+    if (map.isEmpty()) return ""
+    val kept = map.entries
+        .filter { it.key.isNotBlank() && it.value > 0L }
+        .sortedByDescending { it.value }
+        .take(READ_AT_MAX_ENTRIES)
+        .sortedBy { it.key }
+    return kept.joinToString("\n") { (k, v) -> "${escapeReadAt(k)}\t$v" }
+}
+
+internal fun decodeReadAt(raw: String): Map<String, Long> {
+    if (raw.isBlank()) return emptyMap()
+    val out = LinkedHashMap<String, Long>()
+    for (line in raw.split("\n")) {
+        val i = line.indexOf('\t')
+        if (i <= 0) continue
+        val key = unescapeReadAt(line.substring(0, i))
+        val ms = line.substring(i + 1).trim().toLongOrNull() ?: continue
+        if (key.isNotEmpty() && ms > 0L) out[key] = ms
+    }
+    return out
+}
+
+/** 记一条已读时间戳（纯函数：调用方负责落盘）。空 id 忽略；超上限丢最早的。 */
+internal fun withReadAt(map: Map<String, Long>, id: String, nowMs: Long): Map<String, Long> {
+    val key = id.trim()
+    if (key.isEmpty()) return map
+    val next = LinkedHashMap(map)
+    next[key] = nowMs
+    if (next.size <= READ_AT_MAX_ENTRIES) return next
+    return next.entries
+        .sortedByDescending { it.value }
+        .take(READ_AT_MAX_ENTRIES)
+        .sortedBy { it.key }
+        .associateTo(LinkedHashMap()) { it.key to it.value }
+}
+
+private fun escapeReadAt(s: String): String {
+    val sb = StringBuilder(s.length + 8)
+    for (ch in s) {
+        when (ch) {
+            '\\' -> sb.append("\\\\")
+            '\n' -> sb.append("\\n")
+            '\t' -> sb.append("\\t")
+            '\r' -> sb.append("\\r")
+            else -> sb.append(ch)
+        }
+    }
+    return sb.toString()
+}
+
+private fun unescapeReadAt(s: String): String {
+    val sb = StringBuilder(s.length)
+    var i = 0
+    while (i < s.length) {
+        val ch = s[i]
+        if (ch != '\\' || i + 1 >= s.length) {
+            sb.append(ch); i++; continue
+        }
+        when (val n = s[i + 1]) {
+            'n' -> sb.append('\n')
+            't' -> sb.append('\t')
+            'r' -> sb.append('\r')
+            '\\' -> sb.append('\\')
+            else -> sb.append(n)
+        }
+        i += 2
+    }
+    return sb.toString()
+}
+
 class Prefs(context: Context) {
     private val p: SharedPreferences = context.getSharedPreferences("pi-hub", Context.MODE_PRIVATE)
     /** 令牌类敏感值走 Keystore 加密（同一份 prefs 文件，键名不变）。 */
@@ -1078,6 +1164,11 @@ class Prefs(context: Context) {
     var drafts: Map<String, String>
         get() = decodeDrafts(p.getString("drafts", "") ?: "")
         set(v) = p.edit().putString("drafts", encodeDrafts(v)).apply()
+
+    /** 会话已读时间戳（会话 id → epoch millis，见 [encodeReadAt]）：抽屉的「完成未读」绿点判定用。 */
+    var readAt: Map<String, Long>
+        get() = decodeReadAt(p.getString("readAt", "") ?: "")
+        set(v) = p.edit().putString("readAt", encodeReadAt(v)).apply()
 
     /** 字号档位：follow / small / normal / large / xlarge / xxlarge。 */
     var fontScale: String

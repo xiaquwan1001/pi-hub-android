@@ -165,8 +165,12 @@ data class UiState(
     val uiRequests: List<UiRequest> = emptyList(),
     /** 一次性提示（如「该请求已过期」），几秒后自动消失。 */
     val uiNotice: String? = null,
-    /** `ui_notify` setStatus 的按键覆盖（statusKey → statusText），底栏显示。 */
+    /** `ui_notify` setStatus 的按键覆盖（statusKey → statusText）。r11 E3 起不再渲染成常驻底栏行。 */
     val statusOverrides: Map<String, String> = emptyMap(),
+    /** 点了折叠的 user 条目键（`entryId ?: 消息 key`，见 [collapseKeyOf]）；切会话/新建清空。 */
+    val collapsedUserKeys: Set<String> = emptySet(),
+    /** 本地已读时间戳（会话 id → epoch millis）：抽屉三态图标的「完成未读」绿点据此判定。 */
+    val readAt: Map<String, Long> = emptyMap(),
     /** 停止时从队列拿回来、待塞回输入框的文本。 */
     val draftRestore: String? = null,
     /** 导出完成、待分享的本地 HTML 路径。 */
@@ -221,6 +225,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             appInfo = initialAppInfo(),
             cacheEnabled = prefs.cacheSessions,
             cacheRetentionDays = prefs.cacheRetentionDays,
+            readAt = prefs.readAt,
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -775,9 +780,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 statusOverrides = emptyMap(),
                 turnSelection = false,
                 selectedTurnKeys = emptySet(),
+                collapsedUserKeys = emptySet(),
                 expandedWorkspace = null,
             )
         }
+        markSessionRead(session.id)
         refreshSessions()
         refreshThinking(session.id)
         refreshStats(session.id)
@@ -998,6 +1005,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 statusOverrides = emptyMap(),
                 sessionSelection = false, selectedSessionIds = emptySet(),
                 turnSelection = false, selectedTurnKeys = emptySet(),
+                collapsedUserKeys = emptySet(),
                 expandedWorkspace = null,
             )
         }
@@ -1159,6 +1167,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.autoRead = value
         _state.update { it.copy(autoRead = value) }
         if (!value) stopSpeaking()
+    }
+
+    /** 点 user 气泡折叠 / 展开（键 = `entryId ?: 消息 key`，见 [collapseKeyOf]）。 */
+    fun toggleUserCollapse(key: String) {
+        if (key.isBlank()) return
+        _state.update { s ->
+            s.copy(
+                collapsedUserKeys =
+                    if (key in s.collapsedUserKeys) s.collapsedUserKeys - key
+                    else s.collapsedUserKeys + key
+            )
+        }
+    }
+
+    /**
+     * 记「这个会话刚在前台看过了」（抽屉三态图标的未读判定）：打开会话时写一次，
+     * 当前会话收到 `settled` / `turn_end` 时再写一次（用户就在这个会话里，回答看完即已读）。
+     */
+    fun markSessionRead(id: String?) {
+        val key = id?.trim().orEmpty()
+        if (key.isEmpty()) return
+        val cur = _state.value.readAt
+        val next = withReadAt(cur, key, System.currentTimeMillis())
+        if (next == cur) return
+        prefs.readAt = next
+        _state.update { it.copy(readAt = next) }
     }
 
     fun send(text: String) {
@@ -1856,9 +1890,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.value.messages.lastOrNull { it.role == "assistant" && it.text.isNotBlank() }
                         ?.let { startSpeaking(it) }
                 }
+                markSessionRead(id)
                 refreshSessions()
                 refreshStats(id)
             }
+
+            // 一轮结束（pi 的 turn_end）：与 settled 同口径 —— 前台看完了，抽屉上不再算未读。
+            "turn_end" -> markSessionRead(id)
 
             "status" -> {
                 val status = e.optString("status")

@@ -1377,6 +1377,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     },
                     onToggleCollapsed = { path -> vm.toggleWorkspaceCollapsed(path) },
                     onAddWorkspace = { showAddWorkspace = true },
+                    onToggleAutoRead = { vm.toggleAutoRead() },
                     onSettings = {
                         vm.openSettings()
                         scope.launch { drawerState.close() }
@@ -1392,10 +1393,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             topBar = {
                 Column {
                     ChatTopBar(
-                        st = st,
                         title = st.currentTitle.ifBlank { "Pi" },
-                        autoRead = st.autoRead,
-                        onToggleAutoRead = { vm.toggleAutoRead() },
                         onMenu = { scope.launch { drawerState.open() } },
                         onNew = { vm.newChat(null) },
                     )
@@ -1411,9 +1409,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             },
             bottomBar = {
                 Column {
-                    // ui_notify setStatus 的按键覆盖（底栏一行，按 statusKey 覆盖）
-                    val statusLine = st.statusOverrides.values.filter { it.isNotBlank() }.joinToString(" · ")
-                    if (statusLine.isNotEmpty()) StatusLine(statusLine)
+                    // 「ui_notify setStatus」的按键覆盖不再占一条常驻状态行（PLAN ui-r11 E3）：
+                    // 空格子还给消息列表。错误/警告/通知横幅照旧保留。
                     st.warnBanner?.let { msg ->
                         NoticeBanner(msg, st.warnLevel) { vm.clearWarn() }
                     }
@@ -1671,23 +1668,14 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
 
 @Composable
 private fun ChatTopBar(
-    st: UiState,
     title: String,
-    autoRead: Boolean,
-    onToggleAutoRead: () -> Unit,
     onMenu: () -> Unit,
     onNew: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    // 副行 `cwd · model · status` + 连接状态点（r9 P1-6）：复现网页顶栏同一层信息，不多占高度。
-    val cwd = st.activeCwd.ifBlank { st.cwd }
-    val status = st.statusText ?: "空闲"
-    val model = st.currentModel?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "未选模型"
-    val subline = listOfNotNull(
-        cwd.takeIf { it.isNotBlank() }?.let { pathDisplayLabel(it, st.home) },
-        model,
-        status,
-    ).joinToString(" · ")
+    // PLAN ui-r11 E3：只留 菜单 / 标题 / 新对话一行。原来的副行（cwd · model · status + 连接状态点 +
+    // 状态 spinner）整行删除：它是常驻固定栏，把首屏消息区挤掉一行多的高度；
+    // 连接状态点在抽屉底部「服务器设置」行已经有，自动朗读入口移到抽屉 ⋯ 菜单（保持可达）。
     Column(Modifier.fillMaxWidth().background(c.surface).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
@@ -1706,33 +1694,8 @@ private fun ChatTopBar(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
-            IconButton(onClick = onToggleAutoRead) {
-                Icon(
-                    if (autoRead) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
-                    contentDescription = if (autoRead) "自动朗读开" else "自动朗读关",
-                    tint = if (autoRead) c.primary else c.secondary,
-                )
-            }
             IconButton(onClick = onNew) {
                 Icon(Icons.Outlined.Add, contentDescription = "新对话", tint = c.onBackground)
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(serverStatusColor(st, c)))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                subline,
-                fontSize = 11.sp,
-                color = c.secondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (st.statusText != null) {
-                CircularProgressIndicator(Modifier.size(10.dp), color = c.primary, strokeWidth = 1.5.dp)
             }
         }
     }
@@ -2294,6 +2257,11 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                     speaking = st.speakingKey == item.msg.key,
                     canFork = st.currentId != null && !st.streaming,
                     selected = turnKey != null && turnKey in st.selectedTurnKeys,
+                    // 点击折叠只在不处于轮次多选时生效（多选时单击留给选中语义，不能被折叠抢走）。
+                    collapsed = collapseKeyOf(item.msg) in st.collapsedUserKeys,
+                    onToggleCollapse = if (st.turnSelection) null else ({
+                        vm.toggleUserCollapse(collapseKeyOf(item.msg))
+                    }),
                     onSelectTurn = onSelectTurn,
                     onShareTurn = if (turnKey != null) ({ vm.shareTurn(turnKey) }) else null,
                     onSpeak = { vm.speakMessage(item.msg) },
@@ -2328,6 +2296,13 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     }
 }
 
+/**
+ * user 气泡的折叠键（PLAN ui-r11 E1）：优先 `entryId`（重新拉历史/重连后消息 key 会变），
+ * 老会话的 live 消息没有 entryId 时退回本会话内唯一的消息 key（字符串形式）。
+ */
+internal fun collapseKeyOf(msg: ChatMessage): String =
+    msg.entryId?.trim()?.takeIf { it.isNotEmpty() } ?: msg.key.toString()
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageItem(
@@ -2336,6 +2311,8 @@ private fun MessageItem(
     speaking: Boolean,
     canFork: Boolean,
     selected: Boolean = false,
+    collapsed: Boolean = false,
+    onToggleCollapse: (() -> Unit)? = null,
     onSelectTurn: (() -> Unit)? = null,
     onShareTurn: (() -> Unit)? = null,
     onSpeak: () -> Unit,
@@ -2366,10 +2343,14 @@ private fun MessageItem(
                         modifier = Modifier
                             .widthIn(max = maxWidth)
                             .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(18.dp)) else Modifier)
-                            // 单击什么都不做（阅读时点一下不应该改变状态）；长按 400ms（平台默认，与参考 App 一致）
-                            // 才开锚定触点的上下文菜单（A1-a）。
+                            // 长按 400ms（平台默认，与参考 App 一致）开锚定触点的上下文菜单（A1-a）；
+                            // r11 E1：单击 = 折叠/展开这条自己发的内容（轮次多选时 onToggleCollapse 为 null，
+                            // 单击回到「什么都不做」，不抢多选手势）。
                             .trackPressPoint(press)
-                            .combinedClickable(onClick = {}, onLongClick = { menuOpen = true }),
+                            .combinedClickable(
+                                onClick = { onToggleCollapse?.invoke() },
+                                onLongClick = { menuOpen = true },
+                            ),
                     ) {
                         Row(
                             Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -2380,8 +2361,15 @@ private fun MessageItem(
                                 fontSize = 16.sp,
                                 lineHeight = 25.sp,
                                 color = c.userText,
+                                maxLines = if (collapsed) 1 else Int.MAX_VALUE,
+                                overflow = if (collapsed) TextOverflow.Ellipsis else TextOverflow.Clip,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
+                            // 折叠态行尾的「…」标记：告诉你这气泡是被自己收起的，再点就展开。
+                            if (collapsed) {
+                                Spacer(Modifier.width(2.dp))
+                                Text("…", fontSize = 13.sp, color = c.secondary)
+                            }
                             if (selected) {
                                 Spacer(Modifier.width(6.dp))
                                 Icon(
@@ -2873,22 +2861,6 @@ private fun NoticeBanner(message: String, level: BannerLevel, onDismiss: () -> U
 }
 
 @Composable
-private fun StatusLine(text: String) {
-    val c = LocalPiColors.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(c.surfaceVariant.copy(alpha = SURFACE_TINT_ALPHA))
-            .border(1.dp, c.outline)
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(5.dp).clip(CircleShape).background(c.success))
-        Spacer(Modifier.width(7.dp))
-        Text(text, fontSize = 11.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-@Composable
 private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     val c = LocalPiColors.current
     // 8 s 后自动消失（§3.1#9）：只隐横幅，不清 st.error——抽屉状态点仍为红、状态弹窗里仍能回看
@@ -3344,6 +3316,7 @@ private fun DrawerContent(
     onExpandWorkspace: (Workspace) -> Unit,
     onToggleCollapsed: (String) -> Unit,
     onAddWorkspace: () -> Unit,
+    onToggleAutoRead: () -> Unit,
     onSettings: () -> Unit,
     onExport: () -> Unit,
     onListScroll: () -> Unit,
@@ -3391,7 +3364,11 @@ private fun DrawerContent(
                 Spacer(Modifier.weight(1f))
                 // 抽屉级操作收在三个点里，不再各占一整行（导出曾单占一行，把底部的
                 // 会话列表挤短；同粒度的工作区导出早已在各自 ⋮ 里）。
-                DrawerOverflowMenu(onExport = onExport)
+                DrawerOverflowMenu(
+                    autoRead = st.autoRead,
+                    onToggleAutoRead = onToggleAutoRead,
+                    onExport = onExport,
+                )
             }
         }
         if (st.sessionSelection) {
@@ -3486,6 +3463,7 @@ private fun DrawerContent(
                             SessionRow(
                                 session = s,
                                 active = s.id == st.currentId,
+                                readAt = st.readAt,
                                 selecting = st.sessionSelection,
                                 selected = s.id in st.selectedSessionIds,
                                 onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
@@ -3632,10 +3610,15 @@ private fun DrawerAction(label: String, icon: androidx.compose.ui.graphics.vecto
 
 /**
  * 抽屉标题行右侧的 ⋮：抽屉级（对整个客户端而不是某个工作区）的操作都放这里。
- * 现在只有「导出并分享当前会话」；以后加同类项直接往这里塞，别再往会话列表下面加整行。
+ * 现在有「导出并分享当前会话」与「自动朗读」（PLAN ui-r11 E3：顶栏不再放朗读按钮，入口收进这里）；
+ * 以后加同类项直接往这里塞，别再往会话列表下面加整行。
  */
 @Composable
-private fun DrawerOverflowMenu(onExport: () -> Unit) {
+private fun DrawerOverflowMenu(
+    autoRead: Boolean,
+    onToggleAutoRead: () -> Unit,
+    onExport: () -> Unit,
+) {
     val c = LocalPiColors.current
     var menu by remember { mutableStateOf(false) }
     Box {
@@ -3648,6 +3631,20 @@ private fun DrawerOverflowMenu(onExport: () -> Unit) {
             )
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(if (autoRead) "自动朗读：开" else "自动朗读：关", fontSize = 13.sp) },
+                leadingIcon = {
+                    Icon(
+                        if (autoRead) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                    )
+                },
+                onClick = {
+                    menu = false
+                    onToggleAutoRead()
+                },
+            )
             DropdownMenuItem(
                 text = { Text("导出并分享当前会话", fontSize = 13.sp) },
                 leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(17.dp)) },
@@ -4041,11 +4038,43 @@ private fun AddWorkspaceDialog(
     )
 }
 
+/**
+ * 抽屉会话行尾的三态图标（PLAN ui-r11 E2，用户原话：进行中=转圈、完成未读=绿点、异常退出=红点）。
+ * 枚举而不是 nullable 颜色：优先级用纯函数 [statusBadge] 定，单测不用起 Compose。
+ */
+internal enum class SessionBadge { SPINNER, ERROR, UNREAD, NONE }
+
+/**
+ * 三态优先级（高到低）：
+ * 1. `live` 且状态是 running/thinking/compacting ⇒ 转圈；
+ * 2. `lastStatus` 是 error/aborted ⇒ 红点；
+ * 3. `updatedMs > readAtMs`（本地已读时间戳之后又更新过）⇒ 绿点；
+ * 4. 否则不显示。
+ * 老服务端没有 `lastStatus`（null）按 done 处理——不能因为缺字段就把所有会话画成红点。
+ */
+internal fun statusBadge(
+    live: Boolean,
+    status: String?,
+    lastStatus: String?,
+    updatedMs: Long,
+    readAtMs: Long,
+): SessionBadge {
+    val liveStatus = status?.trim()?.lowercase()
+    if (live && (liveStatus == "running" || liveStatus == "thinking" || liveStatus == "compacting")) {
+        return SessionBadge.SPINNER
+    }
+    val last = lastStatus?.trim()?.lowercase()
+    if (last == "error" || last == "aborted") return SessionBadge.ERROR
+    if (updatedMs > readAtMs) return SessionBadge.UNREAD
+    return SessionBadge.NONE
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionRow(
     session: SessionItem,
     active: Boolean,
+    readAt: Map<String, Long>,
     selecting: Boolean = false,
     selected: Boolean = false,
     onClick: () -> Unit,
@@ -4053,6 +4082,13 @@ private fun SessionRow(
 ) {
     val c = LocalPiColors.current
     val press = remember { PressPointTracker() }
+    val badge = statusBadge(
+        live = session.live,
+        status = session.status,
+        lastStatus = session.lastStatus,
+        updatedMs = session.updatedMs,
+        readAtMs = readAt[session.id] ?: 0L,
+    )
     Row(
         Modifier
             .fillMaxWidth()
@@ -4092,7 +4128,14 @@ private fun SessionRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (session.live) {
+                if (badge == SessionBadge.SPINNER) {
+                    // 12dp 转圈：与文本基线对齐，不把行高撞大（无 track 的细环）
+                    Spacer(Modifier.width(6.dp))
+                    CircularProgressIndicator(Modifier.size(12.dp), color = c.primary, strokeWidth = 1.5.dp)
+                } else if (badge == SessionBadge.ERROR) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(c.danger))
+                } else if (badge == SessionBadge.UNREAD) {
                     Spacer(Modifier.width(6.dp))
                     Box(Modifier.size(6.dp).clip(CircleShape).background(c.success))
                 }
@@ -4221,6 +4264,7 @@ private fun WorkspaceSessionsOverlay(
                     SessionRow(
                         session = s,
                         active = s.id == st.currentId,
+                        readAt = st.readAt,
                         selecting = st.sessionSelection,
                         selected = s.id in st.selectedSessionIds,
                         onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
