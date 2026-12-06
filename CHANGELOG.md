@@ -5,7 +5,7 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
-## 未发布
+## v0.8.0 — 2026-12-06（versionCode 9）
 
 **会话操作（r11）**
 - 点击自己发出的消息可折叠成一行（行尾「…」提示），再点展开；折叠态随滚动回收不丢，切会话重置
