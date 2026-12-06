@@ -276,30 +276,33 @@ data class PluginsInfo(
     val legacy: Boolean = false,
 )
 
-fun normalizeBaseUrl(raw: String): String {
-    var s = raw.trim()
-    if (s.isEmpty()) return s
-    if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://$s"
-    return s.trimEnd('/')
-}
-
 class HubHttpException(val code: Int, message: String, val errorCode: String? = null) : IOException(message)
 
 /**
- * 地址探测的专用客户端：单地址 2 s 超时（F1）；不参与正常请求的重试/长超时口径。
+ * 地址探测的专用客户端：不参与正常请求的重试/长超时口径。
  * 真机教训（V1 实测）：复用共享连接池会捡到 adb reverse / NAT 侧已经半死的 keep-alive 连接，
  * 同一地址连测 4 次有 2 次误报「超时」。探测是廉价请求 ⇒ 池关闭 + 允许一次重连重试。
+ *
+ * 超时按 scheme 分档：回环/局域网 2 s 足够；公网 HTTPS（Tailscale Funnel / 反代）**光 TLS 握手**
+ * 实测 1.7–10.6 s（5G 下抖动极大）、整请求 2.8–10.9 s —— 用 2 s 会把手填对的地址判成「超时」
+ * （真机 V2454A 实测）。宁可多等几秒拿到真实延迟，也不要给一个会误导选路的假阴性。
  */
-private val addressProbeClient: OkHttpClient by lazy {
+private val plainProbeClient: OkHttpClient by lazy { probeClient(connect = 2, read = 2, call = 4) }
+private val httpsProbeClient: OkHttpClient by lazy { probeClient(connect = 8, read = 8, call = 20) }
+
+private fun probeClient(connect: Long, read: Long, call: Long): OkHttpClient =
     OkHttpClient.Builder()
-        .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(2, TimeUnit.SECONDS)
-        .callTimeout(2, TimeUnit.SECONDS)
+        .connectTimeout(connect, TimeUnit.SECONDS)
+        .readTimeout(read, TimeUnit.SECONDS)
+        .callTimeout(call, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         // 0 个空闲连接、1 s 后即逐出：探测绝不拿上一条链路留下的 socket。
         .connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS))
         .build()
-}
+
+/** 选探测客户端：https 走宽超时档（见 [plainProbeClient] 的注释）。 */
+private fun probeClientFor(url: String): OkHttpClient =
+    if (url.startsWith("https://", ignoreCase = true)) httpsProbeClient else plainProbeClient
 
 /**
  * 多地址测速（PLAN ui-r10 F1）：对每个地址并发 `GET {url}/v1/health`，记录毫秒数或判不可达。
@@ -318,7 +321,7 @@ suspend fun probeAddresses(urls: List<String>, token: String): List<AddressProbe
                             .header("accept", "application/json")
                             .apply { if (token.isNotBlank()) header("authorization", "Bearer $token") }
                             .build()
-                        addressProbeClient.newCall(request).execute().use { it.isSuccessful }
+                        probeClientFor(url).newCall(request).execute().use { it.isSuccessful }
                     }.getOrDefault(false)
                     AddressProbe(url, if (ok) System.currentTimeMillis() - start else null, ok)
                 }

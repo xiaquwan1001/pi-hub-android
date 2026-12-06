@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Image
@@ -274,6 +275,7 @@ fun AppRoot(vm: AppViewModel) {
                     onAddHostAddress = { vm.addHostAddressEntry(it) },
                     onSelectHostAddress = { vm.selectHostAddress(it) },
                     onRemoveHostAddress = { vm.removeHostAddress(it) },
+                    onUpdateHostAddress = { old, new -> vm.updateHostAddress(old, new) },
                     onProbeAddresses = { vm.probeAllAddresses() },
                     onSetAutoAddress = { vm.setAutoAddress(it) },
                     reachSuggestions = st.reachSuggestions,
@@ -343,6 +345,8 @@ fun ConnectScreen(
     onAddHostAddress: (String) -> Unit = {},
     onSelectHostAddress: (String) -> Unit = {},
     onRemoveHostAddress: (String) -> Unit = {},
+    /** 行内改一条已有地址：旧值 → 新值（原地替换，生效地址跟着改）。 */
+    onUpdateHostAddress: (String, String) -> Unit = { _, _ -> },
     onProbeAddresses: () -> Unit = {},
     onSetAutoAddress: (Boolean) -> Unit = {},
     /** `/v1/reach` 的「还能这样连」建议（null = 没请求过）；空表 = 没有新地址。 */
@@ -386,6 +390,9 @@ fun ConnectScreen(
     var cwd by rememberSaveable { mutableStateOf(initialCwd) }
     // 「添加地址」输入框（F1）：只往列表里加，不直接改生效地址。
     var newAddress by rememberSaveable { mutableStateOf("") }
+    // 行内编辑中的地址（null = 没在编辑）：空手滑写错 IP 的常见场景，不能逼用户删了重加。
+    var editingAddress by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingAddressText by rememberSaveable { mutableStateOf("") }
     // 生效地址：设置页以 state.baseUrl 为准（点地址行就变）；首次连接页用输入框的值。
     val effectiveUrl = if (editing) initialUrl.ifBlank { url } else url
     // 设置页可见且已配置：启动一次全量测速（F1 的「页面可见时启动一次」）。
@@ -433,16 +440,49 @@ fun ConnectScreen(
             // 多地址（F1）：地址列表 + 延迟徽标 + 选用 + 删除；输入框降为「添加地址」。
             Text("服务器地址", fontSize = 13.sp, color = c.secondary, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
             hostAddresses.forEach { addr ->
-                HostAddressRow(
-                    address = addr,
-                    active = normalizeBaseUrl(addr) == normalizeBaseUrl(effectiveUrl),
-                    latency = addressProbes
-                        .firstOrNull { normalizeBaseUrl(it.url) == normalizeBaseUrl(addr) }
-                        ?.let { formatLatency(it) },
-                    canDelete = hostAddresses.size > 1,
-                    onSelect = { onSelectHostAddress(addr) },
-                    onDelete = { onRemoveHostAddress(addr) },
-                )
+                if (editingAddress != null && normalizeBaseUrl(editingAddress!!) == normalizeBaseUrl(addr)) {
+                    // 行内编辑：改完原地替换，不用「删掉再加」
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = editingAddressText,
+                            onValueChange = { editingAddressText = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = c.onBackground,
+                                fontSize = 14.sp,
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        TextButton(
+                            onClick = {
+                                onUpdateHostAddress(addr, editingAddressText)
+                                editingAddress = null
+                            },
+                            enabled = editingAddressText.trim().isNotBlank(),
+                        ) { Text("保存", fontSize = 14.sp) }
+                        TextButton(onClick = { editingAddress = null }) {
+                            Text("取消", fontSize = 13.sp, color = c.secondary)
+                        }
+                    }
+                } else {
+                    HostAddressRow(
+                        address = addr,
+                        active = normalizeBaseUrl(addr) == normalizeBaseUrl(effectiveUrl),
+                        latency = addressProbes
+                            .firstOrNull { normalizeBaseUrl(it.url) == normalizeBaseUrl(addr) }
+                            ?.let { formatLatency(it) },
+                        canDelete = hostAddresses.size > 1,
+                        onSelect = { onSelectHostAddress(addr) },
+                        onEdit = {
+                            editingAddress = addr
+                            editingAddressText = addr
+                        },
+                        onDelete = { onRemoveHostAddress(addr) },
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -463,6 +503,25 @@ fun ConnectScreen(
                     },
                     enabled = newAddress.trim().isNotBlank(),
                 ) { Text("添加", fontSize = 14.sp) }
+            }
+            // 前缀/去重提示：输入 `1.2.3.4:6768` 会被自动补成 `http://…`，不明说的话列表里突然冒出
+            // `http://` 会让人以为填错了；重复地址也在这里说清楚（而不是点了「添加」才发现没反应）。
+            val addPreview = normalizeBaseUrl(newAddress)
+            when {
+                newAddress.isBlank() -> Unit
+                hostAddresses.any { normalizeBaseUrl(it) == addPreview } -> Text(
+                    "这条已经在列表里，重复的不会再加一条",
+                    fontSize = 11.sp,
+                    color = c.secondary,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+                addPreview != newAddress.trim() -> Text(
+                    "将使用 $addPreview",
+                    fontSize = 11.sp,
+                    color = c.secondary,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
             }
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -570,7 +629,9 @@ fun ConnectScreen(
                 Text(if (editing) "保存并连接" else "连接", fontSize = 16.sp)
             }
         }
-        if (error != null) {
+        // 去重：配对失败的文案已经显示在配对卡片里，这里不再重来一遍（同一条红字不能出现两次）
+        val pairingErrorText = (pairingState as? PairingState.Error)?.message
+        if (error != null && error != pairingErrorText) {
             Spacer(Modifier.height(12.dp))
             Text(error, color = c.danger, fontSize = 13.sp)
         }
@@ -1015,6 +1076,7 @@ private fun HostAddressRow(
     latency: String?,
     canDelete: Boolean,
     onSelect: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val c = LocalPiColors.current
@@ -1048,6 +1110,14 @@ private fun HostAddressRow(
                 latency,
                 fontSize = 11.sp,
                 color = if (latency == "超时") c.danger else c.success,
+            )
+        }
+        IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
+            Icon(
+                Icons.Outlined.Edit,
+                contentDescription = "编辑地址",
+                tint = c.secondary,
+                modifier = Modifier.size(16.dp),
             )
         }
         IconButton(onClick = onDelete, enabled = canDelete, modifier = Modifier.size(30.dp)) {

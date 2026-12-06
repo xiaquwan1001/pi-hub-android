@@ -35,6 +35,34 @@ fun pickAddress(probes: List<AddressProbe>, current: String, auto: Boolean): Str
 fun formatLatency(p: AddressProbe): String =
     if (!p.reachable || p.latencyMs == null) "超时" else "${p.latencyMs} ms"
 
+/** 开头的 scheme 串（含连续重复/混排、大小写、`http:/x` 这种漏斜杠）。 */
+private val LEADING_SCHEME = Regex("^(https?)\\s*:+/*+", RegexOption.IGNORE_CASE)
+
+/**
+ * 地址归一（纯函数，有单测）：
+ * - 没写 scheme 就补 `http://`（用户在输入框里只输 `1.2.3.4:6768` 是常态）；
+ * - **连续/混排的 scheme 只保留一个**：粘贴 `http://http://1.2.3.4` 不该变成一个打不开的地址；
+ *   混排里出现过 `https` 就按 `https` 走（用户把 https 地址又套了一层 `http://` 的常见手势）；
+ * - scheme 大小写归一（`HTTP://x` 以前会被当成「没写 scheme」再补一遍）；
+ * - 去掉尾部 `/`。空输入返回空串，调用方按「没有地址」处理。
+ */
+fun normalizeBaseUrl(raw: String): String {
+    var s = raw.trim()
+    if (s.isEmpty()) return s
+    var scheme: String? = null
+    while (true) {
+        val m = LEADING_SCHEME.find(s) ?: break
+        if (scheme == null || m.groupValues[1].equals("https", ignoreCase = true)) {
+            scheme = m.groupValues[1].lowercase() + "://"
+        }
+        s = s.substring(m.range.last + 1).trimStart()
+        if (s.isEmpty()) return s
+    }
+    s = s.trimEnd('/')
+    if (s.isEmpty()) return s
+    return (scheme ?: "http://") + s
+}
+
 /**
  * 往地址表里加一个地址（F1）：`normalizeBaseUrl` 后去重，已有就返回原表（顺序不变，避免列表跳动）。
  * 返回新表，调用方负责落盘。

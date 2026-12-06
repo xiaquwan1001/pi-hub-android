@@ -424,6 +424,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 就地改一条地址（手滑写错 IP 的常见场景）：原地替换，生效地址跟着改并重连；
+     * 改成一个已在表里的地址就等价于合并（不留重复行）。
+     */
+    fun updateHostAddress(oldRaw: String, newRaw: String) {
+        val old = normalizeBaseUrl(oldRaw)
+        val new = normalizeBaseUrl(newRaw)
+        if (new.isBlank() || old == new) return
+        val wasActive = normalizeBaseUrl(prefs.baseUrl) == old
+        // 先摘掉旧条目再加新条目：addHostAddress 负责去重与保序
+        val list = addHostAddress(prefs.hostAddresses.filterNot { normalizeBaseUrl(it) == old }, new)
+        if (list.isEmpty()) return
+        prefs.hostAddresses = list
+        if (wasActive) prefs.baseUrl = new
+        _state.update {
+            it.copy(
+                hostAddresses = list,
+                baseUrl = if (wasActive) new else it.baseUrl,
+                addressProbes = it.addressProbes.filterNot { p -> normalizeBaseUrl(p.url) == old },
+            )
+        }
+        if (wasActive) {
+            api = null
+            connect(silent = true)
+            _state.value.currentId?.let { startSse(it) }
+        }
+    }
+
     /** 删除一个地址（只剩一个时 UI 也禁用删除）；删的是生效地址就切到表里下一个。 */
     fun removeHostAddress(raw: String) {
         val url = normalizeBaseUrl(raw)
@@ -536,6 +564,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 pairingState = PairingState.Pairing,
                 baseUrl = prefs.baseUrl,
                 hostAddresses = prefs.hostAddresses,
+                // 上一次「保存并连接」留下的红字先擦掉：否则它会与配对卡片的失败文案同时出现
+                error = null,
             )
         }
         pairingJob = viewModelScope.launch {
@@ -553,7 +583,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Exception) {
-                _state.update { it.copy(pairingState = PairingState.Error(pairingErrorMessage(err))) }
+                // 失败信息只进配对状态（卡片里渲染一处）；不写 st.error，避免同一条红字出现两遍
+                _state.update { it.copy(pairingState = PairingState.Error(pairingErrorMessage(err)), error = null) }
             }
         }
     }
@@ -610,6 +641,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         is java.net.UnknownHostException -> "找不到这台电脑：检查地址和网络（同一 Wi-Fi / Tailscale）"
         is java.net.ConnectException -> "连不上 pi-hub：确认电脑上 `pi-hub serve` 在跑、地址端口对"
+        // 超时/链路中断：OkHttp 的原文（`failed to connect to /1.2.3.4 (port …) from … after 12000ms`）
+        // 在手机上要占两行，也不告诉人下一步做什么——换成中文短句 + 当前地址。
+        is java.net.SocketTimeoutException, is java.io.InterruptedIOException ->
+            "连不上 ${normalizeBaseUrl(prefs.baseUrl)}：请求超时（确认电脑上 `pi-hub serve` 在跑、地址端口对）"
+        is java.io.IOException ->
+            "连不上 ${normalizeBaseUrl(prefs.baseUrl)}：${err.message?.take(60) ?: "网络错误"}"
         else -> err.message ?: "配对失败"
     }
 

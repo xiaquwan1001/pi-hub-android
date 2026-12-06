@@ -150,4 +150,51 @@ class AddressPickTest {
         assertEquals("本机回环", reachModeLabel("loopback"))
         assertEquals("future-mode", reachModeLabel("future-mode"))
     }
+
+    // ---------- 地址归一 / 前缀去重（V2454A 真机反馈：只输 IP 会被补 http://，重复前缀没去重） ----------
+
+    @Test
+    fun normalizeAddsHttpSchemeWhenMissing() {
+        assertEquals("http://1.2.3.4:6768", normalizeBaseUrl("1.2.3.4:6768"))
+        assertEquals("http://10.0.0.5", normalizeBaseUrl("  10.0.0.5  "))
+    }
+
+    @Test
+    fun normalizeKeepsExplicitSchemeAndTrimsTrailingSlash() {
+        assertEquals("https://x.tail7a2807.ts.net", normalizeBaseUrl("https://x.tail7a2807.ts.net/"))
+        assertEquals("http://1.2.3.4:6768", normalizeBaseUrl(" http://1.2.3.4:6768/ "))
+    }
+
+    @Test
+    fun normalizeCollapsesRepeatedSchemes() {
+        assertEquals("http://1.2.3.4:6768", normalizeBaseUrl("http://http://1.2.3.4:6768"))
+        assertEquals("https://x.ts.net", normalizeBaseUrl("http://https://x.ts.net"))
+        assertEquals("https://x.ts.net", normalizeBaseUrl("https://https://x.ts.net/"))
+    }
+
+    @Test
+    fun normalizeLowercasesSchemeAndFixesMissingSlashes() {
+        assertEquals("https://x.ts.net", normalizeBaseUrl("HTTPS://x.ts.net"))
+        assertEquals("http://1.2.3.4", normalizeBaseUrl("http:/1.2.3.4"))
+    }
+
+    @Test
+    fun normalizeEmptyIsEmpty() {
+        assertEquals("", normalizeBaseUrl(""))
+        assertEquals("", normalizeBaseUrl("   "))
+        // 只写了 scheme：当「没有地址」，不要存成 http://localhost 之类的怪东西
+        assertEquals("", normalizeBaseUrl("http://"))
+    }
+
+    @Test
+    fun addDedupesRepeatedSchemeInput() {
+        // 已有 http://192.168.1.10:6768，再粘一条 http://http://192.168.1.10:6768：不再加新行
+        assertEquals(listOf(a), addHostAddress(listOf(a), "http://http://192.168.1.10:6768"))
+        assertEquals(listOf(a), addHostAddress(listOf(a), a + "/"))
+    }
+
+    @Test
+    fun addNormalizesBareAddress() {
+        assertEquals(listOf(a, "http://10.0.0.5:6768"), addHostAddress(listOf(a), "10.0.0.5:6768"))
+    }
 }

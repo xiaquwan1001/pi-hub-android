@@ -5,6 +5,20 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.10.1 — 2026-12-06（versionCode 12）
+
+**配对与地址三处新手卡点（真机 V2454A 反馈）**
+- 配对失败不再把 OkHttp 原文（`failed to connect to /1.2.3.4 (port …) from … after 12000ms`）
+  甩给用户：超时/链路中断折成中文短句 + 当前地址；开始配对时清掉上一次「保存并连接」的旧红字，
+  卡片与底部横幅同文案只渲染一处（同一条错误不再出现两遍）
+- 地址列表每行加「编辑地址」：行内改完原地替换（改的是生效地址就重连），不再逼用户「删掉再加」；
+  只剩一个地址时也能改（删除仍禁用）
+- 「添加地址」输入框实时显示归一结果「将使用 http://…」（只输 IP 会自动补方案）和
+  「这条已经在列表里」；`normalizeBaseUrl` 折叠重复/混排方案（`http://http://x` → `http://x`，
+  混排里含 https 按 https）、大小写归一（`HTTP://x` 不再被补成 `http://HTTP://x`）
+- 地址测速超时按 scheme 分档：https（Funnel/反代）6 s 连接 / 12 s 整体，不再把光 TLS 握手就要
+  2.5–4.2 s 的公网地址判成「超时」（真机实测：Funnel 入口现在读得出 2881 ms）
+
 ## v0.10.0 — 2026-12-06（versionCode 11）
 
 **设置页「从服务器获取可用地址」（对齐服务端 `/v1/reach`）**
