@@ -219,6 +219,15 @@ private fun PiPlaceholder(text: String, fontSize: TextUnit = PH_FONT_SIZE) {
 fun AppRoot(vm: AppViewModel) {
     val st by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // 多地址测速（F1）：回前台且已配置就测一轮（页面可见的另一次在 ConnectScreen 里触发）。
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, st.configured) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && st.configured) vm.probeAllAddresses()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     PiTheme {
         // 字号四档：只缩放 sp 文字（fontScale），dp 布局不变
         PiFontScaleProvider(st.fontScale) {
@@ -251,7 +260,17 @@ fun AppRoot(vm: AppViewModel) {
                     error = st.error,
                     fontScale = st.fontScale,
                     onSetFontScale = { vm.setFontScale(it) },
+                    onSetFontScaleFollow = { vm.setFontScaleFollow(it) },
                     onConnect = { u, t, c -> vm.saveConfig(u, t, c) },
+                    hostAddresses = st.hostAddresses,
+                    addressProbes = st.addressProbes,
+                    probingAddresses = st.probingAddresses,
+                    autoAddress = st.autoAddress,
+                    onAddHostAddress = { vm.addHostAddressEntry(it) },
+                    onSelectHostAddress = { vm.selectHostAddress(it) },
+                    onRemoveHostAddress = { vm.removeHostAddress(it) },
+                    onProbeAddresses = { vm.probeAllAddresses() },
+                    onSetAutoAddress = { vm.setAutoAddress(it) },
                     onBack = { vm.closeSettings() },
                     pairingState = st.pairingState,
                     deviceId = st.deviceId,
@@ -302,8 +321,18 @@ fun ConnectScreen(
     error: String?,
     fontScale: String,
     onSetFontScale: (String) -> Unit,
+    onSetFontScaleFollow: (Boolean) -> Unit,
     onConnect: (String, String, String) -> Unit,
     onBack: () -> Unit,
+    hostAddresses: List<String> = emptyList(),
+    addressProbes: List<AddressProbe> = emptyList(),
+    probingAddresses: Boolean = false,
+    autoAddress: Boolean = true,
+    onAddHostAddress: (String) -> Unit = {},
+    onSelectHostAddress: (String) -> Unit = {},
+    onRemoveHostAddress: (String) -> Unit = {},
+    onProbeAddresses: () -> Unit = {},
+    onSetAutoAddress: (Boolean) -> Unit = {},
     pairingState: PairingState,
     deviceId: String,
     deviceName: String,
@@ -335,6 +364,12 @@ fun ConnectScreen(
     var token by rememberSaveable { mutableStateOf(initialToken) }
     // 默认工作目录不再预设个人路径（出厂为空，由用户/工作区决定）
     var cwd by rememberSaveable { mutableStateOf(initialCwd) }
+    // 「添加地址」输入框（F1）：只往列表里加，不直接改生效地址。
+    var newAddress by rememberSaveable { mutableStateOf("") }
+    // 生效地址：设置页以 state.baseUrl 为准（点地址行就变）；首次连接页用输入框的值。
+    val effectiveUrl = if (editing) initialUrl.ifBlank { url } else url
+    // 设置页可见且已配置：启动一次全量测速（F1 的「页面可见时启动一次」）。
+    LaunchedEffect(editing) { if (editing) onProbeAddresses() }
 
     Column(
         Modifier
@@ -374,7 +409,54 @@ fun ConnectScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        Field("服务器地址", url, { url = it }, placeholder = UiCopy.serverUrl)
+        if (editing) {
+            // 多地址（F1）：地址列表 + 延迟徽标 + 选用 + 删除；输入框降为「添加地址」。
+            Text("服务器地址", fontSize = 13.sp, color = c.secondary, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
+            hostAddresses.forEach { addr ->
+                HostAddressRow(
+                    address = addr,
+                    active = normalizeBaseUrl(addr) == normalizeBaseUrl(effectiveUrl),
+                    latency = addressProbes
+                        .firstOrNull { normalizeBaseUrl(it.url) == normalizeBaseUrl(addr) }
+                        ?.let { formatLatency(it) },
+                    canDelete = hostAddresses.size > 1,
+                    onSelect = { onSelectHostAddress(addr) },
+                    onDelete = { onRemoveHostAddress(addr) },
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = newAddress,
+                    onValueChange = { newAddress = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { PiPlaceholder("添加地址（校园网 / Tailscale…）") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
+                )
+                Spacer(Modifier.width(8.dp))
+                TextButton(
+                    onClick = {
+                        onAddHostAddress(newAddress)
+                        newAddress = ""
+                    },
+                    enabled = newAddress.trim().isNotBlank(),
+                ) { Text("添加", fontSize = 14.sp) }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onProbeAddresses, enabled = !probingAddresses) {
+                    Text(if (probingAddresses) "测速中…" else "全部测速", fontSize = 13.sp)
+                }
+                Spacer(Modifier.weight(1f))
+                Text("自动选最快", fontSize = 13.sp, color = c.onBackground)
+                Spacer(Modifier.width(6.dp))
+                Switch(checked = autoAddress, onCheckedChange = onSetAutoAddress)
+            }
+        } else {
+            Field("服务器地址", url, { url = it }, placeholder = UiCopy.serverUrl)
+        }
         Spacer(Modifier.height(12.dp))
         // 首选路径：6 位码配对（PLAN auth-simple §1.5）；主令牌退到下面的「高级 / 回退」。
         DevicePairingCard(
@@ -382,7 +464,7 @@ fun ConnectScreen(
             deviceId = deviceId,
             deviceName = deviceName,
             pairedAt = pairedAt,
-            onClaim = { code -> onClaimPairing(url, code) },
+            onClaim = { code -> onClaimPairing(effectiveUrl, code) },
             onUnpair = onUnpair,
         )
         Spacer(Modifier.height(12.dp))
@@ -399,21 +481,30 @@ fun ConnectScreen(
         Field("默认工作目录", cwd, { cwd = it }, placeholder = UiCopy.cwd)
         Spacer(Modifier.height(20.dp))
 
-        // 字号四档：跟随系统 / 小 / 标准 / 大 / 特大（只缩放 sp，dp 布局不变）
-        Text("字号", fontSize = 13.sp, color = c.secondary, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
-        // 分两行摆：5 个 chip 一行会溢出（特大被裁掉一半），横滑又看不出可以滑
-        listOf(
-            "follow" to "跟随系统",
-            "small" to "小",
-            "normal" to "标准",
-            "large" to "大",
-            "xlarge" to "特大",
-        ).chunked(3).forEach { row ->
+        // 字号（F5）：「跟随系统」开关 + 关掉时一排横滑档位 chips（只缩放 sp，dp 布局不变）
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("字号", fontSize = 13.sp, color = c.secondary)
+            Spacer(Modifier.weight(1f))
+            Text("跟随系统", fontSize = 13.sp, color = c.onBackground)
+            Spacer(Modifier.width(6.dp))
+            Switch(
+                checked = fontScale == "follow",
+                onCheckedChange = onSetFontScaleFollow,
+            )
+        }
+        if (fontScale != "follow") {
+            // 单行横滑：窄屏/特大字号下 5 个 chip 不换行也不被裁（与底栏 chip 同口径）
             Row(
-                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                row.forEach { (mode, label) ->
+                listOf(
+                    "small" to "小",
+                    "normal" to "标准",
+                    "large" to "大",
+                    "xlarge" to "特大",
+                    "xxlarge" to "特大+",
+                ).forEach { (mode, label) ->
                     FilterChip(
                         selected = fontScale == mode,
                         onClick = { onSetFontScale(mode) },
@@ -434,9 +525,9 @@ fun ConnectScreen(
         Spacer(Modifier.height(20.dp))
 
         Button(
-            onClick = { onConnect(url, token, cwd) },
+            onClick = { onConnect(effectiveUrl, token, cwd) },
             // 已配对设备不靠主令牌也能连：token 空但设备令牌在就行（PLAN §4）。
-            enabled = !checking && url.trim().isNotBlank() &&
+            enabled = !checking && effectiveUrl.trim().isNotBlank() &&
                 (token.trim().isNotBlank() || pairingState == PairingState.Paired),
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = RoundedCornerShape(14.dp),
@@ -812,6 +903,63 @@ private fun Field(
 /* ------------------------------- 设备配对 ------------------------------- */
 
 /**
+ * 多地址列表的一行（F1）：完整 URL + 延迟徽标 + 选中点 + 删除。
+ * 点整行 = 手动选用（立即写 baseUrl 并重建连接）；只剩一个地址时删除禁用。
+ */
+@Composable
+private fun HostAddressRow(
+    address: String,
+    active: Boolean,
+    latency: String?,
+    canDelete: Boolean,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) c.surfaceVariant else Color.Transparent)
+            .clickable(onClick = onSelect)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (active) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+            contentDescription = if (active) "当前生效地址" else "未选中",
+            tint = if (active) c.primary else c.secondary,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            address,
+            fontSize = 13.sp,
+            color = c.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (latency != null) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                latency,
+                fontSize = 11.sp,
+                color = if (latency == "超时") c.danger else c.success,
+            )
+        }
+        IconButton(onClick = onDelete, enabled = canDelete, modifier = Modifier.size(30.dp)) {
+            Icon(
+                Icons.Outlined.DeleteOutline,
+                contentDescription = "删除地址",
+                tint = if (canDelete) c.secondary else c.outline,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+/**
  * 设置页「设备配对」卡片（PLAN auth-simple §1.5）：输入电脑上显示的 6 位码 → 一次 claim → 已配对。
  * 令牌由手机自己生成（32 B 随机）并存进 Keystore 加密的 prefs；不再需要签名密钥、也不用在 SSH 里批准。
  */
@@ -827,6 +975,29 @@ private fun DevicePairingCard(
     val c = LocalPiColors.current
     // 输入框内容随卡片生命周期保存（旋转/切后台不丢），配对成功后清空。
     var code by rememberSaveable { mutableStateOf("") }
+    // 已配对时输入框默认不出现（F4）：必须先点「重新配对」才展开。
+    var repair by rememberSaveable { mutableStateOf(false) }
+    var confirmUnpair by rememberSaveable { mutableStateOf(false) }
+    if (confirmUnpair) {
+        AlertDialog(
+            onDismissRequest = { confirmUnpair = false },
+            title = { Text("解除本机配对？", fontSize = 16.sp) },
+            text = {
+                Text(
+                    "本机会忘掉设备令牌，下次要重新输 6 位码。电脑端的设备记录仍在（彻底作废用 pi-hub devices --revoke）。",
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmUnpair = false
+                    repair = false
+                    onUnpair()
+                }) { Text("解除配对", color = c.danger, fontSize = 13.sp) }
+            },
+            dismissButton = { TextButton(onClick = { confirmUnpair = false }) { Text("取消", fontSize = 13.sp) } },
+        )
+    }
     Surface(
         color = c.surface,
         shape = RoundedCornerShape(14.dp),
@@ -857,73 +1028,109 @@ private fun DevicePairingCard(
 
             when (state) {
                 is PairingState.Paired -> {
-                    Text(
-                        "${deviceName.ifBlank { "本机" }} · ${deviceId.take(8)}",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = c.onBackground,
-                    )
-                    if (pairedAt > 0) {
-                        val whenText = java.time.Instant.ofEpochMilli(pairedAt)
-                            .atZone(ZoneId.systemDefault())
-                            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                        Text("配对于 $whenText（设备令牌已加密存本机）", fontSize = 12.sp, color = c.secondary)
-                    }
-                    Text(
-                        "服务端记录仍在：丢了手机/要彻底作废，在电脑上执行 pi-hub devices --revoke ${deviceId.take(8)}",
-                        fontSize = 12.sp,
-                        color = c.secondary,
-                        lineHeight = 17.sp,
-                    )
-                    TextButton(onClick = onUnpair) { Text("解除本机配对", color = c.danger, fontSize = 13.sp) }
-                }
-
-                else -> {
-                    val busy = state is PairingState.Pairing
-                    Text(
-                        "在电脑上打开 pi-hub，屏幕/终端会显示一个 6 位配对码（5 分钟内有效、只能用一次），输在下面。",
-                        fontSize = 12.sp,
-                        color = c.onBackground,
-                        lineHeight = 17.sp,
-                    )
-                    OutlinedTextField(
-                        value = code,
-                        onValueChange = { input -> code = input.filter { it.isDigit() }.take(6) },
-                        singleLine = true,
-                        enabled = !busy,
-                        placeholder = { PiPlaceholder(UiCopy.pairCode, fontSize = 15.sp) },
-                        textStyle = androidx.compose.ui.text.TextStyle(
+                    // F4：已配对时只留一行摘要 + 两个链接，不摆输入框/配对按钮。
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "已配对 · ${deviceName.ifBlank { "本机" }} · ${deviceId.take(8)}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
                             color = c.onBackground,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 6.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        ),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Button(
-                        onClick = { onClaim(code) },
-                        enabled = !busy && code.length == 6,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (busy) {
-                            CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                        } else {
-                            Text("配对", fontSize = 14.sp)
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (pairedAt > 0) {
+                            val whenText = java.time.Instant.ofEpochMilli(pairedAt)
+                                .atZone(ZoneId.systemDefault())
+                                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                            Text(whenText, fontSize = 11.sp, color = c.secondary)
                         }
                     }
-                    if (state is PairingState.Error) {
-                        Text(state.message, fontSize = 12.sp, color = c.danger, lineHeight = 17.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { repair = !repair }) {
+                            Text(if (repair) "取消重新配对" else "重新配对", fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { confirmUnpair = true }) {
+                            Text("解除本机配对", color = c.danger, fontSize = 13.sp)
+                        }
                     }
                 }
+
+                else -> PairCodeForm(
+                    state = state,
+                    code = code,
+                    onCode = { code = it },
+                    onClaim = onClaim,
+                )
+            }
+
+            // 展开后的重新配对（F4）：输入框/按钮只在这里出现，已配对摘要区永远没有。
+            if (state is PairingState.Paired && repair) {
+                PairCodeForm(
+                    state = state,
+                    code = code,
+                    onCode = { code = it },
+                    onClaim = { c2 ->
+                        repair = false
+                        onClaim(c2)
+                    },
+                )
             }
         }
+    }
+}
+
+/** 6 位配对码表单（未配对卡片与「重新配对」共用）：输入框 + 配对按钮 + 错误文言。 */
+@Composable
+private fun PairCodeForm(
+    state: PairingState,
+    code: String,
+    onCode: (String) -> Unit,
+    onClaim: (String) -> Unit,
+) {
+    val c = LocalPiColors.current
+    val busy = state is PairingState.Pairing
+    Text(
+        "在电脑上打开 pi-hub，屏幕/终端会显示一个 6 位配对码（5 分钟内有效、只能用一次），输在下面。",
+        fontSize = 12.sp,
+        color = c.onBackground,
+        lineHeight = 17.sp,
+    )
+    OutlinedTextField(
+        value = code,
+        onValueChange = { input -> onCode(input.filter { it.isDigit() }.take(6)) },
+        singleLine = true,
+        enabled = !busy,
+        placeholder = { PiPlaceholder(UiCopy.pairCode, fontSize = 15.sp) },
+        textStyle = androidx.compose.ui.text.TextStyle(
+            color = c.onBackground,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 6.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        ),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            keyboardType = KeyboardType.Number,
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Button(
+        onClick = { onClaim(code) },
+        enabled = !busy && code.length == 6,
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        if (busy) {
+            CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+        } else {
+            Text("配对", fontSize = 14.sp)
+        }
+    }
+    if (state is PairingState.Error) {
+        Text(state.message, fontSize = 12.sp, color = c.danger, lineHeight = 17.sp)
     }
 }
 
