@@ -262,6 +262,12 @@ fun AppRoot(vm: AppViewModel) {
                     versionName = st.appInfo.versionName,
                     onOpenAbout = { vm.openAbout() },
                     onOpenTutorial = { vm.openTutorial() },
+                    cacheEnabled = st.cacheEnabled,
+                    cacheRetentionDays = st.cacheRetentionDays,
+                    cacheStats = st.cacheStats,
+                    onSetCacheEnabled = { vm.setCacheEnabled(it) },
+                    onSetCacheRetention = { vm.setCacheRetentionDays(it) },
+                    onClearCache = { vm.clearCacheNow() },
                 )
                 else -> Box(Modifier.fillMaxSize()) {
                     MainScreen(vm, st)
@@ -307,6 +313,12 @@ fun ConnectScreen(
     versionName: String,
     onOpenAbout: () -> Unit,
     onOpenTutorial: () -> Unit,
+    cacheEnabled: Boolean = true,
+    cacheRetentionDays: Int = 7,
+    cacheStats: CacheStats = CacheStats(),
+    onSetCacheEnabled: (Boolean) -> Unit = {},
+    onSetCacheRetention: (Int) -> Unit = {},
+    onClearCache: () -> Unit = {},
 ) {
     val c = LocalPiColors.current
     // 这一屏含 token / 服务器地址：截图、录屏、最近任务缩略图都不该带出去（A2-P0-4）。
@@ -411,6 +423,15 @@ fun ConnectScreen(
             }
         }
         Spacer(Modifier.height(20.dp))
+        SessionCacheSection(
+            enabled = cacheEnabled,
+            retentionDays = cacheRetentionDays,
+            stats = cacheStats,
+            onSetEnabled = onSetCacheEnabled,
+            onSetRetention = onSetCacheRetention,
+            onClear = onClearCache,
+        )
+        Spacer(Modifier.height(20.dp))
 
         Button(
             onClick = { onConnect(url, token, cwd) },
@@ -450,6 +471,77 @@ fun ConnectScreen(
         // 教程入口：「配对 / 换网络」是这一屏最需要的帮助，紧接在「关于」下面
         TutorialEntryRow(onOpen = onOpenTutorial)
         Spacer(Modifier.height(32.dp))
+    }
+}
+
+/**
+ * 会话本地缓存（设置页）：开关 + 自动清理档位 + 立即清理 + 用量。
+ *
+ * 缓存让「打开用过的会话」先出内容再联网；正文属于隐私面，所以关掉时**同时清空**已缓存内容
+ * （见 AppViewModel.setCacheEnabled），清理档位按「最后使用时刻」判（`cacheExpired`）。
+ */
+@Composable
+private fun SessionCacheSection(
+    enabled: Boolean,
+    retentionDays: Int,
+    stats: CacheStats,
+    onSetEnabled: (Boolean) -> Unit,
+    onSetRetention: (Int) -> Unit,
+    onClear: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    HorizontalDivider(color = c.outline)
+    Spacer(Modifier.height(14.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("本地缓存会话", fontSize = 14.sp, color = c.onBackground)
+            Text(
+                "打开用过的会话先显示缓存内容，再后台拉最新；关掉会清空已缓存内容",
+                fontSize = 12.sp,
+                color = c.secondary,
+                lineHeight = 17.sp,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = enabled,
+            onCheckedChange = onSetEnabled,
+            colors = SwitchDefaults.colors(checkedTrackColor = c.primary),
+        )
+    }
+    Spacer(Modifier.height(10.dp))
+    Text("自动清理", fontSize = 12.sp, color = c.secondary)
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 0 = 不自动清理；其余是「超过 N 天没打开就清」
+        listOf(0 to "不自动清理", 7 to "7 天未用", 30 to "30 天未用").forEach { (days, label) ->
+            FilterChip(
+                selected = retentionDays == days,
+                onClick = { onSetRetention(days) },
+                enabled = enabled,
+                label = { Text(label, fontSize = 13.sp) },
+            )
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            when {
+                !enabled -> "缓存已关闭"
+                stats.isEmpty -> "还没有缓存"
+                stats.oldestAgeDays > 0 -> "已缓存 ${stats.sessions} 个会话 · ${formatBytes(stats.bytes)} · 最旧 ${stats.oldestAgeDays} 天"
+                else -> "已缓存 ${stats.sessions} 个会话 · ${formatBytes(stats.bytes)}"
+            },
+            fontSize = 12.sp,
+            color = c.secondary,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { onClear() }, enabled = !stats.isEmpty) {
+            Text("立即清理", fontSize = 13.sp, color = if (stats.isEmpty) c.secondary else c.primary)
+        }
     }
 }
 
@@ -1900,6 +1992,19 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
             if (atBottom && !alreadyThere) runCatching { listState.scrollToItem(0) }
         }
     }
+    // 往上翻到「加载更早」那一条可见时就自动拉一页（不用点按钮）：
+    // 判据是 layoutInfo 里出现 index >= display.size 的条目（display 之后只有 more-history 一项）。
+    // loadingMoreHistory 参与判断，避免一次滚动连发多页请求。
+    val nearTop by remember(display.size) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            info.visibleItemsInfo.any { it.index >= display.size } &&
+                info.totalItemsCount > 0
+        }
+    }
+    LaunchedEffect(nearTop, st.historyTruncated, st.loadingMoreHistory, st.currentId) {
+        if (nearTop && st.historyTruncated && !st.loadingMoreHistory) vm.loadEarlier()
+    }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -1948,7 +2053,7 @@ private fun MessageList(st: UiState, vm: AppViewModel) {
                     if (st.loadingMoreHistory) {
                         CircularProgressIndicator(Modifier.size(16.dp), color = LocalPiColors.current.primary, strokeWidth = 2.dp)
                     } else {
-                        TextButton(onClick = { vm.loadFullHistory() }) {
+                        TextButton(onClick = { vm.loadEarlier() }) {
                             Text("加载更早的消息", fontSize = 13.sp, color = LocalPiColors.current.primary)
                         }
                     }
@@ -2149,7 +2254,12 @@ private fun ProcessItem(
     val c = LocalPiColors.current
     // null = 跟默认（运行中展开、结束后折叠）；非 null = 用户手动点过
     var override by remember(group.key) { mutableStateOf<Boolean?>(null) }
-    val expanded = override ?: group.active
+    // 运行中自动展开过就**不再**在结束时自动折叠：正读着的过程（思考/工具输出）整段消失会让
+    // 阅读位置突然跳到别处。之后折不折只由用户点（标题行 / 思考正文 / 底部「收起过程」三处都行）。
+    var autoExpandedOnce by remember(group.key) { mutableStateOf(group.active) }
+    LaunchedEffect(group.key, group.active) { if (group.active) autoExpandedOnce = true }
+    val expanded = override ?: (group.active || autoExpandedOnce)
+    val collapse: () -> Unit = { override = false }
     // 只有正在流式的那条 assistant 读草稿 flow：其余行不订阅，token 不会触发整组重组
     val liveReasoningKey = group.messages.lastOrNull { it.role == "assistant" && it.streaming }?.key
     Column(Modifier.fillMaxWidth()) {
@@ -2195,25 +2305,60 @@ private fun ProcessItem(
             ) {
                 group.messages.forEach { msg ->
                     when (msg.role) {
+                        // 思考正文本身也可点折叠：过程很长时不必翻回标题行才能收起
                         "assistant" -> if (msg.reasoning.isNotBlank()) {
-                            ProcessReasoning(msg, draftFlow = draftFlow, live = msg.key == liveReasoningKey)
+                            ProcessReasoning(
+                                msg,
+                                draftFlow = draftFlow,
+                                live = msg.key == liveReasoningKey,
+                                onCollapse = collapse,
+                            )
                         }
                         "tool" -> ToolRow(msg) { onExpand(msg.key) }
                         "toolResult" -> ToolResultRow(msg) { onExpand(msg.key) }
                     }
+                }
+                // 底部再给一个收起入口：读到底就不用往回翻（这就是「必须翻回顶部」的修复）
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = collapse)
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("收起过程", fontSize = 12.sp, color = c.secondary)
+                    Spacer(Modifier.weight(1f))
+                    Icon(
+                        Icons.Outlined.ExpandLess,
+                        contentDescription = "收起过程",
+                        tint = c.secondary,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
         }
     }
 }
 
-/** 过程组里的一段思考正文（流式的那条直接读草稿 flow）。 */
+/** 过程组里的一段思考正文（流式的那条直接读草稿 flow）；点正文 = 收起整个过程。 */
 @Composable
-private fun ProcessReasoning(msg: ChatMessage, draftFlow: StateFlow<StreamDraft?>, live: Boolean) {
+private fun ProcessReasoning(
+    msg: ChatMessage,
+    draftFlow: StateFlow<StreamDraft?>,
+    live: Boolean,
+    onCollapse: () -> Unit = {},
+) {
     val c = LocalPiColors.current
     val draft by if (live) draftFlow.collectAsStateWithLifecycle() else remember { mutableStateOf<StreamDraft?>(null) }
     val text = if (live && draft?.key == msg.key && draft!!.reasoning.isNotBlank()) draft!!.reasoning else msg.reasoning
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onCollapse)
+            .padding(horizontal = 4.dp),
+    ) {
         Text("思考", fontSize = 11.sp, color = c.secondary)
         Spacer(Modifier.height(2.dp))
         Text(text, fontSize = 13.sp, lineHeight = 20.sp, color = c.secondary, modifier = Modifier.fillMaxWidth())
@@ -2257,13 +2402,28 @@ private fun messageMenuActions(
 private fun ReasoningBlock(msg: ChatMessage) {
     val c = LocalPiColors.current
     var expanded by remember(msg.key) { mutableStateOf(false) }
-    val showContent = expanded || (msg.streaming && msg.text.isBlank())
+    // 思考正文一旦自动显示过就保持显示：正文一开始流，「思考」整块突然收起会把阅读位置顶飞
+    // （用户报的「段落结束 + 文档重排导致跳变」）。收起只由用户点标题行。
+    var autoShownOnce by remember(msg.key) { mutableStateOf(msg.streaming && msg.text.isBlank()) }
+    LaunchedEffect(msg.streaming, msg.text.isBlank()) {
+        if (msg.streaming && msg.text.isBlank()) autoShownOnce = true
+    }
+    val showContent = expanded || autoShownOnce
+    // 两处折叠入口：标题行（切换）+ 正文本身（点了就收起）。思考很长时不用翻回标题行才能收。
+    val toggle: () -> Unit = {
+        if (showContent) {
+            expanded = false
+            autoShownOnce = false
+        } else {
+            expanded = true
+        }
+    }
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
-                .clickable { expanded = !expanded }
+                .clickable(onClick = toggle)
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -2292,6 +2452,8 @@ private fun ReasoningBlock(msg: ChatMessage) {
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = toggle)
                     .padding(top = 4.dp)
                     .border(0.dp, Color.Transparent, RoundedCornerShape(10.dp))
             ) {

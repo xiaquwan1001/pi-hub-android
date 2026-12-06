@@ -5,6 +5,43 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.7.0 — 2026-12-06（versionCode 8）
+
+会话打开变快（本地缓存 + 增量往上翻）、宽表格横滑、过程折叠三处入口、流式不再自动折叠。
+对应服务端契约：`pi-hub v0.7.0` 的 `GET /v1/sessions/:id/history?limit&before`（`hasMore/total/nextBefore`，
+页边界对齐 user 消息；游标失效 → `409 stale_history_cursor`）。
+
+**会话加载（P0）**
+- 首屏仍只拉最新 60 条，但服务端现在支持 `before` 游标：往上翻到「加载更早」时**只拉一页并插到列表前面**，
+  不再 `limit=0` 全量重拉。更早一页的 key 落在已有 key 之下（`planOlderKeys`）⇒ 已有条目的 key 不变，
+  LazyColumn 不重建，展开状态与滚动位置都不跳
+- 往上翻到列表顶部会自动拉下一页（`nearTop`），按钮保留作兜底
+- 老服务端（无 `hasMore`）或游标失效（压缩/分叉）⇒ 自动退回全量重拉，行为与旧版一致
+
+**会话本地缓存（P0）**
+- 打开过的会话缓存在 `filesDir/history-cache/<id>-<hash>.json`（服务端原始消息 + `hasMore/total`）；
+  再次打开**先出缓存内容**，再后台拉最新一页，按重叠 `entryId` 合并（缓存的更早部分保留）
+- 设置页新增「本地缓存会话」：开关（关掉同时清空已缓存内容）+ 自动清理档位（不自动清理 / 7 天未用 / 30 天未用）
+  + 立即清理 + 用量（会话数 / 占用 / 最旧天数）。淘汰按缓存文件 mtime（= 最后一次打开）判，不是会话 updatedAt
+- 拉最新失败但有缓存时，列表照常显示缓存内容，只加一行橙字说明（不再整屏报错）
+
+**表格渲染（P1）**
+- 宽表格改成**横向滚动**：每列按内容量宽度（`TABLE_CELL_MIN..MAX` + 实测文本宽度），整表包在 `horizontalScroll` 里；
+  不再 `weight(1f)` 平分宽度（窄屏曾把中文挤成一列一字）
+- 列不足补空、超出表头列数的格子并进最后一列（不丢内容）
+
+**过程折叠 / 流式稳定（P1）**
+- 思考正文本身可点收起；过程组底部新增「收起过程」——不用再翻回标题行（`ProcessItem` 三处入口）
+- 流式光标内联到最后一段正文（`▍` 不再单独占一行：流式结束时整行消失会让下面全部上移）
+- 运行中自动展开过的过程组、自动显示过的思考正文，**流式结束时不再自动折叠**（避免阅读中被顶飞）；
+  收起只由用户点
+
+**测试与门禁**
+- 新增 `HistoryPagingTest`（13 条）：`mergeNewestPage` 重叠/无重叠/缺 id、`planOlderKeys` 单调与唯一、
+  `cacheExpired` 档位、`cacheFileName` 安全字符与撞名
+- `check-ui.sh` 新增 22~27 六组静态检查（表格横滑/分页契约/缓存开关与清空/折叠入口/光标内联/单测覆盖）
+- 真机验收：`.pi/plans/mobile-r10/DEVICE-VERIFY.md`（ELS-AN00，含分页 60→92、离线缓存、表格横滑 613px 位移）
+
 ## v0.6.0 — 2026-12-06（versionCode 7）
 
 跨端一致性修复（按 `.pi/plans/consistency-audit/AUDIT.md` 的 P0/P1）。对应提交：`0a2c47f`。

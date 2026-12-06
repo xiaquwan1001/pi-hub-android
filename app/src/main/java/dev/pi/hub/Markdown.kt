@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -261,24 +264,28 @@ fun MarkdownText(
 ) {
     val cache = remember { MarkdownBlockCache() }
     val blocks = remember(text) { cache.blocksFor(text) }
+    // 流式光标内联到最后一段正文里（不再单独占一行）：单独一行会在流式结束时整行消失，
+    // 让下面的一切突然上移一行 —— 这正是「生成结束 / 段落定稿时位置跳变」的来源之一。
+    val lastIndex = blocks.lastIndex
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         blocks.forEachIndexed { index, block ->
             // 按 block 缓存：流式期间只有末尾那个 block 内容变化，前面的 block 内容不变 → 复用已构造好的
             // AnnotatedString，不再每帧重建整段回答。key 里再加 index：同一段 markdown 里可能有两条
             // 完全相同的 block（如重复的 bullet 行），只用 block 作 key 会让兄弟节点撞 key。
             key(index, block) {
+                val cursor = streaming && index == lastIndex
                 when (block) {
                     is MdBlock.Code -> CodeBlock(block, codeBg, textColor = color)
                     is MdBlock.Table -> TableBlock(block, linkColor, codeBg, color)
                     is MdBlock.Heading -> Text(
-                        inlineText(block.text, linkColor, codeBg),
+                        inlineText(block.text, linkColor, codeBg, cursor),
                         fontSize = when (block.level) { 1 -> 22.sp; 2 -> 19.sp; else -> 17.sp },
                         fontWeight = FontWeight.SemiBold,
                         lineHeight = 28.sp,
                         color = color,
                     )
                     is MdBlock.Para -> Text(
-                        inlineText(block.text, linkColor, codeBg),
+                        inlineText(block.text, linkColor, codeBg, cursor),
                         fontSize = 16.sp,
                         lineHeight = 26.sp,
                         color = color,
@@ -292,7 +299,7 @@ fun MarkdownText(
                             modifier = Modifier.width(22.dp),
                         )
                         Text(
-                            inlineText(block.text, linkColor, codeBg),
+                            inlineText(block.text, linkColor, codeBg, cursor),
                             fontSize = 16.sp,
                             lineHeight = 26.sp,
                             color = color,
@@ -308,7 +315,7 @@ fun MarkdownText(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            inlineText(block.text, linkColor, codeBg),
+                            inlineText(block.text, linkColor, codeBg, cursor),
                             fontSize = 15.sp,
                             lineHeight = 24.sp,
                             color = color.copy(alpha = 0.8f),
@@ -325,46 +332,132 @@ fun MarkdownText(
                 }
             }
         }
-        if (streaming) {
-            Text("▍", fontSize = 16.sp, lineHeight = 26.sp, color = linkColor)
-        }
     }
 }
 
-/** inline 的解析结果按（文本 + 颜色）缓存：同一 block 的旧内容在重组时不再重新扫一遍。 */
+/**
+ * inline 的解析结果按（文本 + 颜色 + 光标）缓存：同一 block 的旧内容在重组时不再重新扫一遍。
+ * [cursor] = 这段正文末尾要跟一个流式光标（追加进同一个 AnnotatedString，不额外占一行）。
+ */
 @Composable
-private fun inlineText(text: String, linkColor: Color, codeBg: Color): AnnotatedString =
-    remember(text, linkColor, codeBg) { inline(text, linkColor, codeBg) }
+private fun inlineText(
+    text: String,
+    linkColor: Color,
+    codeBg: Color,
+    cursor: Boolean = false,
+): AnnotatedString = remember(text, linkColor, codeBg, cursor) {
+    if (!cursor) inline(text, linkColor, codeBg)
+    else buildAnnotatedString {
+        append(inline(text, linkColor, codeBg))
+        withStyle(SpanStyle(color = linkColor)) { append("▍") }
+    }
+}
 
+/**
+ * 表格：**横向滚动**，不按列平分宽度硬换行。
+ *
+ * 手机上把 5~7 列表格按 `weight(1f)` 平分后，每列只剩 30~60dp，中文一格一字竖排 —— 完全不可读
+ * （用户报的「横向空间不够」）。现在按内容量宽度：每列取「该列最宽一格」的实测宽度，
+ * 夹在 [TABLE_CELL_MIN]..[TABLE_CELL_MAX] 之间；整表宽度超出屏幕时横向滚动（与网页 `.table-wrap`
+ * 同口径），超长格子仍会在上限处换行。
+ */
 @Composable
 private fun TableBlock(table: MdBlock.Table, linkColor: Color, codeBg: Color, color: Color) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer(cacheSize = 64)
+    val cellStyle = remember { TextStyle(fontSize = 13.sp, lineHeight = 18.sp) }
+    val minPx = with(density) { TABLE_CELL_MIN.roundToPx() }
+    val maxPx = with(density) { TABLE_CELL_MAX.roundToPx() }
+    // 列间距必须算进列宽：TableRow 里是 `.width(w).padding(end = 12.dp)`，间距从列宽里扣
+    // ⇒ 只按文字实测宽度给，实际可排版宽度会少 12dp，4 个字的格子就被挤成两行（真机实测）。
+    val gapPx = with(density) { TABLE_CELL_GAP.roundToPx() }
+    // 再留一点余量：实测宽度和最终排版宽度差 1~2px 就会让「刚好放下」的格子折成两行（真机实测 历史分页/项目）
+    val slackPx = with(density) { 6.dp.roundToPx() }
+    val cells = remember(table) { tableCells(table.header, table.rows) }
+    // 列宽只跟内容量有关：同一份 markdown 重组（例如流式期间别处变化）不会重算
+    val widths = remember(table, linkColor, codeBg) {
+        cells.maxOfOrNull { it.size }?.let { cols ->
+            List(cols) { ci ->
+                val widest = cells.maxOfOrNull { row ->
+                    row.getOrNull(ci)?.let { cell ->
+                        runCatching {
+                            measurer.measure(inline(cell, linkColor, codeBg), cellStyle).size.width
+                        }.getOrDefault(0)
+                    } ?: 0
+                } ?: 0
+                (widest + gapPx + slackPx).coerceIn(minPx, maxPx)
+            }
+        } ?: emptyList()
+    }
+    val tableWidth = with(density) { widths.sum().toDp() + TABLE_ROW_PADDING.dp * 2 }
+    val scroll = rememberScrollState()
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(color.copy(alpha = 0.04f))
+            .horizontalScroll(scroll)
     ) {
-        TableRow(table.header, linkColor, codeBg, color, header = true)
-        table.rows.forEach { row -> TableRow(row, linkColor, codeBg, color, header = false) }
+        Column(Modifier.width(tableWidth)) {
+            TableRow(cells.firstOrNull().orEmpty(), widths, linkColor, codeBg, color, header = true)
+            cells.drop(1).forEach { row -> TableRow(row, widths, linkColor, codeBg, color, header = false) }
+        }
     }
 }
 
+/** 表格单元格归一：行不足补空串、超出表头列数的格子并进最后一列（不丢内容）。 */
+internal fun tableCells(header: List<String>, rows: List<List<String>>): List<List<String>> {
+    val cols = maxOf(header.size, rows.maxOfOrNull { it.size } ?: 0)
+    if (cols == 0) return emptyList()
+    fun norm(cells: List<String>): List<String> = List(cols) { i ->
+        if (i == cols - 1 && cells.size > cols) cells.drop(cols - 1).joinToString(" | ") else cells.getOrElse(i) { "" }
+    }
+    return listOf(norm(header)) + rows.map(::norm)
+}
+
 @Composable
-private fun TableRow(cells: List<String>, linkColor: Color, codeBg: Color, color: Color, header: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+private fun TableRow(
+    cells: List<String>,
+    widths: List<Int>,
+    linkColor: Color,
+    codeBg: Color,
+    color: Color,
+    header: Boolean,
+) {
+    val density = LocalDensity.current
+    Row(
+        Modifier
+            .padding(horizontal = TABLE_ROW_PADDING.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
         cells.forEachIndexed { index, cell ->
+            val w = widths.getOrNull(index)
+            val modifier = if (w != null) with(density) { Modifier.width(w.toDp()) } else Modifier
             Text(
                 inlineText(cell, linkColor, codeBg),
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
                 color = color,
                 fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal,
-                modifier = Modifier.weight(1f).padding(end = if (index < cells.lastIndex) 8.dp else 0.dp),
+                softWrap = true,
+                modifier = modifier.padding(end = if (index < cells.lastIndex) TABLE_CELL_GAP else 0.dp),
             )
         }
     }
     androidx.compose.material3.HorizontalDivider(color = color.copy(alpha = 0.10f))
 }
+
+/** 单元格最小宽度：够放 3~4 个字，不会被挤成一列一字。 */
+private val TABLE_CELL_MIN = 56.dp
+
+/** 单元格最大宽度：再长的格子就在上限处换行（整表仍然横滑）。 */
+private val TABLE_CELL_MAX = 220.dp
+
+/** 列间距（同时是列宽里的预留量，见 TableBlock 的 gapPx）。 */
+private val TABLE_CELL_GAP = 12.dp
+
+/** 表格左右内边距（dp）。 */
+private const val TABLE_ROW_PADDING = 10
 
 @Composable
 private fun CodeBlock(block: MdBlock.Code, codeBg: Color, textColor: Color) {

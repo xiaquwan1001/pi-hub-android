@@ -102,9 +102,16 @@ data class UiState(
     val statusText: String? = null,
     val error: String? = null,
     val loadingHistory: Boolean = false,
-    /** 首屏只拉了最近 HISTORY_PAGE 条，还有更早的没载入（消息列表尾部显示「加载更早」）。 */
+    /** 首屏只拉了最近 HISTORY_PAGE 条，还有更早的没载入（往上翻/点按钮再拉一页）。 */
     val historyTruncated: Boolean = false,
     val loadingMoreHistory: Boolean = false,
+    /** 当前列表来自本地缓存（还没等网络回来）：界面上不转圈，只标一行「本地缓存」。 */
+    val historyFromCache: Boolean = false,
+    /** 会话历史本地缓存开关 + 保留天数（0 = 不自动清理）。 */
+    val cacheEnabled: Boolean = true,
+    val cacheRetentionDays: Int = 7,
+    /** 缓存用量（设置页展示与「立即清理」后刷新）。 */
+    val cacheStats: CacheStats = CacheStats(),
     val thinkingLevel: String = "medium",
     val thinkingLevels: List<String> = listOf("off", "low", "medium", "high"),
     val models: List<ModelInfo> = emptyList(),
@@ -199,6 +206,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             deviceName = prefs.deviceName,
             pairedAt = prefs.pairedAt,
             appInfo = initialAppInfo(),
+            cacheEnabled = prefs.cacheSessions,
+            cacheRetentionDays = prefs.cacheRetentionDays,
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -237,6 +246,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var commandsAt = 0L
     /** 上次拉会话列表的时刻（5 s 节流，见 SESSIONS_THROTTLE_MS）。 */
     private var lastSessionsFetchAt = 0L
+    /** 本地会话历史缓存（`filesDir/history-cache`，开关关掉后不再读写）。 */
+    private val historyCache by lazy { SessionCache(getApplication()) }
+    /**
+     * 当前会话已知的服务端原始历史（按时间升序，服务端形状）。
+     * 分页合并与写缓存都以它为准；[UiState.messages] 是它（+ 流式新增）展开后的展示行。
+     */
+    private var sessionRaw = ArrayList<String>()
+    /** 更早一页的 key 上界：新一页的 key 落在 `[floor-size, floor)`，已有条目的 key 不变。 */
+    private var olderKeyFloor = 0L
 
     /**
      * 当前生效的 SSE 订阅（每次 [startSse] 重建，[stopSse] 置 null）。
@@ -264,6 +282,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _state.update { it.copy(configured = true, checking = true, error = null) }
+        // 连上就按保留档位清一次「长期没打开」的本地缓存（开关关掉时什么都不做）
+        maybePruneCache()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -434,6 +454,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(showSettings = true, showAbout = false, showTutorial = false, error = null) }
         // 打开设置页顺带按 isUpdateDue 做一次**静默**检查：失败只写进「关于」的结果行。
         maybeAutoCheckUpdate()
+        // 缓存用量随设置页打开刷新（别让「已缓存 N 个会话」停在旧数字）
+        refreshCacheStats()
     }
 
     /* ------------------------ 关于 / 更新检查（C6） ------------------------ */
@@ -623,6 +645,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 loadingHistory = true,
                 historyTruncated = false,
                 loadingMoreHistory = false,
+                historyFromCache = false,
                 error = null,
                 showSettings = false,
                 activeCwd = cwd ?: it.activeCwd,
@@ -639,54 +662,197 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshThinking(session.id)
         refreshStats(session.id)
         refreshCommands()
+        maybePruneCache()
+        sessionRaw = ArrayList()
+        olderKeyFloor = 0L
         viewModelScope.launch {
+            // ① 本地缓存先上屏：打开用过的会话不再先等一轮网络（用户在设置里关掉缓存就走老路径）
+            if (_state.value.cacheEnabled) {
+                val cached = withContext(Dispatchers.IO) {
+                    runCatching { historyCache.load(session.id) }.getOrNull()
+                }
+                if (_state.value.currentId != session.id) return@launch
+                if (cached != null && cached.raw.isNotEmpty()) {
+                    applyHistory(cached.raw, hasMore = cached.hasMore, fromCache = true)
+                    refreshCacheStats()
+                }
+            }
+            // ② 再拉最新一页：与缓存的重叠段对齐后合并，缓存里更早的部分保留
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().historyPage(session.id, limit = HISTORY_PAGE) }
             }
             if (_state.value.currentId != session.id) return@launch
             result.onSuccess { page ->
-                val hist = page.messages
-                nextKey.set((hist.maxOfOrNull { it.key } ?: 0L) + 1)
-                _state.update {
-                    it.copy(
-                        messages = hist,
-                        loadingHistory = false,
-                        // 服务端只支持「尾部 N 条」（没有 before/offset），拉满一页就认为可能还有更早的。
-                        // 用服务端原始条数判定，不能用展开后的行数（见 Api.HistoryPage 注释）
-                        historyTruncated = page.serverCount >= HISTORY_PAGE,
-                        serverOk = true,
-                    )
-                }
+                val merged = if (sessionRaw.isEmpty()) page.raw else mergeNewestPage(sessionRaw, page.raw)
+                // 合并后比最新一页更长 ⇒ 本地还握着更早的消息，可以继续往上翻
+                val hasMore = page.hasMore || merged.size > page.raw.size
+                applyHistory(merged, hasMore = hasMore, fromCache = false)
+                saveCache(session.id, merged, hasMore, page.total)
+                _state.update { it.copy(serverOk = true) }
             }.onFailure { err ->
-                _state.update { it.copy(loadingHistory = false, historyTruncated = false, error = err.message) }
+                // 有缓存就继续用缓存（只提示一行），没缓存才是真空白 + 报错
+                if (sessionRaw.isEmpty()) {
+                    _state.update { it.copy(loadingHistory = false, historyTruncated = false, error = err.message) }
+                } else {
+                    warn("拉取最新内容失败，先显示本地缓存：${err.message ?: "未知错误"}")
+                }
             }
             startSse(session.id)
         }
     }
 
     /**
-     * 加载更早的消息：服务端没 before/offset，只能 `limit=0` 全量重拉后整体替换。
-     * LazyColumn 用消息 key 做 item key，更早的条目追加在列表尾部（reverseLayout 下 = 视觉顶部），
-     * 已可见条目的 index（从底部算）不变 ⇒ 滚动位置不跳；加载中不整页转圈（列表内只有小 spinner）。
+     * 用一份原始历史整体重排消息列表（key 从 1 开始）。
+     * 只用于「整份替换」（打开会话 / 全量重拉）；「更早一页」走 [loadEarlier]（只插前面，已有 key 不动）。
      */
-    fun loadFullHistory() {
+    private fun applyHistory(raw: List<String>, hasMore: Boolean, fromCache: Boolean) {
+        sessionRaw = ArrayList(raw)
+        olderKeyFloor = 0L
+        val parsed = parseHistoryMessages(sessionRaw, 1L)
+        nextKey.set((parsed.maxOfOrNull { it.key } ?: 0L) + 1)
+        _state.update {
+            it.copy(
+                messages = parsed,
+                loadingHistory = false,
+                historyTruncated = hasMore,
+                loadingMoreHistory = false,
+                historyFromCache = fromCache,
+            )
+        }
+    }
+
+    /**
+     * 往上翻阅时加载「更早一页」（`/history?limit=N&before=<本页最旧 entryId>`）。
+     * 页边界由服务端对齐到 user 消息，所以不会把一轮的工具输入/输出拆到两页。
+     * 更早的消息只插到列表**前面**且带更小的 key：[UiState.messages] 里已有条目的 key 一个不变，
+     * LazyColumn 不重建它们（展开状态、滚动位置都不跳）。
+     *
+     * 兜底：老服务端（没有 `hasMore`）或游标失效（会话被压缩/分叉）⇒ [reloadAllHistory] 全量重拉。
+     */
+    fun loadEarlier() {
         val id = _state.value.currentId ?: return
-        if (_state.value.loadingMoreHistory || !_state.value.historyTruncated) return
+        val st = _state.value
+        if (st.loadingMoreHistory || !st.historyTruncated) return
+        val cursor = sessionRaw.firstOrNull()?.let { rawEntryId(it) }
         _state.update { it.copy(loadingMoreHistory = true) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { ensureApi().history(id, limit = 0) }
+                runCatching {
+                    if (cursor == null) null else ensureApi().historyPage(id, limit = HISTORY_PAGE, before = cursor)
+                }
             }
             if (_state.value.currentId != id) return@launch
-            result.onSuccess { hist ->
-                nextKey.set(maxOf(nextKey.get(), (hist.maxOfOrNull { it.key } ?: 0L) + 1))
-                _state.update {
-                    it.copy(messages = hist, loadingMoreHistory = false, historyTruncated = false)
+            val page = result.getOrNull()
+            val stale = (result.exceptionOrNull() as? HubHttpException)?.errorCode == "stale_history_cursor"
+            when {
+                page == null || stale || !page.pagedSupported -> {
+                    // 游标不可用/老服务端：只能全量重拉（一条都不丢，只是慢一次）
+                    reloadAllHistory(id)
                 }
-            }.onFailure { err ->
-                _state.update { it.copy(loadingMoreHistory = false) }
-                warn("加载更早的消息失败：${err.message ?: "未知错误"}")
+                page.raw.isEmpty() -> {
+                    _state.update { it.copy(loadingMoreHistory = false, historyTruncated = false) }
+                }
+                else -> applyOlderPage(id, page)
             }
+        }
+    }
+
+    /** 把一页更早的历史插到列表前面（key 落在已有 key 之下，见 [planOlderKeys]）。 */
+    private fun applyOlderPage(id: String, page: HubApi.HistoryPage) {
+        val parsed = parseHistoryMessages(page.raw, 1L)
+        val plan = planOlderKeys(parsed.size, olderKeyFloor)
+        val older = parsed.mapIndexed { i, m -> m.copy(key = plan.keys[i]) }
+        olderKeyFloor = plan.floor
+        val nextCursor = page.nextBefore ?: page.raw.firstOrNull()?.let { rawEntryId(it) }
+        sessionRaw = ArrayList(page.raw + sessionRaw)
+        // 没有下页游标就没法继续翻（老会话缺 entryId）：别把「加载更早」按钮永远挂在那里
+        val hasMore = page.hasMore && nextCursor != null
+        _state.update {
+            it.copy(
+                messages = older + it.messages,
+                loadingMoreHistory = false,
+                historyTruncated = hasMore,
+                historyFromCache = false,
+            )
+        }
+        saveCache(id, sessionRaw, hasMore, sessionRaw.size)
+    }
+
+    /** 全量重拉（老服务端 / 游标失效）：整体替换，`hasMore` 归零。 */
+    private suspend fun reloadAllHistory(id: String) {
+        val result = withContext(Dispatchers.IO) {
+            runCatching { ensureApi().historyPage(id, limit = 0) }
+        }
+        if (_state.value.currentId != id) return
+        result.onSuccess { page ->
+            applyHistory(page.raw, hasMore = page.hasMore, fromCache = false)
+            saveCache(id, page.raw, page.hasMore, page.total)
+        }.onFailure { err ->
+            _state.update { it.copy(loadingMoreHistory = false) }
+            warn("加载更早的消息失败：${err.message ?: "未知错误"}")
+        }
+    }
+
+    /** 兼容旧入口名（历史按钮曾经直呼全量重拉）。 */
+    fun loadFullHistory() = loadEarlier()
+
+    /* --------------------------- 会话本地缓存 --------------------------- */
+
+    /** 写缓存（开关关掉就什么都不做）；IO 上写，写完刷新用量。 */
+    private fun saveCache(id: String, raw: List<String>, hasMore: Boolean, total: Int) {
+        if (!_state.value.cacheEnabled || raw.isEmpty()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { historyCache.save(id, raw, hasMore, total) } }
+            refreshCacheStats()
+        }
+    }
+
+    /** 刷新缓存用量（设置页）。 */
+    fun refreshCacheStats() {
+        viewModelScope.launch {
+            val stats = withContext(Dispatchers.IO) { runCatching { historyCache.stats() }.getOrDefault(CacheStats()) }
+            _state.update { it.copy(cacheStats = stats) }
+        }
+    }
+
+    /** 缓存开关：关掉时立刻清空已缓存内容（正文属于隐私面，不能留一半）。 */
+    fun setCacheEnabled(enabled: Boolean) {
+        prefs.cacheSessions = enabled
+        _state.update { it.copy(cacheEnabled = enabled) }
+        viewModelScope.launch {
+            if (!enabled) {
+                val n = withContext(Dispatchers.IO) { runCatching { historyCache.clear(0) }.getOrDefault(0) }
+                _state.update { it.copy(uiNotice = if (n > 0) "已关闭本地缓存并清空 $n 个会话" else "已关闭本地缓存") }
+            }
+            refreshCacheStats()
+        }
+    }
+
+    /** 自动清理的保留天数（0 = 不自动清理）；改小后立即按新档位清一次。 */
+    fun setCacheRetentionDays(days: Int) {
+        prefs.cacheRetentionDays = days
+        _state.update { it.copy(cacheRetentionDays = days) }
+        maybePruneCache()
+    }
+
+    /** 「立即清理」：清掉全部本地会话缓存（缓存是索引，可随时重建）。 */
+    fun clearCacheNow() {
+        viewModelScope.launch {
+            val n = withContext(Dispatchers.IO) { runCatching { historyCache.clear(0) }.getOrDefault(0) }
+            _state.update { it.copy(uiNotice = if (n > 0) "已清理 $n 个会话的本地缓存" else "本地缓存已经是空的") }
+            refreshCacheStats()
+        }
+    }
+
+    /** 按保留档位清一次「长期没打开」的缓存（开关/档位生效时才跑）。 */
+    private fun maybePruneCache() {
+        val st = _state.value
+        if (!st.cacheEnabled) return
+        val days = st.cacheRetentionDays
+        if (days <= 0) return
+        viewModelScope.launch {
+            val n = withContext(Dispatchers.IO) { runCatching { historyCache.clear(days) }.getOrDefault(0) }
+            if (n > 0) refreshCacheStats()
         }
     }
 
@@ -700,10 +866,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         resetPendingDeltas()
         lastSeq = 0L
         nextKey.set(1L)
+        sessionRaw = ArrayList()
+        olderKeyFloor = 0L
         _state.update {
             it.copy(
                 currentId = null, currentTitle = "", messages = emptyList(),
                 streaming = false, statusText = null, error = null, loadingHistory = false,
+                historyFromCache = false, historyTruncated = false, loadingMoreHistory = false,
                 showSettings = false, activeCwd = cwd,
                 contextUsage = null, serverStats = null, draftRestore = null,
                 statusOverrides = emptyMap(),

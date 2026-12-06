@@ -343,6 +343,158 @@ else
   fail "21 相对时间纯函数/单测缺失（Ui.kt formatTimeRel 或 FormatTimeTest.kt）"
 fi
 
+# ---------- mobile-r10：历史分页 / 本地缓存 / 表格横滑 / 过程折叠 ----------
+MD="$REPO/app/src/main/java/dev/pi/hub/Markdown.kt"
+CACHE="$REPO/app/src/main/java/dev/pi/hub/SessionCache.kt"
+PAGING="$REPO/app/src/main/java/dev/pi/hub/HistoryPaging.kt"
+PAGING_TEST="$REPO/app/src/test/java/dev/pi/hub/HistoryPagingTest.kt"
+
+# 22) 表格必须横滑（整表包在 horizontalScroll 里），且不再按列 weight(1f) 平分宽度
+MD_TABLE=$(mktemp)
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE"' EXIT
+awk '/private fun TableBlock\(/,/^\/\*\* 表格单元格归一/' "$MD" > "$MD_TABLE"
+if [ -s "$MD_TABLE" ] && grep -q 'horizontalScroll' "$MD_TABLE"; then
+  pass "22 表格 TableBlock 有 horizontalScroll"
+else
+  fail "22 表格没有横滑容器（窄屏会被挤成竖排文字）"
+fi
+if grep -qE 'weight\(1f\)' "$MD_TABLE"; then
+  fail "22b 表格单元格仍用 weight(1f) 平分（会把中文挤成一列一字）"
+else
+  pass "22b 表格单元格不再平分宽度"
+fi
+missing=""
+for needle in 'TABLE_CELL_MIN' 'TABLE_CELL_MAX' 'internal fun tableCells(' 'rememberTextMeasurer'; do
+  grep -qF "$needle" "$MD" || missing="$missing $needle"
+done
+if [ -z "$missing" ]; then
+  pass "22c 表格按内容量宽度（min/max 夹住 + 实测宽度 + cells 归一纯函数）"
+else
+  fail "22c 表格列宽实现缺:$missing"
+fi
+
+# 23) 历史分页：客户端要真的用 before 游标并按「只插前面」的方式并页
+missing=""
+grep -qF 'fun historyPage(id: String, limit: Int = 0, before: String? = null)' "$API" || missing="$missing Api.historyPage(before)"
+grep -qF 'nextBefore' "$API" || missing="$missing Api.nextBefore"
+grep -qF 'hasMore' "$API" || missing="$missing Api.hasMore"
+grep -qF 'fun loadEarlier()' "$VM" || missing="$missing VM.loadEarlier"
+grep -qF 'before = cursor' "$VM" || missing="$missing VM 传 before 游标"
+grep -qF 'planOlderKeys(' "$VM" || missing="$missing VM.planOlderKeys"
+grep -qF 'internal fun planOlderKeys(' "$PAGING" || missing="$missing HistoryPaging.planOlderKeys"
+grep -qF 'mergeNewestPage(' "$VM" || missing="$missing VM.mergeNewestPage"
+grep -qF 'internal fun mergeNewestPage(' "$PAGING" || missing="$missing HistoryPaging.mergeNewestPage"
+if [ -z "$missing" ]; then
+  pass "23 分页契约齐（before 游标 → 更早一页只插前面，key 落在已有 key 之下）"
+else
+  fail "23 分页实现缺:$missing"
+fi
+if grep -qF 'vm.loadEarlier()' "$UI" && grep -qF 'nearTop' "$UI"; then
+  pass "23b 列表上翻到「加载更早」时自动拉一页（也保留按钮）"
+else
+  fail "23b 列表没有自动加载更早的触发（nearTop/loadEarlier）"
+fi
+
+# 24) 本地缓存：落盘目录 + 开关 + 自动清理档位 + 立即清理 + 关掉即清空
+missing=""
+grep -qF 'history-cache' "$CACHE" || missing="$missing 落盘目录"
+grep -qF 'internal class SessionCache(' "$CACHE" || missing="$missing SessionCache"
+grep -qF 'fun clear(retentionDays: Int' "$CACHE" || missing="$missing clear(retentionDays)"
+grep -qF 'cacheExpired(' "$CACHE" || missing="$missing cacheExpired 判据"
+grep -qF 'internal fun cacheExpired(' "$PAGING" || missing="$missing HistoryPaging.cacheExpired"
+grep -qF 'var cacheSessions: Boolean' "$API" || missing="$missing Prefs.cacheSessions"
+grep -qF 'var cacheRetentionDays: Int' "$API" || missing="$missing Prefs.cacheRetentionDays"
+grep -qF 'fun setCacheEnabled(' "$VM" || missing="$missing VM.setCacheEnabled"
+grep -qF 'fun clearCacheNow(' "$VM" || missing="$missing VM.clearCacheNow"
+grep -qF 'fun setCacheRetentionDays(' "$VM" || missing="$missing VM.setCacheRetentionDays"
+grep -qF 'historyCache.load(' "$VM" || missing="$missing 打开会话先读缓存"
+# 缓存里的 messages 必须逐条 parse 成对象；JSONArray(List<String>) 会二次编码 ⇒ 读回全是 null
+grep -qF 'JSONArray(kept.map { JSONObject(it) })' "$CACHE" || missing="$missing 缓存消息逐条反序列化"
+if grep -qE 'JSONArray\(kept\)' "$CACHE"; then missing="$missing 缓存仍用 JSONArray(kept)（二次编码）"; fi
+if [ -z "$missing" ]; then
+  pass "24 本地缓存齐（先读缓存上屏 → 再拉最新一页合并；开关/档位/立即清理都在）"
+else
+  fail "24 本地缓存缺:$missing"
+fi
+missing=""
+for needle in '本地缓存会话' '自动清理' '7 天未用' '30 天未用' '不自动清理' '立即清理'; do
+  grep -qF "$needle" "$UI" || missing="$missing $needle"
+done
+if [ -z "$missing" ]; then
+  pass "24b 设置页有缓存开关 + 三个清理档位 + 立即清理"
+else
+  fail "24b 设置页缓存项缺:$missing"
+fi
+# 关掉缓存必须顺手清空（隐私面：不能留一半）
+KEEP=$(python3 - "$VM" <<'PYEOF'
+import sys
+s = open(sys.argv[1], encoding='utf-8').read()
+start = s.find('fun setCacheEnabled(')
+end = s.find('\n    }', start)
+body = s[start:end if end > 0 else len(s)]
+print(1 if 'historyCache.clear(0)' in body else 0)
+PYEOF
+)
+if [ "$KEEP" = 1 ]; then
+  pass "24c 关闭缓存时清空已缓存内容"
+else
+  fail "24c 关闭缓存没有清空已缓存内容（正文会留在磁盘上）"
+fi
+
+# 25) 思考过程：正文与底部都能收起（不用翻回标题行）
+PROC=$(mktemp)
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC"' EXIT
+awk '/private fun ProcessItem\(/,/^\/\*\* 过程组里的一段思考正文/' "$UI" > "$PROC"
+missing=""
+grep -qF 'onCollapse = collapse' "$PROC" || missing="$missing 思考正文可收起"
+grep -qF '收起过程' "$PROC" || missing="$missing 底部收起入口"
+grep -qF 'fun ProcessReasoning(' "$UI" || missing="$missing ProcessReasoning"
+# 单条助手的「思考过程」块（ReasoningBlock）：正文也要能点收起
+RB=$(mktemp)
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$RB"' EXIT
+awk '/private fun ReasoningBlock\(/,/^}/' "$UI" > "$RB"
+if grep -qF 'val toggle: () -> Unit' "$RB" && [ "$(grep -cF 'clickable(onClick = toggle)' "$RB")" -ge 2 ]; then
+  pass "25b 思考过程块标题行 + 正文都可折叠"
+else
+  fail "25b 思考过程块正文不可折叠（必须翻回标题行）"
+fi
+if [ -z "$missing" ] && grep -qF 'onCollapse: () -> Unit' "$UI"; then
+  pass "25 过程折叠有三处入口（标题行 / 思考正文 / 底部「收起过程」）"
+else
+  fail "25 过程折叠入口缺:$missing"
+fi
+
+# 26) 流式稳定：光标内联（不再单独占一行）+ 过程/思考不会在流式结束时自动收起
+if grep -qF 'append("▍")' "$MD" && ! grep -qF 'Text("▍"' "$MD"; then
+  pass "26 流式光标内联到最后一段正文（不额外占一行）"
+else
+  fail "26 流式光标仍单独占一行（流式结束会整体上移一行）"
+fi
+missing=""
+grep -qF 'autoExpandedOnce' "$UI" || missing="$missing 过程组不自动收起"
+grep -qF 'autoShownOnce' "$UI" || missing="$missing 思考块不自动收起"
+if [ -z "$missing" ]; then
+  pass "26b 过程组/思考块在流式结束后不再自动折叠（阅读位置不跳）"
+else
+  fail "26b 仍会随流式结束自动折叠:$missing"
+fi
+
+# 27) 分页/缓存纯函数单测覆盖
+if [ -f "$PAGING_TEST" ]; then
+  n_t=$(grep -c '@Test' "$PAGING_TEST")
+  missing=""
+  for needle in 'mergeNewestPage' 'planOlderKeys' 'cacheExpired' 'cacheFileName'; do
+    grep -qF "$needle" "$PAGING_TEST" || missing="$missing $needle"
+  done
+  if [ -z "$missing" ] && [ "${n_t:-0}" -ge 10 ]; then
+    pass "27 分页/缓存单测 $n_t 条（合并语义 / 更早页 key / 淘汰判据 / 文件名）"
+  else
+    fail "27 分页/缓存单测不足（@Test=$n_t<10 或缺:$missing）"
+  fi
+else
+  fail "27 缺 $PAGING_TEST"
+fi
+
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1
 [ "$SKIP" -ne 0 ] && exit 77

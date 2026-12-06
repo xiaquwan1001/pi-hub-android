@@ -482,108 +482,55 @@ class HubApi(@Volatile var cfg: HubConfig) {
     /**
      * 服务端返回的**原始消息条数**（不是展开成 ChatMessage 的行数）。
      * 助手消息带 toolCalls 时会被展开成多行，工具结果又会并回卡片，所以两者数量不同；
-     * 判定「是否还有更早的」必须用 serverCount，否则 60 条里 25 条助手 + 34 条工具结果
-     * 展开后只有 33 行，会被误判成「没截断」（真机实测：LAZYTEST-61）。
+     * 早期版本靠它判「是否还有更早的」，现在服务端直接给 [hasMore]（老服务端才退回这个口径）。
+     *
+     * [raw] 是每条消息的原始 JSON 文本：分页合并与本地缓存都按服务端原始形状做，
+     * 不经过 ChatMessage（展开/并卡后无法还原成一页的边界）。
      */
-    data class HistoryPage(val messages: List<ChatMessage>, val serverCount: Int)
+    data class HistoryPage(
+        val messages: List<ChatMessage>,
+        val serverCount: Int,
+        /** 服务端 `hasMore`：本页之外还有更早的。 */
+        val hasMore: Boolean = false,
+        /** 整段历史条数（老服务端不给时为 [serverCount]）。 */
+        val total: Int = serverCount,
+        /** 下一页游标 = 本页最旧一条的 entryId（没有更早的或没有 id 时为 null）。 */
+        val nextBefore: String? = null,
+        /** 服务端是否给了分页字段（老 hub 只回 `messages` ⇒ false，调用方退回全量重拉）。 */
+        val pagedSupported: Boolean = false,
+        val raw: List<String> = emptyList(),
+    )
 
-    fun historyPage(id: String, limit: Int = 0): HistoryPage = parseHistory(id, limit)
-
-    fun history(id: String, limit: Int = 0): List<ChatMessage> = parseHistory(id, limit).messages
-
-    private fun parseHistory(id: String, limit: Int): HistoryPage {
-        val obj = execute(req("/v1/sessions/$id/history?limit=$limit"))
-        val arr = obj.optJSONArray("messages") ?: return HistoryPage(emptyList(), 0)
-        val out = ArrayList<ChatMessage>()
-        var key = 1L
-        for (i in 0 until arr.length()) {
+    /**
+     * 拉历史。`before` 非空 = 拉「更早一页」（见服务端 `sliceHistoryPage`：页边界对齐 user 消息，不拆轮）。
+     * `limit=0` 表示全部（老行为，也用于 [pagedSupported] = false 时的兼容回退）。
+     */
+    fun historyPage(id: String, limit: Int = 0, before: String? = null): HistoryPage {
+        val cursor = before?.let { "&before=" + URLEncoder.encode(it, "UTF-8") } ?: ""
+        val obj = execute(req("/v1/sessions/$id/history?limit=$limit$cursor"))
+        val arr = obj.optJSONArray("messages")
+        val raw = ArrayList<String>(arr?.length() ?: 0)
+        if (arr != null) for (i in 0 until arr.length()) {
             val m = arr.optJSONObject(i) ?: continue
-            val role = m.optString("role")
-            val entryId = m.optStringOrNull("entryId")
-            val usage = parseUsage(m.optJSONObject("usage"))
-            val model = m.optStringOrNull("model")
-            val provider = m.optStringOrNull("provider")
-            val durationMs = if (m.isNull("durationMs")) null else m.optLong("durationMs")
-            var text = m.optString("text")
-            var thinking = m.optString("thinking")
-            var calls = m.optJSONArray("toolCalls")
-            if (text.isBlank() && calls == null) {
-                // 兼容 pi RPC get_messages 的原始 content 数组形状
-                val content = m.optJSONArray("content")
-                if (content != null) {
-                    val parts = ArrayList<String>()
-                    val thinkParts = ArrayList<String>()
-                    val tc = ArrayList<JSONObject>()
-                    for (k in 0 until content.length()) {
-                        val b = content.optJSONObject(k) ?: continue
-                        when (b.optString("type")) {
-                            "text" -> b.optString("text").takeIf { it.isNotBlank() }?.let { parts += it }
-                            "thinking" -> b.optString("thinking").takeIf { it.isNotBlank() }?.let { thinkParts += it }
-                            "toolCall" -> tc += b
-                        }
-                    }
-                    text = parts.joinToString("\n")
-                    if (thinking.isBlank()) thinking = thinkParts.joinToString("\n")
-                    if (tc.isNotEmpty()) calls = JSONArray(tc)
-                }
-            }
-            val toolCallId = m.optStringOrNull("toolCallId")
-            when (role) {
-                "user" -> if (text.isNotBlank()) out += ChatMessage(key++, "user", text, entryId = entryId)
-                "assistant" -> {
-                    if (calls != null) {
-                        for (j in 0 until calls.length()) {
-                            val c = calls.optJSONObject(j) ?: continue
-                            out += ChatMessage(
-                                key++, "tool",
-                                toolId = c.optStringOrNull("id"),
-                                toolName = c.optStringOrNull("name") ?: "tool",
-                                toolArgs = toolArgsText(c.opt("args")).takeIf { it.isNotBlank() },
-                                toolDone = true,
-                            )
-                        }
-                    }
-                    if (text.isNotBlank()) out += ChatMessage(
-                        key++, "assistant", text,
-                        // 思考跟着它所在的那条 assistant 走：重开会话后「过程」折叠块里仍有思考正文
-                        reasoning = thinking,
-                        entryId = entryId, usage = usage, model = model,
-                        provider = provider, durationMs = durationMs,
-                    ) else if (thinking.isNotBlank()) out += ChatMessage(
-                        // 只带思考/工具的那条中间消息：自己占一行（无正文），由展示层折进「过程」
-                        key++, "assistant", reasoning = thinking, entryId = entryId,
-                    )
-                }
-                "toolResult" -> if (text.isNotBlank()) {
-                    // 按 toolCallId 并回对应的工具卡片（没有 id 的旧会话才回落到「上一个工具」），
-                    // 避免一张工具卡片只有一个工具却有多个结果时全部堆到最后一行。
-                    val idx = when {
-                        toolCallId != null -> out.indexOfLast { it.role == "tool" && it.toolId == toolCallId }
-                        else -> out.indexOfLast { it.role == "tool" }
-                    }
-                    val toolName = m.optStringOrNull("toolName")
-                    val isError = m.optBoolean("isError", false)
-                    val resultMs = if (m.isNull("durationMs")) null else m.optLong("durationMs")
-                    if (idx >= 0) {
-                        val done = out[idx]
-                        out[idx] = done.copy(
-                            text = text,
-                            toolName = done.toolName ?: toolName,
-                            durationMs = resultMs ?: done.durationMs,
-                            isError = isError,
-                            toolDone = true,
-                        )
-                    } else {
-                        out += ChatMessage(
-                            key++, "toolResult", text,
-                            toolName = toolName, durationMs = resultMs, isError = isError, toolDone = true,
-                        )
-                    }
-                }
-            }
+            raw += m.toString()
         }
-        return HistoryPage(out, arr.length())
+        val serverCount = arr?.length() ?: 0
+        return HistoryPage(
+            messages = parseHistoryMessages(raw, 1L),
+            serverCount = serverCount,
+            hasMore = obj.optBoolean("hasMore", false),
+            total = if (obj.has("total")) obj.optInt("total", serverCount) else serverCount,
+            nextBefore = obj.optStringOrNull("nextBefore"),
+            pagedSupported = obj.has("hasMore"),
+            raw = raw,
+        )
     }
+
+    fun history(id: String, limit: Int = 0): List<ChatMessage> = historyPage(id, limit).messages
+
+    /** 解析历史（实现在文件末尾的顶层函数里，读缓存时不需要 API 实例）。 */
+    private fun parseHistoryMessages(raw: List<String>, keyStart: Long): List<ChatMessage> =
+        dev.pi.hub.parseHistoryMessages(raw, keyStart)
 
     fun createSession(cwd: String): SessionItem {
         val obj = execute(req("/v1/sessions", "POST", JSONObject().put("cwd", cwd)))
@@ -1098,4 +1045,118 @@ class Prefs(context: Context) {
 
     /** 有服务器地址 + 任一令牌（设备令牌或主令牌）就能连。 */
     fun hasConfig(): Boolean = baseUrl.isNotBlank() && (token.isNotBlank() || deviceToken.isNotBlank())
+
+    /**
+     * 会话历史本地缓存开关（默认开）：关掉后不再读写缓存，已缓存的也在下次打开时清掉。
+     * 缓存里是会话正文，属于隐私面 ⇒ 用户必须能整体关掉。
+     */
+    var cacheSessions: Boolean
+        get() = p.getBoolean("pihub_cache_sessions", true)
+        set(v) = p.edit().putBoolean("pihub_cache_sessions", v).apply()
+
+    /** 缓存保留天数：0 = 不自动清理（只手动清），默认 7 天。 */
+    var cacheRetentionDays: Int
+        get() = p.getInt("pihub_cache_retention_days", DEFAULT_CACHE_RETENTION_DAYS)
+        set(v) = p.edit().putInt("pihub_cache_retention_days", v).apply()
+
+    private companion object {
+        const val DEFAULT_CACHE_RETENTION_DAYS = 7
+    }
+}
+
+/**
+ * 把服务端历史（原始 JSON 文本，按时间升序）解析成展示用行。
+ * `keyStart` 只影响分配出来的 key 起点：分页往前插入时一次性重排成更小的 key（见 ViewModel.loadEarlier）。
+ * 放在顶层（不在 HubApi 里）：读本地缓存时没有 API 实例，也要能解析。
+ */
+internal fun parseHistoryMessages(raw: List<String>, keyStart: Long = 1L): List<ChatMessage> {
+    val out = ArrayList<ChatMessage>()
+    var key = keyStart
+    for (s in raw) {
+        val m = runCatching { JSONObject(s) }.getOrNull() ?: continue
+        val role = m.optString("role")
+        val entryId = m.optStringOrNull("entryId")
+        val usage = parseUsage(m.optJSONObject("usage"))
+        val model = m.optStringOrNull("model")
+        val provider = m.optStringOrNull("provider")
+        val durationMs = if (m.isNull("durationMs")) null else m.optLong("durationMs")
+        var text = m.optString("text")
+        var thinking = m.optString("thinking")
+        var calls = m.optJSONArray("toolCalls")
+        if (text.isBlank() && calls == null) {
+            // 兼容 pi RPC get_messages 的原始 content 数组形状
+            val content = m.optJSONArray("content")
+            if (content != null) {
+                val parts = ArrayList<String>()
+                val thinkParts = ArrayList<String>()
+                val tc = ArrayList<JSONObject>()
+                for (k in 0 until content.length()) {
+                    val b = content.optJSONObject(k) ?: continue
+                    when (b.optString("type")) {
+                        "text" -> b.optString("text").takeIf { it.isNotBlank() }?.let { parts += it }
+                        "thinking" -> b.optString("thinking").takeIf { it.isNotBlank() }?.let { thinkParts += it }
+                        "toolCall" -> tc += b
+                    }
+                }
+                text = parts.joinToString("\n")
+                if (thinking.isBlank()) thinking = thinkParts.joinToString("\n")
+                if (tc.isNotEmpty()) calls = JSONArray(tc)
+            }
+        }
+        val toolCallId = m.optStringOrNull("toolCallId")
+        when (role) {
+            "user" -> if (text.isNotBlank()) out += ChatMessage(key++, "user", text, entryId = entryId)
+            "assistant" -> {
+                if (calls != null) {
+                    for (j in 0 until calls.length()) {
+                        val c = calls.optJSONObject(j) ?: continue
+                        out += ChatMessage(
+                            key++, "tool",
+                            toolId = c.optStringOrNull("id"),
+                            toolName = c.optStringOrNull("name") ?: "tool",
+                            toolArgs = toolArgsText(c.opt("args")).takeIf { it.isNotBlank() },
+                            toolDone = true,
+                        )
+                    }
+                }
+                if (text.isNotBlank()) out += ChatMessage(
+                    key++, "assistant", text,
+                    // 思考跟着它所在的那条 assistant 走：重开会话后「过程」折叠块里仍有思考正文
+                    reasoning = thinking,
+                    entryId = entryId, usage = usage, model = model,
+                    provider = provider, durationMs = durationMs,
+                ) else if (thinking.isNotBlank()) out += ChatMessage(
+                    // 只带思考/工具的那条中间消息：自己占一行（无正文），由展示层折进「过程」
+                    key++, "assistant", reasoning = thinking, entryId = entryId,
+                )
+            }
+            "toolResult" -> if (text.isNotBlank()) {
+                // 按 toolCallId 并回对应的工具卡片（没有 id 的旧会话才回落到「上一个工具」），
+                // 避免一张工具卡片只有一个工具却有多个结果时全部堆到最后一行。
+                val idx = when {
+                    toolCallId != null -> out.indexOfLast { it.role == "tool" && it.toolId == toolCallId }
+                    else -> out.indexOfLast { it.role == "tool" }
+                }
+                val toolName = m.optStringOrNull("toolName")
+                val isError = m.optBoolean("isError", false)
+                val resultMs = if (m.isNull("durationMs")) null else m.optLong("durationMs")
+                if (idx >= 0) {
+                    val done = out[idx]
+                    out[idx] = done.copy(
+                        text = text,
+                        toolName = done.toolName ?: toolName,
+                        durationMs = resultMs ?: done.durationMs,
+                        isError = isError,
+                        toolDone = true,
+                    )
+                } else {
+                    out += ChatMessage(
+                        key++, "toolResult", text,
+                        toolName = toolName, durationMs = resultMs, isError = isError, toolDone = true,
+                    )
+                }
+            }
+        }
+    }
+    return out
 }
