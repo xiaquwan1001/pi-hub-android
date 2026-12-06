@@ -2233,6 +2233,31 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     LaunchedEffect(nearTop, st.historyTruncated, st.loadingMoreHistory, st.currentId) {
         if (nearTop && st.historyTruncated && !st.loadingMoreHistory) vm.loadEarlier()
     }
+    // 分页焦点（r11 F2）：LazyColumn 按 index 记住位置，更早一页插进来后视图会跟着新内容一起往上跳。
+    // 加载前把「第一条可见消息的 key + 偏移」记下来；新页落地（olderPagesLoaded 只增）后按 key
+    // 回到同一个偏移。全量重拉会重排 key，不算一页（ViewModel 只在 applyOlderPage 里加计数）。
+    var pagingAnchor by remember { mutableStateOf<PagingAnchor?>(null) }
+    LaunchedEffect(st.loadingMoreHistory) {
+        if (!st.loadingMoreHistory) return@LaunchedEffect
+        val index = listState.firstVisibleItemIndex
+        val item = reversed.getOrNull(index) ?: return@LaunchedEffect
+        pagingAnchor = PagingAnchor(
+            anchorKey = item.key,
+            index = index,
+            offsetPx = listState.firstVisibleItemScrollOffset,
+            size = reversed.size,
+        )
+    }
+    LaunchedEffect(st.olderPagesLoaded) {
+        val anchor = pagingAnchor ?: return@LaunchedEffect
+        if (st.olderPagesLoaded == 0 || reversed.size <= anchor.size) return@LaunchedEffect
+        // key 优先：display 分组可能把新页并进已有「过程」组，条数不等于新增消息数；
+        // 按 key 找不到（分组 key 变了）才用纯函数按条数推。
+        val byKey = reversed.indexOfFirst { it.key == anchor.anchorKey }
+        val target = if (byKey >= 0) byKey else anchorAfterPrepend(anchor.index, reversed.size - anchor.size)
+        pagingAnchor = null
+        if (target in reversed.indices) runCatching { listState.scrollToItem(target, anchor.offsetPx) }
+    }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -2267,6 +2292,10 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                     onSpeak = { vm.speakMessage(item.msg) },
                     onFork = { vm.forkFromMessage(item.msg) },
                     onUsage = { vm.showUsage() },
+                    editing = st.editingMessageKey == item.msg.key,
+                    onStartEdit = { vm.startEditMessage(item.msg) },
+                    onCancelEdit = { vm.cancelEditMessage() },
+                    onSubmitEdit = { text -> vm.editAndResend(item.msg.entryId, text) },
                 )
                 is DisplayItem.Process -> ProcessItem(
                     group = item.group,
@@ -2318,6 +2347,10 @@ private fun MessageItem(
     onSpeak: () -> Unit,
     onFork: () -> Unit,
     onUsage: () -> Unit,
+    editing: Boolean = false,
+    onStartEdit: () -> Unit = {},
+    onCancelEdit: () -> Unit = {},
+    onSubmitEdit: (String) -> Unit = {},
 ) {
     androidx.compose.runtime.SideEffect { if (msg.streaming) Recomp.onItem() }
     val c = LocalPiColors.current
@@ -2337,7 +2370,15 @@ private fun MessageItem(
             val press = remember(msg.key) { PressPointTracker() }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Box {
-                    Surface(
+                    // 「编辑并发送」（r11 F1）：气泡原地换成多行编辑器，提交 = 在这条 entryId 上
+                    // fork 出新分支并重发（只对带 entryId 的 user 消息开放）。
+                    if (editing) {
+                        MessageEditBox(
+                            text = msg.text,
+                            onSubmit = onSubmitEdit,
+                            onCancel = onCancelEdit,
+                        )
+                    } else Surface(
                         color = c.userBubble,
                         shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
@@ -2396,6 +2437,8 @@ private fun MessageItem(
                                 onUsage = onUsage,
                                 onSelectTurn = onSelectTurn,
                                 onShareTurn = onShareTurn,
+                                // 只有 user 且有 entryId 才给「编辑并发送」；生成中点了只给提示（见 startEditMessage）
+                                onEditResend = if (msg.entryId != null) onStartEdit else null,
                             ),
                             onDismiss = { menuOpen = false },
                         )
@@ -2620,7 +2663,8 @@ private fun ProcessReasoning(
 
 /**
  * 消息气泡长按菜单的项（A1-b：保持 r6 的能力集合）：复制全文 / 朗读 / 用量 / 分叉 /
- * 选择此轮 / 分享此轮。渲染交给共享的 `ActionSheet`（同一个锚定触点的 Popup），这里只算项。
+ * 选择此轮 / 分享此轮 / 编辑并发送（仅 user 且有 entryId，r11 F1）。
+ * 渲染交给共享的 `ActionSheet`（同一个锚定触点的 Popup），这里只算项。
  */
 @Composable
 private fun messageMenuActions(
@@ -2633,10 +2677,11 @@ private fun messageMenuActions(
     onUsage: () -> Unit,
     onSelectTurn: (() -> Unit)?,
     onShareTurn: (() -> Unit)?,
+    onEditResend: (() -> Unit)? = null,
 ): List<SheetAction> {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val actions = ArrayList<SheetAction>(6)
+    val actions = ArrayList<SheetAction>(7)
     if (text.isNotBlank()) {
         actions += SheetAction("复制全文") {
             clipboard.setText(AnnotatedString(text))
@@ -2644,11 +2689,58 @@ private fun messageMenuActions(
         }
         actions += SheetAction(if (speaking) "停止朗读" else "朗读") { onSpeak() }
     }
+    if (onEditResend != null) actions += SheetAction("编辑并发送") { onEditResend() }
     if (hasUsage) actions += SheetAction("用量统计") { onUsage() }
     if (canFork) actions += SheetAction("分叉会话") { onFork() }
     if (onSelectTurn != null) actions += SheetAction("选择此轮") { onSelectTurn() }
     if (onShareTurn != null) actions += SheetAction("分享此轮") { onShareTurn() }
     return actions
+}
+
+/**
+ * 「编辑并发送」的内联编辑器（r11 F1）：预填原文、多行，发送 = 在这条 entryId 上 fork 新分支后重发。
+ * 同一时刻只允许一条消息处于编辑态（`UiState.editingMessageKey`）；修改只存本地，不上传到当前会话。
+ */
+@Composable
+private fun MessageEditBox(
+    text: String,
+    onSubmit: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    // 预填原文：换消息（key 变）才重置，输入过程中重组不回退。
+    var value by remember(text) { mutableStateOf(text) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val canSend = value.trim().isNotBlank()
+    Surface(
+        color = c.surfaceVariant,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text("编辑并发送 · 会从这条开一个新分支", fontSize = 11.sp, color = c.secondary)
+            Spacer(Modifier.height(6.dp))
+            BasicTextField(
+                value = value,
+                onValueChange = { value = it },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = c.onBackground),
+                cursorBrush = SolidColor(c.primary),
+                maxLines = 10,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onCancel) { Text("取消", fontSize = 13.sp, color = c.secondary) }
+                TextButton(onClick = { onSubmit(value) }, enabled = canSend) {
+                    Text("发送", fontSize = 13.sp, color = if (canSend) c.primary else c.outline)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -2917,6 +3009,20 @@ internal const val FOLLOW_BOTTOM_SLOP_PX = 32
 
 internal fun shouldFollowBottom(firstVisibleIndex: Int, offsetPx: Int): Boolean =
     firstVisibleIndex == 0 && offsetPx < FOLLOW_BOTTOM_SLOP_PX
+
+/**
+ * 「加载更早」前的可见锚点（r11 F2）：第 [index] 项的 key、它当时的滚动偏移，以及当时的条目数。
+ * 新页落地后按 [key] 找回新 index，再用同一个 [offsetPx] 还原，屏幕第一行内容不变。
+ */
+private data class PagingAnchor(val anchorKey: Long, val index: Int, val offsetPx: Int, val size: Int)
+
+/**
+ * r11 F2 分页焦点：列表是 reverseLayout（第 0 项 = 最底部），更早的一页插在**索引更大**
+ * 的一端，所以加载前可见的第 [oldIndex] 项合并后落到 `oldIndex + prependedCount`。
+ * key 能找回时以 key 为准（display 分组会把新页并进已有条目）；这个公式是 key 失效的兜底。
+ */
+internal fun anchorAfterPrepend(oldIndex: Int, prependedCount: Int): Int =
+    (oldIndex + prependedCount).coerceAtLeast(0)
 
 /**
  * 毫秒 → 人读时长，与网页 `web/model.js` 的 `formatDuration` 逐字同口径：
