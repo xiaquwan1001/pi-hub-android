@@ -116,6 +116,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -128,11 +132,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -143,6 +154,7 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.roundToInt
 
 /** 重组计数（仅在 `setprop debug.pihub.recomp 1` 时打印，验证「delta 只重组当前气泡」）。 */
 object Recomp {
@@ -1030,8 +1042,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         vm.openSession(s)
                         scope.launch { drawerState.close() }
                     },
-                    onSessionMenu = { s -> sheetTarget = ActionSheetTarget.SessionTarget(s) },
-                    onWorkspaceMenu = { ws, count -> sheetTarget = ActionSheetTarget.WorkspaceTarget(ws, count) },
+                    onSessionMenu = { s, anchor -> sheetTarget = ActionSheetTarget.SessionTarget(s, anchor) },
+                    onWorkspaceMenu = { ws, count, anchor ->
+                        sheetTarget = ActionSheetTarget.WorkspaceTarget(ws, count, anchor)
+                    },
                     onToggleSession = { s -> vm.toggleSessionSelection(s.id) },
                     onSelectAllSessions = { ids -> vm.selectAllSessions(ids) },
                     onCancelSelection = { vm.cancelSessionSelection() },
@@ -1156,7 +1170,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     vm.openSession(s)
                     vm.closeExpandedWorkspace()
                 },
-                onSessionMenu = { s -> sheetTarget = ActionSheetTarget.SessionTarget(s) },
+                onSessionMenu = { s, anchor -> sheetTarget = ActionSheetTarget.SessionTarget(s, anchor) },
                 onToggleSession = { s -> vm.toggleSessionSelection(s.id) },
                 onSelectAllSessions = { ids -> vm.selectAllSessions(ids) },
                 onCancelSelection = { vm.cancelSessionSelection() },
@@ -1204,9 +1218,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             },
         )
     }
-    // #3：唯一的动作浮层。会话/工作区两组项顺序固定，圆角/宽度/动画都来自 ActionSheet。
+    // A1-a：唯一的上下文菜单。会话/工作区两组项顺序不变，位置来自各自的触点坐标（anchor）。
     when (val target = sheetTarget) {
         is ActionSheetTarget.SessionTarget -> ActionSheet(
+            anchor = target.anchor,
             title = target.item.title,
             subtitle = target.item.cwd?.let { pathDisplayLabel(it, st.home) },
             actions = listOf(
@@ -1217,6 +1232,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             onDismiss = { sheetTarget = null },
         )
         is ActionSheetTarget.WorkspaceTarget -> ActionSheet(
+            anchor = target.anchor,
             title = target.item.name,
             subtitle = target.item.path.takeIf { it.isNotBlank() }?.let { pathDisplayLabel(it, st.home) },
             actions = listOf(
@@ -1936,6 +1952,7 @@ private fun MessageItem(
         "user" -> {
             val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.8f).dp
             var menuOpen by remember(msg.key) { mutableStateOf(false) }
+            val press = remember(msg.key) { PressPointTracker() }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Box {
                     Surface(
@@ -1945,7 +1962,8 @@ private fun MessageItem(
                             .widthIn(max = maxWidth)
                             .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(18.dp)) else Modifier)
                             // 单击什么都不做（阅读时点一下不应该改变状态）；长按 400ms（平台默认，与参考 App 一致）
-                            // 才开锚定菜单。多选入口在菜单里的「选择此轮」。
+                            // 才开锚定触点的上下文菜单（A1-a）。
+                            .trackPressPoint(press)
                             .combinedClickable(onClick = {}, onLongClick = { menuOpen = true }),
                     ) {
                         Row(
@@ -1970,25 +1988,32 @@ private fun MessageItem(
                             }
                         }
                     }
-                    MessageActionMenu(
-                        expanded = menuOpen,
-                        text = msg.text,
-                        speaking = speaking,
-                        canFork = canFork,
-                        hasUsage = false,
-                        onSpeak = onSpeak,
-                        onFork = onFork,
-                        onUsage = onUsage,
-                        onSelectTurn = onSelectTurn,
-                        onShareTurn = onShareTurn,
-                        onDismiss = { menuOpen = false },
-                    )
+                    if (menuOpen) {
+                        ActionSheet(
+                            anchor = press.lastPress,
+                            title = null,
+                            subtitle = null,
+                            actions = messageMenuActions(
+                                text = msg.text,
+                                speaking = speaking,
+                                canFork = canFork,
+                                hasUsage = false,
+                                onSpeak = onSpeak,
+                                onFork = onFork,
+                                onUsage = onUsage,
+                                onSelectTurn = onSelectTurn,
+                                onShareTurn = onShareTurn,
+                            ),
+                            onDismiss = { menuOpen = false },
+                        )
+                    }
                 }
             }
         }
 
         "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             var menuOpen by remember(msg.key) { mutableStateOf(false) }
+            val press = remember(msg.key) { PressPointTracker() }
             if (view.reasoning.isNotBlank()) {
                 ReasoningBlock(view)
             }
@@ -1998,7 +2023,8 @@ private fun MessageItem(
                         Modifier
                             .fillMaxWidth()
                             .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(12.dp)) else Modifier)
-                            // 同用户气泡：单击无动作，长按出菜单（P0-3）。
+                            // 同用户气泡：单击无动作，长按出锚定触点的上下文菜单（A1-a）。
+                            .trackPressPoint(press)
                             .combinedClickable(onClick = {}, onLongClick = { menuOpen = true })
                             .padding(if (selected) 10.dp else 0.dp)
                     ) {
@@ -2024,19 +2050,25 @@ private fun MessageItem(
                             TypingDots()
                         }
                     }
-                    MessageActionMenu(
-                        expanded = menuOpen,
-                        text = msg.text,
-                        speaking = speaking,
-                        canFork = canFork,
-                        hasUsage = msg.usage != null,
-                        onSpeak = onSpeak,
-                        onFork = onFork,
-                        onUsage = onUsage,
-                        onSelectTurn = onSelectTurn,
-                        onShareTurn = onShareTurn,
-                        onDismiss = { menuOpen = false },
-                    )
+                    if (menuOpen) {
+                        ActionSheet(
+                            anchor = press.lastPress,
+                            title = null,
+                            subtitle = null,
+                            actions = messageMenuActions(
+                                text = msg.text,
+                                speaking = speaking,
+                                canFork = canFork,
+                                hasUsage = msg.usage != null,
+                                onSpeak = onSpeak,
+                                onFork = onFork,
+                                onUsage = onUsage,
+                                onSelectTurn = onSelectTurn,
+                                onShareTurn = onShareTurn,
+                            ),
+                            onDismiss = { menuOpen = false },
+                        )
+                    }
                 }
             }
             if (view.streaming && view.usage != null) {
@@ -2154,12 +2186,11 @@ private fun ProcessReasoning(msg: ChatMessage, draftFlow: StateFlow<StreamDraft?
 }
 
 /**
- * 消息长按上下文菜单（P0-3）：单击无动作，长按 ~400ms（平台默认，与参考 App 同阈值）才弹锚定菜单。
- * 复制全文 / 朗读 / 用量 / 分叉 / 选择此轮 / 分享此轮，替代原来每条消息常驻的 4 个图标。
+ * 消息气泡长按菜单的项（A1-b：保持 r6 的能力集合）：复制全文 / 朗读 / 用量 / 分叉 /
+ * 选择此轮 / 分享此轮。渲染交给共享的 `ActionSheet`（同一个锚定触点的 Popup），这里只算项。
  */
 @Composable
-private fun MessageActionMenu(
-    expanded: Boolean,
+private fun messageMenuActions(
     text: String,
     speaking: Boolean,
     canFork: Boolean,
@@ -2169,50 +2200,22 @@ private fun MessageActionMenu(
     onUsage: () -> Unit,
     onSelectTurn: (() -> Unit)?,
     onShareTurn: (() -> Unit)?,
-    onDismiss: () -> Unit,
-) {
+): List<SheetAction> {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        if (text.isNotBlank()) {
-            DropdownMenuItem(
-                text = { Text("复制全文", fontSize = 14.sp) },
-                onClick = {
-                    clipboard.setText(AnnotatedString(text))
-                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
-                    onDismiss()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(if (speaking) "停止朗读" else "朗读", fontSize = 14.sp) },
-                onClick = { onDismiss(); onSpeak() },
-            )
+    val actions = ArrayList<SheetAction>(6)
+    if (text.isNotBlank()) {
+        actions += SheetAction("复制全文") {
+            clipboard.setText(AnnotatedString(text))
+            Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
         }
-        if (hasUsage) {
-            DropdownMenuItem(
-                text = { Text("用量统计", fontSize = 14.sp) },
-                onClick = { onDismiss(); onUsage() },
-            )
-        }
-        if (canFork) {
-            DropdownMenuItem(
-                text = { Text("分叉会话", fontSize = 14.sp) },
-                onClick = { onDismiss(); onFork() },
-            )
-        }
-        if (onSelectTurn != null) {
-            DropdownMenuItem(
-                text = { Text("选择此轮", fontSize = 14.sp) },
-                onClick = { onDismiss(); onSelectTurn() },
-            )
-        }
-        if (onShareTurn != null) {
-            DropdownMenuItem(
-                text = { Text("分享此轮", fontSize = 14.sp) },
-                onClick = { onDismiss(); onShareTurn() },
-            )
-        }
+        actions += SheetAction(if (speaking) "停止朗读" else "朗读") { onSpeak() }
     }
+    if (hasUsage) actions += SheetAction("用量统计") { onUsage() }
+    if (canFork) actions += SheetAction("分叉会话") { onFork() }
+    if (onSelectTurn != null) actions += SheetAction("选择此轮") { onSelectTurn() }
+    if (onShareTurn != null) actions += SheetAction("分享此轮") { onShareTurn() }
+    return actions
 }
 
 @Composable
@@ -2783,8 +2786,8 @@ private fun DrawerContent(
     onToggleSearch: () -> Unit,
     onNewChat: (String?) -> Unit,
     onOpen: (SessionItem) -> Unit,
-    onSessionMenu: (SessionItem) -> Unit,
-    onWorkspaceMenu: (Workspace, Int) -> Unit,
+    onSessionMenu: (SessionItem, IntOffset) -> Unit,
+    onWorkspaceMenu: (Workspace, Int, IntOffset) -> Unit,
     onToggleSession: (SessionItem) -> Unit,
     onSelectAllSessions: (List<String>) -> Unit,
     onCancelSelection: () -> Unit,
@@ -2921,7 +2924,7 @@ private fun DrawerContent(
                             onToggleCollapsed = { onToggleCollapsed(ws.path) },
                             onNewChat = { onNewChat(ws.path) },
                             onViewAll = { onExpandWorkspace(ws) },
-                            onMenu = { onWorkspaceMenu(ws, sessions.size) },
+                            onOpenMenu = { anchor -> onWorkspaceMenu(ws, sessions.size, anchor) },
                         )
                     }
                     if (!collapsed) {
@@ -2932,7 +2935,7 @@ private fun DrawerContent(
                                 selecting = st.sessionSelection,
                                 selected = s.id in st.selectedSessionIds,
                                 onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
-                                onLongClick = { onSessionMenu(s) },
+                                onLongClick = { anchor -> onSessionMenu(s, anchor) },
                             )
                         }
                         if (truncated) {
@@ -3195,15 +3198,19 @@ private fun WorkspaceHeader(
     onToggleCollapsed: () -> Unit,
     onNewChat: () -> Unit,
     onViewAll: () -> Unit,
-    onMenu: () -> Unit,
+    onOpenMenu: (IntOffset) -> Unit,
 ) {
     val c = LocalPiColors.current
     val count = sessions.size
+    val press = remember { PressPointTracker() }
+    // A1-a：长按用触点坐标，⋮ 用组件右下角，两者弹同一个上下文菜单。
+    val onMenu: () -> Unit = { onOpenMenu(press.lastPress) }
     Row(
         Modifier
             .fillMaxWidth()
             .background(if (active) c.surfaceVariant.copy(alpha = SURFACE_TINT_ALPHA) else Color.Transparent)
-            // #3：长按工作区头和点右侧 ⋮ 弹同一个动作浮层（与会话长按同构）。
+            // A1-a：长按工作区头 = 点右侧 ⋮，同一个锚定触点的上下文菜单（与会话长按同构）。
+            .trackPressPoint(press)
             .combinedClickable(onClick = {}, onLongClick = onMenu)
             .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -3254,8 +3261,9 @@ private fun WorkspaceHeader(
                 Icon(Icons.Outlined.Add, contentDescription = "在此工作区新对话", tint = c.secondary, modifier = Modifier.size(17.dp))
             }
         }
-        // 所有工作区都有 ⋮（含从 cwd 派生出来的、以及「未分类」）；菜单项落在 ActionSheet 里
-        IconButton(onClick = onMenu, modifier = Modifier.size(30.dp)) {
+        // 所有工作区都有 ⋮（含从 cwd 派生出来的、以及「未分类」）；菜单项落在同一个上下文菜单里，
+        // 锚点用它自己的右下角（没有触点可锚）。
+        IconButton(onClick = { onOpenMenu(press.tail()) }, modifier = Modifier.size(30.dp)) {
             Icon(Icons.Outlined.MoreVert, contentDescription = "工作区选项（共 $count 个会话）", tint = c.secondary, modifier = Modifier.size(17.dp))
         }
     }
@@ -3334,6 +3342,9 @@ private fun UsageDialog(st: UiState, onDismiss: () -> Unit) {
                         }
                         StatRow("总 tokens", formatTokens(t?.totalTokens ?: 0L))
                         StatRow("费用", formatUsd(server.costUsd))
+                        // A1-c：服务端给了就显示（只增字段）；没给就不显示这行。
+                        server.tokensPerSecond?.let { StatRow("生成速率", String.format("%.1f tok/s", it)) }
+                        server.cacheHitRate?.let { StatRow("缓存命中率", String.format("%.1f%%", it * 100)) }
                     }
                     stats.hasData -> {
                         HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
@@ -3436,9 +3447,10 @@ private fun SessionRow(
     selecting: Boolean = false,
     selected: Boolean = false,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onLongClick: (IntOffset) -> Unit,
 ) {
     val c = LocalPiColors.current
+    val press = remember { PressPointTracker() }
     Row(
         Modifier
             .fillMaxWidth()
@@ -3452,7 +3464,9 @@ private fun SessionRow(
                     else -> Color.Transparent
                 }
             )
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            // A1-a：长按弹锚定触点的上下文菜单（同一行也走 trackPressPoint 记按下点）。
+            .trackPressPoint(press)
+            .combinedClickable(onClick = onClick, onLongClick = { onLongClick(press.lastPress) })
             // 密度：竖 padding 9→6dp，抽屉首屏可见会话数 ≥10（§3.1#2）。
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -3527,7 +3541,7 @@ private fun WorkspaceSessionsOverlay(
     workspace: Workspace,
     st: UiState,
     onOpen: (SessionItem) -> Unit,
-    onSessionMenu: (SessionItem) -> Unit,
+    onSessionMenu: (SessionItem, IntOffset) -> Unit,
     onToggleSession: (SessionItem) -> Unit,
     onSelectAllSessions: (List<String>) -> Unit,
     onCancelSelection: () -> Unit,
@@ -3593,7 +3607,7 @@ private fun WorkspaceSessionsOverlay(
                         selecting = st.sessionSelection,
                         selected = s.id in st.selectedSessionIds,
                         onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
-                        onLongClick = { onSessionMenu(s) },
+                        onLongClick = { anchor -> onSessionMenu(s, anchor) },
                     )
                 }
             }
@@ -3983,15 +3997,20 @@ private fun PathField(
     }
 }
 
-/* ----------------------------- 动作浮层（#3） ----------------------------- */
+/* ------------------------ 上下文菜单（B2 / A1-a，锚定触点） ------------------------ */
 
-/** #3：同一个动作浮层服务的两类目标。 */
+/** 上下文菜单的目标：会话或工作区；[anchor] 是触点（窗口坐标 px），菜单从这里长出来。 */
 private sealed interface ActionSheetTarget {
-    data class SessionTarget(val item: SessionItem) : ActionSheetTarget
-    data class WorkspaceTarget(val item: Workspace, val count: Int) : ActionSheetTarget
+    val anchor: IntOffset
+    data class SessionTarget(val item: SessionItem, override val anchor: IntOffset) : ActionSheetTarget
+    data class WorkspaceTarget(
+        val item: Workspace,
+        val count: Int,
+        override val anchor: IntOffset,
+    ) : ActionSheetTarget
 }
 
-/** 动作浮层里的一项；[enabled] = false 时置灰且不响应。 */
+/** 上下文菜单里的一项；[enabled] = false 时置灰且不响应。 */
 private data class SheetAction(
     val label: String,
     val enabled: Boolean = true,
@@ -3999,97 +4018,120 @@ private data class SheetAction(
 )
 
 /**
- * 全应用唯一的动作浮层（#3）：会话长按、工作区长按、工作区 ⋮ 都调它。
- * 圆角 18dp / 最大宽 340dp / 同一套淡入缩放（Dialog 默认动画）/ 固定「动作 → 取消」顺序。
+ * 「按下点」记录器（窗口坐标 px）。`combinedClickable` 的 `onLongClick` 不带坐标，所以先用
+ * [trackPressPoint] 在 Initial pass 记下 down 的位置：只观测、不消费事件，点击 / 涟漪 /
+ * 长按判定仍归 `combinedClickable`。
+ */
+private class PressPointTracker {
+    var origin: IntOffset = IntOffset.Zero
+    var size: IntSize = IntSize.Zero
+
+    /** 最近一次按下的位置（窗口坐标）：长按菜单锚在它上面。 */
+    var lastPress: IntOffset = IntOffset.Zero
+
+    /** 没有触点的入口（⋮）用：从组件右下角朝外长。 */
+    fun tail(): IntOffset = origin + IntOffset(size.width, size.height)
+}
+
+private fun Modifier.trackPressPoint(tracker: PressPointTracker): Modifier = this
+    .onGloballyPositioned { coords ->
+        val p = coords.positionInWindow()
+        tracker.origin = IntOffset(p.x.roundToInt(), p.y.roundToInt())
+        tracker.size = coords.size
+    }
+    .pointerInput(tracker) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val down = event.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                tracker.lastPress =
+                    tracker.origin + IntOffset(down.position.x.roundToInt(), down.position.y.roundToInt())
+            }
+        }
+    }
+
+/**
+ * 把菜单左上角钉在触点 [point] 上（坐标已是窗口绝对坐标，所以不看 anchorBounds）：
+ * 下方放不下就翻到触点上方，左右越界就贴边。
+ */
+internal class TouchMenuPositionProvider(private val point: IntOffset) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = point.x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        var y = point.y
+        if (y + popupContentSize.height > windowSize.height) y = point.y - popupContentSize.height
+        return IntOffset(x, y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
+    }
+}
+
+/**
+ * 全应用唯一的上下文菜单（B2 / A1-a）：会话长按、工作区长按、工作区 ⋮、消息气泡长按四处都调它。
+ * 实现是锚定触点的 [Popup]（不是 Dialog / 全屏 sheet / 新页面）：`focusable = true` ⇒
+ * 点外部、返回键、失焦即销毁。函数名沿用 r6 的 `ActionSheet`（`check-ui.sh` 旧段 10 按名计数）。
  */
 @Composable
 private fun ActionSheet(
-    title: String,
+    anchor: IntOffset,
+    title: String?,
     subtitle: String?,
     actions: List<SheetAction>,
     onDismiss: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    Dialog(
+    Popup(
+        popupPositionProvider = remember(anchor) { TouchMenuPositionProvider(anchor) },
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = PopupProperties(focusable = true),
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-            contentAlignment = Alignment.Center,
+        Surface(
+            color = c.surface,
+            shape = RoundedCornerShape(14.dp),
+            shadowElevation = 10.dp,
+            modifier = Modifier.widthIn(min = 168.dp, max = 300.dp),
         ) {
-            Column(
-                Modifier
-                    .padding(horizontal = 28.dp)
-                    .fillMaxWidth()
-                    .widthIn(max = 340.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(c.surface)
-                    // 吃掉卡片内的点击，别落到遮罩上（否则一点卡片就关）
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(vertical = 4.dp),
-            ) {
-                Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp)) {
-                    Text(
-                        title,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = c.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!subtitle.isNullOrBlank()) {
-                        Spacer(Modifier.height(2.dp))
+            Column(Modifier.padding(vertical = 4.dp)) {
+                if (!title.isNullOrBlank()) {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)) {
                         Text(
-                            subtitle,
-                            fontSize = 11.sp,
-                            color = c.secondary,
+                            title,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (!subtitle.isNullOrBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                subtitle,
+                                fontSize = 11.sp,
+                                color = c.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
+                    HorizontalDivider(color = c.outline)
                 }
-                HorizontalDivider(color = c.outline)
                 actions.forEach { action ->
-                    Row(
-                        Modifier
+                    Text(
+                        action.label,
+                        fontSize = 14.sp,
+                        color = if (action.enabled) c.onBackground else c.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = action.enabled) {
                                 action.onClick()
                                 onDismiss()
                             }
-                            .padding(horizontal = 18.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            action.label,
-                            fontSize = 14.sp,
-                            color = if (action.enabled) c.onBackground else c.secondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                HorizontalDivider(color = c.outline)
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onDismiss)
-                        .padding(horizontal = 18.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("取消", fontSize = 14.sp, color = c.secondary)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
                 }
             }
         }

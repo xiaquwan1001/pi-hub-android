@@ -136,6 +136,10 @@ data class RemoteStats(
     val tokens: UsageInfo? = null,
     val costUsd: Double = 0.0,
     val contextUsage: ContextUsage? = null,
+    /** 回合级速率（`A1-c`）：服务端没给（老 hub）就是 null，UI 不显示也不报错。 */
+    val tokensPerSecond: Double? = null,
+    /** 缓存命中率 0..1（`A1-c`）：服务端分母为 0 或老 hub 时为 null。 */
+    val cacheHitRate: Double? = null,
 )
 
 /** `/v1/commands` 的候选命令；skill 的 name 自带 `skill:` 前缀。 */
@@ -669,6 +673,9 @@ class HubApi(@Volatile var cfg: HubConfig) {
             tokens = usage,
             costUsd = s.optDouble("cost", 0.0),
             contextUsage = ctx,
+            // A1-c：只增字段，缺失/显式 null 都当「没有」（optDouble 对缺失键返回 NaN）。
+            tokensPerSecond = s.optDouble("tokensPerSecond", Double.NaN).takeIf { !it.isNaN() },
+            cacheHitRate = s.optDouble("cacheHitRate", Double.NaN).takeIf { !it.isNaN() },
         )
     }
 

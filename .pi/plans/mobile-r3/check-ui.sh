@@ -196,6 +196,74 @@ else
   fail "12 缺 $TUT"
 fi
 
+# ---------- mobile-r7 / A1-a：真·上下文菜单（锚定触点的 Popup，不是 Dialog/全屏 sheet） ----------
+# 13) 菜单实现必须是 Popup：同一函数体内有 Popup + focusable，且没有 Dialog / 全屏遮罩
+AS_DUMP=$(mktemp)
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$AS_DUMP"' EXIT
+python3 - "$UI" > "$AS_DUMP" <<'PYEOF'
+import sys
+lines = open(sys.argv[1], encoding='utf-8').read().split('\n')
+start = next(i for i, l in enumerate(lines) if l.startswith('private fun ActionSheet('))
+end = start
+while lines[end] != '}':
+    end += 1
+print('\n'.join(lines[start:end + 1]))
+PYEOF
+missing=""
+grep -qF 'Popup(' "$AS_DUMP" || missing="$missing Popup("
+grep -qF 'properties = PopupProperties(focusable = true)' "$AS_DUMP" || missing="$missing focusable=true"
+grep -qF 'popupPositionProvider' "$AS_DUMP" || missing="$missing popupPositionProvider"
+bad=""
+grep -qE '\bDialog\(|\bAlertDialog\(|ModalBottomSheet|fillMaxSize\(' "$AS_DUMP" && bad="Dialog/全屏遮罩"
+n_touch=$(grep -cF 'class TouchMenuPositionProvider(' "$UI")
+if [ -z "$missing" ] && [ -z "$bad" ] && [ "${n_touch:-0}" -eq 1 ]; then
+  pass "13 菜单实现是锚定触点的 Popup（focusable=true，无 Dialog/全屏遮罩，位置钳制器 1 处）"
+else
+  fail "13 菜单不是锚定触点的 Popup（缺:$missing 出现:$bad 位置钳制器=$n_touch）"
+fi
+
+# 14) 四处调用点齐全：会话长按 / 工作区长按 / 工作区 ⋮ / 消息气泡长按
+n_track=$(grep -cF 'trackPressPoint(' "$UI")          # 1 处定义 + 4 处触点
+n_sheet=$(grep -cF 'ActionSheet(' "$UI")              # 1 处定义 + 4 处调用
+n_sess=$(grep -cF 'onSessionMenu: (SessionItem, IntOffset) -> Unit' "$UI")
+n_ws=$(grep -cF 'onWorkspaceMenu: (Workspace, Int, IntOffset) -> Unit' "$UI")
+n_msg=$(grep -cF 'messageMenuActions(' "$UI")         # 1 处定义 + 2 处调用（用户/助手气泡）
+n_tail=$(grep -cF 'onOpenMenu(press.tail())' "$UI")
+n_long=$(grep -cF 'onLongClick = { onLongClick(press.lastPress) }' "$UI")
+if [ "$n_track" -ge 5 ] && [ "$n_sheet" -ge 5 ] && [ "$n_sess" -eq 2 ] && [ "$n_ws" -ge 1 ] \
+   && [ "$n_msg" -ge 3 ] && [ "$n_tail" -ge 1 ] && [ "$n_long" -ge 1 ]; then
+  pass "14 四处触点齐全（trackPressPoint=$n_track ActionSheet=$n_sheet 会话回调=$n_sess 工作区回调=$n_ws 消息菜单=$n_msg ⋮=$n_tail 会话长按=$n_long）"
+else
+  fail "14 上下文菜单调用点不全（trackPressPoint=$n_track<5 ActionSheet=$n_sheet<5 会话回调=$n_sess≠2 工作区回调=$n_ws 消息菜单=$n_msg<3 ⋮=$n_tail 会话长按=$n_long）"
+fi
+
+# 15) 全仓没有「长按 → 全屏/模态菜单」的路径，消息长按必须落在共享菜单上
+bad=""
+grep -qF 'onLongClick = { vm.startSessionSelection' "$UI" && bad="$bad 会话长按直进选择模式"
+grep -qF 'onLongClick = { onSessionMenu(' "$UI" && bad="$bad 会话长按未带触点"
+grep -q 'ModalBottomSheet' "$UI" && bad="$bad ModalBottomSheet"
+n_msg_long=$(grep -cF 'onLongClick = { menuOpen = true }' "$UI")
+if [ -z "$bad" ] && [ "${n_msg_long:-0}" -ge 2 ]; then
+  pass "15 无长按直进全屏/模态（消息气泡长按开菜单 $n_msg_long 处）"
+else
+  fail "15 仍有长按直进全屏/模态的路径:$bad（消息长按 $n_msg_long<2）"
+fi
+
+# ---------- mobile-r7 / A1-c：/stats 的回合级速率字段（只增，缺失不显示） ----------
+API="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+missing=""
+for needle in 'val tokensPerSecond: Double? = null' 'val cacheHitRate: Double? = null' \
+              'optDouble("tokensPerSecond"' 'optDouble("cacheHitRate"'; do
+  grep -qF "$needle" "$API" || missing="$missing $needle"
+done
+n_use=$(grep -cF 'server.tokensPerSecond?.let' "$UI")
+n_use2=$(grep -cF 'server.cacheHitRate?.let' "$UI")
+if [ -z "$missing" ] && [ "$n_use" -eq 1 ] && [ "$n_use2" -eq 1 ]; then
+  pass "16 速率字段可选（可空解析 + 统计面板 ?.let 各 1 处，缺失不显示）"
+else
+  fail "16 速率字段接线不全（缺:$missing tokensPerSecond?.let=$n_use cacheHitRate?.let=$n_use2）"
+fi
+
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1
 [ "$SKIP" -ne 0 ] && exit 77
