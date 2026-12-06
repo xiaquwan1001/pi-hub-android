@@ -80,6 +80,9 @@
 下载 `pi-hub-android-<tag>.apk`，`adb install -r` 或手机上直接安装（需允许安装未知来源）。
 每次 CI 的 `app-debug-apk` artifact 也能从 Actions 页面下载，两者内容相同（debug 签名，仅供自用）。
 
+当前版本 **v0.5.0**（versionCode 6）；版本与 tag、`versionName` 三者一一对应，变更明细见
+[`CHANGELOG.md`](CHANGELOG.md)——发版时先改 `app/build.gradle.kts` 的 `versionName/versionCode`，再打同名 tag。
+
 ## 从源码构建
 
 ```bash
