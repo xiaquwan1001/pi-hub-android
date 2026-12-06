@@ -1156,6 +1156,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(warnBanner = "还没有可导出的会话", warnLevel = BannerLevel.WARN) }
             return
         }
+        exportSession(id)
+    }
+
+    /** 导出指定会话（会话长按菜单的「导出会话（HTML）」，r9 P0-1）；失败走 banner 通道。 */
+    fun exportSession(id: String) {
         if (_state.value.exporting) return
         _state.update { it.copy(exporting = true, statusText = "正在导出…", warnBanner = null) }
         viewModelScope.launch {
@@ -1196,6 +1201,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     else -> "导出失败：${err.message}"
                 }
                 _state.update { it.copy(warnBanner = msg, warnLevel = BannerLevel.WARN) }
+            }
+        }
+    }
+
+    /**
+     * 会话长按菜单的三个薄封装（r9 P0-1；契约在服务端已存在）：重命名 / 复制为新分支 / 压缩上下文。
+     * 都是「一次请求 + 更新一次状态」，错误统一进橙色/红色 banner（`warnBanner`），不新开提示通道。
+     */
+    fun renameSession(id: String, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { ensureApi().rename(id, trimmed) } }
+            res.onSuccess {
+                _state.update {
+                    it.copy(
+                        warnBanner = "已重命名为「$trimmed」",
+                        warnLevel = BannerLevel.INFO,
+                        currentTitle = if (it.currentId == id) trimmed else it.currentTitle,
+                    )
+                }
+                refreshSessions(force = true)
+            }.onFailure { err ->
+                _state.update { it.copy(warnBanner = "重命名失败：${err.message}", warnLevel = BannerLevel.ERROR) }
+            }
+        }
+    }
+
+    fun compactSession(id: String) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { ensureApi().compact(id) } }
+            res.onSuccess {
+                // 真正的「压缩上下文…」进度由 SSE status / compaction_end 帧驱动（applyEvent）。
+                _state.update { it.copy(warnBanner = "已请求压缩上下文", warnLevel = BannerLevel.INFO) }
+            }.onFailure { err ->
+                _state.update { it.copy(warnBanner = "压缩失败：${err.message}", warnLevel = BannerLevel.ERROR) }
+            }
+        }
+    }
+
+    /** 会话长按菜单的「复制为新分支」＝ clone 当前分支（与网页「复制为新分支」同义）。 */
+    fun forkSession(id: String) {
+        if (_state.value.streaming) return
+        _state.update { it.copy(statusText = "正在复制为新分支…", warnBanner = null) }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().fork(id, null, null, clone = true) }
+            }
+            res.onSuccess { session ->
+                if (session == null) {
+                    _state.update { it.copy(statusText = null, warnBanner = "分叉被取消", warnLevel = BannerLevel.WARN) }
+                } else {
+                    openSession(session)
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(statusText = null, warnBanner = "分叉失败：${err.message}", warnLevel = BannerLevel.ERROR)
+                }
             }
         }
     }
@@ -1278,7 +1341,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
             "tool_call", "tool_start" -> {
                 val name = e.optString("name").ifBlank { "tool" }
-                val args = e.opt("args")?.toString().orEmpty()
+                val args = toolArgsText(e.opt("args"))
                 val tid = e.optString("id").ifBlank { null }
                 val summary = if (args.length > 400) args.take(400) + "…" else args
                 // 重连补状态帧（replay:true、无 id、不占 seq）：同 id 的工具已存在就就地复用，
@@ -1292,7 +1355,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             s.copy(
                                 messages = s.messages + ChatMessage(
                                     nextKey.incrementAndGet(), "tool",
-                                    toolId = tid, toolName = name, text = summary, elapsedMs = elapsed,
+                                    toolId = tid, toolName = name, text = summary,
+                                    toolArgs = args.takeIf { it.isNotBlank() }, elapsedMs = elapsed,
                                 )
                             )
                         } else {
@@ -1309,6 +1373,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             nextKey.incrementAndGet(), "tool",
                             toolId = tid,
                             toolName = name,
+                            toolArgs = args.takeIf { it.isNotBlank() },
                             toolDone = e.optString("type") == "tool_call",
                             text = summary,
                         )
@@ -1362,11 +1427,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "tool_end" -> {
                 val tid = e.optString("id")
                 val preview = e.optString("preview")
+                // R9 P1-2：失败色与「完成 · 耗时」都靠这两帧字段，别再丢。
+                val isError = e.optBoolean("isError", false)
+                val durationMs = if (e.isNull("durationMs")) null else e.optLong("durationMs")
                 _state.update { s ->
                     val idx = s.messages.indexOfLast { it.role == "tool" && it.toolId == tid }
                     if (idx < 0) return@update s
                     s.copy(messages = s.messages.toMutableList().also {
-                        it[idx] = it[idx].copy(toolDone = true, text = preview.ifBlank { it[idx].text })
+                        it[idx] = it[idx].copy(
+                            toolDone = true,
+                            text = preview.ifBlank { it[idx].text },
+                            isError = isError,
+                            durationMs = durationMs ?: it[idx].durationMs,
+                        )
                     })
                 }
             }

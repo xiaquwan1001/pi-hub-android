@@ -42,17 +42,19 @@ private val Light = PiColors(
     success = Color(0xFF16A34A),
 )
 
+// 深色 token 以网页 `web/style.css` 的 `:root` 为基准（r9 §1 P1-3）：两端同一产品换端不应像两个 app。
+// bg #0f1115 / bg-soft #151922 / bg-raise #1b2130 / line #262d3b / accent #5aa9ff / fg-dim #97a0b3。
 private val Dark = PiColors(
-    primary = Color(0xFF7C93FF),
-    background = Color(0xFF191919),
-    surface = Color(0xFF1F1F1F),
-    surfaceVariant = Color(0xFF2A2A2A),
-    onBackground = Color(0xFFEDEDED),
-    secondary = Color(0xFF9CA3AF),
-    outline = Color(0xFF333333),
-    userBubble = Color(0xFF2B3555),
-    userText = Color(0xFFEDEDED),
-    codeBg = Color(0xFF242424),
+    primary = Color(0xFF5AA9FF),
+    background = Color(0xFF0F1115),
+    surface = Color(0xFF151922),
+    surfaceVariant = Color(0xFF1B2130),
+    onBackground = Color(0xFFE6E9EF),
+    secondary = Color(0xFF97A0B3),
+    outline = Color(0xFF262D3B),
+    userBubble = Color(0xFF1C2A44),
+    userText = Color(0xFFE6E9EF),
+    codeBg = Color(0xFF1B2130),
     danger = Color(0xFFFF6B6B),
     warn = Color(0xFFFBBF24),
     success = Color(0xFF4ADE80),

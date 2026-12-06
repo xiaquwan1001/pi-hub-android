@@ -1008,6 +1008,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     var showExtensionsSheet by remember { mutableStateOf(false) }
     // #3：会话长按 / 工作区长按 / 工作区 ⋮ 共用一个动作浮层，目标只记在这里。
     var sheetTarget by remember { mutableStateOf<ActionSheetTarget?>(null) }
+    // 会话长按菜单「重命名」需要一个文本输入框；记住目标，对话框与浮层分开渲染。
+    var renameTarget by remember { mutableStateOf<SessionItem?>(null) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
     val localPathSources = remember(st.recentCwds, st.workspaces, st.sessions, st.activeCwd, st.cwd) { pathSources(st) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -1062,6 +1064,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         scope.launch { drawerState.close() }
                     },
                     onExport = { vm.exportCurrent() },
+                    onListScroll = { sheetTarget = null },
                 )
             }
         },
@@ -1071,8 +1074,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             topBar = {
                 Column {
                     ChatTopBar(
+                        st = st,
                         title = st.currentTitle.ifBlank { "Pi" },
-                        status = st.statusText,
                         autoRead = st.autoRead,
                         onToggleAutoRead = { vm.toggleAutoRead() },
                         onMenu = { scope.launch { drawerState.open() } },
@@ -1224,7 +1227,12 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             anchor = target.anchor,
             title = target.item.title,
             subtitle = target.item.cwd?.let { pathDisplayLabel(it, st.home) },
+            // 与网页顶栏 ⋯ 同构的 5 项（r9 P0-1）：重命名 / 复制为新分支 / 导出 / 压缩 / 多选。
             actions = listOf(
+                SheetAction("重命名") { renameTarget = target.item },
+                SheetAction("复制为新分支") { vm.forkSession(target.item.id) },
+                SheetAction("导出会话（HTML）") { vm.exportSession(target.item.id) },
+                SheetAction("压缩上下文") { vm.compactSession(target.item.id) },
                 SheetAction("多选（分享 / 删除）") {
                     vm.startSessionSelection(target.item.id)
                 },
@@ -1257,6 +1265,17 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             onDismiss = { sheetTarget = null },
         )
         null -> {}
+    }
+
+    renameTarget?.let { target ->
+        RenameSessionDialog(
+            initial = target.name?.takeIf { it.isNotBlank() } ?: target.title,
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                vm.renameSession(target.id, name)
+                renameTarget = null
+            },
+        )
     }
 
     if (showModelSheet) {
@@ -1300,14 +1319,23 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
 
 @Composable
 private fun ChatTopBar(
+    st: UiState,
     title: String,
-    status: String?,
     autoRead: Boolean,
     onToggleAutoRead: () -> Unit,
     onMenu: () -> Unit,
     onNew: () -> Unit,
 ) {
     val c = LocalPiColors.current
+    // 副行 `cwd · model · status` + 连接状态点（r9 P1-6）：复现网页顶栏同一层信息，不多占高度。
+    val cwd = st.activeCwd.ifBlank { st.cwd }
+    val status = st.statusText ?: "空闲"
+    val model = st.currentModel?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "未选模型"
+    val subline = listOfNotNull(
+        cwd.takeIf { it.isNotBlank() }?.let { pathDisplayLabel(it, st.home) },
+        model,
+        status,
+    ).joinToString(" · ")
     Column(Modifier.fillMaxWidth().background(c.surface).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
@@ -1337,15 +1365,22 @@ private fun ChatTopBar(
                 Icon(Icons.Outlined.Add, contentDescription = "新对话", tint = c.onBackground)
             }
         }
-        AnimatedVisibility(visible = status != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircularProgressIndicator(Modifier.size(11.dp), color = c.primary, strokeWidth = 1.5.dp)
-                Spacer(Modifier.width(6.dp))
-                Text(status ?: "", fontSize = 12.sp, color = c.secondary)
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(serverStatusColor(st, c)))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                subline,
+                fontSize = 11.sp,
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (st.statusText != null) {
+                CircularProgressIndicator(Modifier.size(10.dp), color = c.primary, strokeWidth = 1.5.dp)
             }
         }
     }
@@ -2226,6 +2261,7 @@ private fun ReasoningBlock(msg: ChatMessage) {
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
+                .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
                 .clickable { expanded = !expanded }
                 .padding(vertical = 4.dp),
@@ -2234,10 +2270,17 @@ private fun ReasoningBlock(msg: ChatMessage) {
             Icon(Icons.Outlined.Psychology, contentDescription = null, tint = c.secondary, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(6.dp))
             Text(
-                if (msg.streaming && msg.text.isBlank()) "思考中…" else "已深度思考",
+                // r9 P1-13：折叠标题统一成网页的「思考过程」（流式未出正文时才说「思考中…」）。
+                if (msg.streaming && msg.text.isBlank()) "思考中…" else "思考过程",
                 fontSize = 13.sp,
                 color = c.secondary,
             )
+            Spacer(Modifier.weight(1f))
+            // r9 P1-12：折叠态就能看出思考长短（决定值不值得展开），与网页 `thinkingHint` 同口径。
+            if (msg.reasoning.isNotBlank()) {
+                Text("${msg.reasoning.length} 字", fontSize = 11.sp, color = c.secondary)
+                Spacer(Modifier.width(4.dp))
+            }
             Icon(
                 if (showContent) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                 contentDescription = null,
@@ -2297,20 +2340,43 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
                 Text("已运行 ${elapsedLabel(msg.elapsedMs)}", fontSize = 11.sp, color = c.secondary)
             }
             Spacer(Modifier.weight(1f))
+            // r9 P1-2：完成/失败与耗时在折叠态就可见（不用展开才知道跑了多久、是不是失败）。
+            if (msg.toolDone) {
+                val took = formatDurationLabel(msg.durationMs)
+                val state = (if (msg.isError) "失败" else "完成") + if (took.isBlank()) "" else " · $took"
+                Text(state, fontSize = 11.sp, color = if (msg.isError) c.danger else c.secondary)
+                Spacer(Modifier.width(6.dp))
+            }
             Icon(
                 if (msg.expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                 contentDescription = null, tint = c.secondary, modifier = Modifier.size(14.dp),
             )
         }
-        if (msg.expanded && msg.text.isNotBlank()) {
+        if (msg.expanded && (msg.text.isNotBlank() || !msg.toolArgs.isNullOrBlank())) {
             Spacer(Modifier.height(4.dp))
-            Text(
-                msg.text,
-                fontSize = 12.sp,
-                color = c.secondary,
-                lineHeight = 17.sp,
-                modifier = Modifier.padding(start = 20.dp),
-            )
+            Column(Modifier.padding(start = 20.dp)) {
+                // 展开 = 「参数 / 输出」两段（与网页 `20-tool-card-expanded.png` 同构）
+                if (!msg.toolArgs.isNullOrBlank()) {
+                    Text("参数", fontSize = 10.sp, color = c.secondary)
+                    Text(
+                        msg.toolArgs,
+                        fontSize = 12.sp,
+                        color = c.secondary,
+                        lineHeight = 17.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                if (msg.text.isNotBlank()) {
+                    if (!msg.toolArgs.isNullOrBlank()) Spacer(Modifier.height(4.dp))
+                    Text("输出", fontSize = 10.sp, color = c.secondary)
+                    Text(
+                        msg.text,
+                        fontSize = 12.sp,
+                        color = if (msg.isError) c.danger else c.secondary,
+                        lineHeight = 17.sp,
+                    )
+                }
+            }
         } else if (msg.text.isNotBlank()) {
             // 折叠时也给一行摘要，tool_progress 的实时输出才可见
             Spacer(Modifier.height(2.dp))
@@ -2441,6 +2507,39 @@ private fun elapsedLabel(ms: Long): String {
         s < 60 -> "${s}s"
         s < 3600 -> "${s / 60}m${(s % 60).toString().padStart(2, '0')}s"
         else -> "${s / 3600}h${((s % 3600) / 60).toString().padStart(2, '0')}m"
+    }
+}
+
+/**
+ * 毫秒 → 人读时长，与网页 `web/model.js` 的 `formatDuration` 逐字同口径：
+ * `320ms` / `2.4s` / `1m05s`。null / 负数 ⇒ 空串（不编造耗时）。
+ */
+internal fun formatDurationLabel(ms: Long?): String {
+    if (ms == null || ms < 0) return ""
+    return when {
+        ms < 1000 -> "${ms}ms"
+        ms < 60_000 -> String.format("%.1fs", ms / 1000.0)
+        else -> "${ms / 60_000}m${((ms % 60_000) / 1000).toString().padStart(2, '0')}s"
+    }
+}
+
+/**
+ * 会话相对时间，与网页 `web/app.js` 的 `formatTime` 同口径：
+ * 刚刚 / N 分钟前 / N 小时前 / `M/D HH:mm`（旧会话给具体日期）。
+ * [nowMs] 由调用方给，纯函数无时钟依赖（单测 `FormatTimeTest`）。
+ */
+internal fun formatTimeRel(iso: String?, nowMs: Long): String {
+    if (iso.isNullOrBlank()) return ""
+    val ts = runCatching { Instant.parse(iso).toEpochMilli() }.getOrNull() ?: return ""
+    val diff = nowMs - ts
+    return when {
+        diff < 60_000L -> "刚刚"
+        diff < 3_600_000L -> "${diff / 60_000L} 分钟前"
+        diff < 86_400_000L -> "${diff / 3_600_000L} 小时前"
+        else -> {
+            val t = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault())
+            String.format("%d/%d %02d:%02d", t.monthValue, t.dayOfMonth, t.hour, t.minute)
+        }
     }
 }
 
@@ -2798,6 +2897,7 @@ private fun DrawerContent(
     onAddWorkspace: () -> Unit,
     onSettings: () -> Unit,
     onExport: () -> Unit,
+    onListScroll: () -> Unit,
 ) {
     val c = LocalPiColors.current
     val groups = remember(st.sessions, st.workspaces, searchQuery) {
@@ -2805,6 +2905,11 @@ private fun DrawerContent(
     }
     // 会话列表滚动状态必须留在 DrawerContent，头部逐级收起只读它，避免整块重组丢掉滚动位置。
     val listState = rememberLazyListState()
+    // r9 P2-12-2：上下文菜单挂在 Popup 上不感知滚动；列表一动就销毁，免得菜单漂在错位置
+    // （网页在 pointerdown/blur/Escape/滚动/resize 五条件下都会关菜单）。
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) onListScroll()
+    }
     // 点状态点开详情弹窗（点整行仍进设置页）。
     var showServerStatus by remember { mutableStateOf(false) }
     val statusColor = serverStatusColor(st, c)
@@ -3343,8 +3448,8 @@ private fun UsageDialog(st: UiState, onDismiss: () -> Unit) {
                         StatRow("总 tokens", formatTokens(t?.totalTokens ?: 0L))
                         StatRow("费用", formatUsd(server.costUsd))
                         // A1-c：服务端给了就显示（只增字段）；没给就不显示这行。
-                        server.tokensPerSecond?.let { StatRow("生成速率", String.format("%.1f tok/s", it)) }
-                        server.cacheHitRate?.let { StatRow("缓存命中率", String.format("%.1f%%", it * 100)) }
+                        server.tokensPerSecond?.let { StatRow("速率", String.format("%.1f tok/s", it)) }
+                        server.cacheHitRate?.let { StatRow("缓存命中", String.format("%.1f%%", it * 100)) }
                     }
                     stats.hasData -> {
                         HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
@@ -3358,7 +3463,7 @@ private fun UsageDialog(st: UiState, onDismiss: () -> Unit) {
                         StatRow("总 tokens", formatTokens(stats.totalTokens))
                         StatRow("费用", formatUsd(stats.costUsd))
                         HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
-                        StatRow("平均生成速率", String.format("%.1f tok/s", stats.avgTokensPerSecond))
+                        StatRow("平均速率", String.format("%.1f tok/s", stats.avgTokensPerSecond))
                         StatRow("平均每轮输出", String.format("%.0f tokens", stats.avgOutputPerTurn))
                         stats.model?.contextWindow?.let { StatRow("上下文窗口", formatTokens(it)) }
                     }
@@ -3385,6 +3490,32 @@ private fun StatRow(label: String, value: String) {
             textAlign = androidx.compose.ui.text.style.TextAlign.End,
         )
     }
+}
+
+/** 会话长按菜单「重命名」的输入框（r9 P0-1）：空白名不允许提交。 */
+@Composable
+private fun RenameSessionDialog(initial: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    val c = LocalPiColors.current
+    var name by rememberSaveable(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("重命名会话") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                label = { Text("会话名称") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) {
+                Text("保存", color = c.primary)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = c.secondary) } },
+    )
 }
 
 @Composable
@@ -3496,15 +3627,26 @@ private fun SessionRow(
                 }
             }
             val sub = session.preview?.takeIf { it.isNotBlank() && it != session.title }
-            if (sub != null) {
+            // r9 P1-8：相对时间与网页 `formatTime` 同口径（刚刚 / N 分钟前 / N 小时前 / M/D HH:mm）。
+            val rel = remember(session.updatedAt) {
+                formatTimeRel(session.updatedAt, System.currentTimeMillis())
+            }
+            if (sub != null || rel.isNotBlank()) {
                 Spacer(Modifier.height(1.dp))
-                Text(
-                    sub,
-                    fontSize = 10.sp,
-                    color = c.secondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        sub ?: "",
+                        fontSize = 10.sp,
+                        color = c.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (rel.isNotBlank()) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(rel, fontSize = 11.sp, color = c.secondary, maxLines = 1)
+                    }
+                }
             }
         }
     }
@@ -3659,9 +3801,10 @@ private fun modelChipLabel(currentModel: String?): String {
     return if (currentModel.length <= 18) currentModel else "…" + currentModel.takeLast(17)
 }
 
+/** 推理强度本地化：与网页端同一张表（r9 P1-13：off→关 / minimal→极简 / low→低 / medium→中 / high→高 / xhigh→极高 / max→最大）。 */
 fun reasoningLabel(level: String): String = when (level) {
-    "off" -> "关闭"
-    "minimal" -> "最低"
+    "off" -> "关"
+    "minimal" -> "极简"
     "low" -> "低"
     "medium" -> "中"
     "high" -> "高"

@@ -264,6 +264,85 @@ else
   fail "16 速率字段接线不全（缺:$missing tokensPerSecond?.let=$n_use cacheHitRate?.let=$n_use2）"
 fi
 
+
+# ---------- mobile-r9 / A2：跨端一致性（PLAN .pi/plans/r9-consistency） ----------
+THEME="$REPO/app/src/main/java/dev/pi/hub/Theme.kt"
+VM="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+FMT="$REPO/app/src/test/java/dev/pi/hub/FormatTimeTest.kt"
+
+# 17) 会话长按菜单 ≥5 项，且含「重命名 / 复制为新分支 / 导出会话 / 压缩上下文 / 多选」四动作用全
+SESS_DUMP=$(mktemp)
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$AS_DUMP" "$SESS_DUMP"' EXIT
+python3 - "$UI" > "$SESS_DUMP" <<'PYEOF'
+import sys
+s = open(sys.argv[1], encoding='utf-8').read()
+start = s.find('is ActionSheetTarget.SessionTarget -> ActionSheet(')
+end = s.find('is ActionSheetTarget.WorkspaceTarget -> ActionSheet(', start)
+print(s[start:end if end > start else len(s)])
+PYEOF
+n_sess_actions=$(grep -cF 'SheetAction(' "$SESS_DUMP")
+missing=""
+for label in '"重命名"' '"复制为新分支"' '"导出会话（HTML）"' '"压缩上下文"' '"多选（分享 / 删除）"'; do
+  grep -qF "SheetAction($label" "$SESS_DUMP" || missing="$missing $label"
+done
+if [ "${n_sess_actions:-0}" -ge 5 ] && [ -z "$missing" ]; then
+  pass "17 会话长按菜单 $n_sess_actions 项（重命名/复制为新分支/导出/压缩/多选 齐）"
+else
+  fail "17 会话长按菜单项不足（SheetAction=$n_sess_actions<5 或缺:$missing）"
+fi
+
+# 18) 工具卡三类字段：耗时 / 失败色 / 参数段，一路从契约透传到渲染
+missing=""
+grep -qF 'val toolArgs: String? = null' "$API" || missing="$missing Api.toolArgs"
+grep -qF 'val isError: Boolean = false' "$API" || missing="$missing Api.isError"
+grep -qF 'toolArgsText(' "$API" || missing="$missing toolArgsText"
+grep -qF 'isError = e.optBoolean("isError"' "$VM" || missing="$missing VM.tool_end.isError"
+grep -qF 'durationMs = durationMs ?: it[idx].durationMs' "$VM" || missing="$missing VM.tool_end.durationMs"
+grep -qF 'formatDurationLabel(' "$UI" || missing="$missing Ui.formatDurationLabel"
+grep -qF '"完成"' "$UI" || missing="$missing Ui.完成"
+grep -qF '"失败"' "$UI" || missing="$missing Ui.失败"
+grep -qF '"参数"' "$UI" || missing="$missing Ui.参数段"
+grep -qF 'msg.toolArgs' "$UI" || missing="$missing Ui.toolArgs渲染"
+if [ -z "$missing" ]; then
+  pass "18 工具卡字段透传齐（durationMs/isError/toolArgs → 完成·耗时/失败红/参数段）"
+else
+  fail "18 工具卡字段透传缺:$missing"
+fi
+
+# 19) 会话菜单三步流程的契约 + ViewModel 薄封装各存在
+missing=""
+grep -qF '/name"' "$API" || missing="$missing POST /name"
+grep -qF '/compact"' "$API" || missing="$missing POST /compact"
+grep -qF '/export"' "$API" || missing="$missing POST /export"
+for fn in 'fun renameSession(' 'fun compactSession(' 'fun exportSession(' 'fun forkSession('; do
+  grep -qF "$fn" "$VM" || missing="$missing $fn"
+done
+if [ -z "$missing" ]; then
+  pass "19 会话菜单三步流程齐（rename/compact/export/fork：契约 + ViewModel）"
+else
+  fail "19 会话菜单流程缺:$missing"
+fi
+
+# 20) 深色 token 与网页 CSS 一致：背景 / 主色 / 危险色三值逐字相同
+missing=""
+grep -qF 'background = Color(0xFF0F1115)' "$THEME" || missing="$missing bg#0f1115"
+grep -qF 'primary = Color(0xFF5AA9FF)' "$THEME" || missing="$missing accent#5aa9ff"
+grep -qF 'danger = Color(0xFFFF6B6B)' "$THEME" || missing="$missing danger#ff6b6b"
+grep -qF 'surface = Color(0xFF151922)' "$THEME" || missing="$missing bg-soft#151922"
+if [ -z "$missing" ]; then
+  pass "20 深色 token 对齐网页（bg #0f1115 / accent #5aa9ff / danger #ff6b6b / surface #151922）"
+else
+  fail "20 深色 token 未对齐:$missing"
+fi
+
+# 21) 会话行相对时间：纯函数 + 单测
+if grep -qF 'internal fun formatTimeRel(' "$UI" && grep -qF 'formatTimeRel(' "$UI" \
+   && [ -f "$FMT" ] && grep -qF 'formatTimeRel(' "$FMT"; then
+  pass "21 相对时间纯函数 formatTimeRel + 单测存在"
+else
+  fail "21 相对时间纯函数/单测缺失（Ui.kt formatTimeRel 或 FormatTimeTest.kt）"
+fi
+
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1
 [ "$SKIP" -ne 0 ] && exit 77

@@ -99,6 +99,10 @@ data class ChatMessage(
     val durationMs: Long? = null,
     val toolId: String? = null,
     val toolName: String? = null,
+    /** 工具参数段文本（`{"command":"ls"}` 归一成命令本体），展开时展示；空 = 历史没给参数。 */
+    val toolArgs: String? = null,
+    /** `toolResult.isError`：失败的工具卡标题染危险色（r9 P1-2）。 */
+    val isError: Boolean = false,
     val toolDone: Boolean = false,
     val expanded: Boolean = false,
     val streaming: Boolean = false,
@@ -534,6 +538,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                                 key++, "tool",
                                 toolId = c.optStringOrNull("id"),
                                 toolName = c.optStringOrNull("name") ?: "tool",
+                                toolArgs = toolArgsText(c.opt("args")).takeIf { it.isNotBlank() },
                                 toolDone = true,
                             )
                         }
@@ -556,10 +561,23 @@ class HubApi(@Volatile var cfg: HubConfig) {
                         toolCallId != null -> out.indexOfLast { it.role == "tool" && it.toolId == toolCallId }
                         else -> out.indexOfLast { it.role == "tool" }
                     }
+                    val toolName = m.optStringOrNull("toolName")
+                    val isError = m.optBoolean("isError", false)
+                    val resultMs = if (m.isNull("durationMs")) null else m.optLong("durationMs")
                     if (idx >= 0) {
-                        out[idx] = out[idx].copy(text = text, toolDone = true)
+                        val done = out[idx]
+                        out[idx] = done.copy(
+                            text = text,
+                            toolName = done.toolName ?: toolName,
+                            durationMs = resultMs ?: done.durationMs,
+                            isError = isError,
+                            toolDone = true,
+                        )
                     } else {
-                        out += ChatMessage(key++, "toolResult", text, toolDone = true)
+                        out += ChatMessage(
+                            key++, "toolResult", text,
+                            toolName = toolName, durationMs = resultMs, isError = isError, toolDone = true,
+                        )
                     }
                 }
             }
@@ -693,6 +711,11 @@ class HubApi(@Volatile var cfg: HubConfig) {
             )
         }
         return out
+    }
+
+    /** 请求服务端压缩上下文（`POST /v1/sessions/:id/compact`）；会话须在跑（否则 404）。 */
+    fun compact(id: String) {
+        execute(req("/v1/sessions/$id/compact", "POST", JSONObject()))
     }
 
     /** 服务端生成 HTML 快照；空会话回 409 `nothing_to_export`。 */
@@ -934,6 +957,26 @@ class HubApi(@Volatile var cfg: HubConfig) {
             call.cancel()
         }
     }
+}
+
+/**
+ * 工具参数 → 展示文本：只有一个 `command` 键时直接给命令本体（与网页 `toolInputText` 同口径），
+ * 其余形状给缩进 JSON。契约已下发 `toolCalls[].args`（R9 P1-2），缺字段时返回空串。
+ * 顶层函数（不是 [Api] 方法）：历史解析与 SSE `tool_start` 两处都要用。
+ */
+internal fun toolArgsText(raw: Any?): String {
+    if (raw == null || raw == JSONObject.NULL) return ""
+    val obj = when (raw) {
+        is JSONObject -> raw
+        is String -> {
+            val s = raw.trim()
+            if (s.isEmpty()) return ""
+            runCatching { JSONObject(s) }.getOrNull() ?: return s
+        }
+        else -> return raw.toString()
+    }
+    if (obj.length() == 1 && obj.opt("command") is String) return obj.optString("command")
+    return obj.toString(2)
 }
 
 fun parseUsage(obj: JSONObject?): UsageInfo? {
