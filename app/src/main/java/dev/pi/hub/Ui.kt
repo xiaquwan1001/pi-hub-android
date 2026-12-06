@@ -2229,7 +2229,8 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     //
     // 发热收敛（流式每 token 都改 text/reasoning 长度）：
     // ① 只用非动画 scrollToItem(0)，不再 animateScrollToItem——动画每帧插值都会触发滚动/布局。
-    // ② 约定「贴底」= 第 0 项且偏移 < 64dp 像素级容差；用户上滑看历史时不拽回。
+    // ② 约定「贴底」= 第 0 项且偏移 < 32px 容差（r10 F8 从 64 收紧，差半屏不再被判成贴底）；
+    //    用户上滑看历史时不拽回，只有用户自己发送（snapToBottom）才无条件回底。
     // ③ 用一条 MutableStateFlow 只传递「又长长了」的信号并叠加 80ms 节流：collector 在 delay 期间
     //    新来的信号被 StateFlow 合并（conflate）成一次，滚动频率上限约 12 次/秒，而不是每个 token
     //    一次；这里用 collect 而非 collectLatest，否则连续 token 会不断取消 delay、尾部永远等不到。
@@ -2251,7 +2252,7 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     LaunchedEffect(followSignal) {
         followSignal.collect {
             delay(80)
-            val atBottom = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 64
+            val atBottom = shouldFollowBottom(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
             val alreadyThere = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
             if (atBottom && !alreadyThere) runCatching { listState.scrollToItem(0) }
         }
@@ -2937,6 +2938,15 @@ private fun elapsedLabel(ms: Long): String {
 }
 
 /**
+ * r10 F8 跟随滚动：列表是 reverseLayout（第 0 项 = 最底部），只有「贴底」才允许新内容把视图拽下去。
+ * 阈值 32px（旧版 64px 太宽：差半屏也会被当成贴底拽回去）。
+ */
+internal const val FOLLOW_BOTTOM_SLOP_PX = 32
+
+internal fun shouldFollowBottom(firstVisibleIndex: Int, offsetPx: Int): Boolean =
+    firstVisibleIndex == 0 && offsetPx < FOLLOW_BOTTOM_SLOP_PX
+
+/**
  * 毫秒 → 人读时长，与网页 `web/model.js` 的 `formatDuration` 逐字同口径：
  * `320ms` / `2.4s` / `1m05s`。null / 负数 ⇒ 空串（不编造耗时）。
  */
@@ -3273,28 +3283,40 @@ private fun InputBar(
                     )
                 }
                 Spacer(Modifier.width(6.dp))
+                // r10 F9：发送键独立常驻（非空即可点），执行中在它右边并排再加一个停止键，
+                // 不再是一个键的互斥切换——执行中想补一句不必先按停止。
                 Box(
                     Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(
-                            when {
-                                streaming -> c.onBackground
-                                canSend -> c.primary
-                                else -> c.outline
-                            }
-                        )
-                        .clickable(enabled = streaming || canSend) {
-                            if (streaming) onStop() else onSend()
-                        },
+                        .background(if (canSend) c.primary else c.outline)
+                        .clickable(enabled = canSend) { onSend() },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        if (streaming) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
-                        contentDescription = if (streaming) "停止" else "发送",
-                        tint = if (streaming || canSend) Color.White else c.secondary,
+                        Icons.Outlined.ArrowUpward,
+                        contentDescription = "发送",
+                        tint = if (canSend) Color.White else c.secondary,
                         modifier = Modifier.size(19.dp),
                     )
+                }
+                if (streaming) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(c.onBackground)
+                            .clickable { onStop() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Outlined.Stop,
+                            contentDescription = "停止",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
             }
         }

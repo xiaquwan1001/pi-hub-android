@@ -1161,9 +1161,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val st0 = _state.value
         val atts = st0.attachments
         val typed = text.trim()
-        if ((typed.isEmpty() && atts.isEmpty()) || st0.streaming) return
+        if (typed.isEmpty() && atts.isEmpty()) return
         val body = typed.ifEmpty { if (atts.any { it.isImage }) "请看这些图片。" else "请查看附件。" }
         stopSpeaking()
+        // 执行中发送（r10 F9）：不再被 streaming 挡住，改成服务端排队的 follow-up。
+        // 当前流、消息列表、会话 id 一律不动——只在 SSE 里等 pi 说完再接这条。
+        if (st0.streaming) {
+            val id = st0.currentId
+            if (id != null) enqueuePrompt(id, body, atts)
+            // 会话还在建的瞬间（streaming 但 id 未定）没法排队：把文字塞回输入框，别默默吞掉。
+            else _state.update { it.copy(draftRestore = text, error = "会话还在建立，请稍候再发") }
+            return
+        }
         // 新会话必须有工作目录：不再静默回退到个人默认路径，空就给明确提示。
         if (st0.currentId == null && st0.activeCwd.ifBlank { prefs.cwd }.isBlank()) {
             _state.update { it.copy(error = "还没有工作目录：先在设置里填默认工作目录，或从抽屉选一个工作区") }
@@ -1199,35 +1208,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (level.isNotBlank()) {
                     withContext(Dispatchers.IO) { runCatching { apiNow.setThinking(id, level) } }
                 }
-                var promptText = body
-                var images = emptyList<ImagePayload>()
-                if (atts.isNotEmpty()) {
-                    _state.update { it.copy(statusText = "上传附件…") }
-                    val imageAtts = atts.filter { it.isImage }
-                    val failures = ArrayList<String>()
-                    images = withContext(Dispatchers.IO) {
-                        imageAtts.mapNotNull { att ->
-                            runCatching { loadImagePayload(getApplication(), att.uri) }
-                                .onFailure { err ->
-                                    android.util.Log.e("pi-hub", "image load failed: ${att.name}", err)
-                                    failures += "${att.name}: ${err.message}"
-                                }
-                                .getOrNull()
-                        }
-                    }
-                    if (imageAtts.isNotEmpty() && images.isEmpty()) {
-                        throw IllegalStateException("图片读取失败（${failures.joinToString("; ")}）")
-                    }
-                    val docs = atts.filterNot { it.isImage }
-                    val paths = withContext(Dispatchers.IO) {
-                        docs.map { att ->
-                            val bytes = readBytes(getApplication(), att.uri)
-                            apiNow.upload(att.name, bytes)
-                        }
-                    }
-                    if (paths.isNotEmpty()) {
-                        promptText += paths.joinToString("") { "\n\n[附件] $it" }
-                    }
+                val (promptText, images) = composePrompt(apiNow, body, atts) { status ->
+                    _state.update { it.copy(statusText = status) }
                 }
                 withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
                     withContext(Dispatchers.IO) { apiNow.prompt(id, promptText, images) }
@@ -1251,6 +1233,74 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         messages = it.messages + ChatMessage(nextKey.incrementAndGet(), "error", e.message ?: "发送失败"),
                     )
                 }
+            }
+        }
+    }
+
+    /** 图片/文档附件 → (promptText, images)。空闲发送与执行中排队发送共用，onStatus 由调用方决定是否显示。 */
+    private suspend fun composePrompt(
+        apiNow: HubApi,
+        body: String,
+        atts: List<PendingAttachment>,
+        onStatus: (String) -> Unit,
+    ): Pair<String, List<ImagePayload>> {
+        if (atts.isEmpty()) return body to emptyList()
+        onStatus("上传附件…")
+        val imageAtts = atts.filter { it.isImage }
+        val failures = ArrayList<String>()
+        val images = withContext(Dispatchers.IO) {
+            imageAtts.mapNotNull { att ->
+                runCatching { loadImagePayload(getApplication(), att.uri) }
+                    .onFailure { err ->
+                        android.util.Log.e("pi-hub", "image load failed: ${att.name}", err)
+                        failures += "${att.name}: ${err.message}"
+                    }
+                    .getOrNull()
+            }
+        }
+        if (imageAtts.isNotEmpty() && images.isEmpty()) {
+            throw IllegalStateException("图片读取失败（${failures.joinToString("; ")}）")
+        }
+        val docs = atts.filterNot { it.isImage }
+        val paths = withContext(Dispatchers.IO) {
+            docs.map { att ->
+                val bytes = readBytes(getApplication(), att.uri)
+                apiNow.upload(att.name, bytes)
+            }
+        }
+        var promptText = body
+        if (paths.isNotEmpty()) {
+            promptText += paths.joinToString("") { "\n\n[附件] $it" }
+        }
+        return promptText to images
+    }
+
+    /**
+     * 执行中发送（r10 F9）：POST /v1/sessions/:id/prompt，服务端把这句排进 follow-up 队列
+     * （响应 disposition=queued）。**不**动 streaming/消息列表/会话，也不重建 SSE——
+     * 排队的那条等 pi 说完这轮，由服务端的 user_message 事件带回界面。
+     */
+    private fun enqueuePrompt(id: String, body: String, atts: List<PendingAttachment>) {
+        // 附件先摘下来随排队消息一起上传（与空闲发送同口径：先清输入区，失败走错误提示）。
+        _state.update { it.copy(attachments = emptyList(), error = null) }
+        viewModelScope.launch {
+            try {
+                val apiNow = ensureApi()
+                val (promptText, images) = composePrompt(apiNow, body, atts) { }
+                withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) { apiNow.prompt(id, promptText, images) }
+                } ?: run {
+                    _state.update {
+                        it.copy(error = "排队发送超时（${PROMPT_TIMEOUT_MS / 60_000} 分钟无响应），请检查服务端")
+                    }
+                    return@launch
+                }
+                _state.update { it.copy(uiNotice = "已排队，等这一轮说完再发", serverOk = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 只上错误横幅：往正在流的列表里插一条 error 气泡会打断当前回合的呈现。
+                _state.update { it.copy(error = e.message ?: "排队发送失败") }
             }
         }
     }
