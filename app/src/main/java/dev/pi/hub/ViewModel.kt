@@ -1328,8 +1328,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         exportSession(id)
     }
 
-    /** 导出指定会话（会话长按菜单的「导出会话（HTML）」，r9 P0-1）；失败走 banner 通道。 */
-    fun exportSession(id: String) {
+    /**
+     * 导出指定会话（r9 P0-1）。[share] = true 时导出完成后交给 UI 弹系统分享面板（`shareFile`），
+     * false = 只导出到缓存目录（菜单项「导出会话（HTML）」）。分享项走 [shareSession]。
+     */
+    fun exportSession(id: String, share: Boolean = true) {
         if (_state.value.exporting) return
         _state.update { it.copy(exporting = true, statusText = "正在导出…", warnBanner = null) }
         viewModelScope.launch {
@@ -1357,7 +1360,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             result.onSuccess { file ->
-                _state.update { it.copy(shareFile = file.absolutePath) }
+                if (share) {
+                    _state.update { it.copy(shareFile = file.absolutePath) }
+                } else {
+                    _state.update {
+                        it.copy(
+                            warnBanner = "已导出 ${file.name}（点「分享」可发送给其他应用）",
+                            warnLevel = BannerLevel.INFO,
+                        )
+                    }
+                }
             }.onFailure { err ->
                 val msg = when {
                     err is HubHttpException && err.errorCode == "nothing_to_export" -> "当前会话还没有内容"
@@ -1370,6 +1382,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     else -> "导出失败：${err.message}"
                 }
                 _state.update { it.copy(warnBanner = msg, warnLevel = BannerLevel.WARN) }
+            }
+        }
+    }
+
+    /**
+     * 会话长按菜单的「分享」（PLAN ui-r10 F6）：导出 HTML 后直接弹系统分享面板。
+     * 不新增路由：导出结果已落在 `shareFile`，由 MainScreen 的 LaunchedEffect 调 [shareExportedHtml]。
+     */
+    fun shareSession(id: String) = exportSession(id, share = true)
+
+    /**
+     * 会话长按菜单的「删除」（PLAN ui-r10 F6）：`DELETE /v1/sessions/:id?delete=1`（[HubApi.delete]）。
+     * 二次确认在 UI 层（`DeleteSessionDialog`）；删完列表强制刷新，删的是当前会话则先清空聊天区。
+     */
+    fun deleteSession(id: String) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { ensureApi().delete(id) } }
+            res.onSuccess {
+                if (_state.value.currentId == id) newChat()
+                _state.update { it.copy(warnBanner = "已删除会话", warnLevel = BannerLevel.INFO) }
+                refreshSessions(force = true)
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(warnBanner = "删除失败：${err.message}", warnLevel = BannerLevel.ERROR)
+                }
             }
         }
     }
@@ -2105,15 +2142,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun mergeWorkspaces(sessions: List<SessionItem>, saved: List<String>): List<Workspace> {
-        val hidden = prefs.hiddenWorkspaces
-        val map = LinkedHashMap<String, Workspace>()
-        saved.filterNot { it in hidden }.forEach { map[it] = Workspace(it, workspaceName(it), true) }
-        // 分页后首页只有 50 条会话：历史上见过的 cwd 也算候选，否则老工作区会从侧边栏消失
-        val cwds = (sessions.mapNotNull { s -> s.cwd?.takeIf { it.isNotBlank() } } + prefs.knownCwds).distinct()
-        cwds.sortedByDescending { cwd -> sessions.filter { it.cwd == cwd }.maxOfOrNull { it.updatedMs } ?: 0L }
-            .filterNot { it in hidden }
-            .forEach { if (!map.containsKey(it)) map[it] = Workspace(it, workspaceName(it), false) }
-        return map.values.toList()
+        // 分页后首页只有 50 条会话：历史上见过的 cwd 也算候选，否则老工作区会从侧边栏消失；
+        // 排序与隐藏过滤都在纯函数里（F3：组内最新会话全局降序，新 cwd 自然前移）。
+        return orderWorkspaces(
+            sessions = sessions,
+            saved = saved,
+            knownCwds = prefs.knownCwds,
+            active = _state.value.activeCwd,
+            hidden = prefs.hiddenWorkspaces,
+        )
     }
 
     /* ------------------------- 侧边栏会话多选 ------------------------- */
@@ -2347,6 +2384,41 @@ fun workspaceName(path: String): String {
     val clean = path.trimEnd('/')
     if (clean.isEmpty()) return "其他"
     return clean.substringAfterLast('/').ifBlank { clean }
+}
+
+/**
+ * 侧边栏工作区排序（PLAN ui-r10 F3，纯函数，`WorkspaceOrderTest` 覆盖）。
+ *
+ * 候选 = 用户保存的工作区 ∪ 主机侧见过的 cwd（`knownCwds`/本页会话的 cwd）∪ [active]，
+ * 全部按「组内最新会话的 updatedMs」全局降序（没有会话的组记 0，[sortedByDescending] 稳定排序
+ * 所以同新鲜度的组保持候选顺序：已保存的在前）。[hidden] 是用户显式隐藏，任何来源都不再出现。
+ */
+internal fun orderWorkspaces(
+    sessions: List<SessionItem>,
+    saved: List<String>,
+    knownCwds: List<String>,
+    active: String,
+    hidden: Set<String>,
+): List<Workspace> {
+    val latest = HashMap<String, Long>()
+    fun note(path: String, ms: Long) {
+        if (path.isBlank()) return
+        val prev = latest[path]
+        if (prev == null || ms > prev) latest[path] = ms
+    }
+    sessions.forEach { s ->
+        val cwd = s.cwd?.takeIf { it.isNotBlank() } ?: return@forEach
+        note(cwd, s.updatedMs)
+    }
+    knownCwds.forEach { note(it, 0L) }
+    note(active, 0L)
+    val custom = saved.toSet()
+    val candidates = (saved + knownCwds + sessions.mapNotNull { s -> s.cwd } + listOf(active))
+        .filter { it.isNotBlank() }
+        .distinct()
+        .filterNot { it in hidden }
+    return candidates.sortedByDescending { latest[it] ?: 0L }
+        .map { Workspace(it, workspaceName(it), it in custom) }
 }
 
 /** 把消息按「轮」分组：每条 user 消息开启一轮，后续 assistant/tool 归入该轮；key 取该轮首条消息。 */
