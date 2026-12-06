@@ -259,6 +259,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var commandsAt = 0L
     /** 上次拉会话列表的时刻（5 s 节流，见 SESSIONS_THROTTLE_MS）。 */
     private var lastSessionsFetchAt = 0L
+    /** 全量档（sessionsFull）下最后一次 quiet 轮询的时刻：降到 60 s 一次（R3）。 */
+    private var lastQuietFullFetchAt = 0L
     /** 本地会话历史缓存（`filesDir/history-cache`，开关关掉后不再读写）。 */
     private val historyCache by lazy { SessionCache(getApplication()) }
     /**
@@ -388,6 +390,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (changed) {
             api = null
             connect(silent = true)
+            // 切链路后旧 SSE 死在新地址上（典型：校园网 ↔ Tailscale 自动选路）：
+            // 给当前会话按 since=lastSeq 重新订阅，不丢已经收到的行，也不要求用户重开会话。
+            _state.value.currentId?.let { startSse(it) }
         }
     }
 
@@ -648,15 +653,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(error = null) }
     }
 
-    fun refreshSessions(force: Boolean = false) {
+    fun refreshSessions(force: Boolean = false, quiet: Boolean = false) {
         if (!prefs.hasConfig()) return
         // 多个触发点（prompt / settled / 打开会话 / 建工作区…）会短时间连着来；
         // 5 s 内只拉一次，避免一轮对话中被反复全量列会话。
         val now = System.currentTimeMillis()
         if (!force && now - lastSessionsFetchAt < SESSIONS_THROTTLE_MS) return
-        lastSessionsFetchAt = now
         val full = _state.value.sessionsFull
-        _state.update { it.copy(sessionsLoading = true) }
+        // quiet = 前台 20 s 轮询：全量档（用户按过「查看全部」）时降频到 60 s，
+        // 免得每 20 s 拉 1000 行；失败也不弹裸错误横幅（R3）。
+        if (quiet && full && now - lastQuietFullFetchAt < QUIET_FULL_MIN_MS) return
+        if (quiet && full) lastQuietFullFetchAt = now
+        lastSessionsFetchAt = now
+        if (!quiet) _state.update { it.copy(sessionsLoading = true) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().sessions(limit = if (full) FULL_SESSIONS_LIMIT else SESSIONS_PAGE) }
@@ -673,7 +682,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 refreshHome()
             }.onFailure { err ->
                 _state.update {
-                    it.copy(sessionsLoading = false, serverOk = false, error = err.message)
+                    // 轮询（quiet）失败只降 serverOk，不把网络抖动写成会话页错误横幅。
+                    it.copy(sessionsLoading = false, serverOk = false, error = if (quiet) it.error else err.message)
                 }
             }
         }
@@ -2478,6 +2488,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val FULL_SESSIONS_LIMIT = 1000
         /** 会话列表刷新节流：多个事件源短时间连着触发时，5 s 内只拉一次。 */
         const val SESSIONS_THROTTLE_MS = 5_000L
+        /** 全量档下前台轮询的最小间隔（见 refreshSessions 的 quiet + full）。 */
+        const val QUIET_FULL_MIN_MS = 60_000L
         /** 流式增量合批间隔（≈30 fps）：压低整屏重组频率，又不让文字看起来一顿一顿。 */
         const val DELTA_FLUSH_MS = 33L
         /** prompt 的本地兜底上界（与 Api.kt 的 7 min callTimeout 对齐，防 streaming 永久卡住）。 */

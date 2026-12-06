@@ -4038,7 +4038,11 @@ private fun SessionRow(
                     Box(Modifier.size(6.dp).clip(CircleShape).background(c.success))
                 }
             }
-            val sub = session.preview?.takeIf { it.isNotBlank() && it != session.title }
+            // title 现在已经由 preview 派生（未命名会话显示首条发言）⇒ 没名字时不要再在副行重复一句；
+            // 有名字时才用 preview 当副行（r10 R1：截断让旧守卫 it != title 恒真）。
+            val sub = session.preview?.takeIf {
+                it.isNotBlank() && !session.name.isNullOrBlank() && it != session.title
+            }
             // r9 P1-8：相对时间与网页 `formatTime` 同口径（刚刚 / N 分钟前 / N 小时前 / M/D HH:mm）。
             val rel = remember(session.updatedAt) {
                 formatTimeRel(session.updatedAt, System.currentTimeMillis())

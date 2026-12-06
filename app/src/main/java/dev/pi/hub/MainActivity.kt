@@ -28,7 +28,8 @@ class MainActivity : ComponentActivity() {
                 vm.refreshSessions(force = true)
                 while (isActive) {
                     delay(SESSION_POLL_MS)
-                    vm.refreshSessions(force = true)
+                    // quiet：网络抖动不弹错误横幅，全量档自动降到 60 s 一次（R3）。
+                    vm.refreshSessions(force = true, quiet = true)
                 }
             }
         }
