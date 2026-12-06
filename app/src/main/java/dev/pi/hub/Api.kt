@@ -253,13 +253,19 @@ fun normalizeBaseUrl(raw: String): String {
 
 class HubHttpException(val code: Int, message: String, val errorCode: String? = null) : IOException(message)
 
-/** 地址探测的专用客户端：单地址 2 s 超时（F1）；不参与正常请求的重试/长超时口径。 */
+/**
+ * 地址探测的专用客户端：单地址 2 s 超时（F1）；不参与正常请求的重试/长超时口径。
+ * 真机教训（V1 实测）：复用共享连接池会捡到 adb reverse / NAT 侧已经半死的 keep-alive 连接，
+ * 同一地址连测 4 次有 2 次误报「超时」。探测是廉价请求 ⇒ 池关闭 + 允许一次重连重试。
+ */
 private val addressProbeClient: OkHttpClient by lazy {
     OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(2, TimeUnit.SECONDS)
         .callTimeout(2, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(false)
+        .retryOnConnectionFailure(true)
+        // 0 个空闲连接、1 s 后即逐出：探测绝不拿上一条链路留下的 socket。
+        .connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS))
         .build()
 }
 
