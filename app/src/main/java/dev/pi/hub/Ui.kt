@@ -513,10 +513,11 @@ fun ConnectScreen(
             }
             // 前缀/去重提示：输入 `1.2.3.4:6768` 会被自动补成 `http://…`，不明说的话列表里突然冒出
             // `http://` 会让人以为填错了；重复地址也在这里说清楚（而不是点了「添加」才发现没反应）。
-            val addPreview = normalizeBaseUrl(newAddress)
+            // 预览要跟真落盘的值一致：没写端口的 http 地址会被套上「端口」框里那个
+            val addPreview = withDefaultPort(newAddress, defaultPort)
             when {
                 newAddress.isBlank() -> Unit
-                hostAddresses.any { normalizeBaseUrl(it) == addPreview } -> Text(
+                hostAddresses.any { normalizeBaseUrl(it) == normalizeBaseUrl(addPreview) } -> Text(
                     "这条已经在列表里，重复的不会再加一条",
                     fontSize = 11.sp,
                     color = c.secondary,
