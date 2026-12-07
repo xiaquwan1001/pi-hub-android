@@ -538,7 +538,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             id = s.optString("id"),
             name = s.optStringOrNull("name"),
             preview = null,
-            cwd = s.optStringOrNull("cwd"),
+            cwd = normalizeCwd(s.optStringOrNull("cwd")),
             model = s.optJSONObject("model")?.optString("id") ?: s.optStringOrNull("model"),
             updatedAt = null,
             createdAt = null,
@@ -576,7 +576,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 id = s.optString("id"),
                 name = s.optStringOrNull("name"),
                 preview = s.optStringOrNull("preview"),
-                cwd = s.optStringOrNull("cwd"),
+                cwd = normalizeCwd(s.optStringOrNull("cwd")),
                 // 旧服务端会把整份 model 对象塞进这里（客户端 optString 会拿到 JSON 文本），兜底成 provider/id
                 model = s.optJSONObject("model")?.let { m ->
                     listOf(m.optString("provider"), m.optString("id")).filter { it.isNotBlank() }.joinToString("/")
@@ -655,7 +655,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             id = s.getString("id"),
             name = s.optStringOrNull("name"),
             preview = null,
-            cwd = s.optStringOrNull("cwd"),
+            cwd = normalizeCwd(s.optStringOrNull("cwd")),
             model = s.optJSONObject("model")?.optString("id") ?: s.optStringOrNull("model"),
             updatedAt = null,
             createdAt = null,

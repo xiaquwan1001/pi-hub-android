@@ -612,6 +612,29 @@ else
   fail "31 过程区层级缺:$missing"
 fi
 
+# ---------- 32 工作区语义（F-1/F-4/F-6） ----------
+#     口径：cwd 先归一化再分组；隐藏有恢复入口；设置页默认 cwd 展开 ~ 且校验绝对路径。
+missing=""
+WP="$REPO/app/src/main/java/dev/pi/hub/WorkspacePaths.kt"
+WPT="$REPO/app/src/test/java/dev/pi/hub/WorkspacePathsTest.kt"
+grep -qF 'internal fun normalizeCwd(raw: String?): String' "$WP" || missing="$missing WorkspacePaths:normalizeCwd"
+grep -qF 'normalizeCwd(s.optStringOrNull("cwd"))' "$API" || missing="$missing Api:cwd 未归一化"
+grep -qF 'val hiddenNorm = hidden.map(::normalizeCwd).toSet()' "$VM" || missing="$missing ViewModel:orderWorkspaces 未归一化"
+grep -qF 'fun unhideWorkspace(path: String)' "$VM" || missing="$missing ViewModel:unhideWorkspace"
+grep -qF 'val hiddenWorkspaces: List<String> = emptyList()' "$VM" || missing="$missing UiState:hiddenWorkspaces"
+grep -qF 'onUnhideWorkspace(path)' "$UI" || missing="$missing Ui:取消隐藏入口"
+grep -qF '已隐藏的工作区' "$UI" || missing="$missing Ui:已隐藏工作区块"
+grep -qF 'resolveHomePath(cwd, _state.value.home).trim()' "$VM" || missing="$missing saveConfig:未展开 ~"
+grep -qF 'cwd.isBlank() || resolveHomePath(cwd, home).trim().startsWith("/")' "$UI" || missing="$missing 设置页:未校验绝对路径"
+for t in '尾斜杠与重复斜杠合并' '点与点点按 POSIX 折叠' '幂等'; do
+  grep -qF "$t" "$WPT" || missing="$missing 单测:$t"
+done
+if [ -z "$missing" ]; then
+  pass "32 工作区语义（cwd 归一化 / 隐藏可恢复 / 设置页 ~ 展开+绝对路径校验）"
+else
+  fail "32 工作区语义缺:$missing"
+fi
+
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1
 [ "$SKIP" -ne 0 ] && exit 77

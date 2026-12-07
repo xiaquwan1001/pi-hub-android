@@ -310,6 +310,9 @@ fun AppRoot(vm: AppViewModel) {
                     onSetCacheEnabled = { vm.setCacheEnabled(it) },
                     onSetCacheRetention = { vm.setCacheRetentionDays(it) },
                     onClearCache = { vm.clearCacheNow() },
+                    hiddenWorkspaces = st.hiddenWorkspaces,
+                    onUnhideWorkspace = { vm.unhideWorkspace(it) },
+                    home = st.home,
                 )
                 else -> Box(Modifier.fillMaxSize()) {
                     MainScreen(vm, st)
@@ -384,6 +387,11 @@ fun ConnectScreen(
     onSetCacheEnabled: (Boolean) -> Unit = {},
     onSetCacheRetention: (Int) -> Unit = {},
     onClearCache: () -> Unit = {},
+    /** 已隐藏工作区（设置页给恢复入口；F-4：不能只增不减）。 */
+    hiddenWorkspaces: List<String> = emptyList(),
+    onUnhideWorkspace: (String) -> Unit = {},
+    /** 主机 home：设置页默认 cwd 的 `~` 展开与绝对路径校验用。 */
+    home: String? = null,
 ) {
     val c = LocalPiColors.current
     // 这一屏含 token / 服务器地址：截图、录屏、最近任务缩略图都不该带出去（A2-P0-4）。
@@ -683,13 +691,39 @@ fun ConnectScreen(
             onSetRetention = onSetCacheRetention,
             onClear = onClearCache,
         )
+        if (hiddenWorkspaces.isNotEmpty()) {
+            Spacer(Modifier.height(20.dp))
+            Text("已隐藏的工作区", fontSize = 13.sp, color = c.secondary)
+            Text(
+                "侧边栏隐藏的工作区不会自动回来；要恢复就在这里逐条取消。",
+                fontSize = 12.sp,
+                color = c.secondary,
+                lineHeight = 17.sp,
+                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+            )
+            hiddenWorkspaces.forEach { path ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        path,
+                        fontSize = 12.sp,
+                        color = c.onBackground,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { onUnhideWorkspace(path) }) { Text("取消隐藏", fontSize = 13.sp) }
+                }
+            }
+        }
         Spacer(Modifier.height(20.dp))
 
         Button(
             onClick = { onConnect(effectiveUrl, token, cwd) },
             // 已配对设备不靠主令牌也能连：token 空但设备令牌在就行（PLAN §4）。
             enabled = !checking && effectiveUrl.trim().isNotBlank() &&
-                (token.trim().isNotBlank() || pairingState == PairingState.Paired),
+                (token.trim().isNotBlank() || pairingState == PairingState.Paired) &&
+                // 默认 cwd 可留空；填了就必须是绝对路径（`~` 先展开，与手输对话框同口径）
+                (cwd.isBlank() || resolveHomePath(cwd, home).trim().startsWith("/")),
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = c.primary),

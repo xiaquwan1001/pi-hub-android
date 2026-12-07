@@ -118,6 +118,8 @@ data class UiState(
     /** 当前会话的模型别名（`provider/id`），供底栏模型按钮展示。 */
     val currentModel: String? = null,
     val workspaces: List<Workspace> = emptyList(),
+    /** 用户显式隐藏的工作区（归一化后的绝对路径）；设置页可逐条「取消隐藏」。 */
+    val hiddenWorkspaces: List<String> = emptyList(),
     val activeCwd: String = "",
     val showUsage: Boolean = false,
     val autoRead: Boolean = false,
@@ -234,9 +236,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             autoAddress = prefs.autoAddress,
             recentCwds = prefs.recentCwds,
             activeCwd = prefs.activeCwd,
-            workspaces = prefs.workspaces
-                .filterNot { it in prefs.hiddenWorkspaces }
+            workspaces = prefs.workspaces.map { normalizeCwd(it) }
+                .filterNot { it in prefs.hiddenWorkspaces.map(::normalizeCwd) }
                 .map { Workspace(it, workspaceName(it), true) },
+            hiddenWorkspaces = prefs.hiddenWorkspaces.map(::normalizeCwd).distinct().sorted(),
             pairingState = if (prefs.deviceToken.isNotBlank()) PairingState.Paired else PairingState.Idle,
             deviceId = prefs.deviceId,
             deviceName = prefs.deviceName,
@@ -378,7 +381,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 端口与地址分开配（用户反馈）：地址里没写端口就套上用「端口」框里那个
         prefs.baseUrl = withDefaultPort(normalizeBaseUrl(baseUrl), prefs.defaultPort)
         prefs.token = token.trim()
-        prefs.cwd = cwd.trim()
+        // 默认 cwd：`~` 先在客户端展开，再按「必须是绝对路径」校验（与手输对话框同口径）。
+        // 非绝对路径不落盘（保留上一次有效值），免得客户端以为配好了、服务端建会话才报错。
+        val resolvedCwd = resolveHomePath(cwd, _state.value.home).trim()
+        prefs.cwd = when {
+            resolvedCwd.isEmpty() -> ""
+            resolvedCwd.startsWith("/") -> normalizeCwd(resolvedCwd)
+            else -> prefs.cwd
+        }
         // 保存即把该地址收进多地址列表（F1）：下次测速/切换就在这一行里选。
         prefs.hostAddresses = addHostAddress(prefs.hostAddresses, prefs.baseUrl)
         api = null
@@ -2629,15 +2639,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 隐藏工作区（自定义/派生都能隐藏）：持久化到 prefs.hiddenWorkspaces，纯前端过滤。 */
     fun hideWorkspace(path: String) {
-        if (path.isBlank()) return
-        prefs.hiddenWorkspaces = prefs.hiddenWorkspaces + path
-        val fallback = if (prefs.activeCwd == path) prefs.cwd else prefs.activeCwd
+        val target = normalizeCwd(path)
+        if (target.isBlank()) return
+        prefs.hiddenWorkspaces = prefs.hiddenWorkspaces.map(::normalizeCwd).toSet() + target
+        val fallback = if (normalizeCwd(prefs.activeCwd) == target) prefs.cwd else prefs.activeCwd
         prefs.activeCwd = fallback
         _state.update {
             it.copy(
                 workspaces = mergeWorkspaces(it.sessions, prefs.workspaces),
+                hiddenWorkspaces = prefs.hiddenWorkspaces.map(::normalizeCwd).distinct().sorted(),
                 activeCwd = fallback,
                 expandedWorkspace = null,
+            )
+        }
+    }
+
+    /** 取消隐藏（设置页的恢复入口）：F-4「hiddenWorkspaces 只增不减」的修复。 */
+    fun unhideWorkspace(path: String) {
+        val target = normalizeCwd(path)
+        if (target.isBlank()) return
+        prefs.hiddenWorkspaces = prefs.hiddenWorkspaces.map(::normalizeCwd).toSet() - target
+        _state.update {
+            it.copy(
+                workspaces = mergeWorkspaces(it.sessions, prefs.workspaces),
+                hiddenWorkspaces = prefs.hiddenWorkspaces.map(::normalizeCwd).distinct().sorted(),
             )
         }
     }
@@ -2948,6 +2973,12 @@ internal fun orderWorkspaces(
     active: String,
     hidden: Set<String>,
 ): List<Workspace> {
+    // 归一化后再比：`/w`、`/w/`、`/w/./` 是同一个工作区（F-1）。
+    val hiddenNorm = hidden.map(::normalizeCwd).toSet()
+    val savedNorm = saved.map(::normalizeCwd).filter { it.isNotBlank() }
+    val knownNorm = knownCwds.map(::normalizeCwd).filter { it.isNotBlank() }
+    val activeNorm = normalizeCwd(active)
+    val sessionCwds = sessions.mapNotNull { s -> normalizeCwd(s.cwd).takeIf { it.isNotBlank() } }
     val latest = HashMap<String, Long>()
     fun note(path: String, ms: Long) {
         if (path.isBlank()) return
@@ -2955,16 +2986,16 @@ internal fun orderWorkspaces(
         if (prev == null || ms > prev) latest[path] = ms
     }
     sessions.forEach { s ->
-        val cwd = s.cwd?.takeIf { it.isNotBlank() } ?: return@forEach
+        val cwd = normalizeCwd(s.cwd).takeIf { it.isNotBlank() } ?: return@forEach
         note(cwd, s.updatedMs)
     }
-    knownCwds.forEach { note(it, 0L) }
-    note(active, 0L)
-    val custom = saved.toSet()
-    val candidates = (saved + knownCwds + sessions.mapNotNull { s -> s.cwd } + listOf(active))
+    knownNorm.forEach { note(it, 0L) }
+    note(activeNorm, 0L)
+    val custom = savedNorm.toSet()
+    val candidates = (savedNorm + knownNorm + sessionCwds + listOf(activeNorm))
         .filter { it.isNotBlank() }
         .distinct()
-        .filterNot { it in hidden }
+        .filterNot { it in hiddenNorm }
     return candidates.sortedByDescending { latest[it] ?: 0L }
         .map { Workspace(it, workspaceName(it), it in custom) }
 }
