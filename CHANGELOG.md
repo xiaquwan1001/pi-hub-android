@@ -5,6 +5,21 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.13.0 — 2026-12-07（versionCode 16）
+
+**会话列表翻页：接服务端 `total`/`truncated` + `before` 游标**
+- `Api.sessions` 返回 `SessionPage{items,total,truncated}`；旧服务端没有这两个字段时按页大小兜底（不清零、不误判「还有更多」）
+- `refresh` 用 `truncated` 判「已全量」，不再靠 `list.size` 猜；`fetchAllSessions` 用 `before` 游标连续翻页（单页硬顶 1000、最多 20 页）
+- 抽屉底部「已载入 X / 共 Y · 点此加载全部」——截断从「看不见」变成可点的一次性补齐
+
+**工作区路径归一化 + 隐藏工作区可恢复**
+- 新增 `WorkspacePaths.normalizeCwd`（POSIX 折叠，纯函数 + 单测）；`Api` 三处 `SessionItem.cwd` 统一归一化，
+  `orderWorkspaces` 对 saved/known/hidden/active 同口径——修「同一目录因 `/./`、尾斜杠、`~` 写法不同被拆成多个工作区」
+- `UiState.hiddenWorkspaces` + `unhideWorkspace`：设置页「已隐藏的工作区」可逐条取消隐藏（以前hide 了就再也找不回来）
+- 设置页 `~` 展开后只落盘**绝对路径**，连接按钮同口径校验，不再存进 `~/xxx` 这种服务端展开不了的写法
+
+**真机复验**：设置页恢复入口 / cwd `~` 展开 / 抽屉截断（`DEVICE-VERIFY.md`，X1 标注 400 ms）
+
 ## v0.12.0 — 2026-12-07（versionCode 15）
 
 **对标 DeepSeek App：回答末尾快捷操作行 + 顶栏自动朗读**
