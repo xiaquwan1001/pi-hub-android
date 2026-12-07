@@ -5,7 +5,7 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
-## Unreleased
+## v0.14.3 — 2026-12-07（versionCode 20）
 
 **附件更好用了（多选 / 看得见 / 不再出现两条一样的消息）**
 - 选附件支持**一次多选**：图片最多 4 张、文档可同时挑多个；超出配额只跳过那一张并给提示，不会把已合格的整批丢掉
