@@ -1,7 +1,7 @@
 # REPORT — mobile-r12（对标 DeepSeek：回答末尾快捷操作行 / 阅读焦点锚定）
 
 日期：2026-12-06 23:0x–23:4x ｜ 仓库：`pi-hub-android`（服务端未改）｜ 验收：`bash .pi/plans/mobile-r3/check-ui.sh` = 0、
-单测 163 通过、真机 P40 Pro（`MDX5T20730009849`）
+单测 163 通过、真机 P40 Pro（`<serial>`）
 
 ## 1 做了什么（数字可回查）
 

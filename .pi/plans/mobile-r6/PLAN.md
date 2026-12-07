@@ -6,7 +6,7 @@
 
 ## 0. 背景（用户原话 → 三件事）
 
-用户在真机（华为 ELS-AN00 / `MDX5T20730009849`，已装 v0.4.0）上重测后提：
+用户在真机（华为 ELS-AN00 / `<serial>`，已装 v0.4.0）上重测后提：
 
 1. **路径选择难用**：候选列表每条都从根目录 `/` 开头、长了就截断，安卓窄屏根本看不出区别；
    建议用 `~` 代替 home 前缀，且手动输入路径时要有**联想候选**（label 提示 + 点一下直接补完）。
@@ -39,7 +39,7 @@
 
 | lane | 角色 | 边界（唯一可写） | gate | 资源 |
 |---|---|---|---|---|
-| A1 | worker（安卓客户端负责人） | `app/src/main/java/dev/pi/hub/Ui.kt` `ViewModel.kt` `Api.kt`（只增客户端读模型，不改既有字段语义） `app/src/test/**`（新增） `.pi/plans/mobile-r3/check-ui.sh`（追加断言） `.pi/plans/mobile-r6/**` `README.md` | `check-ui.sh`=0、`gate.sh --lane all`=0 | **独占真机 `MDX5T20730009849`**；构建走 `build-slot run pi-hub-android:<任务> --jobs 6`，结束 `drop` |
+| A1 | worker（安卓客户端负责人） | `app/src/main/java/dev/pi/hub/Ui.kt` `ViewModel.kt` `Api.kt`（只增客户端读模型，不改既有字段语义） `app/src/test/**`（新增） `.pi/plans/mobile-r3/check-ui.sh`（追加断言） `.pi/plans/mobile-r6/**` `README.md` | `check-ui.sh`=0、`gate.sh --lane all`=0 | **独占真机 `<serial>`**；构建走 `build-slot run pi-hub-android:<任务> --jobs 6`，结束 `drop` |
 
 单 writer，不需要 worktree。**禁**改 `pi-hub/`（服务端那条路由 §5 另派）。
 
@@ -50,14 +50,14 @@ export JAVA_HOME=$HOME/android-dev/jdk ANDROID_HOME=$HOME/android-dev/sdk
 cd ~/pi-hub-suite/pi-hub-android
 build-slot run pi-hub-android:mobile-r6 --jobs 6 -- ./gradlew :app:assembleDebug
 build-slot drop pi-hub-android:mobile-r6
-adb -s MDX5T20730009849 install -r app/build/outputs/apk/debug/app-debug.apk    # 包名 dev.pi.hub
-adb -s MDX5T20730009849 shell input keyevent KEYCODE_WAKEUP     # 无锁屏密码，可直接唤醒
-adb -s MDX5T20730009849 shell input swipe 600 2100 600 500 150
-adb -s MDX5T20730009849 shell am start -n dev.pi.hub/.MainActivity
+adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk    # 包名 dev.pi.hub
+adb -s <serial> shell input keyevent KEYCODE_WAKEUP     # 无锁屏密码，可直接唤醒
+adb -s <serial> shell input swipe 600 2100 600 500 150
+adb -s <serial> shell am start -n dev.pi.hub/.MainActivity
 # 截图/取证落 /tmp/pi-hub-ui-r6/，命名 r6-NN-*.png
 ```
 
-所有 adb 必须带 `-s MDX5T20730009849`；同项目只此一个 lane 用设备。特大字号验证：`adb shell settings put system font_scale 1.3`（测完 `reset` 回 1.0）。所有外部命令套 `timeout -k`。
+所有 adb 必须带 `-s <serial>`；同项目只此一个 lane 用设备。特大字号验证：`adb shell settings put system font_scale 1.3`（测完 `reset` 回 1.0）。所有外部命令套 `timeout -k`。
 
 ## 5. 服务端契约（**本 lane 不实现**，客户端按它写 + 降级）
 

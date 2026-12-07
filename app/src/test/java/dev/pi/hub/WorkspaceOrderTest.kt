@@ -2,6 +2,7 @@ package dev.pi.hub
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.time.Instant
 
 /**
  * 工作区排序纯函数单测（PLAN ui-r10 F3）：按组内最新会话 `updatedMs` 全局降序，
@@ -69,6 +70,58 @@ class WorkspaceOrderTest {
             knownCwds = listOf("/work/hidden"),
             active = "/work/keep",
             hidden = setOf("/work/hidden"),
+        )
+        assertEquals(listOf("/work/keep"), paths(order))
+    }
+
+    @Test
+    fun serverWorkspaceOnlyKnownToHostJoinsCandidates() {
+        // 手机从没打开过 /work/remote，只有服务端汇总知道它（PLAN workspace-search-r1 §2.2）：
+        // 它必须出现在抽屉里，并按服务端的 lastUsedAt 排到本地老会话之前。
+        val serverUsed = Instant.parse("2026-12-06T10:00:00Z").toEpochMilli()
+        val order = orderWorkspaces(
+            sessions = listOf(session("/work/local", "2026-12-01T10:00:00Z")),
+            saved = emptyList(),
+            knownCwds = emptyList(),
+            active = "",
+            hidden = emptySet(),
+            serverCwds = listOf("/work/remote/"),
+            serverLastUsed = mapOf("/work/remote" to serverUsed),
+        )
+        assertEquals(listOf("/work/remote", "/work/local"), paths(order))
+        assertEquals(false, order.first { it.path == "/work/remote" }.custom)
+        assertEquals(serverUsed, order.first { it.path == "/work/remote" }.lastUsedMs)
+    }
+
+    @Test
+    fun localSessionTimeWinsOverServerLastUsed() {
+        // 同一工作区两边都有时间：本地会话更新，就按本地的（服务端时间只补「没有本地会话」的缺）
+        val local = session("/work/a", "2026-12-06T10:00:00Z")
+        val order = orderWorkspaces(
+            sessions = listOf(local),
+            saved = listOf("/work/a"),
+            knownCwds = emptyList(),
+            active = "/work/a",
+            hidden = emptySet(),
+            serverCwds = listOf("/work/a"),
+            serverLastUsed = mapOf("/work/a" to Instant.parse("2026-12-01T10:00:00Z").toEpochMilli()),
+        )
+        assertEquals(local.updatedMs, order.single().lastUsedMs)
+    }
+
+    @Test
+    fun hiddenServerWorkspaceNeverAppears() {
+        val order = orderWorkspaces(
+            sessions = emptyList(),
+            saved = emptyList(),
+            knownCwds = emptyList(),
+            active = "",
+            hidden = setOf("/work/hidden"),
+            serverCwds = listOf("/work/hidden", "/work/keep"),
+            serverLastUsed = mapOf(
+                "/work/hidden" to Instant.parse("2026-12-06T10:00:00Z").toEpochMilli(),
+                "/work/keep" to Instant.parse("2026-12-05T10:00:00Z").toEpochMilli(),
+            ),
         )
         assertEquals(listOf("/work/keep"), paths(order))
     }

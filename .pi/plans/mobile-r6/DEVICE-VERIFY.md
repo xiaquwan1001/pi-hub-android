@@ -1,6 +1,6 @@
-# DEVICE-VERIFY — mobile-r6 真机验收（华为 ELS-AN00 / MDX5T20730009849）
+# DEVICE-VERIFY — mobile-r6 真机验收（华为 ELS-AN00 / <serial>）
 
-日期：2026-12-06 ｜ 操作者：A1（独占设备 lane，全部 adb 带 `-s MDX5T20730009849`）
+日期：2026-12-06 ｜ 操作者：A1（独占设备 lane，全部 adb 带 `-s <serial>`）
 屏幕 1200×2640 @530dpi；无锁屏密码，交互前统一 `KEYCODE_WAKEUP` + 上滑解锁。
 截图目录：`/tmp/pi-hub-ui-r6/`（下表全部文件都在该目录，命名 `r6-NN-*.png`）。
 
@@ -17,8 +17,8 @@
 
 ```bash
 bash scripts/release-android.sh --console=plain          # → app/build/outputs/apk/release/app-release.apk
-adb -s MDX5T20730009849 install -r app/build/outputs/apk/release/app-release.apk   # Success
-adb -s MDX5T20730009849 install -r -d /tmp/pi-hub-ui-r6/pi-hub-android-v0.4.0-release.apk  # 旧包对照（可回退）
+adb -s <serial> install -r app/build/outputs/apk/release/app-release.apk   # Success
+adb -s <serial> install -r -d /tmp/pi-hub-ui-r6/pi-hub-android-v0.4.0-release.apk  # 旧包对照（可回退）
 ```
 
 ## 1. #2 抽屉「导出并分享会话」整行 —— 结论：装新包即消失（不是本轮删代码）

@@ -1,6 +1,6 @@
 # TUTORIAL-WIRING — 安卓教程屏接线（TUTORIAL-R1 C 组）
 
-日期：2026-12-06 ｜ lane：tutorial-c（单 writer，独占真机 `MDX5T20730009849`）
+日期：2026-12-06 ｜ lane：tutorial-c（单 writer，独占真机 `<serial>`）
 输入：`~/.pi/plans/tutorial-r1/WIRING.md` C1–C8、`drafts/Tutorial.kt`、`drafts/onboarding-copy.md`
 设备包：release 签名（`versionName=0.4.0`，cert `a40fefb9…bcdee2`，`app-release.apk` sha256 `b179d262…26040`），
 `adb install -r`（**未 uninstall**，原 `lastUpdateTime=2026-12-06 10:34:46` 的包被原地升级）。

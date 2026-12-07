@@ -1,6 +1,9 @@
 package dev.pi.hub
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -242,5 +245,174 @@ class AddressPickTest {
     @Test
     fun addNormalizesBareAddress() {
         assertEquals(listOf(a, "http://10.0.0.5:6768"), addHostAddress(listOf(a), "10.0.0.5:6768"))
+    }
+
+    // ---------- 智能推荐（PLAN update-settings-r1 §2.7） ----------
+
+    private fun cand(
+        mode: String,
+        url: String,
+        usable: Boolean,
+        reason: String? = null,
+        action: String? = null,
+    ) = ReachCandidate(
+        mode = mode,
+        label = reachModeLabel(mode),
+        url = url,
+        usable = usable,
+        hint = "",
+        reason = reason,
+        requires = if (reason == null) null else "listen",
+        action = action,
+        source = "interface",
+    )
+
+    @Test
+    fun recommendSortsPhoneReachableFirstByLatency() {
+        // 服务端说 lan 可用、tailscale 也可用；手机实测 tailscale 40ms、lan 240ms ⇒ tailscale 在前
+        val out = recommendAddresses(
+            candidates = listOf(cand("lan", a, true), cand("tailscale", b, true)),
+            probes = listOf(ok(a, 240), ok(b, 40)),
+            current = c,
+            existing = listOf(a, b, c),
+        )
+        assertEquals(listOf(b, a), out.map { it.url })
+        assertEquals(40L, out.first().latencyMs)
+    }
+
+    @Test
+    fun recommendPutsServerUsableBeforeUnusable() {
+        val out = recommendAddresses(
+            candidates = listOf(
+                cand("lan", a, false, reason = "loopback_only", action = "pi-hub listen --host 0.0.0.0"),
+                cand("tailscale", b, true),
+            ),
+            probes = listOf(down(a)),
+            current = b,
+            existing = listOf(b),
+        )
+        assertEquals(listOf(b, a), out.map { it.url })
+        assertEquals("loopback_only", out.last().reason)
+        assertEquals("pi-hub listen --host 0.0.0.0", out.last().action)
+    }
+
+    @Test
+    fun recommendOnlyEverMarksOneRecommended() {
+        val out = recommendAddresses(
+            candidates = listOf(cand("lan", a, true), cand("tailscale", b, true), cand("funnel", c, false)),
+            probes = listOf(ok(a, 90), ok(b, 30)),
+            current = a,
+            existing = listOf(a),
+        )
+        assertEquals(1, out.count { it.recommended })
+        assertEquals(b, out.first { it.recommended }.url)
+    }
+
+    @Test
+    fun recommendNeverSilentlySwitchesAway() {
+        // 推荐项是 b，但当前地址 a 仍在列表里并标 current；函数是纯的（同样输入两次结果相同）
+        val candidates = listOf(cand("lan", a, true), cand("tailscale", b, true))
+        val probes = listOf(ok(a, 200), ok(b, 20))
+        val first = recommendAddresses(candidates, probes, a, listOf(a))
+        val second = recommendAddresses(candidates, probes, a, listOf(a))
+        assertEquals(first, second)
+        assertTrue(first.first { it.url == a }.current)
+        assertFalse(first.first { it.url == b }.current)
+        // 返回值里没有「切换到哪」这类副作用载体：只有标记位，切不切由用户点按钮决定
+        assertEquals(2, first.size)
+    }
+
+    @Test
+    fun recommendFallsBackToCurrentWhenItIsTheOnlyCandidate() {
+        val out = recommendAddresses(listOf(cand("loopback", a, true)), listOf(ok(a, 5)), a, listOf(a))
+        assertTrue(out.single().recommended)
+        assertTrue(out.single().current)
+        assertTrue(out.single().known)
+    }
+
+    @Test
+    fun recommendKeepsKnownButUnselectedAddresses() {
+        val out = recommendAddresses(
+            candidates = listOf(cand("lan", a, true), cand("tailscale", b, true)),
+            probes = emptyList(),
+            current = a,
+            existing = listOf(a, b),
+        )
+        assertEquals(2, out.size)
+        assertTrue(out.all { it.known })
+        // 没测到 = null（不是「不可达」）：未知状态不能当成 false 展示
+        assertNull(out.first().phoneReachable)
+    }
+
+    @Test
+    fun recommendWorksWithoutReasonFieldsFromOldServer() {
+        // 旧服务端：候选只有 mode/label/url/usable/hint，没有 reason/requires/action/source
+        val old = listOf(
+            ReachCandidate(mode = "lan", label = "局域网", url = a, usable = false, hint = ""),
+            ReachCandidate(mode = "usb", label = "USB 转发", url = b, usable = true, hint = ""),
+        )
+        val out = recommendAddresses(old, probes = emptyList(), current = b, existing = listOf(b))
+        assertEquals(listOf(b, a), out.map { it.url })
+        assertNull(out.last().reason)
+        assertNull(out.last().action)
+        // 排序照旧；推荐只能落在「服务端说可用」的那条上（这里只有当前地址可用 ⇒ 推荐=当前）
+        assertTrue(out.first { it.recommended }.serverUsable)
+    }
+
+    @Test
+    fun recommendDedupesSameUrlAndSkipsBlank() {
+        val out = recommendAddresses(
+            candidates = listOf(cand("lan", a, true), cand("lan", "  ", true), cand("lan", "$a/", true)),
+            probes = emptyList(),
+            current = "",
+            existing = emptyList(),
+        )
+        assertEquals(listOf(a), out.map { it.url })
+    }
+
+    @Test
+    fun difficultyOrderIsLoopbackUsbLanTailscaleFunnel() {
+        val modes = listOf("funnel", "tailscale", "lan", "usb", "loopback", "weird")
+        assertEquals(
+            listOf("loopback", "usb", "lan", "tailscale", "funnel", "weird"),
+            modes.sortedBy { reachDifficulty(it) },
+        )
+    }
+
+    @Test
+    fun recommendSkipsPhoneUnreachableAddresses() {
+        // 4 条候选：当前地址手机可达；另外三条手机实测都不可达（含服务端说 usable 的局域网）
+        // ⇒ 推荐只能回落到当前地址，不能把用户推到一条必然超时的行上
+        val out = recommendAddresses(
+            candidates = listOf(
+                cand("lan", a, true),
+                cand("lan", b, true),
+                cand("tailscale", c, true),
+                cand("usb", "http://127.0.0.1:6799", false, reason = "usb_adb_required", action = "adb reverse"),
+            ),
+            probes = listOf(ok(a, 6), down(b), down(c)),
+            current = a,
+            existing = listOf(a, b, c),
+        )
+        assertEquals(a, out.first { it.recommended }.url)
+        assertTrue(out.first { it.recommended }.current)
+    }
+
+    @Test
+    fun recommendPicksReachableNonCurrentOverServerUsableOnly() {
+        // 当前地址手机不可达、b 手机可达 ⇒ 推荐 b（而不是只靠服务端 usable 的 c）
+        val out = recommendAddresses(
+            candidates = listOf(cand("lan", a, true), cand("lan", b, true), cand("tailscale", c, true)),
+            probes = listOf(down(a), ok(b, 40), down(c)),
+            current = a,
+            existing = listOf(a, b, c),
+        )
+        assertEquals(b, out.first { it.recommended }.url)
+        assertTrue(out.first { it.recommended }.phoneReachable == true)
+    }
+
+    @Test
+    fun recommendEmptyCandidatesIsEmptyList() {
+        assertTrue(recommendAddresses(emptyList(), emptyList(), a, listOf(a)).isEmpty())
     }
 }

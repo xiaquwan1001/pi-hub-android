@@ -2,6 +2,7 @@ package dev.pi.hub
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -98,5 +99,35 @@ class UpdateTest {
         assertEquals(UpdateInterval.DAILY, UpdateInterval.fromId("bogus"))
         assertEquals(DEFAULT_UPDATE_INTERVAL, UpdateInterval.DAILY)
         assertTrue(DEFAULT_AUTO_UPDATE)
+    }
+
+    /* ------------------- 设置首页更新提示（§2.7 P1-6） ------------------- */
+
+    @Test
+    fun homeHintShowsNewVersionWithoutOpeningAbout() {
+        val info = UpdateInfo(android = UpdateChannel(current = "0.13.0", latest = "0.14.0", url = null))
+        assertEquals("发现新版本 v0.14.0", updateHomeHint(info, "0.13.0", error = null, checking = false))
+    }
+
+    @Test
+    fun homeHintSaysUpToDateWhenSameVersion() {
+        val info = UpdateInfo(android = UpdateChannel(current = "0.14.0", latest = "0.14.0", url = null))
+        assertEquals("已是最新", updateHomeHint(info, "0.14.0", error = null, checking = false))
+        assertNull(updateHomeHint(null, "0.14.0", error = null, checking = false))
+    }
+
+    @Test
+    fun homeHintDistinguishesFailureFromUnknown() {
+        assertEquals("检查失败", updateHomeHint(null, "0.14.0", error = "断网", checking = false))
+        assertEquals("检查中…", updateHomeHint(null, "0.14.0", error = null, checking = true))
+        val upstreamDown = UpdateInfo(error = "github 超时")
+        assertEquals("无法确认最新版本", updateHomeHint(upstreamDown, "0.14.0", error = null, checking = false))
+    }
+
+    @Test
+    fun offIntervalIsStillNotDue() {
+        // P1-5：`UpdateInterval.OFF -> false` 那一支不可达（前面已提前返回），行为由这里钉住
+        assertFalse(isUpdateDue(0L, UpdateInterval.OFF, NOW))
+        assertFalse(isUpdateDue(NOW - 30 * DAY, UpdateInterval.OFF, NOW))
     }
 }

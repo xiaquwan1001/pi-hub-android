@@ -157,3 +157,98 @@ fun reachModeLabel(mode: String): String = when (mode) {
     "usb" -> "USB 转发"
     else -> mode
 }
+
+/**
+ * 「智能推荐连接地址」的一行（PLAN update-settings-r1 §2.7）：服务端候选 + 手机侧实测 + 地址表已知状态。
+ * 纯数据：排序/推荐由 [recommendAddresses] 算，不碰网络，也不改生效地址（§1.5）。
+ */
+data class AddressSuggestion(
+    val candidate: ReachCandidate,
+    val url: String,
+    /** 手机侧实测：true 可达 / false 不可达 / null 没测到（比如服务端没给候选的工整数）。 */
+    val phoneReachable: Boolean?,
+    val latencyMs: Long?,
+    /** 服务端 `usable`：网络层（监听 + 网卡 + 隧道）现在就通。 */
+    val serverUsable: Boolean,
+    /** 已在地址表里（不会重复加入）。 */
+    val known: Boolean,
+    /** 就是当前生效地址。 */
+    val current: Boolean,
+    /** 默认推荐项：全表只给一个（[recommendAddresses] 保证）。 */
+    val recommended: Boolean,
+    /** 难度序（loopback < usb < lan < tailscale < funnel）：不可用项按它排，越靠前越容易修。 */
+    val difficulty: Int,
+    /** 不可用原因码（旧服务端 = null）。 */
+    val reason: String?,
+    /** 可复制的修复命令（旧服务端 = null）。 */
+    val action: String?,
+)
+
+/** mode → 难度序（越小越容易连上）；未知 mode 排最后。 */
+internal fun reachDifficulty(mode: String): Int = when (mode) {
+    "loopback" -> 0
+    "usb" -> 1
+    "lan" -> 2
+    "tailscale" -> 3
+    "funnel" -> 4
+    else -> 5
+}
+
+/** 一个候选的排序级别：手机实测可达 > 服务端 usable > 不可用。 */
+private fun suggestionRank(s: AddressSuggestion): Int = when {
+    s.phoneReachable == true -> 0
+    s.serverUsable -> 1
+    else -> 2
+}
+
+private fun suggestionLatency(s: AddressSuggestion): Long = s.latencyMs ?: Long.MAX_VALUE
+
+/**
+ * `/v1/reach` 候选 + 手机侧探测 → 排序后的建议列表（§2.7，纯函数，有单测）。
+ *
+ * 排序：手机实测可达（延迟升序） → 服务端 usable（难度序） → 不可用（难度序）。
+ * - `recommended=true` 只给一个：取排第一的**非当前、且真能用**的地址（手机测到不可达的不推荐，
+ *   否则会把用户推到一条必然超时的行上）；一条能用的都没有时，把当前生效地址标成推荐
+ *   （=「你已经在用最合适的那个」，UI 据此不填输入框）。
+ * - `known` / `current` 只打标记，**不吐掉**（用户要能看到“它已经在表里了/就是它”）。
+ * - 不静默切换：本函数不拿任何写入入口，也不返回“要切到哪”；切换只能由用户点按钮。
+ * - 旧服务端没有 `reason/requires/action/source` 字段时照常排序（全为 null）。
+ */
+fun recommendAddresses(
+    candidates: List<ReachCandidate>,
+    probes: List<AddressProbe>,
+    current: String,
+    existing: List<String>,
+): List<AddressSuggestion> {
+    val cur = normalizeBaseUrl(current)
+    val known = existing.map { normalizeBaseUrl(it) }.filter { it.isNotBlank() }.toSet()
+    val probeByUrl = probes.associateBy { normalizeBaseUrl(it.url) }
+    val rows = LinkedHashMap<String, AddressSuggestion>()
+    for (cand in candidates) {
+        val url = normalizeBaseUrl(cand.url)
+        if (url.isBlank()) continue
+        val probe = probeByUrl[url]
+        rows[url] = AddressSuggestion(
+            candidate = cand,
+            url = url,
+            phoneReachable = probe?.reachable,
+            latencyMs = probe?.takeIf { it.reachable }?.latencyMs,
+            serverUsable = cand.usable,
+            known = url in known,
+            current = url == cur,
+            recommended = false,
+            difficulty = reachDifficulty(cand.mode),
+            reason = cand.reason,
+            action = cand.action,
+        )
+    }
+    val sorted = rows.values.sortedWith(
+        compareBy<AddressSuggestion> { suggestionRank(it) }
+            .thenBy { suggestionLatency(it) }
+            .thenBy { it.difficulty },
+    )
+    if (sorted.isEmpty()) return emptyList()
+    val usable = sorted.firstOrNull { !it.current && it.phoneReachable != false && (it.phoneReachable == true || it.serverUsable) }
+    val pick = usable ?: sorted.firstOrNull { it.current } ?: sorted.first()
+    return sorted.map { if (it.url == pick.url) it.copy(recommended = true) else it }
+}

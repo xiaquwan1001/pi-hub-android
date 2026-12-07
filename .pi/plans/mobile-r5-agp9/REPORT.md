@@ -49,7 +49,7 @@ bash scripts/release-android.sh --no-daemon                        # 签名校�
 - `--warning-mode all` 剩余的唯一一条是 AGP 自己的
   `Configuration.setVisible(boolean)`（Gradle 11 才移除，属插件侧，不在本仓）。
 
-## 真机验收（HUAWEI ELS-AN00 / MDX5T20730009849，release APK 覆盖安装）
+## 真机验收（HUAWEI ELS-AN00 / <serial>，release APK 覆盖安装）
 
 | 判据 | 命令 | 结果 |
 |---|---|---|

@@ -1,7 +1,7 @@
 # REPORT — A2（android lane）· 第九批跨端一致性（r9-consistency）
 
 日期：2026-12-06 ｜ 依据：`.pi/plans/consistency-audit/AUDIT.md` + `.pi/plans/r9-consistency/PLAN.md`
-设备：`MDX5T20730009849`（华为 ELS-AN00，无锁屏密码，adb 独占）
+设备：`<serial>`（华为 ELS-AN00，无锁屏密码，adb 独占）
 被测包：`dev.pi.hub` **0.5.0 / versionCode 6**（`dumpsys package` 实测，release 签名）
 截图目录：`/tmp/pi-hub-ui-r9/`（14 张）
 
@@ -44,8 +44,8 @@ bash .pi/plans/mobile-r3/check-ui.sh                 # 旧 1–16 段不动 + �
   ... PASS 17/18/19/20/21 ; fails=0 skips=0
 build-slot run pi-hub-android:ui-r9 --jobs 6 -- ./gradlew :app:assembleDebug :app:testDebugUnitTest
   BUILD SUCCESSFUL（release: bash scripts/release-android.sh → BUILD SUCCESSFUL + 签名校验通过）
-adb -s MDX5T20730009849 install -r app-release.apk  → Success
-adb -s MDX5T20730009849 shell dumpsys package dev.pi.hub | grep versionName → 0.5.0 (versionCode=6)
+adb -s <serial> install -r app-release.apk  → Success
+adb -s <serial> shell dumpsys package dev.pi.hub | grep versionName → 0.5.0 (versionCode=6)
 bash .pi/plans/mobile-r3/gate.sh --lane all         # 套件根
   [gate] fails=0 skips=0 ; [gate] RESULT: PASS
 ```

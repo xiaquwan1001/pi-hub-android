@@ -1,6 +1,6 @@
 # REPORT — mobile-r7 / A1 安卓客户端（真·上下文菜单 · 速率字段消费 · 回归）
 
-日期：2026-12-06 ｜ lane：A1（单 writer，独占真机 `MDX5T20730009849`）
+日期：2026-12-06 ｜ lane：A1（单 writer，独占真机 `<serial>`）
 设备包：release 签名 `versionName=0.4.0` / `versionCode=5`，`app-release.apk` sha256 `bd4860a951349504f0723add5d08a41293c045cc0302885cea2b1f59f3a8897a`
 （覆盖安装 `install -r`：`firstInstallTime=2026-12-05 19:50:49` 未变，配对令牌保留）。
 服务端：本机 hub（`127.0.0.1:6768`，真机经 `adb reverse tcp:6768`）；`/stats` 已带 `tokensPerSecond`/`cacheHitRate`。

@@ -32,8 +32,8 @@ android {
         applicationId = "dev.pi.hub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.13.0"
+        versionCode = 19
+        versionName = "0.14.2"
     }
 
     signingConfigs {
@@ -72,6 +72,18 @@ android {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
     }
 }
+
+/**
+ * `app/src/main/assets/CHANGELOG.md`（PLAN update-settings-r1 §2.7）：「关于 → 本版更新内容」的离线真源。
+ * 从**仓根** `CHANGELOG.md` 复制，生成物进 `.gitignore`（不手改、不双份维护）；`:app:preBuild` 依赖它，
+ * 所以 assemble/test 之前一定是最新的一份。
+ */
+val copyChangelog = tasks.register<Copy>("copyChangelog") {
+    from(rootProject.file("CHANGELOG.md"))
+    into(layout.projectDirectory.dir("src/main/assets"))
+    rename { "CHANGELOG.md" }
+}
+tasks.named("preBuild") { dependsOn(copyChangelog) }
 
 /** release 打包前置检查：缺 env 时给出变量名清单并让构建失败（C1）。 */
 // 不用 `by tasks.registering`：该委托语法在 Gradle 9 已废弃（Gradle 10 移除）。

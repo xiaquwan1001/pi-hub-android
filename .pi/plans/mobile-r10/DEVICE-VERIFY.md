@@ -1,7 +1,7 @@
 # 真机验收 · mobile-r10
 
 - 时间：2026-12-06 13:44–14:05
-- 设备：`MDX5T20730009849`（ELS-AN00，`wm size` 1200×2640，density 530dpi，`font_scale 1.0`），所有命令带 `-s`
+- 设备：`<serial>`（ELS-AN00，`wm size` 1200×2640，density 530dpi，`font_scale 1.0`），所有命令带 `-s`
 - 客户端：HEAD `0.7.0`（versionCode 8，改动在 v0.6.0 之后），APK `app/build/outputs/apk/debug/app-debug.apk`
   - `md5sum` = `dbbb3d7d6b55740283ba447ead21742e`，18 197 039 B（13:57:31）
   - `install -r` Success；`dumpsys package dev.pi.hub | grep lastUpdateTime` = `2026-12-06 13:57`
@@ -23,8 +23,8 @@
 打开会话 → 缓存文件立即生成（`files/history-cache/r10test00-…-838108e7.json`，18 235 B）：
 
 ```bash
-adb -s MDX5T20730009849 shell run-as dev.pi.hub ls -l files/history-cache
-adb -s MDX5T20730009849 shell run-as dev.pi.hub cat files/history-cache/<name>.json > /tmp/pi-hub-ui-r10/r10-cache3.json
+adb -s <serial> shell run-as dev.pi.hub ls -l files/history-cache
+adb -s <serial> shell run-as dev.pi.hub cat files/history-cache/<name>.json > /tmp/pi-hub-ui-r10/r10-cache3.json
 ```
 
 ```json
@@ -36,7 +36,7 @@ adb -s MDX5T20730009849 shell run-as dev.pi.hub cat files/history-cache/<name>.j
 ### 1.2 往上翻自动续页，一路翻到第 1 轮
 
 ```bash
-for i in $(seq 1 22); do adb -s MDX5T20730009849 shell input swipe 600 1000 600 2300 110; done
+for i in $(seq 1 22); do adb -s <serial> shell input swipe 600 1000 600 2300 110; done
 ```
 
 - 翻到「第 15 轮」时 dump 里已出现 `过程 · 思考 + 1 个工具`（历史默认折叠）
@@ -61,8 +61,8 @@ curl -s --noproxy '*' 'http://127.0.0.1:6779/v1/sessions/r10test00-…/history?l
 ```bash
 # 打开过一次（缓存已写），然后杀掉 hub：
 kill $(ss -ltnp | grep ':6779' | grep -o 'pid=[0-9]*' | cut -d= -f2)
-adb -s MDX5T20730009849 shell am force-stop dev.pi.hub
-adb -s MDX5T20730009849 shell am start -n dev.pi.hub/.MainActivity
+adb -s <serial> shell am force-stop dev.pi.hub
+adb -s <serial> shell am start -n dev.pi.hub/.MainActivity
 # 侧栏 → 点该会话
 ```
 
@@ -92,13 +92,13 @@ dump 片段：
 ### 2.3 「立即清理」与「关掉开关」都真的清空
 
 ```bash
-adb -s MDX5T20730009849 shell input tap 990 1837     # 立即清理
+adb -s <serial> shell input tap 990 1837     # 立即清理
 # dump：用量行 已缓存 1 个会话 · 28 KB → 还没有缓存
-adb -s MDX5T20730009849 shell run-as dev.pi.hub ls files/history-cache
+adb -s <serial> shell run-as dev.pi.hub ls files/history-cache
 # → ls: files/history-cache: No such file or directory（目录被删）
 
 # 再打开一次会话（缓存写回），然后去设置把开关关掉
-adb -s MDX5T20730009849 shell input tap 1030 1300    # 开关
+adb -s <serial> shell input tap 1030 1300    # 开关
 # dump：缓存已关闭；缓存目录同样不存在（关掉即清空，正文不留在磁盘上）
 ```
 
@@ -107,7 +107,7 @@ adb -s MDX5T20730009849 shell input tap 1030 1300    # 开关
 夹具第 4 轮是 7 列表格。滚到该处后：
 
 ```bash
-adb -s MDX5T20730009849 shell uiautomator dump /sdcard/d.xml
+adb -s <serial> shell uiautomator dump /sdcard/d.xml
 ```
 
 滚动前（`r10-15-table-fixed.png`）列 1~4 可见、第 5 列被右边缘裁切：
@@ -122,7 +122,7 @@ adb -s MDX5T20730009849 shell uiautomator dump /sdcard/d.xml
 在表格内横滑：
 
 ```bash
-adb -s MDX5T20730009849 shell input swipe 900 1150 300 1150 300
+adb -s <serial> shell input swipe 900 1150 300 1150 300
 ```
 
 汇总口径（同一轮单元格，滚动前后 x 位移）：`客户端 A` `[693,952]` → `[53,952]`（**位移 640px**），
@@ -135,17 +135,17 @@ adb -s MDX5T20730009849 shell input swipe 900 1150 300 1150 300
 
 ```bash
 # 第 1 轮的「过程 · 思考 + 1 个工具」折叠条在 y≈730
-adb -s MDX5T20730009849 shell input tap 400 730     # 展开
+adb -s <serial> shell input tap 400 730     # 展开
 # dump：思考 / 「思考 0：先跑一条命令…」/ 收起过程 三行都在
-adb -s MDX5T20730009849 shell input tap 400 590     # 点正文
+adb -s <serial> shell input tap 400 590     # 点正文
 # dump：思考正文与「收起过程」都不见了，只剩折叠条
 ```
 
 ### 4.2 单条助手的「思考过程」块
 
 ```bash
-adb -s MDX5T20730009849 shell input tap 300 510     # 点标题行展开 → dump 出现「先列个对照表再说…」
-adb -s MDX5T20730009849 shell input tap 400 530     # 点正文 → dump 里思考正文消失，回到折叠态
+adb -s <serial> shell input tap 300 510     # 点标题行展开 → dump 出现「先列个对照表再说…」
+adb -s <serial> shell input tap 400 530     # 点正文 → dump 里思考正文消失，回到折叠态
 ```
 
 三处入口（标题行 / 思考正文 / 底部「收起过程」）都实测有效。
@@ -176,8 +176,8 @@ adb -s MDX5T20730009849 shell input tap 400 530     # 点正文 → dump 里思�
 ```bash
 gh release download v0.7.0 -R xiaquwan1001/pi-hub-android -p '*release.apk'
 aapt2 dump badging …  # package: versionCode='8' versionName='0.7.0'
-adb -s MDX5T20730009849 uninstall dev.pi.hub && adb -s MDX5T20730009849 install -r pi-hub-android-v0.7.0-release.apk
-adb -s MDX5T20730009849 reverse tcp:6768 tcp:6768
+adb -s <serial> uninstall dev.pi.hub && adb -s <serial> install -r pi-hub-android-v0.7.0-release.apk
+adb -s <serial> reverse tcp:6768 tcp:6768
 pi-hub pair-code   # 966194（一次性，5 min）
 ```
 

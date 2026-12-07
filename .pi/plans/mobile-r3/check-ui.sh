@@ -5,8 +5,15 @@
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
-UI="$REPO/app/src/main/java/dev/pi/hub/Ui.kt"
-[ -f "$UI" ] || { echo "FAIL 缺 $UI"; exit 1; }
+UI_MAIN="$REPO/app/src/main/java/dev/pi/hub/Ui.kt"
+SETTINGS_KT="$REPO/app/src/main/java/dev/pi/hub/Settings.kt"
+[ -f "$UI_MAIN" ] || { echo "FAIL 缺 $UI_MAIN"; exit 1; }
+# update-settings-r1（P0-6）：设置首页/二级页 composable 已搬到 Settings.kt，本脚本的设置页文案断言
+# 需要同时扫两个文件。**只扩不删**：拼成一个临时文件当 $UI，原有每条断言的谓词一字未改。
+# 临时文件用 $$ 命名（避免与并发/复核重跑互踩），脚本末尾清理。
+UI_ALL="/tmp/check-ui-all.$$.txt"
+cat "$UI_MAIN" "$SETTINGS_KT" > "$UI_ALL"
+UI="$UI_ALL"
 
 FAIL=0; SKIP=0
 pass() { echo "PASS $*"; }
@@ -650,6 +657,7 @@ else
   fail "33 会话列表分页契约缺:$missing"
 fi
 
+rm -f "$UI_ALL"
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1
 [ "$SKIP" -ne 0 ] && exit 77

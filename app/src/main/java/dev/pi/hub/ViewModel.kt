@@ -36,6 +36,33 @@ data class UiRequest(
     val receivedAt: Long,
 )
 
+/** 下载任务的状态机（下载面板/横幅据此显示进度、失败原因、可取消）。 */
+enum class DownloadState { RUNNING, SAVED, FAILED, CANCELLED }
+
+/**
+ * 一次下载任务（PLAN file-download-r1 §2.3）：[bytes]/[total] 驱动进度（[total] = 0 表示服务端
+ * 没给 `content-length`），[localPath] 是 cache 里的落盘文件（「用其他应用打开」与 SAF 写入都用它）。
+ * [needsSaf] = API 26–28：cache 已就绪，等 UI 拉起 `ACTION_CREATE_DOCUMENT` 把 Uri 交回来。
+ */
+data class DownloadJob(
+    val name: String,
+    val path: String,
+    val bytes: Long = 0L,
+    val total: Long = 0L,
+    val state: DownloadState = DownloadState.RUNNING,
+    val error: String? = null,
+    val localPath: String? = null,
+    val savedUri: String? = null,
+    val needsSaf: Boolean = false,
+    val openWhenReady: Boolean = false,
+)
+
+/**
+ * 下载面板的来源：聊天里的文件 chip（[ref]），或会话文件浏览里的一行（[entry]）。
+ * [entry] 非空时「保存/打开」走 [AppViewModel.downloadEntry]（它知道 `list.root + rel` 怎么拼）。
+ */
+data class FileSheetTarget(val ref: FileRef, val entry: FileEntry? = null)
+
 /** 流式中的正文草稿：只在独立 flow 里更新，不进 UiState，避免每个 delta 触发整屏重组。 */
 data class StreamDraft(val key: Long, val text: String, val reasoning: String)
 
@@ -71,7 +98,8 @@ sealed interface PairingState {
 
 /**
  * 「关于」段的状态（PLAN mobile-r4 C6）：客户端/服务端版本 + 自动检查更新的设置与最近一次结果。
- * [lastCheckMs] 只记录**成功**检查的时刻：失败也推进的话，断网一次就要等一整个周期才再查。
+ * [lastCheckMs] 记录**最近一次检查**（成功或失败都算，§2.7 P1-6）：以前只有成功才推进，
+ * 于是断网时每次进设置页都重查一次；现在失败也按频率退避，「最近检查」= 上一次真发过请求的时刻。
  */
 data class AppInfo(
     val versionName: String = "",
@@ -86,6 +114,9 @@ data class AppInfo(
     /** 最近一次检查失败的原因（静默检查也记，但不弹横幅）。 */
     val error: String? = null,
 )
+
+/** 「已更新到 vX，改了什么」的一次性提示（§2.7 P1-6）：items = 本机 CHANGELOG 该版本的前几条。 */
+data class VersionNotice(val version: String, val items: List<String> = emptyList())
 
 data class UiState(
     val configured: Boolean = false,
@@ -120,6 +151,11 @@ data class UiState(
     /** 当前会话的模型别名（`provider/id`），供底栏模型按钮展示。 */
     val currentModel: String? = null,
     val workspaces: List<Workspace> = emptyList(),
+    /**
+     * `/v1/workspaces` 的服务端工作区汇总（会话数 / live / 最后使用）。
+     * 老服务端没这个路由 ⇒ 空表，UI 退化成「只有本地见过的工作区」（与升级前一致）。
+     */
+    val serverWorkspaces: List<ServerWorkspace> = emptyList(),
     /** 用户显式隐藏的工作区（归一化后的绝对路径）；设置页可逐条「取消隐藏」。 */
     val hiddenWorkspaces: List<String> = emptyList(),
     val activeCwd: String = "",
@@ -131,6 +167,8 @@ data class UiState(
     val fontScale: String = "follow",
     /** 手动字号档位（F5）：「跟随系统」关掉时回到它。 */
     val fontScaleManual: String = "normal",
+    /** 主题模式（§2.7 P0-2）：[THEME_MODE_SYSTEM] / LIGHT / DARK；AppRoot 据此决定 PiTheme(dark=...)。 */
+    val themeMode: String = THEME_MODE_SYSTEM,
     /** 最近使用过的 cwd（主界面「工作目录」下拉，最近使用倒序）。 */
     val recentCwds: List<String> = emptyList(),
     /** 主机 home（服务端列举响应里的 `home`，或从已知绝对路径认出的 `/home/<user>`）；路径 `~` 缩写用。 */
@@ -143,6 +181,8 @@ data class UiState(
     val attachments: List<PendingAttachment> = emptyList(),
     val speakingKey: Long? = null,
     val showSettings: Boolean = false,
+    /** 设置首页的六类里被点开的那一类（null = 首页本身）；取值见 Settings.kt 的 SETTINGS_SECTION_*。 */
+    val settingsSection: String? = null,
     /** 「关于」是设置页的二级页：showAbout 压栈在 showSettings 之上，关掉要回设置页而不是聊天页。 */
     val showAbout: Boolean = false,
     /** 「使用教程」与「关于」同级：同样是设置页的二级页，关掉回设置页。 */
@@ -158,14 +198,20 @@ data class UiState(
     /** 自动选最快地址（F1）；关掉后只在当前地址不可达时回退。 */
     val autoAddress: Boolean = true,
     /**
-     * 服务端 `/v1/reach` 给出的「还能这样连」的地址（onboarding-r13）：
-     * null = 还没请求过；空表 = 请求成功但没有新地址（都已存在/都不适用）。
+     * 「智能推荐连接地址」（§2.7）：`/v1/reach` 候选 + 手机侧实测经 [recommendAddresses] 排序后的结果。
+     * null = 还没请求过；空表 = 请求成功但没有候选。
      */
-    val reachSuggestions: List<ReachCandidate>? = null,
+    val reachSuggestions: List<AddressSuggestion>? = null,
     val reachLoading: Boolean = false,
     val reachError: String? = null,
     /** 服务端的一句话建议（只监听回环时告诉用户走 USB/Tailscale），与建议地址一起展示。 */
     val reachNextStep: String? = null,
+    /** 服务端实际监听在哪（`/v1/reach.listen`）；null = 旧服务端 / 还没拉过。 */
+    val reachListen: ListenState? = null,
+    /**
+     * 推荐地址**自动填进**「添加地址」输入框（§2.7）：只填不落盘、不自动切换，用户可改可清。
+     */
+    val addressPrefill: String = "",
     val token: String = "",
     val cwd: String = "",
     /** 服务端 /stats 的上下文占用；失败/未拉到时为 null（仅不显示，不报错）。 */
@@ -180,8 +226,6 @@ data class UiState(
     val uiRequests: List<UiRequest> = emptyList(),
     /** 一次性提示（如「该请求已过期」），几秒后自动消失。 */
     val uiNotice: String? = null,
-    /** `ui_notify` setStatus 的按键覆盖（statusKey → statusText）。r11 E3 起不再渲染成常驻底栏行。 */
-    val statusOverrides: Map<String, String> = emptyMap(),
     /** 点了折叠的 user 条目键（`entryId ?: 消息 key`，见 [collapseKeyOf]）；切会话/新建清空。 */
     val collapsedUserKeys: Set<String> = emptySet(),
     /** 本地已读时间戳（会话 id → epoch millis）：抽屉三态图标的「完成未读」绿点据此判定。 */
@@ -218,6 +262,28 @@ data class UiState(
     val pairedAt: Long = 0L,
     /** 「关于」段：版本号 + 自动检查更新（C6）。 */
     val appInfo: AppInfo = AppInfo(),
+    /** 本机 CHANGELOG 里**当前版本**那段（assets 解析一次；null = 没找到/没读到）。 */
+    val versionNotes: ChangelogEntry? = null,
+    /** 版本变化后的一次性提示（§2.7）：消费后置 null，之后不再弹。 */
+    val versionNotice: VersionNotice? = null,
+    /** `/v1/admin/status`（§2.3）；null = 还没拉过 / 旧服务端（原因看 [adminError]）。 */
+    val adminStatus: AdminStatus? = null,
+    val adminLoading: Boolean = false,
+    val adminError: String? = null,
+    /** 重启/更新轮询的一行进度（null = 没有在跑）。 */
+    val adminProgress: String? = null,
+    /** 正在/最近一次的下载任务（PLAN file-download-r1 §2.3；null = 这一轮没下过东西）。 */
+    val downloadJob: DownloadJob? = null,
+    /** 会话菜单「文件」打开的浏览面板是否在场。 */
+    val showFileBrowser: Boolean = false,
+    /** 浏览面板当前目录的一层列举（null = 还在拉/没拉成）。 */
+    val fileList: FileList? = null,
+    val fileListLoading: Boolean = false,
+    val fileListError: String? = null,
+    /** 浏览根：null = 当前会话 cwd，"uploads" = 上传目录。 */
+    val fileBrowserRoot: String? = null,
+    /** 下载面板当前指向的文件（null = 没开）。 */
+    val fileSheet: FileSheetTarget? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -232,6 +298,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             collapsedWorkspaces = prefs.collapsedWorkspaces,
             fontScale = prefs.fontScale,
             fontScaleManual = prefs.fontScaleManual,
+            themeMode = prefs.themeMode,
             // 未配置（无令牌）时列表保持空：Prefs.baseUrl 的出厂默认 127.0.0.1 不该冒充一个地址。
             hostAddresses = if (prefs.hasConfig()) addHostAddress(prefs.hostAddresses, prefs.baseUrl) else prefs.hostAddresses,
             defaultPort = prefs.defaultPort,
@@ -247,6 +314,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             deviceName = prefs.deviceName,
             pairedAt = prefs.pairedAt,
             appInfo = initialAppInfo(),
+            versionNotes = initialVersionNotes(),
+            versionNotice = initialVersionNotice(),
             cacheEnabled = prefs.cacheSessions,
             cacheRetentionDays = prefs.cacheRetentionDays,
             readAt = prefs.readAt,
@@ -288,6 +357,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var commandsAt = 0L
     /** 上次拉会话列表的时刻（5 s 节流，见 SESSIONS_THROTTLE_MS）。 */
     private var lastSessionsFetchAt = 0L
+    /** 上次拉服务端工作区汇总的时刻（60 s 节流，见 WORKSPACES_THROTTLE_MS）。 */
+    private var lastWorkspacesFetchAt = 0L
     /** 输入框草稿（按会话 / 工作区隔离）：内存是权威，落盘 300ms 去抖。 */
     private val _drafts = MutableStateFlow(prefs.drafts)
     val drafts: StateFlow<Map<String, String>> = _drafts.asStateFlow()
@@ -347,10 +418,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         models = runCatching { a.models() }.getOrDefault(emptyList()),
                         thinking = runCatching { a.thinking(null) }.getOrNull(),
                         serverVersion = health.optString("version").takeIf { it.isNotBlank() },
+                        // 新服务端：抽屉/新建候选靠它把「手机没打开过但主机上活跃」的工作区带进来。
+                        // 旧服务端 404 已在 HubApi.workspaces() 里退化成空表，失败也只静默降级。
+                        serverWorkspaces = runCatching { a.workspaces() }.getOrDefault(emptyList()),
                     )
                 }
             }
             result.onSuccess { data ->
+                lastWorkspacesFetchAt = System.currentTimeMillis()
                 _state.update {
                     it.copy(
                         checking = false, serverOk = true, sessions = data.sessions,
@@ -359,7 +434,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         models = data.models,
                         thinkingLevel = data.thinking?.level ?: it.thinkingLevel,
                         thinkingLevels = data.thinking?.levels ?: it.thinkingLevels,
-                        workspaces = mergeWorkspaces(data.sessions, prefs.workspaces),
+                        serverWorkspaces = data.serverWorkspaces,
+                        workspaces = mergeWorkspaces(data.sessions, prefs.workspaces, data.serverWorkspaces),
                         activeCwd = prefs.activeCwd,
                         baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
                         appInfo = it.appInfo.copy(serverVersion = data.serverVersion),
@@ -385,7 +461,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveConfig(baseUrl: String, token: String, cwd: String) {
         // 端口与地址分开配（用户反馈）：地址里没写端口就套上用「端口」框里那个
-        prefs.baseUrl = withDefaultPort(normalizeBaseUrl(baseUrl), prefs.defaultPort)
+        val url = withDefaultPort(normalizeBaseUrl(baseUrl), prefs.defaultPort)
         prefs.token = token.trim()
         // 默认 cwd：`~` 先在客户端展开，再按「必须是绝对路径」校验（与手输对话框同口径）。
         // 非绝对路径不落盘（保留上一次有效值），免得客户端以为配好了、服务端建会话才报错。
@@ -396,18 +472,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> prefs.cwd
         }
         // 保存即把该地址收进多地址列表（F1）：下次测速/切换就在这一行里选。
-        prefs.hostAddresses = addHostAddress(prefs.hostAddresses, prefs.baseUrl)
-        api = null
+        prefs.hostAddresses = addHostAddress(prefs.hostAddresses, url)
         _state.update {
             it.copy(
-                baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
-                hostAddresses = prefs.hostAddresses,
-                showSettings = false, showAbout = false, showTutorial = false,
+                token = prefs.token, cwd = prefs.cwd, hostAddresses = prefs.hostAddresses,
+                showSettings = false, showAbout = false, showTutorial = false, settingsSection = null,
             )
         }
-        connect()
+        // 生效地址走唯一写入口（§2.7 P0-3）；silent=false：首连/手改保存要把错误显示出来。
+        applyEffectiveAddress(url, silent = false)
         refreshSessions()
         probeAllAddresses()
+    }
+
+    /**
+     * 生效地址的唯一写入口（§2.7 P0-3）：落盘 `prefs.baseUrl` → 重建 api → 重连 → 重订阅当前会话。
+     *
+     * 这段逻辑原来在 [saveConfig] / [selectHostAddress] / [updateHostAddress] / [setDefaultPort] /
+     * `claimPairing` / `completePairing` 各有拷贝：漏一处就会出现「地址表里已经是新地址，实际还在连旧的」
+     * （配对失败分支就是实锤）。任何改生效地址的路径都必须走这里。
+     */
+    private fun applyEffectiveAddress(url: String, silent: Boolean = true) {
+        val normalized = normalizeBaseUrl(url)
+        if (normalized.isBlank()) return
+        prefs.baseUrl = normalized
+        api = null
+        _state.update { it.copy(baseUrl = normalized) }
+        connect(silent = silent)
+        // 切链路后旧 SSE 死在新地址上（典型：校园网 ↔ Tailscale 自动选路）：
+        // 按 since=lastSeq 重新订阅当前会话，不丢已经收到的行，也不要求用户重开会话。
+        _state.value.currentId?.let { startSse(it) }
     }
 
     /* ---------------------------- 多地址（F1） ---------------------------- */
@@ -431,17 +525,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val url = normalizeBaseUrl(raw)
         if (url.isBlank()) return
         val list = addHostAddress(prefs.hostAddresses, url)
-        val changed = normalizeBaseUrl(prefs.baseUrl) != url
         prefs.hostAddresses = list
-        if (changed) prefs.baseUrl = url
-        _state.update { it.copy(baseUrl = url, hostAddresses = list) }
-        if (changed) {
-            api = null
-            connect(silent = true)
-            // 切链路后旧 SSE 死在新地址上（典型：校园网 ↔ Tailscale 自动选路）：
-            // 给当前会话按 since=lastSeq 重新订阅，不丢已经收到的行，也不要求用户重开会话。
-            _state.value.currentId?.let { startSse(it) }
+        // 手动选择 = 用户接管（§2.7 P0-4 B1）：不关「自动选最快」的话，下一次探活就会把地址换回去，
+        // 用户看到的是「我点了它，几秒后又自己跳回 Tailscale」。
+        if (prefs.autoAddress) {
+            prefs.autoAddress = false
+            _state.update { it.copy(autoAddress = false) }
         }
+        _state.update { it.copy(hostAddresses = list, baseUrl = url) }
+        if (normalizeBaseUrl(prefs.baseUrl) != url) applyEffectiveAddress(url)
     }
 
     /**
@@ -457,19 +549,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val list = addHostAddress(prefs.hostAddresses.filterNot { normalizeBaseUrl(it) == old }, new)
         if (list.isEmpty()) return
         prefs.hostAddresses = list
-        if (wasActive) prefs.baseUrl = new
         _state.update {
             it.copy(
                 hostAddresses = list,
-                baseUrl = if (wasActive) new else it.baseUrl,
                 addressProbes = it.addressProbes.filterNot { p -> normalizeBaseUrl(p.url) == old },
             )
         }
-        if (wasActive) {
-            api = null
-            connect(silent = true)
-            _state.value.currentId?.let { startSse(it) }
-        }
+        if (wasActive) applyEffectiveAddress(new)
     }
 
     /**
@@ -501,20 +587,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.defaultPort = port
         prefs.hostAddresses = list
         val changed = newBase != oldBase
-        if (changed) prefs.baseUrl = newBase
         _state.update {
-            it.copy(
-                defaultPort = port,
-                hostAddresses = list,
-                baseUrl = if (changed) newBase else it.baseUrl,
-                addressProbes = emptyList(),
-            )
+            it.copy(defaultPort = port, hostAddresses = list, addressProbes = emptyList())
         }
-        if (changed) {
-            api = null
-            connect(silent = true)
-            _state.value.currentId?.let { startSse(it) }
-        }
+        if (changed) applyEffectiveAddress(newBase)
     }
 
     /** 删除一个地址（只剩一个时 UI 也禁用删除）；删的是生效地址就切到表里下一个。 */
@@ -541,7 +617,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 全部测速（F1）：并发 `GET /v1/health` → 写延迟徽标 → 按 [pickAddress] 决定是否切生效地址。
-     * 触发点：设置页可见 / 点「全部测速」/ [saveConfig] / 回前台（见 AppRoot 的 lifecycle 观察）。
+     * 触发点只剩两个（§2.7 P0-4 A6）：进设置页（[openSettings]）一次 + 用户点「全部测速」/
+     * [saveConfig]。原来 App ON_RESUME 的全局探活已删 —— 它是「用户没点任何东西却被切地址」的主因。
      */
     fun probeAllAddresses() {
         if (_state.value.probingAddresses) return
@@ -561,10 +638,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 「从服务器获取可用地址」（onboarding-r13）：拉 `/v1/reach`，用服务端实测的候选做建议。
+     * 「智能推荐连接地址」（§2.7）：拉 `/v1/reach` → 对**全部**候选做手机侧探测（复用 [probeAddresses]）
+     * → [recommendAddresses] 排序 → 把默认推荐项写进 [UiState.addressPrefill]（只填输入框）。
      *
-     * 为什么不让用户自己 `hostname -I`：新手最容易在这一步填错（docker0 地址、热点网段、多网卡）。
-     * 只在**已连通**时才有意义（/v1/reach 需要令牌），旧服务端是 404 → 明确提示。
+     * 为什么不自动切：PLAN §1.5 硬约束「从不静默切换生效地址」。推荐只降低「该填哪个 IP」的门槛。
+     * 旧服务端是 404 → 明确提示升级（其余失败原样显示服务端/网络错误）。
      */
     fun loadReachSuggestions() {
         if (_state.value.reachLoading) return
@@ -576,13 +654,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { ensureApi().reach() } }
             result.onSuccess { info ->
-                val fresh = suggestReachAddresses(prefs.hostAddresses, info.candidates)
+                val urls = info.candidates.map { normalizeBaseUrl(it.url) }.filter { it.isNotBlank() }
+                val probes = if (urls.isEmpty()) {
+                    emptyList()
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching { probeAddresses(urls, prefs.config().token) }.getOrDefault(emptyList())
+                    }
+                }
+                val suggestions = recommendAddresses(info.candidates, probes, prefs.baseUrl, prefs.hostAddresses)
                 _state.update {
-                    it.copy(reachLoading = false, reachSuggestions = fresh, reachError = null, reachNextStep = info.nextStep)
+                    it.copy(
+                        reachLoading = false,
+                        reachSuggestions = suggestions,
+                        reachError = null,
+                        reachNextStep = info.nextStep,
+                        reachListen = info.listen,
+                        // 只把「推荐且不是当前地址」的填进输入框：推荐=当前时填了也没意义（用户在用它）。
+                        addressPrefill = suggestions.firstOrNull { s -> s.recommended && !s.current }?.url ?: "",
+                    )
                 }
             }.onFailure { err ->
                 val msg = if (err is HubHttpException && err.code == 404) {
-                    "服务端不支持（需要 pi-hub ≥ 0.10.0，升级后重启 hub）"
+                    "服务端不支持（需要 pi-hub ≥ 0.13.0，升级后重启 hub）"
                 } else {
                     err.message ?: "获取失败"
                 }
@@ -591,15 +685,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 采纳一条建议：加进地址表并重新测速（不自动切换，切不切由 [probeAllAddresses] 的选路决定）。 */
+    /**
+     * 只拉 `/v1/reach` 的 `listen`（运维卡要显示「服务端监听在哪」，但不该顺带跑一轮手机侧测速）。
+     * 失败静默：运维卡本来就允许没有这一行（旧服务端还能从 `/v1/admin/status` 拿别的）。
+     */
+    fun loadReachListen() {
+        if (!prefs.hasConfig()) return
+        if (_state.value.reachLoading) return
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) { runCatching { ensureApi().reach() }.getOrNull() } ?: return@launch
+            _state.update { it.copy(reachListen = info.listen, reachNextStep = info.nextStep ?: it.reachNextStep) }
+        }
+    }
+
+    /** 采纳一条建议：**只**加进地址表（§2.7 P0-4 A5：不测速、不切换）。 */
     fun adoptReachSuggestion(raw: String) {
         addHostAddressEntry(raw)
         _state.update { st -> st.copy(reachSuggestions = st.reachSuggestions?.filterNot { it.url == normalizeBaseUrl(raw) }) }
-        probeAllAddresses()
+    }
+
+    /** 「加入并切换」：用户显式点了才改生效地址（加地址 + 选用两步，各走自己的入口）。 */
+    fun addAndSwitchAddress(raw: String) {
+        addHostAddressEntry(raw)
+        selectHostAddress(raw)
+        _state.update { st -> st.copy(reachSuggestions = st.reachSuggestions?.filterNot { it.url == normalizeBaseUrl(raw) }) }
     }
 
     fun dismissReachSuggestions() {
-        _state.update { it.copy(reachSuggestions = null, reachError = null, reachNextStep = null) }
+        _state.update { it.copy(reachSuggestions = null, reachError = null, reachNextStep = null, reachListen = null) }
     }
 
     /* ------------------------------ 设备配对 ------------------------------ */
@@ -620,15 +733,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(pairingState = PairingState.Error("先填服务器地址")) }
             return
         }
-        // 地址先落盘：配好之后立刻就能连（不必再回设置页点一次「保存」）。
-        prefs.baseUrl = url
-        // 配对用的地址也收进多地址表（F1）：配对完成后设置页列表里就有它。
-        prefs.hostAddresses = addHostAddress(prefs.hostAddresses, url)
+        // 配对用的地址只留在局部变量里（§2.7 P0-5）：输错码时不能把生效地址改了却不重连。
         _state.update {
             it.copy(
                 pairingState = PairingState.Pairing,
-                baseUrl = prefs.baseUrl,
-                hostAddresses = prefs.hostAddresses,
                 // 上一次「保存并连接」留下的红字先擦掉：否则它会与配对卡片的失败文案同时出现
                 error = null,
             )
@@ -637,14 +745,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val token = newDeviceToken()
                 val claim = withContext(Dispatchers.IO) {
-                    HubApi(prefs.config()).claimPair(
+                    HubApi(prefs.config().copy(baseUrl = url)).claimPair(
                         code = digits,
                         name = prefs.deviceName,
                         platform = "android ${android.os.Build.VERSION.RELEASE}",
                         token = token,
                     )
                 }
-                completePairing(claim.deviceId, token, claim.deviceName ?: prefs.deviceName)
+                completePairing(claim.deviceId, token, claim.deviceName ?: prefs.deviceName, url)
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Exception) {
@@ -654,12 +762,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun completePairing(deviceId: String, deviceToken: String, deviceName: String) {
+    /**
+     * 配对成功之后才落生效地址（§2.7 P0-5）：配对用的地址收进地址表并**真正**连上去
+     * （[applyEffectiveAddress] 会重建 api + 重订阅 SSE，不会再出现「地址变了但 api 还是旧的」）。
+     */
+    private suspend fun completePairing(deviceId: String, deviceToken: String, deviceName: String, baseUrl: String) {
         prefs.deviceId = deviceId
         prefs.deviceToken = deviceToken
         prefs.deviceName = deviceName
         prefs.pairedAt = System.currentTimeMillis()
-        api = null
+        prefs.hostAddresses = addHostAddress(prefs.hostAddresses, baseUrl)
         _state.update {
             it.copy(
                 pairingState = PairingState.Paired,
@@ -668,9 +780,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 pairedAt = prefs.pairedAt,
                 configured = prefs.hasConfig(),
                 token = prefs.token,
+                hostAddresses = prefs.hostAddresses,
             )
         }
-        connect(silent = true)
+        applyEffectiveAddress(baseUrl)
     }
 
     fun unpairLocal() {
@@ -730,11 +843,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openSettings() {
-        _state.update { it.copy(showSettings = true, showAbout = false, showTutorial = false, error = null) }
-        // 打开设置页顺带按 isUpdateDue 做一次**静默**检查：失败只写进「关于」的结果行。
+        _state.update {
+            it.copy(showSettings = true, showAbout = false, showTutorial = false, settingsSection = null, error = null)
+        }
+        // 地址测速的唯一自动触发点（§2.7 P0-4 A6）：以前在 App ON_RESUME，每回前台都可能把用户
+        // 手动选的地址换回去；改成「进设置页测一次」，用户能看见这一轮结果。
+        probeAllAddresses()
+        // 打开设置页顺带按 isUpdateDue 做一次**静默**检查：失败只写进「关于」的结果行 / 首页提示行。
         maybeAutoCheckUpdate()
         // 缓存用量随设置页打开刷新（别让「已缓存 N 个会话」停在旧数字）
         refreshCacheStats()
+    }
+
+    /** 设置首页 → 某一类二级页；[id] 见 Settings.kt 的 `SETTINGS_SECTION_*`。 */
+    fun openSettingsSection(id: String) {
+        _state.update { it.copy(settingsSection = id) }
+        // 运维页才拉 admin 状态（旧服务端 404 → 页面显示「升级 hub」，不打扰别的页）
+        if (id == SETTINGS_SECTION_ADMIN) loadAdminStatus()
+    }
+
+    /** 二级页 → 设置首页（返回键与「‹ 设置」同一个入口）。 */
+    fun closeSettingsSection() {
+        _state.update { it.copy(settingsSection = null) }
+    }
+
+    /** 主题模式（§2.7 P0-2）：落盘 + 立即生效（AppRoot 的 PiTheme(dark = ...) 读它）。 */
+    fun setThemeMode(mode: String) {
+        val normalized = when (mode) {
+            THEME_MODE_LIGHT, THEME_MODE_DARK -> mode
+            else -> THEME_MODE_SYSTEM
+        }
+        prefs.themeMode = normalized
+        _state.update { it.copy(themeMode = normalized) }
+    }
+
+    /** 关掉版本变化的一次性提示（§2.7 P1-6）。 */
+    fun dismissVersionNotice() {
+        _state.update { it.copy(versionNotice = null) }
     }
 
     /* ------------------------ 关于 / 更新检查（C6） ------------------------ */
@@ -791,15 +936,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(appInfo = it.appInfo.copy(checking = false, result = upd, error = null, lastCheckMs = now))
                 }
             }.onFailure { err ->
+                // 失败也推进 lastUpdateCheck（§2.7 P1-6）：以前只有成功才记，于是每次进设置页都重查一次。
+                val now = System.currentTimeMillis()
+                prefs.lastUpdateCheck = now
                 _state.update {
-                    it.copy(appInfo = it.appInfo.copy(checking = false, error = err.message ?: "检查失败"))
+                    it.copy(
+                        appInfo = it.appInfo.copy(checking = false, error = err.message ?: "检查失败", lastCheckMs = now),
+                    )
                 }
             }
         }
     }
 
     fun closeSettings() {
-        _state.update { it.copy(showSettings = false, showAbout = false, showTutorial = false) }
+        _state.update { it.copy(showSettings = false, showAbout = false, showTutorial = false, settingsSection = null) }
     }
 
     /** 进「关于」二级页（独立屏，不带 FLAG_SECURE，可真机截图）。 */
@@ -821,6 +971,141 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(showTutorial = false) }
     }
 
+    /** 本机 `CHANGELOG.md`（assets，gradle `copyChangelog` 生成）→ 版本段；读不到就是空表。 */
+    private fun loadChangelogEntries(): List<ChangelogEntry> = runCatching {
+        getApplication<Application>().assets.open("CHANGELOG.md").bufferedReader().use { parseChangelog(it.readText()) }
+    }.getOrDefault(emptyList())
+
+    /** 本版更新内容（「关于」页与一次性提示共用一份解析结果；不重复读 asset）。 */
+    private fun initialVersionNotes(): ChangelogEntry? =
+        notesForVersion(loadChangelogEntries(), initialVersionName())
+
+    /**
+     * 版本变化的一次性提示（§2.7 P1-6）：prefs 里的 `lastSeenVersion` 与当前 versionName 不等时
+     * 生成一条「已更新到 vX，改了什么」+ 本机 CHANGELOG 的前 3 条，并**立刻**把版本写回 prefs。
+     */
+    private fun initialVersionNotice(): VersionNotice? {
+        val version = runCatching { initialVersionName() }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        if (prefs.lastSeenVersion == version) return null
+        prefs.lastSeenVersion = version
+        val items = notesForVersion(loadChangelogEntries(), version)?.items?.take(3).orEmpty()
+        return VersionNotice(version, items)
+    }
+
+    private fun initialVersionName(): String {
+        val app = getApplication<Application>()
+        val pkg = runCatching { app.packageManager.getPackageInfo(app.packageName, 0) }.getOrNull()
+        return pkg?.versionName ?: BuildConfig.VERSION_NAME
+    }
+
+    /* --------------------------- 服务器运维（§2.3） --------------------------- */
+
+    /** 拉 `/v1/admin/status`：运维页的版本/运行时长/监听/live 会话/中断会话。旧服务端 404 → 提示升级。 */
+    fun loadAdminStatus() {
+        if (!prefs.hasConfig()) {
+            _state.update { it.copy(adminError = "未配置服务器地址或令牌", adminStatus = null) }
+            return
+        }
+        if (_state.value.adminLoading) return
+        _state.update { it.copy(adminLoading = true, adminError = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { ensureApi().adminStatus() } }
+            result.onSuccess { status ->
+                _state.update { it.copy(adminLoading = false, adminStatus = status, adminError = null) }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(adminLoading = false, adminStatus = null, adminError = adminErrorText(err))
+                }
+            }
+        }
+    }
+
+    /**
+     * 重启服务端（§2.3）：`POST /v1/admin/restart` → 轮询 `GET /v1/admin/restart/:id` 直到
+     * `state=ready`（新进程已监听）或超时。确认框在 UI 侧（列出 live 会话 + 二次确认）。
+     */
+    fun restartHub() {
+        if (!prefs.hasConfig()) return
+        if (_state.value.adminProgress != null) return
+        val resume = _state.value.adminStatus?.resumeAfterRestart ?: false
+        viewModelScope.launch {
+            _state.update { it.copy(adminProgress = "正在请求重启…", adminError = null) }
+            val posted = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().adminRestart(confirm = "restart", resume = resume, reason = "app") }
+            }
+            posted.onFailure { err ->
+                _state.update { it.copy(adminProgress = null, adminError = adminErrorText(err)) }
+                return@launch
+            }
+            val id = posted.getOrThrow().id
+            var attempt = 0
+            while (true) {
+                attempt += 1
+                val step = restartPollStep(attempt, null)
+                _state.update { it.copy(adminProgress = step.message) }
+                if (!step.keepPolling) break
+                delay(ADMIN_POLL_MS)
+                val status = withContext(Dispatchers.IO) { runCatching { ensureApi().restartStatus(id) } }
+                val state = status.getOrNull()?.state
+                val polled = restartPollStep(attempt, state, status.exceptionOrNull()?.let(::adminErrorText))
+                _state.update { it.copy(adminProgress = polled.message) }
+                if (!polled.keepPolling) break
+            }
+            _state.update { it.copy(adminLoading = false) }
+            loadAdminStatus()
+        }
+    }
+
+    /** 更新服务端（§2.3）：服务端没开 `PI_HUB_ALLOW_SELF_UPDATE` 时 403 + `hint`，原样显示。 */
+    fun updateHub() {
+        if (!prefs.hasConfig()) return
+        if (_state.value.adminProgress != null) return
+        val resume = _state.value.adminStatus?.resumeAfterRestart ?: false
+        viewModelScope.launch {
+            _state.update { it.copy(adminProgress = "正在请求更新…", adminError = null) }
+            val posted = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().adminUpdate(confirm = "update", restart = true, resume = resume) }
+            }
+            posted.onFailure { err ->
+                _state.update { it.copy(adminProgress = null, adminError = adminErrorText(err)) }
+                return@launch
+            }
+            val id = posted.getOrThrow().id
+            var attempt = 0
+            while (true) {
+                attempt += 1
+                delay(ADMIN_POLL_MS)
+                val status = withContext(Dispatchers.IO) { runCatching { ensureApi().updateStatus(id) } }
+                val st = status.getOrNull()
+                val step = updatePollStep(attempt, st?.state, status.exceptionOrNull()?.let(::adminErrorText))
+                _state.update { it.copy(adminProgress = step.message) }
+                if (!step.keepPolling) break
+            }
+            _state.update { it.copy(adminLoading = false) }
+            loadAdminStatus()
+        }
+    }
+
+    /** 「重载后恢复中断会话」开关（§2.4）：默认关（保守：不自动 spawn 任何会话）。 */
+    fun setResumeAfterRestart(enabled: Boolean) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().adminSetSettings(enabled) }
+            }
+            result.onSuccess { saved ->
+                _state.update {
+                    it.copy(adminStatus = it.adminStatus?.copy(resumeAfterRestart = saved), adminError = null)
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(adminError = adminErrorText(err)) }
+            }
+        }
+    }
+
+    fun clearAdminProgress() {
+        _state.update { it.copy(adminProgress = null) }
+    }
+
     fun clearError() {
         _state.update { it.copy(error = null) }
     }
@@ -838,6 +1123,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val wantFull = full && (!quiet || now - lastQuietFullFetchAt >= QUIET_FULL_MIN_MS)
         if (wantFull) lastQuietFullFetchAt = now
         lastSessionsFetchAt = now
+        // 服务端工作区汇总顺带刷（自带 60 s 节流、失败静默）：抽屉分段与新建候选要它。
+        if (force) refreshServerWorkspaces()
         if (!quiet) _state.update { it.copy(sessionsLoading = true) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -868,6 +1155,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // 轮询（quiet）失败只降 serverOk，不把网络抖动写成会话页错误横幅。
                     it.copy(sessionsLoading = false, serverOk = false, error = if (quiet) it.error else err.message)
                 }
+            }
+        }
+    }
+
+    /**
+     * `GET /v1/workspaces`（PLAN workspace-search-r1 §2.2）：只更新服务端工作区，不碰会话列表。
+     *
+     * 60 s 节流：这个接口要全盘扫一遍会话文件，抽屉打开 / 回前台这类 `force` 刷新不该每次都打。
+     * 失败静默（老服务端 404 已在 [HubApi.workspaces] 里退化成空表，断网/5xx 只当作本回没拿到）。
+     */
+    private fun refreshServerWorkspaces() {
+        if (!prefs.hasConfig()) return
+        val now = System.currentTimeMillis()
+        if (now - lastWorkspacesFetchAt < WORKSPACES_THROTTLE_MS) return
+        lastWorkspacesFetchAt = now
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().workspaces() }.getOrNull()
+            } ?: return@launch
+            _state.update {
+                it.copy(
+                    serverWorkspaces = list,
+                    workspaces = mergeWorkspaces(it.sessions, prefs.workspaces, list),
+                )
             }
         }
     }
@@ -965,7 +1276,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 serverStats = null,
                 contextUsage = null,
                 warnBanner = null,
-                statusOverrides = emptyMap(),
                 turnSelection = false,
                 selectedTurnKeys = emptySet(),
                 collapsedUserKeys = emptySet(),
@@ -1193,7 +1503,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 historyFromCache = false, historyTruncated = false, loadingMoreHistory = false,
                 showSettings = false, activeCwd = cwd,
                 contextUsage = null, serverStats = null, draftRestore = null,
-                statusOverrides = emptyMap(),
                 sessionSelection = false, selectedSessionIds = emptySet(),
                 turnSelection = false, selectedTurnKeys = emptySet(),
                 collapsedUserKeys = emptySet(),
@@ -1680,8 +1989,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * `ui_notify`（fire-and-forget，不弹模态）：
-     * notify → 底栏横幅（info/warn/error 三色）；setStatus → 底栏按键覆盖；
-     * setWidget / setTitle / set_editor_text 本批忽略。
+     * notify → 底栏横幅（info/warn/error 三色）；
+     * setStatus / setWidget / setTitle / set_editor_text **未实现**（不静默改状态、不弹东西）。
      */
     private fun applyUiNotify(e: JSONObject) {
         when (e.stringOrNull("method")) {
@@ -1692,20 +2001,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(warnBanner = text, warnLevel = bannerLevel(level)) }
             }
 
-            "setStatus" -> {
-                // 同一个 statusKey 覆盖；statusText 为空则清除该 key
-                val key = e.stringOrNull("statusKey") ?: return
-                val text = e.stringOrNull("statusText")
-                _state.update { s ->
-                    val next = s.statusOverrides.toMutableMap()
-                    if (text == null) next.remove(key) else next[key] = text
-                    s.copy(statusOverrides = next)
-                }
-            }
-
-            // TODO: setWidget / setTitle / set_editor_text 需要 widget 区/接管标题/接管输入框，
-            // 本批故意不实现，只忽略（不弹任何东西）。
-            "setWidget", "setTitle", "set_editor_text" -> Unit
+            // setStatus / setWidget / setTitle / set_editor_text 需要底栏常驻行、widget 区、
+            // 接管标题、接管输入框 —— 本批**故意不实现**，只忽略（不弹任何东西、不写死状态）。
+            // P1-3：以前 setStatus 会写一个没人读的 `statusOverrides` 表（写了就扔），已删。
+            "setStatus", "setWidget", "setTitle", "set_editor_text" -> Unit
         }
     }
 
@@ -1769,11 +2068,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching {
                         val apiNow = ensureApi()
                         val exported = apiNow.exportSession(id)
-                        // GET /v1/files 已上线：直接拿导出 HTML 的字节（403/404 分开报）
-                        val bytes = apiNow.download(exported.path)
+                        // 流式写盘（file-download-r1）：大 HTML 不再整块进内存（403/404 分开报）
                         val name = exported.path.substringAfterLast('/').ifBlank { "session-$id.html" }
                         val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
-                        File(dir, name).apply { writeBytes(bytes) }
+                        apiNow.downloadTo(exported.path, null, File(dir, name))
                     }
                 }
             }
@@ -1819,6 +2117,312 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 不新增路由：导出结果已落在 `shareFile`，由 MainScreen 的 LaunchedEffect 调 [shareExportedHtml]。
      */
     fun shareSession(id: String) = exportSession(id, share = true)
+
+    // ---------- file-download-r1：聊天里的文件 chip / 会话文件浏览（PLAN §2.3） ----------
+
+    /** 下载任务的协程句柄：再次下载/取消时先把它断掉，不让旧任务把状态改回去。 */
+    private var downloadJobFlow: Job? = null
+
+    /** 浏览列表的请求句柄：连点目录时只应用最后一次结果。 */
+    private var fileListJob: Job? = null
+
+    /** 聊天里的文件 chip（[FileRef]）→ 下载面板。 */
+    fun downloadRef(ref: FileRef, openWhenReady: Boolean = false) =
+        startDownload(ref.path, ref.name, openWhenReady)
+
+    /** 打开下载面板（聊天 chip 点进来）：清掉上一份任务，面板从「未下载」开始。 */
+    fun openFileSheet(ref: FileRef) {
+        downloadJobFlow?.cancel()
+        downloadJobFlow = null
+        _state.update { it.copy(fileSheet = FileSheetTarget(ref), downloadJob = null) }
+    }
+
+    /** 浏览列表里点文件：拼出绝对路径后开同一个面板（[entry] 一并带着，动作走 [downloadEntry]）。 */
+    fun openEntrySheet(entry: FileEntry) {
+        val path = absolutePathFor(entry)
+        downloadJobFlow?.cancel()
+        downloadJobFlow = null
+        _state.update {
+            it.copy(
+                fileSheet = FileSheetTarget(FileRef(raw = path, path = path, name = entry.name), entry),
+                downloadJob = null,
+            )
+        }
+    }
+
+    /** 关面板：清掉任务与目标（cache 里的文件留着，下次点击重新下）。 */
+    fun closeFileSheet() {
+        downloadJobFlow?.cancel()
+        downloadJobFlow = null
+        _state.update { it.copy(fileSheet = null, downloadJob = null) }
+    }
+
+    /** 行内文件的绝对路径：列举根（cwd 或上传目录）+ 相对路径；没列表时退回 [FileEntry.rel]。 */
+    private fun absolutePathFor(entry: FileEntry): String =
+        _state.value.fileList?.absolutePathOf(entry) ?: entry.rel
+
+    /**
+     * 浏览列里的文件（[FileEntry]）：下载要发**绝对路径**（`list.root + rel`），
+     * 因为上传目录根的相对路径在服务端只会按会话 cwd 解析。
+     */
+    fun downloadEntry(entry: FileEntry, openWhenReady: Boolean = false) {
+        startDownload(absolutePathFor(entry), entry.name, openWhenReady)
+    }
+
+    /** 面板「取消」/切会话：断掉在飞的请求，任务落成 CANCELLED（不弹错误横幅）。 */
+    fun cancelDownload() {
+        // 先断 socket（大文件只 cancel 协程不够：8 KB 循环还会读到文件尾），再取消协程
+        runCatching { api?.cancelDownload() }
+        downloadJobFlow?.cancel()
+        downloadJobFlow = null
+        _state.update { st ->
+            val job = st.downloadJob ?: return@update st
+            st.copy(downloadJob = job.copy(state = DownloadState.CANCELLED, needsSaf = false))
+        }
+    }
+
+    /** 面板「保存到下载」：已下到 cache 就直接落盘，否则重新下（下完会自动落盘）。 */
+    fun saveSheetFile() {
+        val target = _state.value.fileSheet ?: return
+        val job = _state.value.downloadJob
+        if (job != null && job.path == target.ref.path && job.localPath != null) {
+            saveDownloaded()
+        } else if (target.entry != null) {
+            downloadEntry(target.entry)
+        } else {
+            downloadRef(target.ref)
+        }
+    }
+
+    /**
+     * 面板「用其他应用打开」：cache 里已有就直接返回本地路径（UI 拿去起 ACTION_VIEW）；
+     * 没下过就开一个 `openWhenReady` 任务并返回 null（下完 UI 的 LaunchedEffect 负责开）。
+     */
+    fun openSheetFileWithOtherApp(): String? {
+        val target = _state.value.fileSheet ?: return null
+        val job = _state.value.downloadJob
+        if (job != null && job.path == target.ref.path) job.localPath?.let { return it }
+        if (target.entry != null) downloadEntry(target.entry, openWhenReady = true)
+        else downloadRef(target.ref, openWhenReady = true)
+        return null
+    }
+
+    /** 「用其他应用打开」已经弹过了：只清标记，不让重组重复开 Activity。 */
+    fun consumeDownloadOpen() {
+        _state.update { st ->
+            val job = st.downloadJob ?: return@update st
+            st.copy(downloadJob = job.copy(openWhenReady = false))
+        }
+    }
+
+    /**
+     * 一次下载：先流式写 cacheDir/downloads（进度进 `downloadJob`），成后再按 SDK 落盘（见
+     * [saveDownloaded]）。失败文案覆盖 PLAN 要求的四类：403 越界 / 403 关闭开关 / 404 / 60 s 超时。
+     */
+    private fun startDownload(path: String, name: String, openWhenReady: Boolean) {
+        downloadJobFlow?.cancel()
+        _state.update {
+            it.copy(
+                downloadJob = DownloadJob(name = name, path = path, openWhenReady = openWhenReady),
+            )
+        }
+        val app = getApplication<Application>()
+        val sessionId = _state.value.currentId
+        downloadJobFlow = viewModelScope.launch {
+            val dest = withContext(Dispatchers.IO) { cacheDownloadFile(app, name) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    ensureApi().downloadTo(path, sessionId, dest) { written, total ->
+                        _state.update { st ->
+                            val job = st.downloadJob ?: return@update st
+                            st.copy(
+                                downloadJob = job.copy(
+                                    bytes = written,
+                                    total = if (total > 0) total else 0L,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            result.onSuccess { file ->
+                // 取消过的任务不许再翻成 SAVED（cancel 只置状态，读循环可能刚好读完最后一个块）
+                if (!isActive) return@onSuccess
+                _state.update { st ->
+                    val job = st.downloadJob ?: return@update st
+                    st.copy(
+                        downloadJob = job.copy(
+                            state = DownloadState.SAVED,
+                            localPath = file.absolutePath,
+                            bytes = file.length(),
+                        ),
+                    )
+                }
+                // 「用其他应用打开」只要 cache，不往公共「下载」再存一份
+                if (!openWhenReady) saveDownloaded()
+            }.onFailure { err ->
+                if (err is CancellationException) return@onFailure
+                val msg = downloadErrorMessage(err, name)
+                _state.update { st ->
+                    val job = st.downloadJob ?: return@update st
+                    st.copy(
+                        downloadJob = job.copy(state = DownloadState.FAILED, error = msg, needsSaf = false),
+                        warnBanner = msg,
+                        warnLevel = BannerLevel.WARN,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 把已下到 cache 的文件落盘（PLAN §1.1）：API 29+ 直存 `MediaStore.Downloads/pi-hub`，
+     * 26–28 只能让 UI 拉 SAF 选位置（把 `needsSaf` 置起，Uri 回传到 [writeDownloadedTo]）。
+     */
+    fun saveDownloaded() {
+        val job = _state.value.downloadJob ?: return
+        val local = job.localPath ?: return
+        val file = File(local)
+        if (downloadDestination(android.os.Build.VERSION.SDK_INT) == DownloadTarget.SAF) {
+            _state.update { it.copy(downloadJob = job.copy(needsSaf = true)) }
+            return
+        }
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { saveDownloadToMediaStore(getApplication(), file, job.name) }
+            }
+            saved.onSuccess { uri ->
+                _state.update { st ->
+                    st.copy(
+                        downloadJob = st.downloadJob?.copy(savedUri = uri.toString(), needsSaf = false),
+                        warnBanner = "已保存到下载：${job.name}",
+                        warnLevel = BannerLevel.INFO,
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        downloadJob = it.downloadJob?.copy(
+                            state = DownloadState.FAILED,
+                            error = "保存到下载失败：${err.message}",
+                            needsSaf = false,
+                        ),
+                        warnBanner = "保存到下载失败：${err.message}",
+                        warnLevel = BannerLevel.WARN,
+                    )
+                }
+            }
+        }
+    }
+
+    /** 26–28 的 SAF 回传：把 cache 文件写进用户选的 [uri]，成功后弹「已保存到下载」。 */
+    fun writeDownloadedTo(uri: Uri) {
+        val job = _state.value.downloadJob ?: return
+        val local = job.localPath ?: return
+        viewModelScope.launch {
+            val written = withContext(Dispatchers.IO) {
+                runCatching { writeFileToUri(getApplication(), File(local), uri) }
+            }
+            written.onSuccess {
+                _state.update {
+                    it.copy(
+                        downloadJob = it.downloadJob?.copy(savedUri = uri.toString(), needsSaf = false),
+                        warnBanner = "已保存到下载：${job.name}",
+                        warnLevel = BannerLevel.INFO,
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        downloadJob = it.downloadJob?.copy(
+                            state = DownloadState.FAILED,
+                            error = "写入所选位置失败：${err.message}",
+                            needsSaf = false,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** 下载失败的一句话文案（PLAN §2.3 的四个分支 + 其余兜底），面板与横幅共用。 */
+    private fun downloadErrorMessage(err: Throwable, name: String): String = when {
+        err is HubHttpException && err.errorCode == "path_not_allowed" ->
+            "不在可下载范围（仅当前会话工作目录/上传目录）"
+        err is HubHttpException && err.errorCode == "session_files_disabled" ->
+            "服务器已关闭会话文件下载（PI_HUB_ALLOW_SESSION_FILES=0）"
+        err is HubHttpException && (err.errorCode == "file_not_found" || err.code == 404) ->
+            "服务端找不到 $name（可能已被清理）"
+        err is HubHttpException && err.errorCode == "not_a_file" -> "$name 是个目录，不能下载"
+        err is java.net.SocketTimeoutException -> "下载超时（60 s 没有收到数据）"
+        err is HubHttpException && err.code == 403 -> "服务端拒绝下载 $name"
+        err is java.io.IOException && err.message.isNullOrBlank() -> "下载失败（连接被中断）"
+        else -> "下载失败：${err.message ?: err.javaClass.simpleName}"
+    }
+
+    /** 会话菜单「文件」：打开浏览面板，默认列表当前会话 cwd。 */
+    fun openFileBrowser() {
+        _state.update { it.copy(showFileBrowser = true, fileBrowserRoot = null) }
+        loadFiles(dir = null, root = null)
+    }
+
+    fun closeFileBrowser() {
+        fileListJob?.cancel()
+        fileListJob = null
+        _state.update {
+            it.copy(
+                showFileBrowser = false,
+                fileList = null,
+                fileListError = null,
+                fileListLoading = false,
+            )
+        }
+    }
+
+    /**
+     * 列一层目录（PLAN §2.2）：[root] = null 列当前会话 cwd（会话 id 必填），`"uploads"` 列上传目录。
+     * [dir] = 相对目录（空/null = 根）；`.git` 由服务端过滤。
+     */
+    fun loadFiles(dir: String? = null, root: String? = null) {
+        val id = _state.value.currentId
+        if (id == null && root.isNullOrBlank()) {
+            _state.update {
+                it.copy(
+                    fileListLoading = false,
+                    fileListError = "还没有会话：先打开一个会话，再浏览它的文件",
+                )
+            }
+            return
+        }
+        fileListJob?.cancel()
+        _state.update {
+            it.copy(fileListLoading = true, fileListError = null, fileBrowserRoot = root)
+        }
+        fileListJob = viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().listFiles(id, root, dir) }
+            }
+            res.onSuccess { list ->
+                _state.update { it.copy(fileList = list, fileListLoading = false, fileListError = null) }
+            }.onFailure { err ->
+                if (err is CancellationException) return@onFailure
+                _state.update {
+                    it.copy(fileListLoading = false, fileListError = fileListErrorMessage(err))
+                }
+            }
+        }
+    }
+
+    /** 浏览失败文案：老服务端（无此路由）必须说清是版本问题，不能只说「加载失败」。 */
+    private fun fileListErrorMessage(err: Throwable): String = when {
+        err is HubHttpException && err.code == 404 -> "服务端 < 0.13.1，不支持文件浏览"
+        err is HubHttpException && err.errorCode == "session_files_disabled" -> "服务器已关闭会话文件浏览"
+        err is HubHttpException && err.errorCode == "path_not_allowed" -> "这个目录不在可浏览范围"
+        err is HubHttpException && err.errorCode == "invalid_dir" -> "目录参数不合法"
+        err is HubHttpException && err.code == 400 -> "这个会话还没有工作目录"
+        err is java.net.SocketTimeoutException -> "读取目录超时，请重试"
+        else -> "读取目录失败：${err.message}"
+    }
 
     /**
      * 会话长按菜单的「删除」（PLAN ui-r10 F6）：`DELETE /v1/sessions/:id?delete=1`（[HubApi.delete]）。
@@ -2707,15 +3311,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(expandedWorkspace = null) }
     }
 
-    private fun mergeWorkspaces(sessions: List<SessionItem>, saved: List<String>): List<Workspace> {
+    private fun mergeWorkspaces(
+        sessions: List<SessionItem>,
+        saved: List<String>,
+        server: List<ServerWorkspace> = _state.value.serverWorkspaces,
+    ): List<Workspace> {
         // 分页后首页只有 50 条会话：历史上见过的 cwd 也算候选，否则老工作区会从侧边栏消失；
         // 排序与隐藏过滤都在纯函数里（F3：组内最新会话全局降序，新 cwd 自然前移）。
+        // 服务端汇总（PLAN workspace-search-r1 §2.2）再多给两类候选：手机从没打开过但在主机上活跃的
+        // 工作区，以及它们真实的最后使用时间（决定抽屉里「最近 / 7 天 / 30 天」三段）。
         return orderWorkspaces(
             sessions = sessions,
             saved = saved,
             knownCwds = prefs.knownCwds,
             active = _state.value.activeCwd,
             hidden = prefs.hiddenWorkspaces,
+            serverCwds = server.map { it.path },
+            serverLastUsed = server.associate { it.path to it.lastUsedMs },
         )
     }
 
@@ -2926,6 +3538,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val FULL_SESSIONS_LIMIT = 1000
         /** 会话列表刷新节流：多个事件源短时间连着触发时，5 s 内只拉一次。 */
         const val SESSIONS_THROTTLE_MS = 5_000L
+        /** `/v1/workspaces` 节流：它要全盘扫一遍会话，不能跟着 5 s 的会话刷新一起打。 */
+        const val WORKSPACES_THROTTLE_MS = 60_000L
         /** 全量档下前台轮询的最小间隔（见 refreshSessions 的 quiet + full）。 */
         const val QUIET_FULL_MIN_MS = 60_000L
         /** 流式增量合批间隔（≈30 fps）：压低整屏重组频率，又不让文字看起来一顿一顿。 */
@@ -2983,6 +3597,8 @@ private data class ConnectData(
     val thinking: ThinkingInfo?,
     /** `/v1/health` 的 `version`（「关于」段显示服务端版本）；旧服务端可能没有。 */
     val serverVersion: String? = null,
+    /** `/v1/workspaces` 的聚合结果（旧服务端 404 ⇒ 空表，UI 退化为只靠本地线索）。 */
+    val serverWorkspaces: List<ServerWorkspace> = emptyList(),
 )
 
 fun workspaceName(path: String): String {
@@ -2994,9 +3610,14 @@ fun workspaceName(path: String): String {
 /**
  * 侧边栏工作区排序（PLAN ui-r10 F3，纯函数，`WorkspaceOrderTest` 覆盖）。
  *
- * 候选 = 用户保存的工作区 ∪ 主机侧见过的 cwd（`knownCwds`/本页会话的 cwd）∪ [active]，
- * 全部按「组内最新会话的 updatedMs」全局降序（没有会话的组记 0，[sortedByDescending] 稳定排序
- * 所以同新鲜度的组保持候选顺序：已保存的在前）。[hidden] 是用户显式隐藏，任何来源都不再出现。
+ * 候选 = 用户保存的工作区 ∪ 主机侧见过的 cwd（`knownCwds`/本页会话的 cwd）∪ [active]
+ * ∪ 服务端汇总的 cwd（[serverCwds]：手机没打开过、但主机上活跃的工作区）。
+ * 全部按「组内最新会话的 updatedMs」全局降序（没有本地会话时取服务端 [serverLastUsed]；
+ * 两者都没有记 0，[sortedByDescending] 稳定排序所以同新鲜度的组保持候选顺序：已保存的在前）。
+ * [hidden] 是用户显式隐藏，任何来源都不再出现。
+ *
+ * 每行的 [Workspace.lastUsedMs] 就是这个已解析的时间：抽屉拿它分「最近 / 7 天 / 30 天」，
+ * 都不用再猜（未知保持 0 ⇒ 归 RECENT）。
  */
 internal fun orderWorkspaces(
     sessions: List<SessionItem>,
@@ -3004,13 +3625,23 @@ internal fun orderWorkspaces(
     knownCwds: List<String>,
     active: String,
     hidden: Set<String>,
+    serverCwds: List<String> = emptyList(),
+    serverLastUsed: Map<String, Long> = emptyMap(),
 ): List<Workspace> {
     // 归一化后再比：`/w`、`/w/`、`/w/./` 是同一个工作区（F-1）。
     val hiddenNorm = hidden.map(::normalizeCwd).toSet()
     val savedNorm = saved.map(::normalizeCwd).filter { it.isNotBlank() }
     val knownNorm = knownCwds.map(::normalizeCwd).filter { it.isNotBlank() }
+    val serverNorm = serverCwds.map(::normalizeCwd).filter { it.isNotBlank() }
     val activeNorm = normalizeCwd(active)
     val sessionCwds = sessions.mapNotNull { s -> normalizeCwd(s.cwd).takeIf { it.isNotBlank() } }
+    val serverUsed = HashMap<String, Long>()
+    serverLastUsed.forEach { (raw, ms) ->
+        val path = normalizeCwd(raw)
+        if (path.isBlank() || ms <= 0L) return@forEach
+        val prev = serverUsed[path]
+        if (prev == null || ms > prev) serverUsed[path] = ms
+    }
     val latest = HashMap<String, Long>()
     fun note(path: String, ms: Long) {
         if (path.isBlank()) return
@@ -3023,13 +3654,18 @@ internal fun orderWorkspaces(
     }
     knownNorm.forEach { note(it, 0L) }
     note(activeNorm, 0L)
+    fun lastUsed(path: String): Long {
+        // 本地有会话就用会话时间；只有服务端知道时（手机没打开过）才用服务端的 lastUsedAt。
+        val local = latest[path] ?: 0L
+        return if (local > 0L) local else serverUsed[path] ?: 0L
+    }
     val custom = savedNorm.toSet()
-    val candidates = (savedNorm + knownNorm + sessionCwds + listOf(activeNorm))
+    val candidates = (savedNorm + knownNorm + sessionCwds + serverNorm + listOf(activeNorm))
         .filter { it.isNotBlank() }
         .distinct()
         .filterNot { it in hiddenNorm }
-    return candidates.sortedByDescending { latest[it] ?: 0L }
-        .map { Workspace(it, workspaceName(it), it in custom) }
+    return candidates.sortedByDescending { lastUsed(it) }
+        .map { Workspace(it, workspaceName(it), it in custom, lastUsed(it)) }
 }
 
 /** 把消息按「轮」分组：每条 user 消息开启一轮，后续 assistant/tool 归入该轮；key 取该轮首条消息。 */

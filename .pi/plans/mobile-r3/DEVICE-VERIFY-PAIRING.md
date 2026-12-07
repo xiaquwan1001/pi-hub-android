@@ -1,7 +1,7 @@
 # auth-simple 真机验收（V1 / reviewer，2026-12-05）
 
 - 被验收提交：pi-hub `2ec6936`、pi-hub-android `011b289`（工作区未做任何改动）。
-- 设备：**华为 ELS-AN00 / MDX5T20730009849**（独占；全部 adb 命令带 `-s`）。
+- 设备：**华为 ELS-AN00 / <serial>**（独占；全部 adb 命令带 `-s`）。
 - 证据目录：`/tmp/pi-hub-ui-r4/`（截图 / uiautomator XML / 三份 hub 日志 / curl 响应）。
 - 端口偏差（必须在读下面任何数字前知道）：**约定 6799 被他人测试 hub 占用**（`ss -ltnp` → `pid=1818354 User=… PI_HUB_PORT=6799 PI_HUB_NO_AUTH=1`，17:58 启动，非 systemd 服务），本次隔离 hub 用 **6797**，`adb reverse tcp:6797 tcp:6797`。签名开关 hub 用 6798、扩展关闭 hub 用 6796。
 

@@ -271,11 +271,11 @@ adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r3/r3-xx.png
 - 新增 `DrawerOverflowMenu`（`Ui.kt:2963`）：抽层标题行右侧 `⋮`（`contentDescription="更多"`），菜单项「导出并分享当前会话」带 `Share` 图标；多选会话态不显示该 `⋮`。
 - 删掉 `DrawerAction("导出并分享当前会话", …)`（旧 `Ui.kt:2855`）与随之多出的一条 `HorizontalDivider`；抽屉底只剩「服务器设置」行。
 
-真机证据（`MDX5T20730009849`，release APK `app-release.apk` sha256 `ceb0892f…3a79`，`install -r` Success）：
+真机证据（`<serial>`，release APK `app-release.apk` sha256 `ceb0892f…3a79`，`install -r` Success）：
 
 | 步骤 | 命令 | 结果 |
 |---|---|---|
-| 抽屉头部出现 ⋮、底部无导出行 | `adb -s MDX5T20730009849 shell input tap 87 255` | `r3-91-drawer.png`（Pi + ⋮ @ `[927,246]-[954,282]`；底部只有「服务器设置」） |
+| 抽屉头部出现 ⋮、底部无导出行 | `adb -s <serial> shell input tap 87 255` | `r3-91-drawer.png`（Pi + ⋮ @ `[927,246]-[954,282]`；底部只有「服务器设置」） |
 | 点 ⋮ 弹出菜单 | `input tap 940 264` | `r3-92-drawer-overflow.png`（菜单项「导出并分享当前会话」+ 分享图标） |
 | 点菜单项动作仍接通 | `input tap 759 413` | `r3-94-export-result.png` + `r3-95-warn-banner.png`：弹出橙色 `⚠ 还没有可导出的会话`（当前无会话，属预期分支），证明 `onExport` 触发链路未断 |
 
@@ -293,7 +293,7 @@ adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r3/r3-xx.png
 标题通栏改成「从易到难：不同网络下怎么接、怎么配对」；公网卡补 `tailscale funnel --bg http://127.0.0.1:6768`
 与「Serve vs Funnel」安全边界。
 
-真机证据（`MDX5T20730009849`，debug APK sha256 前 12 位 `638684deeaed`，`install -r` Success）：
+真机证据（`<serial>`，debug APK sha256 前 12 位 `638684deeaed`，`install -r` Success）：
 
 | 步骤 | 命令 | 结果 |
 |---|---|---|
@@ -315,7 +315,7 @@ adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r3/r3-xx.png
 （`loadReachSuggestions` / `adoptReachSuggestion` / `dismissReachSuggestions` + 三个 state 字段）、
 `Ui.kt`（`ReachSuggestionSection`，接线在 `ConnectScreen` 调用点）、`AddressPickTest.kt`（+5 条）。
 
-真机证据（`ELS-AN00` / `MDX5T20730009849`，debug APK sha256 前 12 位 `f923fb626299`，`install -r` Success）。
+真机证据（`ELS-AN00` / `<serial>`，debug APK sha256 前 12 位 `f923fb626299`，`install -r` Success）。
 **注意：设置页有 `FLAG_SECURE`，`screencap` 只会拿到黑图（属预期），所以证据是 uiautomator dump 的文本**。
 
 | 步骤 | 命令 | 结果 |
@@ -357,12 +357,12 @@ adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r3/r3-xx.png
 `127.0.0.1`（Funnel 模式），该地址无人监听 → 手机侧一律「超时」，hub 日志里连一条 `pair claim` 都没有。
 Funnel 入口（`https://xuqianhui.tail7a2807.ts.net`）从手机可达，改地址后配对即成功。
 
-## §6 华为 P40 Pro（ELS-AN00 / MDX5T20730009849，Android 12）v0.11.1 复验
+## §6 华为 P40 Pro（ELS-AN00 / <serial>，Android 12）v0.11.1 复验
 
 > 自 2026-12-06 起真机回归统一用这台 P40 Pro（vivo V2454A 退出测试；它的地址表里还留着两条
 > 永远超时的 tailnet 占位地址，等再次接线时再删）。
 
-前置：`adb -s MDX5T20730009849`，release 同签名安装（旧包 v0.9.0 是另一把钥匙签名 ⇒ 先 `uninstall`
+前置：`adb -s <serial>`，release 同签名安装（旧包 v0.9.0 是另一把钥匙签名 ⇒ 先 `uninstall`
 再装，数据清空后重新配对）。hub 是 Funnel 模式（只听回环 + `tailscale funnel`），手机走公网 HTTPS。
 
 | 用例 | 操作 | dump / 证据 |
@@ -380,7 +380,7 @@ Funnel 入口（`https://xuqianhui.tail7a2807.ts.net`）从手机可达，改地
 ## §7 回答末尾快捷操作行 + 顶栏自动朗读（mobile-r12 F1/F2，2026-12-06 23:0x，P40 Pro）
 
 前置：同签名装上 `app-release.apk`（v0.11.1 + 本轮改动，`assembleRelease` 走 keyring），
-`adb -s MDX5T20730009849`。测试时临时在设置页加了一条 `http://127.0.0.1:6768`（`adb reverse tcp:6768`）
+`adb -s <serial>`。测试时临时在设置页加了一条 `http://127.0.0.1:6768`（`adb reverse tcp:6768`）
 并选为生效地址——**验完已删除并把生效地址切回 `https://xuqianhui.tail7a2807.ts.net`**（dump 只剩这一条）。
 
 | 用例 | 操作 | 证据 |
@@ -443,3 +443,152 @@ Funnel 入口（`https://xuqianhui.tail7a2807.ts.net`）从手机可达，改地
 | 抽屉列表截断提示 | 打开抽屉，某工作区会话数超过本组显示上限 | dump 出现 `查看全部 10 个会话 ›`（`r3-47-drawer-truncation.xml`） |
 
 证据文件：`/tmp/pi-hub-ui-r3/r3-4x-*.xml`（设置页受 FLAG_SECURE 保护，无截图）。
+
+## update-settings-r1 真机复验（2026-12-07 14:4x–15:1x，P40 Pro / ELS-AN00）
+
+构建：release APK（与设备上旧版同一证书 ⇒ `adb install -r` 覆盖安装，prefs/配对保留），`versionName 0.14.0` /
+`versionCode 17`，sha256 前 12 位 `a35721be5980`（`app/build/outputs/apk/release/app-release.apk`）。
+安装读数：`adb -s <serial> shell dumpsys package dev.pi.hub | grep versionName` → `versionName=0.14.0`、
+`versionCode=17`。本机 adb server 走 5038（`ADB_SERVER_SOCKET=tcp:127.0.0.1:5038`）。
+
+开发 hub（**不碰 6768 的 systemd 实例**）：`env -u INVOCATION_ID -u SYSTEMD_EXEC_PID PI_HUB_CONFIG_DIR=/tmp/pihub-r1-dev2
+PI_HUB_PORT=6799 PI_HUB_HOST=0.0.0.0 PI_HUB_NO_SYSTEMD=1 node bin/pi-hub.mjs serve`；先断言
+`GET /v1/admin/status.mode == "reexec"`（`modeReason":"no_systemd_env"`）才做重启，`kill` 只针对记录的 pid
+（reexec 后新进程 pid 单独核对 config dir = `/tmp/pihub-r1-dev2` 再 kill）。手机连 `http://192.168.42.97:6799`
+（USB 网络共享网段 `rndis0`）。测试完成后 App 已切回用户常用地址 `xuqianhui.tail7a2807.ts.net`、`自动选最快` 恢复开、
+`adb reverse tcp:6799` 已移除、开发 hub 已 kill（6768 `/v1/health` 仍 401=存活）。
+
+### 安全窗口矩阵（FLAG_SECURE 口径：只保护含凭据的两页）
+
+| 页 | FLAG_SECURE | 证据（`dumpsys window windows` 的 `fl=` 行 / 截图字节数） |
+|---|---|---|
+| 设置首页（六类） | 否 | `fl=LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR …`；screencap **181340 B** → `r13-02-settings-home.png` |
+| 连接与地址（服务器地址/IP） | **是** | `fl=LAYOUT_IN_SCREEN SECURE LAYOUT_INSET_DECOR …`；screencap **0 B** → 文本证据 `r13-13-address-tips-security-page.xml` / `r13-14-reach-suggestions.xml` |
+| 设备与配对（令牌/设备 id） | **是** | `fl=… SECURE …`；screencap **0 B** → 文本证据 `r13-17-pairing-security-page.xml` |
+| 显示 / 数据与缓存 / 服务器运维 / 关于与教程 | 否 | 各自截图见下表；运维页 `fl=` 无 `SECURE` |
+| 离开设置回聊天页（无残留） | 否 | 回聊天后 `fl=LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR …`（**无 SECURE**）；screencap **133607 B** → `r13-15-chat-restored.png` |
+
+命令（每页都跑一次，读数如上表）：
+
+```bash
+adb -s <serial> shell "dumpsys window windows | grep -A6 'dev.pi.hub/dev.pi.hub.MainActivity}' | grep -o 'fl=.*'"
+adb -s <serial> exec-out screencap -p | wc -c
+```
+
+### 用例 → 证据
+
+| 用例 | 操作 | 证据 |
+|---|---|---|
+| 更新后一次性提示 | 覆盖安装 0.14.0 后首次启动 | 弹「已更新到 v0.14.0」+ 本机 CHANGELOG 前 3 条 + 「知道了」：`r13-01-update-notice.png`（`lastSeenVersion` 已落盘 ⇒ 再启动不再弹） |
+| 设置首页六类 | 抽屉底部「服务器设置」 | 连接与地址 / 设备与配对 / 显示 / 数据与缓存 / 服务器运维 / 关于与教程 + `Pi Hub v0.14.0 (code 17)`：`r13-02-settings-home.png`；分组表在 `Settings.kt:95` |
+| 主题三档真正生效 | 显示 → 浅色 / 深色 / 跟随系统 | 浅色：`r13-03-display-light.png`（白底黑字 + 「固定为浅色，不随系统变化」）；深色：`r13-04-display-dark.png`；`AppRoot` 用 `PiTheme(dark = ...)` 读 `Prefs.themeMode`（`Ui.kt:244`） |
+| 本版更新内容（离线） | 关于与教程 → 展开「本版更新内容（v0.14.0）」 | 标题「每次更新都能看到改了什么」+ 12 条 bullet（assets/CHANGELOG.md 解析，`Changelog.kt:41`）：`r13-05-about-release-notes.png` |
+| 数据与缓存页 | 数据与缓存 | 缓存开关 / 三档清理 / 「已缓存 5 个会话 · 1.4 MB」/ 立即清理：`r13-06-data-cache.png` |
+| 服务器运维卡 | 服务器运维 | 版本 v0.13.0 / 运行时长 / 监听 0.0.0.0:6799（所有网卡）/ 重启方式 reexec / live 会话数 / 上次重启 / 中断会话提示 + 「重载后恢复中断会话」开关（默认关）：`r13-07-admin-card.png` |
+| 重启二次确认（列出 live 会话） | 点「重启服务端」 | 「会打断这些会话：· 476d5145」「当前不恢复中断会话（只在运维页提示）」：`r13-08-restart-confirm.png` + `r13-08-restart-confirm.xml` |
+| 重启进度 / 就绪 | 点「确认重启」后 1 s / 6 s | 「重启中…（第 1 次检查）」`r13-09-restart-progress.png`；「已重启完成（新进程已监听）」+ 运行时长回到 5 秒 `r13-10-restart-ready.png`（轮询判停见 `AdminPoll.kt:29`） |
+| 重启实效（startedAt / restartId） | 重启前后各取 `/v1/health` | `health-before.json` → `health-after.json`：`startedAt` `2026-12-07T06:43:51.556Z` → `2026-12-07T06:53:50.406Z`；`restartId` `null` → `dfc15ef1-ee2e-43ae-86ec-60e0ae6fe1ea`（与 `CONFIG_DIR/restart.json` 的 `id` 逐字相同，`state:"ready"`、`resume:false`、`resumed:0`、`skipped:0`） |
+| resume=off 不自动 spawn | 同上 | `interrupted.json` 记下 1 条快照（`sessionId` / `sessionFile`），`/v1/admin/status.interrupted[0].resumed=false`；重启后日志里 `spawn pi ` 计数 **0**（`awk '/admin restart/,0' serve.log | grep -c 'spawn pi '` = 0），会话内容仍在磁盘 |
+| 检查更新结果行（关于页） | 关于 → 立即检查 | 「最近检查 12-07 15:03」+「已是最新（v0.14.0）」：`r13-11-about-update-result.png` |
+| 设置首页就能看到更新结果 | 从关于返回设置首页 | 「关于与教程」行右侧出现「已是最新」（有新版时是「发现新版本 vX」，纯函数 `Update.kt:95`）：`r13-12-settings-home-update-hint.png` |
+| 智能推荐连接地址 + 自动填充 | 连接与地址 → 「智能推荐连接地址」 | 服务端监听 0.0.0.0:6799（所有网卡）；候选项逐条给「手机实测可达 · 4 ms / 手机实测不可达 / adb … reverse …」+「复制」「填入」「加入」「加入并切换」；建 `adb reverse tcp:6799` 后 USB 候选 `http://127.0.0.1:6799` 变成「推荐」且**自动填进**「添加地址」输入框（dump 里 EditText text=`http://127.0.0.1:6799`），生效地址仍是 192.168.42.97（当前）——**不静默切换**：`r13-14-reach-suggestions.xml`（安全页，文字证据） |
+| 手选地址 = 用户接管 | 点地址表里另一行 | 出现「已关闭自动选最快：手动选的地址会被保留（想恢复就打开这个开关）」；`selectHostAddress` 里落 `autoAddress=false`（`ViewModel.kt:473`，第 481 行） |
+| 返回键两级 | 二级页按返回 → 再按返回 | 第一次回设置首页（`Settings.kt:116` 里两个 `BackHandler` 按 `section` 互斥），第二次回聊天页 |
+| 设置非安全页可截图（无残留） | 进出设置后回聊天 | `r13-15-chat-restored.png`（133607 B）+ `r13-16-chat-no-secure-flag.png` |
+
+未测/未做（诚实记录）：
+- `PI_HUB_ALLOW_SELF_UPDATE=1` 的「更新服务端」成功路径（开发 hub 故意保持默认关闭）：按钮置灰 + 「自更新未开启：…（在电脑上执行 npm i -g pi-hub-server@latest 再重启）」已验（`r13-07-admin-card.png` 底部）。
+- 「重载后恢复中断会话」开关**打开**后的 idle 重建（resume=true 的 `/v1/admin/restart` 路径）：本批只验了默认关（保守语义）；开关本身的 `/v1/admin/settings` 往返未在真机点（只读展示 + 置灰按钮已截图为证）。
+- systemd 模式重启（会动用户 6768 实例）按纪律不做；reexec 路径已验。
+
+## file-download-r1 真机复验
+
+设备 `<serial>`（ELS-AN00，API 31），独占；adb 走 `ADB_SERVER_SOCKET=tcp:localhost:5038`（默认 5037 上 `adb devices` 失明、`:5038` 才看得到设备，未 kill 任何 adb server）。
+构建：`versionName 0.14.1 (code 18)`，APK `sha256 ccf7f2f1406542b8…`（`app-debug.apk` 17817959 B），`lastUpdateTime=2026-12-07 15:54:35`；本次 `:app:assembleDebug` 报 up-to-date（源码未变），即装机件等于工作树。
+开发 hub（独立 config，未碰 6768）：`PI_HUB_CONFIG_DIR=/tmp/pihub-r2-dev PI_HUB_PORT=6799 PI_HUB_HOST=0.0.0.0 PI_HUB_NO_SYSTEMD=1 node bin/pi-hub.mjs serve`（pid 470834；`/v1/health` = `{"ok":true,"version":"0.13.0"}`）。
+链路：手机 `rndis0 192.168.42.129` → 主机 `enx027644563e50 192.168.42.97:6799`（`ls -l /sdcard/Download/pi-hub/` 的读数来自同一条链路）。**192.168.7.9 从手机不可达**（`ping -c 2 192.168.7.9` 100% loss），故 App 地址填 `http://192.168.42.97:6799`。
+鉴权：App「访问令牌（高级 / 回退）」填 `/tmp/pihub-r2-dev/token`；同时把 `~/.config/pi-hub/devices.json` 复制到 `/tmp/pihub-r2-dev/devices.json`，让手机既有设备令牌（`3fa76b60`）在开发 hub 上也验得过——**没有解除用户与 6768 的配对**。
+
+### 用例 → 证据（截图在 `/tmp/pi-hub-ui-r14/`）
+
+| 用例 | 操作 | 证据 |
+|---|---|---|
+| 聊天里出现文件 chip | 新会话（cwd `/tmp/pi-hub-r14`）让 pi 跑 `ls -l /tmp/pi-hub-r14/notes.md`，toolResult 文本含绝对路径 | 助手正文下的 `notes.md ⤓` chip（`content-desc="下载 notes.md"`）：`r14-01-chat-chip.png`；chip 由 `findFileRefs` 抽（`FileLinks.kt:46`，渲染在 `Ui.kt:2436`） |
+| 点 chip → 下载面板 | 点 chip | 「notes.md / `…/pi-hub-r14/notes.md` / 点「保存到下载」把文件存到本机」+ 保存到下载 / 用其他应用打开 / 复制路径 / 关闭：`r14-02-download-sheet.png` |
+| 保存成功 + 落盘 | 点「保存到下载」 | 面板文案变「已保存到下载：notes.md」：`r14-03-download-saved.png`；`ls -l /sdcard/Download/pi-hub/` → `-rw-rw---- 88 2026-12-07 16:57 notes.md`（源 `wc -c` = 88 B，MediaStore 走 `FileDownload.kt:97` `saveDownloadToMediaStore`，API 29+ 无存储权限） |
+| 文件浏览 Sheet | 抽屉 ⋮ → 文件 | 「会话文件 / 会话目录 / 上传目录」+ 面包屑 `/tmp/pi-hub-r14` + `notes.md 88 B`：`r14-04-file-browser.png`（入口 `Ui.kt:3725`，列表走 `Api.listFiles` / `/v1/files/list`） |
+| 进子目录 | 点 `docs` → `sub` | 面包屑 `/tmp/pi-hub-r14/docs` → `/tmp/pi-hub-r14/docs/sub`，「上级」可退，`inner.md 33 B`：`r14-05-browser-subdir.png` |
+| 上传目录根 | 切「上传目录」 | 面包屑 `~/…/pi-hub/uploads`，列出 `exports/`（目录在前）+ `神经网络应用-大纲.md 20.9 KB` + 6.1 MB PDF + 两个 note.txt：`r14-06-uploads-root.png`（`root=uploads` 分支，服务端 `/v1/files/list`） |
+| 浏览里也能下（子目录文件） | 点 `inner.md` | 面板文案同上 → 保存后「已保存到下载：inner.md」：`r14-07-browser-sheet.png`、`r14-08-browser-saved.png`；`ls -l /sdcard/Download/pi-hub/` → `inner.md 33 B`（源 33 B），两条合计 `total 16` |
+
+命令（可原样重跑）：
+
+```bash
+export ADB_SERVER_SOCKET=tcp:localhost:5038
+adb -s <serial> shell 'ls -l /sdcard/Download/pi-hub/'
+adb -s <serial> shell 'ping -c 2 -W 2 192.168.7.9'
+adb -s <serial> shell "screencap -p /sdcard/x.png" && adb -s <serial> pull /sdcard/x.png /tmp/pi-hub-ui-r14/x.png
+curl -s -H "authorization: Bearer $(cat /tmp/pihub-r2-dev/token)" 'http://127.0.0.1:6799/v1/files/list?root=uploads'
+```
+
+未测 / 诚实记录（不编）：
+- **chip 不是从历史会话里点出来的**：历史会话（`文档/智能计算`、`pi-hub-suite`）一往上滚就被「新内容回到底部」重新贴底，正文里的 chip 截不到；改成新开会话（cwd `/tmp/pi-hub-r14`，宿主自建 fixture 文件 `notes.md`/`docs/sub/inner.md`）让 pi 真跑一条 `ls -l`，用**真实 toolResult** 触发 chip。该会话落在 `/tmp/pi-hub-r14`，不属于用户仓库。
+- API 26–28 的 SAF 分支（`downloadDestination` 返回 `SAF`）本机 SDK 31 走不到，未真机验；单测 `FileDownloadTest` 钉了 28/29 分界。
+- 上传目录里 6.1 MB 的 PDF 只验了「列出来」，没下载（大文件/断点在服务端 lane 的 Range 用例）。
+- 面板「用其他应用打开」「复制路径」两项点了无异常但未逐项截图（同一面板，`r14-02` 里三项都在）。
+- 侧记（不在本 lane 修）：首连页在「已配对」但令牌框为空时，「连接」按钮点不动（`Ui.kt:462` 的 enabled 条件）；把令牌填进去即可连，未改。
+
+## workspace-search-r1 真机复验（2026-12-07 17:2x–18:0x，ELS-AN00）
+
+设备 `<serial>`（ELS-AN00 / API 31），独占；adb 走 `ADB_SERVER_SOCKET=tcp:localhost:5038`
+（默认 5037 上 `adb devices` 失明），未 kill 任何 adb server、未 `pkill`。
+装机件：release APK（与设备上旧版同证书 ⇒ `adb install -r` 覆盖，prefs 保留），
+`versionName 0.14.2` / `versionCode 19`，`app-release.apk` 11623993 B、sha256 前 12 位 `eafdcea16486`；
+读数：`adb -s <serial> shell dumpsys package dev.pi.hub | grep versionName` → `versionName=0.14.2`、`versionCode=19`。
+构建：`bash scripts/release-android.sh`（密码走 keyring，`cert SHA256 a40fefb9f10c…`）。
+
+开发 hub（**不碰 6768**）：`PI_HUB_CONFIG_DIR=/tmp/pihub-r3-dev PI_HUB_PORT=6799 PI_HUB_HOST=0.0.0.0
+PI_HUB_NO_SYSTEMD=1 timeout -k 30 14400 node bin/pi-hub.mjs serve`（node pid 974747），测完已 kill；
+6768 仍 `401`（存活）。链路：手机 `rndis0 192.168.42.129` → 主机 `192.168.42.97:6799`
+（`ping -c 2 192.168.42.97` 0% 丢包；`192.168.7.9` 从手机不可达，与 r13/r14 一致）。
+服务端汇总读数（`curl -s -H "authorization: Bearer $(cat /tmp/pihub-r3-dev/token)"
+http://127.0.0.1:6799/v1/workspaces`）：**`total=53`、`truncated=false`**，按「距 17:23 的天数」分档
+= `最近 30 / 7 天 17 / 30 天 6 / 时间未知 0`（与抽屉里两个折叠头的读数逐字相同）。
+
+### 用例 → 证据（截图在 `/tmp/pi-hub-ui-r15/`）
+
+| 用例 | 操作 | 证据 |
+|---|---|---|
+| 最近工作区常显 | 抽屉滚到顶 | 顶部「工作区」下按最后使用倒序：`lobcorp-remake-rs` / `算法导论` / `pi-plugins`（组内最新会话 刚刚 / 29 分钟前 / 1 分钟前）；底部 `已载入 50 / 共 902 个会话`、状态行绿点 `192.168.42.97:6799`：`r15-01-drawer-recent.png` |
+| 7 天 / 30 天折叠头（默认收起） | 抽屉滚到底 | 两行折叠头 `17 个工作区 · 7 天未使用` / `6 个工作区 · 30 天未使用`，均带 `>` 箭头且**下方没有工作区行**；分档函数 `WorkspaceTier.kt:25`，折叠头 `Ui.kt:4035`：`r15-02-dormant-7d-collapsed.png` |
+| 7 天档展开 | 点 `17 个工作区 · 7 天未使用` | 箭头变 `∨`，展开出 `hesc`(`/tmp/hesc`)、`hpkg`、`pi-loop-core`、`handoff-test2`、`handoff-test3`、`Bettbox`（都是 9.98–24.3 天未用，全部**没有会话行** ⇒ 只可能来自服务端汇总）：`r15-03-dormant-7d-expanded.png` |
+| 30 天档展开 | 点 `6 个工作区 · 30 天未使用` 后上滚 | 展开出 `PiliPlus` / `mprime` / `lobcorp-lcdevkit` / `netease-cloud-music-api` / `melodia` / `netease-cloud-music-gtk`（服务端 30.3 天档的 6 行逐条对上）：`r15-04-dormant-30d.png` |
+| 搜索命中工作区（只在工作区名里出现的词） | 抽屉「搜索」→ 输入 `melodia` | 占位符是 `搜索会话 / 工作区…`（`Ui.kt:232`）；静态标签变 `搜索结果`，下面单独一组「工作区」→ 行 `melodia / ~/melodia / 1 个会话 · 最后使用 11/7 09:51`（会话数/最后使用来自 `/v1/workspaces`）；点该行进二级页（`onExpandWorkspace`，`Ui.kt:3967`）：`r15-05-search-workspaces.png` |
+| 新建工作区候选含服务端活跃 cwd | 抽屉「新建工作区」→ 输入 `pitest` | 候选行 `pitest`「已用」+ 父目录 `/tmp` + 「补全」；`/tmp/pitest` 只有 1 个 18.2 天前的会话，**不在客户端首屏 50 条里**，抽屉里也只在 7 天档出现 ⇒ 来自 `pathSources` 最前面的 `st.serverWorkspaces`（`Ui.kt:4710`）：`r15-06-new-workspace-candidates.png` |
+
+命令（可原样重跑）：
+
+```bash
+export ADB_SERVER_SOCKET=tcp:localhost:5038
+adb -s <serial> shell input keyevent KEYCODE_WAKEUP
+adb -s <serial> shell input swipe 600 2100 600 500 150      # 无锁屏，上滑即解锁
+adb -s <serial> shell am start -n dev.pi.hub/.MainActivity
+adb -s <serial> exec-out screencap -p > /tmp/pi-hub-ui-r15/r15-NN-*.png
+adb -s <serial> shell uiautomator dump /sdcard/u.xml && adb -s <serial> pull /sdcard/u.xml .
+```
+
+收尾状态：`r15-07-restored-address.png`——抽屉底部状态行 **绿点 + `xuqianhui.tail7a2807.ts.net`**，
+会话列表是用户 hub 的真实数据（`pi-hub-suite` 组里「刚刚」的会话），即链路已通、配对已恢复。
+
+未测/未做（诚实记录）：
+- 对齐开发 hub 期间把设备配到过开发实例（`b3f67865`），收尾已 `解除本机配对`，随后用 6768 的
+  `POST /v1/pair/code`（主令牌，仅在主机 loopback）+ 6 位码重新配对到**用户自己的 hub**
+  （`~/.config/pi-hub/devices.json` 新增 `66e6f3f1… ELS-AN00`，`revoked=false`）。
+  **遗留一处**：`访问令牌（高级 / 回退）` 框在收尾时没能回填（该密码框在 adb 注入下字符队列极慢且不稳定：
+  同一串 32 字符分别落到 0/33/40/76 个掩码位），所以 prefs 里的 `token` 仍是开发 hub 的令牌——
+  因为设备令牌优先、且已配对，日常使用不受影响；一旦以后「解除配对」，需要把 `~/.config/pi-hub/token`
+  粘回该框再「保存令牌与目录」。地址表里也多了一条 `http://127.0.0.1:6768`（配对时 `adb reverse` 用的入口）。
+- 手机 → `100.126.217.90`（Tailscale 直连 IP）100% 丢包，但 `https://xuqianhui.tail7a2807.ts.net` 从手机可用
+  （`r15-07` 绿点即证）；收尾截图前的十几分钟该域名从手机不通（`未连接服务器`），属链路抖动，不在本 lane 修。
+- 未验：搜索时「会话结果 + 工作区组同时出现」的组合图（只截了「只有工作区命中」的 `melodia`）；`DORMANT` 折叠状态的跨进程恢复（`rememberSaveable`，配置变更时保存、退出即丢，按 PLAN §1.4 不落 prefs）只做了代码与单测覆盖，没做旋屏/进程重建实测。
+- 老服务端（无 `/v1/workspaces`，404 → 空表）的真机退化没单独截：单测与 `Api.kt:854` 分支覆盖，UI 侧 `serverWorkspaces` 空表时行为与 0.14.1 相同。

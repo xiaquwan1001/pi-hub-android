@@ -81,6 +81,22 @@ fun isUpdateDue(
         UpdateInterval.LAUNCH -> launchAtMs == null || lastCheckedMs < launchAtMs
         UpdateInterval.DAILY -> nowMs - lastCheckedMs >= DAY_MS
         UpdateInterval.WEEKLY -> nowMs - lastCheckedMs >= 7 * DAY_MS
+        // 不可达：函数开头 `if (interval == UpdateInterval.OFF) return false` 已经提前返回。
+        // 保留这一支只是为了 `when` 穷尽（删掉编译不过），不是第二条「关闭」路径。
         UpdateInterval.OFF -> false
     }
+}
+
+/**
+ * 设置首页「关于与教程」那一行右侧的提示（PLAN update-settings-r1 §2.7 P1-6）：
+ * 用户不点进「关于」也要能看到检查结果。抽成纯函数，设置首页与关于页共用同一口径（有单测）。
+ * 返回 null = 不显示（还没查过）。
+ */
+fun updateHomeHint(result: UpdateInfo?, versionName: String, error: String?, checking: Boolean): String? {
+    if (checking) return "检查中…"
+    if (error != null) return "检查失败"
+    val info = result ?: return null
+    if (info.error != null) return "无法确认最新版本"
+    val latest = info.android.latest ?: return null
+    return if (compareVersions(latest, versionName) > 0) "发现新版本 v$latest" else "已是最新"
 }

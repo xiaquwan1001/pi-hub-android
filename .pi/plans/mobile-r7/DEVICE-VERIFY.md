@@ -1,9 +1,9 @@
-# DEVICE-VERIFY — mobile-r7 / A1 真机取证（华为 ELS-AN00 `MDX5T20730009849`）
+# DEVICE-VERIFY — mobile-r7 / A1 真机取证（华为 ELS-AN00 `<serial>`）
 
-装包：`bash scripts/release-android.sh` → `adb -s MDX5T20730009849 install -r app-release.apk`（**未 uninstall**）
+装包：`bash scripts/release-android.sh` → `adb -s <serial> install -r app-release.apk`（**未 uninstall**）
 包信息：`versionName=0.4.0` `versionCode=5`，sha256 `bd4860a951349504f0723add5d08a41293c045cc0302885cea2b1f59f3a8897a`，
 `firstInstallTime=2026-12-05 19:50:49`（未变 ⇒ 配对令牌与偏好保留），`lastUpdateTime=2026-12-06 11:19:34`。
-服务端：本机 hub 监听 `127.0.0.1:6768`，真机经 `adb -s MDX5T20730009849 reverse tcp:6768 tcp:6768`（未建 reverse 时首页显示「未连接服务器」，r7-01）。
+服务端：本机 hub 监听 `127.0.0.1:6768`，真机经 `adb -s <serial> reverse tcp:6768 tcp:6768`（未建 reverse 时首页显示「未连接服务器」，r7-01）。
 截图目录：`/tmp/pi-hub-ui-r7/`（21 张，命名 `r7-NN-*.png`）。
 
 ## 1. 四处上下文菜单（能看出从触点附近长出）
@@ -48,7 +48,7 @@
 ## 7. 复现入口
 
 ```bash
-A="-s MDX5T20730009849"
+A="-s <serial>"
 adb $A shell input keyevent KEYCODE_WAKEUP && adb $A shell input swipe 600 2100 600 500 150
 adb $A reverse tcp:6768 tcp:6768                       # 本机 hub 只监听 127.0.0.1
 adb $A install -r app/build/outputs/apk/release/app-release.apk

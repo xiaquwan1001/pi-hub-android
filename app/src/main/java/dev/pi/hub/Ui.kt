@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
@@ -42,6 +44,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.ArrowUpward
@@ -55,14 +58,20 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Search
@@ -84,6 +93,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -190,8 +200,11 @@ object Recomp {
     fun reset() { main.set(0); list.set(0); item.set(0) }
 }
 
-/** 主机 home（`~` 缩写用）；未知为 null —— 所有路径展示函数都要能接受 null 并原样返回。 */
-private val LocalPiHome = staticCompositionLocalOf<String?> { null }
+/**
+ * 主机 home（`~` 缩写用）；未知为 null —— 所有路径展示函数都要能接受 null 并原样返回。
+ * `internal`：FileBrowser.kt 的面板也要显示缩短路径（同一个 home 来源，不许各拿一份）。
+ */
+internal val LocalPiHome = staticCompositionLocalOf<String?> { null }
 
 /* ---------------------- UI 文案与占位符口径（成文见 docs/UI-CONVENTIONS.md） ---------------------- */
 
@@ -211,12 +224,12 @@ private const val EXAMPLE_PATH = "/home/me/project"
  * 所有输入框占位符文案的唯一出处（UI-CONVENTIONS §1/§3）：placeholder lambda 只许引用这里的字符串，
  * 不许在 lambda 里直接写字面量文案。
  */
-private object UiCopy {
+internal object UiCopy {
     const val serverUrl = "http://127.0.0.1:6768"
     const val token = "~/.config/pi-hub/token"
     const val cwd = EXAMPLE_PATH
     const val pairCode = "6 位配对码"
-    const val searchSessions = "搜索会话…"
+    const val searchSessions = "搜索会话 / 工作区…"
     const val composeMessage = "给 Pi 发送消息…"
     const val uiInput = "输入…"
     const val uiEditor = "输入文本…"
@@ -224,7 +237,7 @@ private object UiCopy {
 
 /** 输入框占位符统一渲染：`secondary` × [PH_ALPHA]，字号默认 [PH_FONT_SIZE]。 */
 @Composable
-private fun PiPlaceholder(text: String, fontSize: TextUnit = PH_FONT_SIZE) {
+internal fun PiPlaceholder(text: String, fontSize: TextUnit = PH_FONT_SIZE) {
     Text(text, fontSize = fontSize, color = LocalPiColors.current.secondary.copy(alpha = PH_ALPHA))
 }
 
@@ -232,102 +245,101 @@ private fun PiPlaceholder(text: String, fontSize: TextUnit = PH_FONT_SIZE) {
 fun AppRoot(vm: AppViewModel) {
     val st by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    // 多地址测速（F1）：回前台且已配置就测一轮（页面可见的另一次在 ConnectScreen 里触发）。
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, st.configured) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && st.configured) vm.probeAllAddresses()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    // 主题模式（§2.7 P0-2）：跟随系统 / 固定浅色 / 固定深色 —— 用户能在 App 里选，不再只能跟系统。
+    // 地址测速的自动触发点已从「App 回前台」（原 P0-4 A6）挪到 `openSettings()`：回前台探活是
+    // 「用户没点任何东西，地址却被换掉」的主因。
+    val dark = when (st.themeMode) {
+        THEME_MODE_LIGHT -> false
+        THEME_MODE_DARK -> true
+        else -> isSystemInDarkTheme()
     }
-    PiTheme {
+    PiTheme(dark = dark) {
         // 字号四档：只缩放 sp 文字（fontScale），dp 布局不变
         PiFontScaleProvider(st.fontScale) {
             when {
-                !st.configured || st.showSettings -> if (st.showTutorial) {
-                    // 「使用教程」二级屏：不含 token/地址，可不设 FLAG_SECURE（与「关于」同口径）
-                    TutorialScreen(
-                        serverAddress = st.baseUrl,
-                        paired = st.pairingState is PairingState.Paired,
-                        onBack = { vm.closeTutorial() },
-                    )
-                } else if (st.showAbout) {
-                    // 「关于」是独立一级屏：不进 ConnectScreen，所以没有 FLAG_SECURE（可真机截图）
-                    AboutScreen(
-                        appInfo = st.appInfo,
-                        serverOk = st.serverOk,
-                        onBack = { vm.closeAbout() },
-                        onCheckUpdate = { vm.checkUpdate() },
-                        onSetAutoUpdate = { vm.setAutoUpdate(it) },
-                        onSetUpdateInterval = { vm.setUpdateInterval(it) },
-                        onOpenUrl = { openUrl(context, it) },
-                    )
-                } else ConnectScreen(
-                    editing = st.configured,
+                // 「使用教程」二级屏：不含 token/地址，可不设 FLAG_SECURE（与「关于」同口径）
+                st.showTutorial -> TutorialScreen(
+                    serverAddress = st.baseUrl,
+                    paired = st.pairingState is PairingState.Paired,
+                    onBack = { vm.closeTutorial() },
+                )
+                // 「关于」是独立一级屏：不进设置页，所以没有 FLAG_SECURE（可真机截图）
+                st.showAbout -> AboutScreen(
+                    appInfo = st.appInfo,
+                    serverOk = st.serverOk,
+                    onBack = { vm.closeAbout() },
+                    onCheckUpdate = { vm.checkUpdate() },
+                    onSetAutoUpdate = { vm.setAutoUpdate(it) },
+                    onSetUpdateInterval = { vm.setUpdateInterval(it) },
+                    onOpenUrl = { openUrl(context, it) },
+                )
+                // 首连页只管第一次连（1 个地址 + 配对 + 令牌 + 目录）
+                !st.configured -> ConnectScreen(
                     initialUrl = st.baseUrl,
                     initialToken = st.token,
                     initialCwd = st.cwd,
                     checking = st.checking,
-                    serverOk = st.serverOk,
                     error = st.error,
                     fontScale = st.fontScale,
                     onSetFontScale = { vm.setFontScale(it) },
                     onSetFontScaleFollow = { vm.setFontScaleFollow(it) },
                     onConnect = { u, t, c -> vm.saveConfig(u, t, c) },
-                    hostAddresses = st.hostAddresses,
-                    addressProbes = st.addressProbes,
-                    probingAddresses = st.probingAddresses,
-                    autoAddress = st.autoAddress,
-                    onAddHostAddress = { vm.addHostAddressEntry(it) },
-                    onSelectHostAddress = { vm.selectHostAddress(it) },
-                    onRemoveHostAddress = { vm.removeHostAddress(it) },
-                    onUpdateHostAddress = { old, new -> vm.updateHostAddress(old, new) },
-                    onProbeAddresses = { vm.probeAllAddresses() },
-                    onSetAutoAddress = { vm.setAutoAddress(it) },
-                    defaultPort = st.defaultPort,
-                    onSetDefaultPort = { vm.setDefaultPort(it) },
-                    reachSuggestions = st.reachSuggestions,
-                    reachLoading = st.reachLoading,
-                    reachError = st.reachError,
-                    reachNextStep = st.reachNextStep,
-                    onLoadReach = { vm.loadReachSuggestions() },
-                    onAdoptReach = { vm.adoptReachSuggestion(it) },
-                    onDismissReach = { vm.dismissReachSuggestions() },
-                    onBack = { vm.closeSettings() },
                     pairingState = st.pairingState,
                     deviceId = st.deviceId,
                     deviceName = st.deviceName,
                     pairedAt = st.pairedAt,
                     onClaimPairing = { url, code -> vm.claimPairing(url, code) },
                     onUnpair = { vm.unpairLocal() },
+                    defaultPort = st.defaultPort,
+                    onSetDefaultPort = { vm.setDefaultPort(it) },
                     versionName = st.appInfo.versionName,
                     onOpenAbout = { vm.openAbout() },
                     onOpenTutorial = { vm.openTutorial() },
-                    cacheEnabled = st.cacheEnabled,
-                    cacheRetentionDays = st.cacheRetentionDays,
-                    cacheStats = st.cacheStats,
-                    onSetCacheEnabled = { vm.setCacheEnabled(it) },
-                    onSetCacheRetention = { vm.setCacheRetentionDays(it) },
-                    onClearCache = { vm.clearCacheNow() },
-                    hiddenWorkspaces = st.hiddenWorkspaces,
-                    onUnhideWorkspace = { vm.unhideWorkspace(it) },
                     home = st.home,
                 )
+                // 设置：首页六类 + 六个二级页（Settings.kt）；本屏含 token ⇒ SettingsScreen 自己设 FLAG_SECURE
+                // 智能推荐的默认地址（UiState.addressPrefill）在这里显式交给设置页 → 填进「添加地址」输入框：
+                // 只填输入框，不落盘、不切换（PLAN §1.5「从不静默切换」）。
+                st.showSettings -> SettingsScreen(vm, st, addressPrefill = st.addressPrefill)
                 else -> Box(Modifier.fillMaxSize()) {
                     MainScreen(vm, st)
                     // 扩展 UI 对话框：浮层模态卡片，队列里一次只显示最上面一条
                     st.uiRequests.firstOrNull()?.let { req -> UiRequestOverlay(req, vm) }
                 }
             }
+            // 版本变化的一次性提示（§2.7 P1-6）：`lastSeenVersion` 已落盘 ⇒ 同版本只弹一次
+            st.versionNotice?.let { notice -> VersionNoticeDialog(notice) { vm.dismissVersionNotice() } }
         }
     }
+}
+
+/** 「已更新到 vX，改了什么」（§2.7 P1-6）：前几条来自本机 CHANGELOG，一行一条，不弹网页。 */
+@Composable
+private fun VersionNoticeDialog(notice: VersionNotice, onDismiss: () -> Unit) {
+    val c = LocalPiColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("已更新到 v${notice.version}", fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (notice.items.isEmpty()) {
+                    Text("这版没有可显示的更新条目（设置 → 关于与教程 里可以看完整记录）。", fontSize = 13.sp)
+                } else {
+                    Text("本版改了什么：", fontSize = 12.sp, color = c.secondary)
+                    notice.items.forEach { item ->
+                        Text("· $item", fontSize = 13.sp, lineHeight = 18.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("知道了", fontSize = 13.sp) } },
+    )
 }
 
 /* ------------------------------- Connect ------------------------------- */
 
 /** 当前 composition 所在 Activity（Compose 不直接给，得沿 ContextWrapper 往上找）。 */
-private fun android.content.Context.findActivity(): android.app.Activity? {
+internal fun android.content.Context.findActivity(): android.app.Activity? {
     var ctx: android.content.Context = this
     while (ctx is android.content.ContextWrapper) {
         if (ctx is android.app.Activity) return ctx
@@ -338,59 +350,27 @@ private fun android.content.Context.findActivity(): android.app.Activity? {
 
 @Composable
 fun ConnectScreen(
-    editing: Boolean,
     initialUrl: String,
     initialToken: String,
     initialCwd: String,
     checking: Boolean,
-    serverOk: Boolean,
     error: String?,
     fontScale: String,
     onSetFontScale: (String) -> Unit,
     onSetFontScaleFollow: (Boolean) -> Unit,
     onConnect: (String, String, String) -> Unit,
-    onBack: () -> Unit,
-    hostAddresses: List<String> = emptyList(),
-    addressProbes: List<AddressProbe> = emptyList(),
-    probingAddresses: Boolean = false,
-    autoAddress: Boolean = true,
-    onAddHostAddress: (String) -> Unit = {},
-    onSelectHostAddress: (String) -> Unit = {},
-    onRemoveHostAddress: (String) -> Unit = {},
-    /** 行内改一条已有地址：旧值 → 新值（原地替换，生效地址跟着改）。 */
-    onUpdateHostAddress: (String, String) -> Unit = { _, _ -> },
-    onProbeAddresses: () -> Unit = {},
-    onSetAutoAddress: (Boolean) -> Unit = {},
-    /** 默认端口：像改 IP 一样能单独配（http 地址没写端口就用它）。 */
-    defaultPort: String = "6768",
-    onSetDefaultPort: (String) -> Unit = {},
-    /** `/v1/reach` 的「还能这样连」建议（null = 没请求过）；空表 = 没有新地址。 */
-    reachSuggestions: List<ReachCandidate>? = null,
-    reachLoading: Boolean = false,
-    reachError: String? = null,
-    reachNextStep: String? = null,
-    onLoadReach: () -> Unit = {},
-    onAdoptReach: (String) -> Unit = {},
-    onDismissReach: () -> Unit = {},
     pairingState: PairingState,
     deviceId: String,
     deviceName: String,
     pairedAt: Long,
     onClaimPairing: (String, String) -> Unit,
     onUnpair: () -> Unit,
+    defaultPort: String,
+    onSetDefaultPort: (String) -> Unit,
     versionName: String,
     onOpenAbout: () -> Unit,
     onOpenTutorial: () -> Unit,
-    cacheEnabled: Boolean = true,
-    cacheRetentionDays: Int = 7,
-    cacheStats: CacheStats = CacheStats(),
-    onSetCacheEnabled: (Boolean) -> Unit = {},
-    onSetCacheRetention: (Int) -> Unit = {},
-    onClearCache: () -> Unit = {},
-    /** 已隐藏工作区（设置页给恢复入口；F-4：不能只增不减）。 */
-    hiddenWorkspaces: List<String> = emptyList(),
-    onUnhideWorkspace: (String) -> Unit = {},
-    /** 主机 home：设置页默认 cwd 的 `~` 展开与绝对路径校验用。 */
+    /** 主机 home：默认 cwd 的 `~` 展开与绝对路径校验用。 */
     home: String? = null,
 ) {
     val c = LocalPiColors.current
@@ -401,24 +381,13 @@ fun ConnectScreen(
         activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
     }
-    // 编辑态（从抽屉进设置）是页内二级页：返回键必须回会话页，不能把 App 退到后台（P0-1）。
-    // 首次连接页（editing=false）不拦返回键，保持系统默认。
-    BackHandler(enabled = editing) { onBack() }
+    // 首连页是「App 的入口」：不拦返回键，保持系统默认（设置页那套在 SettingsScreen 里）。
     var url by rememberSaveable { mutableStateOf(initialUrl.ifBlank { "http://127.0.0.1:6768" }) }
     var token by rememberSaveable { mutableStateOf(initialToken) }
     // 默认工作目录不再预设个人路径（出厂为空，由用户/工作区决定）
     var cwd by rememberSaveable { mutableStateOf(initialCwd) }
-    // 「添加地址」输入框（F1）：只往列表里加，不直接改生效地址。
-    var newAddress by rememberSaveable { mutableStateOf("") }
-    // 「端口」输入框（用户反馈：端口要能像 IP 一样单独配）：本地留一份文本，合法值才往上落盘。
+    // 「端口」输入框：本地留一份文本，合法值才往上落盘（与设置页共用 PortField）。
     var portText by rememberSaveable(defaultPort) { mutableStateOf(defaultPort) }
-    // 行内编辑中的地址（null = 没在编辑）：空手滑写错 IP 的常见场景，不能逼用户删了重加。
-    var editingAddress by rememberSaveable { mutableStateOf<String?>(null) }
-    var editingAddressText by rememberSaveable { mutableStateOf("") }
-    // 生效地址：设置页以 state.baseUrl 为准（点地址行就变）；首次连接页用输入框的值。
-    val effectiveUrl = if (editing) initialUrl.ifBlank { url } else url
-    // 设置页可见且已配置：启动一次全量测速（F1 的「页面可见时启动一次」）。
-    LaunchedEffect(editing) { if (editing) onProbeAddresses() }
 
     Column(
         Modifier
@@ -427,204 +396,36 @@ fun ConnectScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
+            .padding(horizontal = 24.dp),
     ) {
-        if (editing) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Outlined.ArrowBack, contentDescription = "返回", tint = c.onBackground)
-                }
-                Text("服务器设置", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
-            }
+        Spacer(Modifier.height(80.dp))
+        Box(
+            Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(c.primary),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("π", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Medium)
         }
-        // 品牌块只在首次连接页出现：编辑态首屏要能看全 3 个输入框 + 字号（§3.1#11）。
-        if (!editing) {
-            Spacer(Modifier.height(80.dp))
-            Box(
-                Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(c.primary),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("π", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Medium)
-            }
-            Spacer(Modifier.height(16.dp))
-            Text("Pi", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
-            Spacer(Modifier.height(6.dp))
-            Text("连接你电脑上的 Agent", fontSize = 14.sp, color = c.secondary)
-            Spacer(Modifier.height(32.dp))
-        } else {
-            Spacer(Modifier.height(12.dp))
-        }
+        Spacer(Modifier.height(16.dp))
+        Text("Pi", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
+        Spacer(Modifier.height(6.dp))
+        Text("连接你电脑上的 Agent", fontSize = 14.sp, color = c.secondary)
+        Spacer(Modifier.height(32.dp))
 
-        if (editing) {
-            // 多地址（F1）：地址列表 + 延迟徽标 + 选用 + 删除；输入框降为「添加地址」。
-            Text("服务器地址", fontSize = 13.sp, color = c.secondary, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
-            hostAddresses.forEach { addr ->
-                if (editingAddress != null && normalizeBaseUrl(editingAddress!!) == normalizeBaseUrl(addr)) {
-                    // 行内编辑：改完原地替换，不用「删掉再加」
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = editingAddressText,
-                            onValueChange = { editingAddressText = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = c.onBackground,
-                                fontSize = 14.sp,
-                                fontFamily = FontFamily.Monospace,
-                            ),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        TextButton(
-                            onClick = {
-                                onUpdateHostAddress(addr, editingAddressText)
-                                editingAddress = null
-                            },
-                            enabled = editingAddressText.trim().isNotBlank(),
-                        ) { Text("保存", fontSize = 14.sp) }
-                        TextButton(onClick = { editingAddress = null }) {
-                            Text("取消", fontSize = 13.sp, color = c.secondary)
-                        }
-                    }
-                } else {
-                    HostAddressRow(
-                        address = addr,
-                        active = normalizeBaseUrl(addr) == normalizeBaseUrl(effectiveUrl),
-                        latency = addressProbes
-                            .firstOrNull { normalizeBaseUrl(it.url) == normalizeBaseUrl(addr) }
-                            ?.let { formatLatency(it) },
-                        canDelete = hostAddresses.size > 1,
-                        onSelect = { onSelectHostAddress(addr) },
-                        onEdit = {
-                            editingAddress = addr
-                            editingAddressText = addr
-                        },
-                        onDelete = { onRemoveHostAddress(addr) },
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
+        Field("服务器地址", url, { url = it }, placeholder = UiCopy.serverUrl)
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PortField(portText = portText, onTextChange = { portText = it }) { input ->
+                if (normalizePort(input) != null) onSetDefaultPort(input)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = newAddress,
-                    onValueChange = { newAddress = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { PiPlaceholder("添加地址（校园网 / Tailscale…）") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
-                )
-                Spacer(Modifier.width(8.dp))
-                TextButton(
-                    onClick = {
-                        onAddHostAddress(newAddress)
-                        newAddress = ""
-                    },
-                    enabled = newAddress.trim().isNotBlank(),
-                ) { Text("添加", fontSize = 14.sp) }
-            }
-            // 前缀/去重提示：输入 `1.2.3.4:6768` 会被自动补成 `http://…`，不明说的话列表里突然冒出
-            // `http://` 会让人以为填错了；重复地址也在这里说清楚（而不是点了「添加」才发现没反应）。
-            // 预览要跟真落盘的值一致：没写端口的 http 地址会被套上「端口」框里那个
-            val addPreview = withDefaultPort(newAddress, defaultPort)
-            when {
-                newAddress.isBlank() -> Unit
-                hostAddresses.any { normalizeBaseUrl(it) == normalizeBaseUrl(addPreview) } -> Text(
-                    "这条已经在列表里，重复的不会再加一条",
-                    fontSize = 11.sp,
-                    color = c.secondary,
-                    modifier = Modifier.padding(start = 2.dp),
-                )
-                addPreview != newAddress.trim() -> Text(
-                    "将使用 $addPreview",
-                    fontSize = 11.sp,
-                    color = c.secondary,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(start = 2.dp),
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            // 端口与地址分开配：只影响「没写端口的 http 地址 / 用着旧默认端口的地址」，https 不动。
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("端口", fontSize = 13.sp, color = c.secondary, modifier = Modifier.width(48.dp))
-                OutlinedTextField(
-                    value = portText,
-                    onValueChange = { input ->
-                        portText = input.filter { it.isDigit() }.take(5)
-                        if (normalizePort(portText) != null) onSetDefaultPort(portText)
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                    ),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = c.onBackground,
-                        fontSize = 14.sp,
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    modifier = Modifier.width(110.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "http 地址没写端口就用它",
-                    fontSize = 11.sp,
-                    color = if (normalizePort(portText) == null) c.danger else c.secondary,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onProbeAddresses, enabled = !probingAddresses) {
-                    Text(if (probingAddresses) "测速中…" else "全部测速", fontSize = 13.sp)
-                }
-                Spacer(Modifier.weight(1f))
-                Text("自动选最快", fontSize = 13.sp, color = c.onBackground)
-                Spacer(Modifier.width(6.dp))
-                Switch(checked = autoAddress, onCheckedChange = onSetAutoAddress)
-            }
-            // 「还能怎么连」：地址来自服务端 /v1/reach（它自己按网卡实测，跳过 docker0 这类连不上的网桥）。
-            // 新手最容易在「手机该填哪个 IP」卡住，这里让他一点就加，不用去电脑上抄 hostname -I。
-            ReachSuggestionSection(
-                suggestions = reachSuggestions,
-                loading = reachLoading,
-                error = reachError,
-                nextStep = reachNextStep,
-                onLoad = onLoadReach,
-                onAdopt = onAdoptReach,
-                onDismiss = onDismissReach,
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "端口（地址里没写就用它）",
+                fontSize = 11.sp,
+                color = if (normalizePort(portText) == null) c.danger else c.secondary,
             )
-        } else {
-            Field("服务器地址", url, { url = it }, placeholder = UiCopy.serverUrl)
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = portText,
-                    onValueChange = { input ->
-                        portText = input.filter { it.isDigit() }.take(5)
-                        if (normalizePort(portText) != null) onSetDefaultPort(portText)
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                    ),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = c.onBackground,
-                        fontSize = 14.sp,
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    modifier = Modifier.width(110.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "端口（地址里没写就用它）",
-                    fontSize = 11.sp,
-                    color = if (normalizePort(portText) == null) c.danger else c.secondary,
-                )
-            }
         }
         Spacer(Modifier.height(12.dp))
         // 首选路径：6 位码配对（PLAN auth-simple §1.5）；主令牌退到下面的「高级 / 回退」。
@@ -633,7 +434,7 @@ fun ConnectScreen(
             deviceId = deviceId,
             deviceName = deviceName,
             pairedAt = pairedAt,
-            onClaim = { code -> onClaimPairing(effectiveUrl, code) },
+            onClaim = { code -> onClaimPairing(url, code) },
             onUnpair = onUnpair,
         )
         Spacer(Modifier.height(12.dp))
@@ -648,79 +449,18 @@ fun ConnectScreen(
         )
         Spacer(Modifier.height(12.dp))
         Field("默认工作目录", cwd, { cwd = it }, placeholder = UiCopy.cwd)
-        Spacer(Modifier.height(20.dp))
-
-        // 字号（F5）：「跟随系统」开关 + 关掉时一排横滑档位 chips（只缩放 sp，dp 布局不变）
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("字号", fontSize = 13.sp, color = c.secondary)
-            Spacer(Modifier.weight(1f))
-            Text("跟随系统", fontSize = 13.sp, color = c.onBackground)
-            Spacer(Modifier.width(6.dp))
-            Switch(
-                checked = fontScale == "follow",
-                onCheckedChange = onSetFontScaleFollow,
-            )
-        }
-        if (fontScale != "follow") {
-            // 单行横滑：窄屏/特大字号下 5 个 chip 不换行也不被裁（与底栏 chip 同口径）
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(
-                    "small" to "小",
-                    "normal" to "标准",
-                    "large" to "大",
-                    "xlarge" to "特大",
-                    "xxlarge" to "特大+",
-                ).forEach { (mode, label) ->
-                    FilterChip(
-                        selected = fontScale == mode,
-                        onClick = { onSetFontScale(mode) },
-                        label = { Text(label, fontSize = 13.sp) },
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-        SessionCacheSection(
-            enabled = cacheEnabled,
-            retentionDays = cacheRetentionDays,
-            stats = cacheStats,
-            onSetEnabled = onSetCacheEnabled,
-            onSetRetention = onSetCacheRetention,
-            onClear = onClearCache,
+        Spacer(Modifier.height(16.dp))
+        FontScaleSection(
+            fontScale = fontScale,
+            onSetFontScale = onSetFontScale,
+            onSetFontScaleFollow = onSetFontScaleFollow,
         )
-        if (hiddenWorkspaces.isNotEmpty()) {
-            Spacer(Modifier.height(20.dp))
-            Text("已隐藏的工作区", fontSize = 13.sp, color = c.secondary)
-            Text(
-                "侧边栏隐藏的工作区不会自动回来；要恢复就在这里逐条取消。",
-                fontSize = 12.sp,
-                color = c.secondary,
-                lineHeight = 17.sp,
-                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
-            )
-            hiddenWorkspaces.forEach { path ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        path,
-                        fontSize = 12.sp,
-                        color = c.onBackground,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { onUnhideWorkspace(path) }) { Text("取消隐藏", fontSize = 13.sp) }
-                }
-            }
-        }
         Spacer(Modifier.height(20.dp))
 
         Button(
-            onClick = { onConnect(effectiveUrl, token, cwd) },
+            onClick = { onConnect(url, token, cwd) },
             // 已配对设备不靠主令牌也能连：token 空但设备令牌在就行（PLAN §4）。
-            enabled = !checking && effectiveUrl.trim().isNotBlank() &&
+            enabled = !checking && url.trim().isNotBlank() &&
                 (token.trim().isNotBlank() || pairingState == PairingState.Paired) &&
                 // 默认 cwd 可留空；填了就必须是绝对路径（`~` 先展开，与手输对话框同口径）
                 (cwd.isBlank() || resolveHomePath(cwd, home).trim().startsWith("/")),
@@ -731,7 +471,7 @@ fun ConnectScreen(
             if (checking) {
                 CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
             } else {
-                Text(if (editing) "保存并连接" else "连接", fontSize = 16.sp)
+                Text("连接", fontSize = 16.sp)
             }
         }
         // 去重：配对失败的文案已经显示在配对卡片里，这里不再重来一遍（同一条红字不能出现两次）
@@ -740,11 +480,8 @@ fun ConnectScreen(
             Spacer(Modifier.height(12.dp))
             Text(error, color = c.danger, fontSize = 13.sp)
         }
-        if (serverOk && editing) {
-            Spacer(Modifier.height(12.dp))
-            Text("已连接", color = c.success, fontSize = 13.sp)
-        }
         Spacer(Modifier.height(24.dp))
+        // 首连专属的入门文案（P1-2）：设置页不再常年挂一段「怎么装服务端」。
         Text(
             "先在电脑上运行：node bin/pi-hub.mjs serve\n令牌在 ~/.config/pi-hub/token",
             fontSize = 12.sp,
@@ -759,77 +496,6 @@ fun ConnectScreen(
         // 教程入口：「配对 / 换网络」是这一屏最需要的帮助，紧接在「关于」下面
         TutorialEntryRow(onOpen = onOpenTutorial)
         Spacer(Modifier.height(32.dp))
-    }
-}
-
-/**
- * 会话本地缓存（设置页）：开关 + 自动清理档位 + 立即清理 + 用量。
- *
- * 缓存让「打开用过的会话」先出内容再联网；正文属于隐私面，所以关掉时**同时清空**已缓存内容
- * （见 AppViewModel.setCacheEnabled），清理档位按「最后使用时刻」判（`cacheExpired`）。
- */
-@Composable
-private fun SessionCacheSection(
-    enabled: Boolean,
-    retentionDays: Int,
-    stats: CacheStats,
-    onSetEnabled: (Boolean) -> Unit,
-    onSetRetention: (Int) -> Unit,
-    onClear: () -> Unit,
-) {
-    val c = LocalPiColors.current
-    HorizontalDivider(color = c.outline)
-    Spacer(Modifier.height(14.dp))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("本地缓存会话", fontSize = 14.sp, color = c.onBackground)
-            Text(
-                "打开用过的会话先显示缓存内容，再后台拉最新；关掉会清空已缓存内容",
-                fontSize = 12.sp,
-                color = c.secondary,
-                lineHeight = 17.sp,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Switch(
-            checked = enabled,
-            onCheckedChange = onSetEnabled,
-            colors = SwitchDefaults.colors(checkedTrackColor = c.primary),
-        )
-    }
-    Spacer(Modifier.height(10.dp))
-    Text("自动清理", fontSize = 12.sp, color = c.secondary)
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // 0 = 不自动清理；其余是「超过 N 天没打开就清」
-        listOf(0 to "不自动清理", 7 to "7 天未用", 30 to "30 天未用").forEach { (days, label) ->
-            FilterChip(
-                selected = retentionDays == days,
-                onClick = { onSetRetention(days) },
-                enabled = enabled,
-                label = { Text(label, fontSize = 13.sp) },
-            )
-        }
-    }
-    Spacer(Modifier.height(10.dp))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            when {
-                !enabled -> "缓存已关闭"
-                stats.isEmpty -> "还没有缓存"
-                stats.oldestAgeDays > 0 -> "已缓存 ${stats.sessions} 个会话 · ${formatBytes(stats.bytes)} · 最旧 ${stats.oldestAgeDays} 天"
-                else -> "已缓存 ${stats.sessions} 个会话 · ${formatBytes(stats.bytes)}"
-            },
-            fontSize = 12.sp,
-            color = c.secondary,
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(onClick = { onClear() }, enabled = !stats.isEmpty) {
-            Text("立即清理", fontSize = 13.sp, color = if (stats.isEmpty) c.secondary else c.primary)
-        }
     }
 }
 
@@ -882,115 +548,6 @@ fun AboutScreen(
             onOpenUrl = onOpenUrl,
         )
         Spacer(Modifier.height(32.dp))
-    }
-}
-
-/** 设置页/首次连接页尾部的「关于 ›」入口：一行可点，右侧带当前客户端版本。 */
-@Composable
-private fun AboutEntryRow(versionName: String, onOpen: () -> Unit) {
-    val c = LocalPiColors.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onOpen)
-            .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("关于", fontSize = 14.sp, color = c.onBackground, modifier = Modifier.weight(1f))
-        Text("v$versionName", fontSize = 13.sp, color = c.secondary)
-        Spacer(Modifier.width(4.dp))
-        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary)
-    }
-}
-
-/**
- * 「从服务器获取可用地址」（onboarding-r13）：服务端 `/v1/reach` 的候选，一条一行 + 「添加」。
- * 只显示 `usable` 的非回环地址（过滤在 [suggestReachAddresses]，纯函数有单测）；
- * `error` 非空时优先显示错误（旧服务端 404 → 提示升级），失败不显示旧列表。
- */
-@Composable
-private fun ReachSuggestionSection(
-    suggestions: List<ReachCandidate>?,
-    loading: Boolean,
-    error: String?,
-    nextStep: String?,
-    onLoad: () -> Unit,
-    onAdopt: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val c = LocalPiColors.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onLoad, enabled = !loading) {
-            Text(if (loading) "获取中…" else "从服务器获取可用地址", fontSize = 13.sp)
-        }
-        Spacer(Modifier.weight(1f))
-        if (suggestions != null || error != null) {
-            TextButton(onClick = onDismiss) { Text("收起", fontSize = 12.sp, color = c.secondary) }
-        }
-    }
-    if (error != null) {
-        Text(error, fontSize = 12.sp, color = c.danger, lineHeight = 17.sp, modifier = Modifier.padding(start = 2.dp))
-    }
-    if (suggestions != null) {
-        if (suggestions.isEmpty()) {
-            // 服务端说「只监听回环」时，把它的建议（USB / Tailscale）抬到前面：
-            // 只说「没有新地址」在这里等于没说 —— 用户要的是「那我该怎么办」。
-            if (!nextStep.isNullOrBlank()) {
-                Text(
-                    nextStep,
-                    fontSize = 12.sp,
-                    color = c.onBackground,
-                    lineHeight = 17.sp,
-                    modifier = Modifier.padding(start = 2.dp),
-                )
-            }
-            // 有服务端建议时不再补这句：紧跟一句「没有新地址」只会让人以为出错了。
-            if (nextStep.isNullOrBlank()) {
-                Text(
-                    "没有新的可用地址（已有的都覆盖了）",
-                    fontSize = 12.sp,
-                    color = c.secondary,
-                    lineHeight = 17.sp,
-                    modifier = Modifier.padding(start = 2.dp),
-                )
-            }
-        }
-        suggestions.forEach { cand ->
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                    Text(
-                        reachModeLabel(cand.mode) + " · " + cand.url,
-                        fontSize = 13.sp,
-                        color = c.onBackground,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    if (cand.hint.isNotBlank()) {
-                        Text(cand.hint, fontSize = 11.sp, color = c.secondary, lineHeight = 15.sp)
-                    }
-                }
-                TextButton(onClick = { onAdopt(cand.url) }) { Text("添加", fontSize = 13.sp) }
-            }
-        }
-    }
-}
-
-/** 设置页尾部的「使用教程 ›」入口：复用 AboutEntryRow 的一行样式，不新造控件。 */
-@Composable
-private fun TutorialEntryRow(onOpen: () -> Unit) {
-    val c = LocalPiColors.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onOpen)
-            .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("使用教程", fontSize = 14.sp, color = c.onBackground, modifier = Modifier.weight(1f))
-        Text("配对 / 换网络", fontSize = 12.sp, color = c.secondary)
-        Spacer(Modifier.width(4.dp))
-        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary)
     }
 }
 
@@ -1126,7 +683,7 @@ private fun formatCheckTime(ms: Long): String =
         .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
 
 @Composable
-private fun Field(
+internal fun Field(
     label: String,
     value: String,
     onChange: (String) -> Unit,
@@ -1165,249 +722,6 @@ private fun Field(
             } else null,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
         )
-    }
-}
-
-/* ------------------------------- 设备配对 ------------------------------- */
-
-/**
- * 多地址列表的一行（F1）：完整 URL + 延迟徽标 + 选中点 + 删除。
- * 点整行 = 手动选用（立即写 baseUrl 并重建连接）；只剩一个地址时删除禁用。
- */
-@Composable
-private fun HostAddressRow(
-    address: String,
-    active: Boolean,
-    latency: String?,
-    canDelete: Boolean,
-    onSelect: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val c = LocalPiColors.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (active) c.surfaceVariant else Color.Transparent)
-            .clickable(onClick = onSelect)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            if (active) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-            contentDescription = if (active) "当前生效地址" else "未选中",
-            tint = if (active) c.primary else c.secondary,
-            modifier = Modifier.size(16.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            address,
-            fontSize = 13.sp,
-            color = c.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (latency != null) {
-            Spacer(Modifier.width(6.dp))
-            Text(
-                latency,
-                fontSize = 11.sp,
-                color = if (latency == "超时") c.danger else c.success,
-            )
-        }
-        IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
-            Icon(
-                Icons.Outlined.Edit,
-                contentDescription = "编辑地址",
-                tint = c.secondary,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        IconButton(onClick = onDelete, enabled = canDelete, modifier = Modifier.size(30.dp)) {
-            Icon(
-                Icons.Outlined.DeleteOutline,
-                contentDescription = "删除地址",
-                tint = if (canDelete) c.secondary else c.outline,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-    }
-}
-
-/**
- * 设置页「设备配对」卡片（PLAN auth-simple §1.5）：输入电脑上显示的 6 位码 → 一次 claim → 已配对。
- * 令牌由手机自己生成（32 B 随机）并存进 Keystore 加密的 prefs；不再需要签名密钥、也不用在 SSH 里批准。
- */
-@Composable
-private fun DevicePairingCard(
-    state: PairingState,
-    deviceId: String,
-    deviceName: String,
-    pairedAt: Long,
-    onClaim: (String) -> Unit,
-    onUnpair: () -> Unit,
-) {
-    val c = LocalPiColors.current
-    // 输入框内容随卡片生命周期保存（旋转/切后台不丢），配对成功后清空。
-    var code by rememberSaveable { mutableStateOf("") }
-    // 已配对时输入框默认不出现（F4）：必须先点「重新配对」才展开。
-    var repair by rememberSaveable { mutableStateOf(false) }
-    var confirmUnpair by rememberSaveable { mutableStateOf(false) }
-    if (confirmUnpair) {
-        AlertDialog(
-            onDismissRequest = { confirmUnpair = false },
-            title = { Text("解除本机配对？", fontSize = 16.sp) },
-            text = {
-                Text(
-                    "本机会忘掉设备令牌，下次要重新输 6 位码。电脑端的设备记录仍在（彻底作废用 pi-hub devices --revoke）。",
-                    fontSize = 13.sp,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmUnpair = false
-                    repair = false
-                    onUnpair()
-                }) { Text("解除配对", color = c.danger, fontSize = 13.sp) }
-            },
-            dismissButton = { TextButton(onClick = { confirmUnpair = false }) { Text("取消", fontSize = 13.sp) } },
-        )
-    }
-    Surface(
-        color = c.surface,
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(14.dp)),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Outlined.Memory,
-                    contentDescription = null,
-                    tint = c.primary,
-                    modifier = Modifier.size(15.dp),
-                )
-                Spacer(Modifier.width(7.dp))
-                Text("设备配对", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    when (state) {
-                        is PairingState.Paired -> "已配对"
-                        is PairingState.Pairing -> "配对中…"
-                        is PairingState.Error -> "配对失败"
-                        PairingState.Idle -> "未配对"
-                    },
-                    fontSize = 11.sp,
-                    color = if (state is PairingState.Paired) c.success else c.secondary,
-                )
-            }
-
-            when (state) {
-                is PairingState.Paired -> {
-                    // F4：已配对时只留一行摘要 + 两个链接，不摆输入框/配对按钮。
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "已配对 · ${deviceName.ifBlank { "本机" }} · ${deviceId.take(8)}",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = c.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (pairedAt > 0) {
-                            val whenText = java.time.Instant.ofEpochMilli(pairedAt)
-                                .atZone(ZoneId.systemDefault())
-                                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                            Text(whenText, fontSize = 11.sp, color = c.secondary)
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { repair = !repair }) {
-                            Text(if (repair) "取消重新配对" else "重新配对", fontSize = 13.sp)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { confirmUnpair = true }) {
-                            Text("解除本机配对", color = c.danger, fontSize = 13.sp)
-                        }
-                    }
-                }
-
-                else -> PairCodeForm(
-                    state = state,
-                    code = code,
-                    onCode = { code = it },
-                    onClaim = onClaim,
-                )
-            }
-
-            // 展开后的重新配对（F4）：输入框/按钮只在这里出现，已配对摘要区永远没有。
-            if (state is PairingState.Paired && repair) {
-                PairCodeForm(
-                    state = state,
-                    code = code,
-                    onCode = { code = it },
-                    onClaim = { c2 ->
-                        repair = false
-                        onClaim(c2)
-                    },
-                )
-            }
-        }
-    }
-}
-
-/** 6 位配对码表单（未配对卡片与「重新配对」共用）：输入框 + 配对按钮 + 错误文言。 */
-@Composable
-private fun PairCodeForm(
-    state: PairingState,
-    code: String,
-    onCode: (String) -> Unit,
-    onClaim: (String) -> Unit,
-) {
-    val c = LocalPiColors.current
-    val busy = state is PairingState.Pairing
-    Text(
-        "在电脑上打开 pi-hub，屏幕/终端会显示一个 6 位配对码（5 分钟内有效、只能用一次），输在下面。",
-        fontSize = 12.sp,
-        color = c.onBackground,
-        lineHeight = 17.sp,
-    )
-    OutlinedTextField(
-        value = code,
-        onValueChange = { input -> onCode(input.filter { it.isDigit() }.take(6)) },
-        singleLine = true,
-        enabled = !busy,
-        placeholder = { PiPlaceholder(UiCopy.pairCode, fontSize = 15.sp) },
-        textStyle = androidx.compose.ui.text.TextStyle(
-            color = c.onBackground,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 6.sp,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        ),
-        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-            keyboardType = KeyboardType.Number,
-        ),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Button(
-        onClick = { onClaim(code) },
-        enabled = !busy && code.length == 6,
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        if (busy) {
-            CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-        } else {
-            Text("配对", fontSize = 14.sp)
-        }
-    }
-    if (state is PairingState.Error) {
-        Text(state.message, fontSize = 12.sp, color = c.danger, lineHeight = 17.sp)
     }
 }
 
@@ -1603,13 +917,19 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     // 会话长按菜单「删除」的二次确认目标（F6）。
     var deleteTarget by remember { mutableStateOf<SessionItem?>(null) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
-    val localPathSources = remember(st.recentCwds, st.workspaces, st.sessions, st.activeCwd, st.cwd) { pathSources(st) }
+    val localPathSources = remember(st.recentCwds, st.workspaces, st.serverWorkspaces, st.sessions, st.activeCwd, st.cwd) { pathSources(st) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { vm.addAttachment(it, true) }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { vm.addAttachment(it, false) }
     }
+    // file-download-r1：API 26–28 的落盘出口（29+ 直存 MediaStore，不会走到这里）。
+    // 用户在系统选择器里挑位置，Uri 回传给 VM 写入 cache 里的那份下载。
+    val saveDownloadLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+            uri?.let { vm.writeDownloadedTo(it) }
+        }
 
     // home 是路径 `~` 缩写的唯一来源：包住整个 MainScreen（含各 Dialog），否则弹窗里拿到 null
     CompositionLocalProvider(LocalPiHome provides st.home) {
@@ -1658,6 +978,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         scope.launch { drawerState.close() }
                     },
                     onExport = { vm.exportCurrent() },
+                    onFiles = {
+                        vm.openFileBrowser()
+                        scope.launch { drawerState.close() }
+                    },
                     onListScroll = { sheetTarget = null },
                 )
             }
@@ -1812,6 +1136,21 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         vm.consumeShareFile()
     }
 
+    // 下载好了但当前系统只能走 SAF（API 26–28）→ 拉起系统选择器存到用户选的位置
+    LaunchedEffect(st.downloadJob?.needsSaf, st.downloadJob?.localPath) {
+        val job = st.downloadJob ?: return@LaunchedEffect
+        if (job.needsSaf && job.localPath != null) saveDownloadLauncher.launch(job.name)
+    }
+
+    // 面板「用其他应用打开」：cache 一就绪就起 ACTION_VIEW（FileProvider），然后清标记
+    LaunchedEffect(st.downloadJob?.openWhenReady, st.downloadJob?.localPath) {
+        val job = st.downloadJob ?: return@LaunchedEffect
+        if (!job.openWhenReady) return@LaunchedEffect
+        val local = job.localPath ?: return@LaunchedEffect
+        vm.consumeDownloadOpen()
+        openFileWithOtherApp(context, java.io.File(local))
+    }
+
     // 一次性提示（如「该请求已过期」）几秒后自动消失
     LaunchedEffect(st.uiNotice) {
         if (st.uiNotice == null) return@LaunchedEffect
@@ -1941,6 +1280,36 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 vm.clearSharePreview()
             },
             onDismiss = { vm.clearSharePreview() },
+        )
+    }
+
+    // file-download-r1：下载面板（聊天 chip 或浏览列表点进来）+ 会话文件浏览面板。
+    st.fileSheet?.let { target ->
+        FileDownloadSheet(
+            ref = target.ref,
+            job = st.downloadJob,
+            onSave = { vm.saveSheetFile() },
+            onOpenWith = {
+                val local = vm.openSheetFileWithOtherApp()
+                if (local != null) openFileWithOtherApp(context, java.io.File(local))
+            },
+            onCopyPath = {
+                clipboard.setText(AnnotatedString(target.ref.path))
+                Toast.makeText(context, "已复制路径", Toast.LENGTH_SHORT).show()
+            },
+            onCancelDownload = { vm.cancelDownload() },
+            onDismiss = { vm.closeFileSheet() },
+        )
+    }
+    if (st.showFileBrowser) {
+        FileBrowserSheet(
+            st = st,
+            onOpenDir = { rel -> vm.loadFiles(rel, st.fileBrowserRoot) },
+            onUp = { vm.loadFiles(st.fileList?.parent, st.fileBrowserRoot) },
+            onSwitchRoot = { root -> vm.loadFiles(null, root) },
+            onOpenFile = { entry -> vm.openEntrySheet(entry) },
+            onRetry = { vm.loadFiles(st.fileList?.dir, st.fileBrowserRoot) },
+            onClose = { vm.closeFileBrowser() },
         )
     }
     }
@@ -2673,16 +2042,27 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                     onStartEdit = { vm.startEditMessage(item.msg) },
                     onCancelEdit = { vm.cancelEditMessage() },
                     onSubmitEdit = { text -> vm.editAndResend(item.msg.entryId, text) },
+                    onOpenFile = { vm.openFileSheet(it) },
                 )
                 is DisplayItem.Process -> ProcessItem(
                     group = item.group,
                     draftFlow = vm.draft,
                     onExpand = { vm.toggleExpand(it) },
+                    onOpenFile = { vm.openFileSheet(it) },
                 )
             }
         }
         // 懒加载：首屏只拉最近 HISTORY_PAGE 条，尾部（视觉上在顶部，因为 reverseLayout）给「加载更早」。
         // key 用 more- 前缀（check-lazy-keys.sh 白名单）；全量替换后旧条目 key 不变，滚动位置不跳。
+        // P1-4：这段历史来自本地缓存（网络还没回来）——必须让用户看见，否则分不清缓存还是最新。
+        // key 带 more- 前缀（check-lazy-keys 白名单），和「加载更早」同属列表尾部的辅助行。
+        if (st.historyFromCache) {
+            item(key = "more-cache-hint") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                    Text("本地缓存（正在后台刷新）", fontSize = 11.sp, color = LocalPiColors.current.secondary)
+                }
+            }
+        }
         if (st.historyTruncated) {
             item(key = "more-history") {
                 Box(
@@ -2735,6 +2115,8 @@ private fun MessageItem(
     onStartEdit: () -> Unit = {},
     onCancelEdit: () -> Unit = {},
     onSubmitEdit: (String) -> Unit = {},
+    /** 正文里认出的文件引用被点击（PLAN file-download-r1 §2.3）→ 打开下载面板。 */
+    onOpenFile: (FileRef) -> Unit = {},
 ) {
     androidx.compose.runtime.SideEffect { if (msg.streaming) Recomp.onItem() }
     val c = LocalPiColors.current
@@ -2871,6 +2253,15 @@ private fun MessageItem(
                         } else if (view.streaming) {
                             TypingDots()
                         }
+                        // 文件 chip（file-download-r1）：正文里的绝对路径 → 可点的下载入口。
+                        // 流式中不抽（半截的路径会让 chip 一跳一跳）；定稿后一次算出。
+                        if (!view.streaming && view.text.isNotBlank()) {
+                            val refs = remember(view.text) { findFileRefs(view.text, null) }
+                            if (refs.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                FileChipRow(refs, onOpen = onOpenFile)
+                            }
+                        }
                     }
                     if (menuOpen) {
                         ActionSheet(
@@ -2960,6 +2351,8 @@ private fun ProcessItem(
     group: ProcessGroup,
     draftFlow: StateFlow<StreamDraft?>,
     onExpand: (Long) -> Unit,
+    /** 工具输出里的文件路径被点击（PLAN §2.3：「toolResult 卡下方一行小 chip」）。 */
+    onOpenFile: (FileRef) -> Unit = {},
 ) {
     val c = LocalPiColors.current
     // null = 跟默认（运行中展开、结束后折叠）；非 null = 用户手动点过
@@ -3039,7 +2432,13 @@ private fun ProcessItem(
                             )
                         }
                         "tool" -> ToolRow(msg) { onExpand(msg.key) }
-                        "toolResult" -> ToolResultRow(msg) { onExpand(msg.key) }
+                        "toolResult" -> {
+                            ToolResultRow(msg) { onExpand(msg.key) }
+                            val refs = remember(msg.text) { findFileRefs(msg.text, null) }
+                            if (refs.isNotEmpty()) {
+                                FileChipRow(refs, onOpen = onOpenFile)
+                            }
+                        }
                     }
                 }
                 // 底部再给一个收起入口：读到底就不用往回翻（这就是「必须翻回顶部」的修复）
@@ -3582,6 +2981,12 @@ internal fun formatDurationLabel(ms: Long?): String {
 internal fun formatTimeRel(iso: String?, nowMs: Long): String {
     if (iso.isNullOrBlank()) return ""
     val ts = runCatching { Instant.parse(iso).toEpochMilli() }.getOrNull() ?: return ""
+    return formatTimeRelMs(ts, nowMs)
+}
+
+/** [formatTimeRel] 的毫秒版（工作区「最后使用」只有 epoch ms，服务端汇总里没有 ISO 串）。 */
+internal fun formatTimeRelMs(ts: Long, nowMs: Long): String {
+    if (ts <= 0L) return ""
     val diff = nowMs - ts
     return when {
         diff < 60_000L -> "刚刚"
@@ -3975,11 +3380,27 @@ private fun DrawerContent(
     onToggleAutoRead: () -> Unit,
     onSettings: () -> Unit,
     onExport: () -> Unit,
+    onFiles: () -> Unit,
     onListScroll: () -> Unit,
 ) {
     val c = LocalPiColors.current
     val groups = remember(st.sessions, st.workspaces, searchQuery) {
         buildWorkspaceGroups(st.sessions, st.workspaces, searchQuery)
+    }
+    // 搜索命中的工作区（名称/路径，PLAN workspace-search-r1 §2.2）：单独一组置顶，
+    // 这样「只在工作区名里出现的词」也能搜到，不依赖它恰好有会话标题匹配。
+    val workspaceMatches = remember(st.workspaces, searchQuery) {
+        searchWorkspaceMatches(st.workspaces, searchQuery)
+    }
+    // 服务端口径的会话数 / 最后使用（含本页没载入的老会话）。
+    val serverByPath = remember(st.serverWorkspaces) { st.serverWorkspaces.associateBy { it.path } }
+    // 折叠状态只活在会话里、不写 prefs（PLAN §1.4）：值 = 已展开的档位名。
+    var expandedTiers by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val searching = searchQuery.isNotBlank()
+    // 分档基准时刻：工作区列表变化时重取一次就够（不需要每帧都算）。
+    val nowMs = remember(st.workspaces) { System.currentTimeMillis() }
+    val tierSections = remember(groups, nowMs) {
+        groups.groupBy { workspaceTier(it.first.lastUsedMs, nowMs) }
     }
     // 会话列表滚动状态必须留在 DrawerContent，头部逐级收起只读它，避免整块重组丢掉滚动位置。
     val listState = rememberLazyListState()
@@ -4024,6 +3445,7 @@ private fun DrawerContent(
                     autoRead = st.autoRead,
                     onToggleAutoRead = onToggleAutoRead,
                     onExport = onExport,
+                    onFiles = onFiles,
                 )
             }
         }
@@ -4063,19 +3485,19 @@ private fun DrawerContent(
         }
         HorizontalDivider(Modifier.padding(top = 4.dp), color = c.outline)
         Text(
-            "工作区",
+            if (searchQuery.isBlank()) "工作区" else "搜索结果",
             fontSize = 11.sp,
             color = c.secondary,
             modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
         )
 
-        if (groups.isEmpty()) {
+        if (groups.isEmpty() && workspaceMatches.isEmpty()) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 if (st.sessionsLoading) {
                     CircularProgressIndicator(Modifier.size(20.dp), color = c.primary, strokeWidth = 2.dp)
                 } else {
                     Text(
-                        if (searchQuery.isBlank()) "还没有会话" else "没有匹配的会话",
+                        if (searchQuery.isBlank()) "还没有会话" else "没有匹配的会话或工作区",
                         fontSize = 13.sp,
                         color = c.secondary,
                     )
@@ -4095,7 +3517,9 @@ private fun DrawerContent(
                 state = listState,
                 contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
             ) {
-                groups.forEach { (ws, sessions) ->
+                // 一个工作区 = 头部一行 + 它的会话（折叠/预览条数与会话行本身的交互都不变）。
+                fun LazyListScope.workspaceGroup(entry: Pair<Workspace, List<SessionItem>>) {
+                    val (ws, sessions) = entry
                     val active = ws.path == st.activeCwd && ws.path.isNotBlank()
                     val collapsed = ws.path in st.collapsedWorkspaces
                     val limit = workspacePreviewLimit(sessions.size, active)
@@ -4131,6 +3555,43 @@ private fun DrawerContent(
                                 ShowAllSessionsRow(count = sessions.size) { onExpandWorkspace(ws) }
                             }
                         }
+                    }
+                }
+                if (searching) {
+                    // 搜索时不分档（展开全部）：折起来会让搜到的会话看不见。
+                    if (workspaceMatches.isNotEmpty()) {
+                        item(key = "ws-search-head") { DrawerGroupLabel("工作区") }
+                        items(workspaceMatches, key = { "ws-hit-${it.path}" }) { ws ->
+                            WorkspaceSearchRow(
+                                workspace = ws,
+                                server = serverByPath[ws.path],
+                                localSessions = st.sessions.count { (it.cwd ?: "") == ws.path },
+                                nowMs = nowMs,
+                                onClick = { onExpandWorkspace(ws) },
+                            )
+                        }
+                    }
+                    groups.forEach { workspaceGroup(it) }
+                } else {
+                    tierSections[WorkspaceTier.RECENT].orEmpty().forEach { workspaceGroup(it) }
+                    listOf(
+                        WorkspaceTier.DORMANT_7D to "7 天未使用",
+                        WorkspaceTier.DORMANT_30D to "30 天未使用",
+                    ).forEach { (tier, label) ->
+                        val entries = tierSections[tier].orEmpty()
+                        if (entries.isEmpty()) return@forEach
+                        val open = tier.name in expandedTiers
+                        item(key = "ws-tier-${tier.name}") {
+                            DormantTierHeader(
+                                label = "${entries.size} 个工作区 · $label",
+                                expanded = open,
+                                onToggle = {
+                                    expandedTiers = if (open) expandedTiers - tier.name
+                                    else expandedTiers + tier.name
+                                },
+                            )
+                        }
+                        if (open) entries.forEach { workspaceGroup(it) }
                     }
                 }
             }
@@ -4286,6 +3747,7 @@ private fun DrawerOverflowMenu(
     autoRead: Boolean,
     onToggleAutoRead: () -> Unit,
     onExport: () -> Unit,
+    onFiles: () -> Unit,
 ) {
     val c = LocalPiColors.current
     var menu by remember { mutableStateOf(false) }
@@ -4319,6 +3781,15 @@ private fun DrawerOverflowMenu(
                 onClick = {
                     menu = false
                     onExport()
+                },
+            )
+            // file-download-r1：当前会话的工作目录 + 上传目录的文件浏览入口
+            DropdownMenuItem(
+                text = { Text("文件", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(17.dp)) },
+                onClick = {
+                    menu = false
+                    onFiles()
                 },
             )
         }
@@ -4485,6 +3956,99 @@ private fun WorkspaceHeader(
         IconButton(onClick = { onOpenMenu(press.tail()) }, modifier = Modifier.size(30.dp)) {
             Icon(Icons.Outlined.MoreVert, contentDescription = "工作区选项（共 $count 个会话）", tint = c.secondary, modifier = Modifier.size(17.dp))
         }
+    }
+}
+
+/**
+ * 搜索结果顶部「工作区」组的一行（PLAN workspace-search-r1 §2.2）：点一下进该工作区的会话二级页。
+ * 会话数优先用服务端汇总（含本页没载入的老会话），最后使用时间按相对时间给。
+ */
+@Composable
+private fun WorkspaceSearchRow(
+    workspace: Workspace,
+    server: ServerWorkspace?,
+    localSessions: Int,
+    nowMs: Long,
+    onClick: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    val count = server?.sessions?.takeIf { it > 0 } ?: localSessions
+    val lastUsed = server?.lastUsedMs?.takeIf { it > 0L } ?: workspace.lastUsedMs
+    val meta = buildString {
+        append("$count 个会话")
+        if (lastUsed > 0L) append(" · 最后使用 ").append(formatTimeRelMs(lastUsed, nowMs))
+        if ((server?.live ?: 0) > 0) append(" · 运行中")
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(22.dp).clip(RoundedCornerShape(7.dp)).background(workspaceColor(workspace.path)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                workspace.name.take(1).uppercase(),
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                workspace.name,
+                fontSize = 13.sp,
+                color = c.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                pathDisplayLabel(workspace.path, LocalPiHome.current),
+                fontSize = 10.sp,
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(meta, fontSize = 10.sp, color = c.secondary, maxLines = 1)
+    }
+}
+
+/** 抽屉列表内的小节标题（搜索时的「工作区」组）。 */
+@Composable
+private fun DrawerGroupLabel(text: String) {
+    Text(
+        text,
+        fontSize = 11.sp,
+        color = LocalPiColors.current.secondary,
+        modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 2.dp),
+    )
+}
+
+/** 折叠段头（「N 个工作区 · 7 天未使用」+ 箭头）：点整行展开/收起该档。 */
+@Composable
+private fun DormantTierHeader(label: String, expanded: Boolean, onToggle: () -> Unit) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
+            contentDescription = if (expanded) "收起$label" else "展开$label",
+            tint = c.secondary,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(label, fontSize = 11.sp, color = c.secondary)
     }
 }
 
@@ -5142,8 +4706,9 @@ internal fun completeDirPath(path: String): String {
 
 /** 本地候选来源：最近使用 + 会话 cwd + 工作区（去重，保持优先级顺序）。 */
 internal fun pathSources(st: UiState): List<String> =
-    (listOf(st.activeCwd, st.cwd) + st.recentCwds + st.workspaces.map { it.path } +
-        st.sessions.mapNotNull { it.cwd })
+    // 服务端活跃工作区排最前：手机从没打开过的主机工作区也要能直接选中（PLAN workspace-search-r1 §2.2）。
+    (st.serverWorkspaces.map { it.path } + listOf(st.activeCwd, st.cwd) + st.recentCwds +
+        st.workspaces.map { it.path } + st.sessions.mapNotNull { it.cwd })
         .map { it.trim() }
         .filter { it.isNotBlank() }
         .distinct()

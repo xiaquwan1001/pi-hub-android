@@ -124,7 +124,28 @@ data class ChatMessage(
     val elapsedMs: Long? = null,
 )
 
-data class Workspace(val path: String, val name: String, val custom: Boolean = false)
+data class Workspace(
+    val path: String,
+    val name: String,
+    val custom: Boolean = false,
+    /**
+     * 该工作区最后一次使用时刻（毫秒）；0 = 未知。
+     * 本地有会话时取组内最新会话，否则取 [ServerWorkspace.lastUsedMs]；抽屉按它分「最近 / 7 天 / 30 天」三段。
+     */
+    val lastUsedMs: Long = 0L,
+)
+
+/**
+ * `GET /v1/workspaces` 的一行（PLAN workspace-search-r1 §2.1）：服务端按归一化 cwd 聚合的会话统计。
+ * 它是「客户端没交互过、但服务端活跃的工作区」进抽屉与新建候选的唯一来源。
+ */
+data class ServerWorkspace(
+    val path: String,
+    val name: String,
+    val sessions: Int,
+    val live: Int,
+    val lastUsedMs: Long,
+)
 
 /** `/v1/workspace?path=<dir>&list=1` 的一级条目（PLAN mobile-r6 §5：`name` 不带路径）。 */
 data class PathEntry(val name: String, val isDir: Boolean)
@@ -199,8 +220,32 @@ data class HubDevice(
     val fingerprintShort: String?,
 )
 
-/** `/v1/update` 的单端版本信息（PLAN mobile-r4 C4）：字段全可空，旧服务端可能给不全。 */
-data class UpdateChannel(val current: String?, val latest: String?, val url: String?)
+/**
+ * `/v1/update` 里的一段版本说明（PLAN update-settings-r1 §2.1）：`items` 是纯文本 bullet，
+ * 与 `src/changelog.mjs` 解析 `CHANGELOG.md` 的口径一致。字段可缺（旧服务端不返回）。
+ */
+data class ReleaseNotes(
+    val version: String,
+    val date: String? = null,
+    val title: String? = null,
+    val items: List<String> = emptyList(),
+)
+
+/**
+ * `/v1/update` 的单端版本信息（PLAN mobile-r4 C4）：字段全可空，旧服务端可能给不全。
+ * 更新内容三件（§2.1，全部 additive）：
+ * - [currentNotes] = 服务端**本机 CHANGELOG** 里当前版本那段；
+ * - [newer] = 更新可用时，比 current 新的那几段（新 → 旧）；
+ * - [notes] = 客户端（android）版本的 release body 解析，null = 没取到。
+ */
+data class UpdateChannel(
+    val current: String?,
+    val latest: String?,
+    val url: String?,
+    val currentNotes: ReleaseNotes? = null,
+    val newer: List<ReleaseNotes> = emptyList(),
+    val notes: ReleaseNotes? = null,
+)
 
 /**
  * `GET /v1/update`：hub 是客户端唯一的更新源（手机不直连 GitHub）。
@@ -225,6 +270,25 @@ data class ReachCandidate(
     val url: String,
     val usable: Boolean,
     val hint: String,
+    /** 不可用原因码：`loopback_only|no_tailscale|no_public_entry|usb_adb_required`；旧服务端 = null。 */
+    val reason: String? = null,
+    /** 要修的是哪一环：`listen|tailscale|adb|funnel`；旧服务端 = null。 */
+    val requires: String? = null,
+    /** 可直接复制的修复命令（`pi-hub listen --host 0.0.0.0`）；null = 无需动作。 */
+    val action: String? = null,
+    /** 候选来源：`listen|interface|public`。 */
+    val source: String? = null,
+)
+
+/**
+ * `/v1/reach` 的 `listen`：服务端**实际**监听在哪（PLAN update-settings-r1 §2.2）。
+ * 只监听回环时，局域网候选一定不可用 —— 设置页要能直接说清这件事 + 给出修复命令。
+ */
+data class ListenState(
+    val host: String? = null,
+    val port: Int? = null,
+    val loopbackOnly: Boolean = false,
+    val wildcard: Boolean = false,
 )
 
 /**
@@ -238,7 +302,71 @@ data class ReachInfo(
     /** 服务端给的一句「现在该怎么连」（只监听回环时是 USB/Tailscale 两条路）。 */
     val nextStep: String? = null,
     val firstRun: Boolean = false,
+    val listen: ListenState? = null,
     val candidates: List<ReachCandidate> = emptyList(),
+)
+
+/**
+ * `/v1/admin/…`（PLAN update-settings-r1 §2.3）：服务端运维面的只读状态。
+ * 所有字段都可缺：旧服务端根本没有这些路由（404 ⇒ [HubHttpException]），调用方降级成「升级 hub」。
+ */
+data class LiveSessionInfo(
+    val id: String,
+    val title: String? = null,
+    val streaming: Boolean = false,
+)
+
+/** 重启前 live 会话快照里的一行（`resumeAfterRestart=false` 时只提示、不重建）。 */
+data class InterruptedSession(
+    val sessionId: String,
+    val title: String? = null,
+    val cwd: String? = null,
+    val wasStreaming: Boolean = false,
+    val at: String? = null,
+    val resumed: Boolean = false,
+)
+
+/** 一次 restart 的状态（`GET /v1/admin/restart/:id` 与 `status.restart.last` 同形）。 */
+data class RestartState(
+    val id: String = "",
+    val state: String = "",
+    val at: String? = null,
+    val mode: String? = null,
+    val resume: Boolean = false,
+    val startedAt: String? = null,
+    val resumed: Int = 0,
+    val skipped: Int = 0,
+    val error: String? = null,
+)
+
+/** 一次 self-update 的状态（`GET /v1/admin/update/:id` 与 `status.update.last` 同形）。 */
+data class UpdateState(
+    val id: String = "",
+    val state: String = "",
+    val at: String? = null,
+    val exitCode: Int? = null,
+    val logTail: String? = null,
+    val error: String? = null,
+)
+
+/** `GET /v1/admin/status`：版本 / 运行时长来源 / 能否重启更新 / 中断会话 / live 会话。 */
+data class AdminStatus(
+    val version: String? = null,
+    val startedAt: String? = null,
+    val pid: Long? = null,
+    /** `systemd` | `reexec`（决定重启文案：一个是 systemctl，一个是自己再 exec 一份）。 */
+    val mode: String = "reexec",
+    val canRestart: Boolean = false,
+    val canUpdate: Boolean = false,
+    /** 不能自更新的原因（`PI_HUB_ALLOW_SELF_UPDATE` 未开启）。 */
+    val updateDisabledReason: String? = null,
+    val resumeAfterRestart: Boolean = false,
+    val restartInProgress: Boolean = false,
+    val lastRestart: RestartState? = null,
+    val updateInProgress: Boolean = false,
+    val lastUpdate: UpdateState? = null,
+    val interrupted: List<InterruptedSession> = emptyList(),
+    val liveSessions: List<LiveSessionInfo> = emptyList(),
 )
 
 /** 主机侧插件条目（`/v1/plugins` 的 host 段）：只读展示 name + kind。 */
@@ -276,7 +404,16 @@ data class PluginsInfo(
     val legacy: Boolean = false,
 )
 
-class HubHttpException(val code: Int, message: String, val errorCode: String? = null) : IOException(message)
+/**
+ * 服务端错误响应的可操作部分：[errorCode] = `error.code`（判具体分支用），
+ * [hint] = `error.hint`（§2.3 的 `PI_HUB_ALLOW_SELF_UPDATE` 未开启时，主机上要执行的命令）。
+ */
+class HubHttpException(
+    val code: Int,
+    message: String,
+    val errorCode: String? = null,
+    val hint: String? = null,
+) : IOException(message)
 
 /**
  * 地址探测的专用客户端：不参与正常请求的重试/长超时口径。
@@ -344,7 +481,9 @@ private fun httpError(code: Int, raw: String): HubHttpException {
     val err = runCatching { JSONObject(raw).optJSONObject("error") }.getOrNull()
     val msg = err?.optString("message")?.takeIf { it.isNotBlank() } ?: "HTTP $code"
     val name = err?.optString("code")?.takeIf { it.isNotBlank() }
-    return HubHttpException(code, msg, name)
+    // `hint` = 「你得在电脑上执行这个」（§2.3 的 update 403）；原样带出去，UI 直接显示。
+    val hint = err?.optString("hint")?.takeIf { it.isNotBlank() }
+    return HubHttpException(code, msg, name, hint)
 }
 
 class HubApi(@Volatile var cfg: HubConfig) {
@@ -363,6 +502,15 @@ class HubApi(@Volatile var cfg: HubConfig) {
     private val httpPrompt = http.newBuilder()
         .readTimeout(6, TimeUnit.MINUTES)
         .callTimeout(7, TimeUnit.MINUTES)
+        .build()
+
+    /**
+     * 下载专用（PLAN file-download-r1 §2.3）：主客户端的 `readTimeout 30 s` 会把大文件传到一半掐断，
+     * 所以读等放宽到 60 s（＝「60 s 没有新数据」的失败口径），整次调用给 10 min 上限。
+     */
+    private val httpDownload = http.newBuilder()
+        .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.MINUTES)
         .build()
 
     private fun req(path: String, method: String = "GET", body: JSONObject? = null): Request {
@@ -402,6 +550,9 @@ class HubApi(@Volatile var cfg: HubConfig) {
             current = o?.optStringOrNull("current"),
             latest = o?.optStringOrNull("latest"),
             url = o?.optStringOrNull("url"),
+            currentNotes = releaseNotes(o?.optJSONObject("currentNotes")),
+            newer = releaseNotesList(o?.optJSONArray("newer")),
+            notes = releaseNotes(o?.optJSONObject("notes")),
         )
         return UpdateInfo(
             checkedAt = obj.optStringOrNull("checkedAt"),
@@ -430,16 +581,159 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 url = url,
                 usable = o.optBoolean("usable", false),
                 hint = o.optStringOrNull("hint") ?: "",
+                reason = o.optStringOrNull("reason"),
+                requires = o.optStringOrNull("requires"),
+                action = o.optStringOrNull("action"),
+                source = o.optStringOrNull("source"),
             )
         }
+        val listenObj = obj.optJSONObject("listen")
         return ReachInfo(
             port = obj.optInt("port").takeIf { it > 0 },
             host = obj.optStringOrNull("host"),
             listeningLoopbackOnly = obj.optBoolean("listeningLoopbackOnly", false),
             nextStep = obj.optStringOrNull("nextStep"),
             firstRun = obj.optBoolean("firstRun", false),
+            listen = listenObj?.let {
+                ListenState(
+                    host = it.optStringOrNull("host"),
+                    port = it.optInt("port").takeIf { p -> p > 0 },
+                    loopbackOnly = it.optBoolean("loopbackOnly", false),
+                    wildcard = it.optBoolean("wildcard", false),
+                )
+            },
             candidates = list,
         )
+    }
+
+    /* ------------------------ 服务端运维（§2.3） ------------------------ */
+
+    /**
+     * `GET /v1/admin/status`。旧服务端 404 → [HubHttpException]（调用方提示「升级 hub」）；
+     * 403/401 也可能：admin 路由要 `auth.primary || auth.device`。
+     */
+    fun adminStatus(): AdminStatus {
+        val obj = execute(req("/v1/admin/status"))
+        val restart = obj.optJSONObject("restart")
+        val update = obj.optJSONObject("update")
+        return AdminStatus(
+            version = obj.optStringOrNull("version"),
+            startedAt = obj.optStringOrNull("startedAt"),
+            pid = obj.optLong("pid", 0L).takeIf { it > 0 },
+            mode = obj.optStringOrNull("mode") ?: "reexec",
+            canRestart = obj.optBoolean("canRestart", false),
+            canUpdate = obj.optBoolean("canUpdate", false),
+            updateDisabledReason = obj.optStringOrNull("updateDisabledReason"),
+            resumeAfterRestart = obj.optBoolean("resumeAfterRestart", false),
+            restartInProgress = restart?.optBoolean("inProgress", false) ?: false,
+            lastRestart = restart?.optJSONObject("last")?.let(::parseRestartState),
+            updateInProgress = update?.optBoolean("inProgress", false) ?: false,
+            lastUpdate = update?.optJSONObject("last")?.let(::parseUpdateState),
+            interrupted = parseInterrupted(obj.optJSONArray("interrupted")),
+            liveSessions = parseLiveSessions(obj.optJSONArray("liveSessions")),
+        )
+    }
+
+    /**
+     * `POST /v1/admin/restart`（202 → `restartId`）。[confirm] 必须是字面量 `restart`（服务端二次确认）；
+     * [resume] = 新进程要不要把 live 会话按 idle 重建（恢不恢复中断的代理）。
+     * 失败一律抛 [HubHttpException]：409 `busy`（已有 restart/update 在跑）、403（鉴权不够）。
+     */
+    fun adminRestart(confirm: String = "restart", resume: Boolean = false, reason: String? = null): RestartState {
+        require(confirm == "restart") { "adminRestart 需要 confirm=\"restart\"" }
+        val body = JSONObject().put("confirm", confirm).put("resume", resume)
+        if (!reason.isNullOrBlank()) body.put("reason", reason)
+        val obj = execute(req("/v1/admin/restart", "POST", body))
+        return RestartState(
+            id = obj.optStringOrNull("restartId") ?: "",
+            state = "scheduled",
+            mode = obj.optStringOrNull("mode"),
+            resume = obj.optBoolean("resume", resume),
+        )
+    }
+
+    /** `GET /v1/admin/restart/:id`：轮询新进程是否已经把 `restart.json` 改成 `ready`。 */
+    fun restartStatus(id: String): RestartState =
+        parseRestartState(execute(req("/v1/admin/restart/" + URLEncoder.encode(id, "UTF-8"))))
+
+    /**
+     * `POST /v1/admin/update`（202 → `updateId`）。服务端未开 `PI_HUB_ALLOW_SELF_UPDATE=1` 时
+     * 回 403 `self_update_disabled` + `hint`（[HubHttpException.errorCode] 可判）。
+     */
+    fun adminUpdate(confirm: String = "update", restart: Boolean = true, resume: Boolean = false): UpdateState {
+        require(confirm == "update") { "adminUpdate 需要 confirm=\"update\"" }
+        val body = JSONObject().put("confirm", confirm).put("restart", restart).put("resume", resume)
+        val obj = execute(req("/v1/admin/update", "POST", body))
+        return UpdateState(
+            id = obj.optStringOrNull("updateId") ?: "",
+            state = "running",
+        )
+    }
+
+    /** `GET /v1/admin/update/:id`：npm 安装 + 可选重启的进度。 */
+    fun updateStatus(id: String): UpdateState =
+        parseUpdateState(execute(req("/v1/admin/update/" + URLEncoder.encode(id, "UTF-8"))))
+
+    /** `POST /v1/admin/settings`：重启后是否重建中断会话（服务端存在 `admin.json`，0600）。 */
+    fun adminSetSettings(resumeAfterRestart: Boolean): Boolean {
+        val obj = execute(
+            req("/v1/admin/settings", "POST", JSONObject().put("resumeAfterRestart", resumeAfterRestart)),
+        )
+        return obj.optBoolean("resumeAfterRestart", resumeAfterRestart)
+    }
+
+    private fun parseRestartState(o: JSONObject): RestartState = RestartState(
+        id = o.optStringOrNull("id") ?: "",
+        state = o.optStringOrNull("state") ?: "",
+        at = o.optStringOrNull("at"),
+        mode = o.optStringOrNull("mode"),
+        resume = o.optBoolean("resume", false),
+        startedAt = o.optStringOrNull("startedAt"),
+        resumed = o.optInt("resumed", 0),
+        skipped = o.optInt("skipped", 0),
+        error = o.optStringOrNull("error"),
+    )
+
+    private fun parseUpdateState(o: JSONObject): UpdateState = UpdateState(
+        id = o.optStringOrNull("id") ?: "",
+        state = o.optStringOrNull("state") ?: "",
+        at = o.optStringOrNull("at"),
+        exitCode = if (o.isNull("exitCode")) null else o.optInt("exitCode"),
+        logTail = o.optStringOrNull("logTail"),
+        error = o.optStringOrNull("error"),
+    )
+
+    private fun parseInterrupted(arr: JSONArray?): List<InterruptedSession> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<InterruptedSession>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optStringOrNull("sessionId") ?: continue
+            out += InterruptedSession(
+                sessionId = id,
+                title = o.optStringOrNull("title"),
+                cwd = o.optStringOrNull("cwd"),
+                wasStreaming = o.optBoolean("wasStreaming", false),
+                at = o.optStringOrNull("at"),
+                resumed = o.optBoolean("resumed", false),
+            )
+        }
+        return out
+    }
+
+    private fun parseLiveSessions(arr: JSONArray?): List<LiveSessionInfo> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<LiveSessionInfo>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optStringOrNull("id") ?: continue
+            out += LiveSessionInfo(
+                id = id,
+                title = o.optStringOrNull("title"),
+                streaming = o.optBoolean("streaming", false),
+            )
+        }
+        return out
     }
 
     /**
@@ -550,6 +844,37 @@ class HubApi(@Volatile var cfg: HubConfig) {
     fun checkWorkspace(path: String): JSONObject {
         val encoded = URLEncoder.encode(path, "UTF-8")
         return execute(req("/v1/workspace?path=$encoded"))
+    }
+
+    /**
+     * `GET /v1/workspaces`：服务端按归一化 cwd 聚合的工作区（会话数 / live / 最后使用）。
+     * 老服务端没有这个路由（404）⇒ 返回空表而不抛：UI 退化成「只有本地见过的工作区」，与升级前一致。
+     * 其他失败（断网 / 5xx / 鉴权）照常抛 IOException，由调用方静默降级。
+     */
+    fun workspaces(limit: Int? = null): List<ServerWorkspace> {
+        val path = if (limit == null) "/v1/workspaces" else "/v1/workspaces?limit=$limit"
+        val obj = try {
+            execute(req(path))
+        } catch (e: HubHttpException) {
+            if (e.code == 404) return emptyList()
+            throw e
+        }
+        val arr = obj.optJSONArray("workspaces") ?: return emptyList()
+        val out = ArrayList<ServerWorkspace>(arr.length())
+        for (i in 0 until arr.length()) {
+            val w = arr.optJSONObject(i) ?: continue
+            val dir = normalizeCwd(w.optStringOrNull("path"))
+            if (dir.isBlank()) continue
+            out += ServerWorkspace(
+                path = dir,
+                name = w.optStringOrNull("name") ?: workspaceName(dir),
+                sessions = w.optInt("sessions", 0),
+                live = w.optInt("live", 0),
+                lastUsedMs = w.optStringOrNull("lastUsedAt")
+                    ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L,
+            )
+        }
+        return out
     }
 
     /**
@@ -815,20 +1140,122 @@ class HubApi(@Volatile var cfg: HubConfig) {
         return ExportResult(path = path, size = obj.optLong("size", 0))
     }
 
-    /** `GET /v1/files?path=`：下载服务端 UPLOAD_DIR 子树内的文件（导出分享用）。 */
-    fun download(path: String): ByteArray {
-        val encoded = URLEncoder.encode(path, "UTF-8")
+    /**
+     * `GET /v1/files?path=` 流式下载到 [dest]（PLAN file-download-r1 §2.3）：8 KB 一块写盘，
+     * **不再** `bytes()` 整块进内存（导出一个大 HTML 就能把手机 OOM 掉）。
+     *
+     * [sessionId] 非空时带上 `session=`：相对路径按该会话 cwd 解析，绝对路径也必须在 cwd 或上传目录内。
+     * [onProgress] 每写一块回调一次（已写字节, 总字节；服务端没给 `content-length` 时总字节为 -1）。
+     * 非 2xx 一律抛 [httpError]（`path_not_allowed` / `session_files_disabled` / `file_not_found` 都在错误码里）。
+     */
+    fun downloadTo(
+        path: String,
+        sessionId: String?,
+        dest: java.io.File,
+        onProgress: ((Long, Long) -> Unit)? = null,
+    ): java.io.File {
+        val url = buildString {
+            append(cfg.baseUrl).append("/v1/files?path=").append(URLEncoder.encode(path, "UTF-8"))
+            if (!sessionId.isNullOrBlank()) append("&session=").append(URLEncoder.encode(sessionId, "UTF-8"))
+        }
         val request = Request.Builder()
-            .url("${cfg.baseUrl}/v1/files?path=$encoded")
+            .url(url)
             .header("authorization", "Bearer ${cfg.token}")
             .build()
-        http.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                val raw = runCatching { resp.body?.string() }.getOrNull().orEmpty()
-                throw httpError(resp.code, raw)
-            }
-            return resp.body?.bytes() ?: throw IOException("空文件")
+        val call = httpDownload.newCall(request)
+        activeDownloadCall = call
+        try {
+            return call.execute().use { resp -> copyToFile(resp, dest, onProgress) }
+        } finally {
+            activeDownloadCall = null
         }
+    }
+
+    /**
+     * 正在进行的下载调用：面板「取消下载」时 [cancelDownload] 关掉它。
+     * 只断 socket 是不够的 —— 不断掉的话 8 KB 循环会一直读到文件尾（大文件「取消」了还在跑）。
+     */
+    @Volatile
+    private var activeDownloadCall: Call? = null
+
+    /** 取消当前下载（没有下载时无操作）。 */
+    fun cancelDownload() {
+        activeDownloadCall?.cancel()
+    }
+
+    private fun copyToFile(
+        resp: okhttp3.Response,
+        dest: java.io.File,
+        onProgress: ((Long, Long) -> Unit)?,
+    ): java.io.File {
+        if (!resp.isSuccessful) {
+            val raw = runCatching { resp.body?.string() }.getOrNull().orEmpty()
+            throw httpError(resp.code, raw)
+        }
+        val body = resp.body ?: throw IOException("空文件")
+        val total = body.contentLength()
+        dest.parentFile?.mkdirs()
+        var written = 0L
+        val buffer = ByteArray(8 * 1024)
+        body.byteStream().use { input ->
+            dest.outputStream().use { output ->
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n <= 0) break
+                    output.write(buffer, 0, n)
+                    written += n
+                    onProgress?.invoke(written, total)
+                }
+            }
+        }
+        return dest
+    }
+
+    /**
+     * 老接口（导出分享用）：内容落到 [dest] 并返回它。走 [downloadTo] 的流式路径，行为对调用方不变
+     * （返回 File 而不是 ByteArray 是为了不再把整个 HTML 读进内存）。
+     */
+    fun download(path: String, dest: java.io.File): java.io.File = downloadTo(path, null, dest)
+
+    /**
+     * `GET /v1/files/list`（PLAN file-download-r1 §2.2）：列一层目录。
+     * [root] 非空时必须是 `uploads`（列上传目录），否则用 [sessionId] 的会话 cwd。
+     * 老服务端没有这个路由 → 404 [HubHttpException]，由 UI 提示「服务端 < 0.13.1，不支持文件浏览」。
+     */
+    fun listFiles(
+        sessionId: String?,
+        root: String?,
+        dir: String?,
+        includeHidden: Boolean = false,
+    ): FileList {
+        val query = ArrayList<String>()
+        if (!root.isNullOrBlank()) query += "root=" + URLEncoder.encode(root, "UTF-8")
+        else if (!sessionId.isNullOrBlank()) query += "session=" + URLEncoder.encode(sessionId, "UTF-8")
+        if (!dir.isNullOrBlank()) query += "dir=" + URLEncoder.encode(dir, "UTF-8")
+        if (includeHidden) query += "includeHidden=1"
+        val obj = execute(req("/v1/files/list?" + query.joinToString("&")))
+        val entries = ArrayList<FileEntry>()
+        obj.optJSONArray("entries")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val e = arr.optJSONObject(i) ?: continue
+                val name = e.optString("name")
+                if (name.isBlank()) continue
+                entries += FileEntry(
+                    name = name,
+                    rel = e.optString("rel").ifBlank { name },
+                    isDir = e.optBoolean("isDir", false),
+                    size = e.optLong("size", 0L),
+                    mtime = e.optStringOrNull("mtime"),
+                )
+            }
+        }
+        return FileList(
+            root = obj.optString("root"),
+            dir = obj.optString("dir"),
+            parent = obj.optStringOrNull("parent"),
+            entries = entries,
+            truncated = obj.optBoolean("truncated", false),
+        )
     }
 
     fun rename(id: String, name: String) {
@@ -1087,6 +1514,37 @@ private fun JSONObject.optStringOrNull(name: String): String? =
     if (isNull(name)) null else optString(name).takeIf { it.isNotEmpty() }
 
 /**
+ * `/v1/update` 里的一段版本说明：[version] 缺了就当没给（null），不编造版本号；
+ * `items` 不是数组/元素为空时跳过 —— 旧服务端可能根本没有这三个字段。
+ */
+private fun releaseNotes(o: JSONObject?): ReleaseNotes? {
+    if (o == null) return null
+    val version = o.optStringOrNull("version") ?: return null
+    val items = ArrayList<String>()
+    val arr = o.optJSONArray("items")
+    if (arr != null) {
+        for (i in 0 until arr.length()) {
+            arr.optString(i).takeIf { it.isNotBlank() }?.let { items += it }
+        }
+    }
+    return ReleaseNotes(
+        version = version,
+        date = o.optStringOrNull("date"),
+        title = o.optStringOrNull("title"),
+        items = items,
+    )
+}
+
+private fun releaseNotesList(arr: JSONArray?): List<ReleaseNotes> {
+    if (arr == null) return emptyList()
+    val out = ArrayList<ReleaseNotes>(arr.length())
+    for (i in 0 until arr.length()) {
+        releaseNotes(arr.optJSONObject(i))?.let { out += it }
+    }
+    return out
+}
+
+/**
  * 「已读时间戳」表（PLAN ui-r11 E2）：会话 id → 本地已读的 epoch millis（抽屉三态图标据此判未读）。
  * 会话可能成千上万，表必须封顶，只留最近读过的 [READ_AT_MAX_ENTRIES] 条。
  *
@@ -1165,6 +1623,11 @@ private fun unescapeReadAt(s: String): String {
     }
     return sb.toString()
 }
+
+/** 主题三档（PLAN update-settings-r1 §2.7 P0-2）：`system` = 跟随系统深浅色。 */
+const val THEME_MODE_SYSTEM = "system"
+const val THEME_MODE_LIGHT = "light"
+const val THEME_MODE_DARK = "dark"
 
 class Prefs(context: Context) {
     private val p: SharedPreferences = context.getSharedPreferences("pi-hub", Context.MODE_PRIVATE)
@@ -1258,6 +1721,22 @@ class Prefs(context: Context) {
     var fontScaleManual: String
         get() = p.getString("fontScaleManual", "normal") ?: "normal"
         set(v) = p.edit().putString("fontScaleManual", v).apply()
+
+    /**
+     * 主题模式（§2.7 P0-2）：[THEME_MODE_SYSTEM] / [THEME_MODE_LIGHT] / [THEME_MODE_DARK]。
+     * 存字符串而不是 enum 名字：以后加档位（如「纯黑」）不会把用户已选的档位弄丢。
+     */
+    var themeMode: String
+        get() = p.getString("themeMode", THEME_MODE_SYSTEM)?.ifBlank { THEME_MODE_SYSTEM } ?: THEME_MODE_SYSTEM
+        set(v) = p.edit().putString("themeMode", v.trim().ifBlank { THEME_MODE_SYSTEM }).apply()
+
+    /**
+     * 上次已经看过「本版更新内容」的 versionName（§2.7 P1-6）：与当前版本不等时弹**一次**
+     * 「已更新到 vX，改了什么」。写完就落盘 ⇒ 同版本只提示一次。
+     */
+    var lastSeenVersion: String
+        get() = p.getString("lastSeenVersion", "") ?: ""
+        set(v) = p.edit().putString("lastSeenVersion", v).apply()
 
     /**
      * 一个主机的多个地址（PLAN ui-r10 F1）：normalizeBaseUrl 后存、去重，含当前生效地址。

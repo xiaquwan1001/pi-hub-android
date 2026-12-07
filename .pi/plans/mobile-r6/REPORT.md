@@ -1,6 +1,6 @@
 # REPORT — mobile-r6 / A1 安卓客户端（路径选择体验 / 抽屉冗余入口 / 长按一致）
 
-日期：2026-12-06 ｜ lane：A1（单 writer，独占真机 `MDX5T20730009849`）
+日期：2026-12-06 ｜ lane：A1（单 writer，独占真机 `<serial>`）
 设备包：release 签名（`versionName=0.4.0`、`versionCode=5`、`lastUpdateTime=2026-12-06 10:34:46`、cert `a40fefb9…bcdee2`），
 `app-release.apk` sha256 `17df86a70451aecf1e59af19b38f2674456a050ce23958bca1cce0796613b7dd`。
 服务端：hub 已由 L0 更新并重启（`/v1/workspace?list=1` 已上线），真机验证走的是**新代码 + 真联想主路径**。
@@ -81,7 +81,7 @@ export JAVA_HOME=$HOME/android-dev/jdk ANDROID_HOME=$HOME/android-dev/sdk
 cd ~/pi-hub-suite/pi-hub-android
 bash scripts/release-android.sh --console=plain                       # 同签名 release 包（keyring 取口令）
 build-slot run pi-hub-android:mobile-r6 --jobs 6 -- ./gradlew :app:assembleDebug   # gate B2 要 debug 产物比 Ui.kt 新
-adb -s MDX5T20730009849 install -r app/build/outputs/apk/release/app-release.apk
+adb -s <serial> install -r app/build/outputs/apk/release/app-release.apk
 bash .pi/plans/mobile-r3/check-ui.sh
 cd ~/pi-hub-suite && bash .pi/plans/mobile-r3/gate.sh --lane client
 ```
