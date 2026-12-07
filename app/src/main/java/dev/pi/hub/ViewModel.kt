@@ -93,6 +93,8 @@ data class UiState(
     val serverOk: Boolean = false,
     val sessions: List<SessionItem> = emptyList(),
     val sessionsLoading: Boolean = false,
+    /** 服务端给出的全局会话数（`/v1/sessions.total`）；旧服务端 = 当前已载入条数。 */
+    val sessionsTotal: Int = 0,
     /** false = 抽屉只拉了首屏一页（50 条）；打开二级页/长按分享时补拉全量。 */
     val sessionsFull: Boolean = false,
     val currentId: String? = null,
@@ -337,8 +339,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val a = HubApi(prefs.config()).also { api = it }
                     val health = a.health()
+                    val page = a.sessions(limit = SESSIONS_PAGE)
                     ConnectData(
-                        sessions = a.sessions(limit = SESSIONS_PAGE),
+                        sessions = page.items,
+                        sessionsTotal = page.total,
+                        sessionsTruncated = page.truncated,
                         models = runCatching { a.models() }.getOrDefault(emptyList()),
                         thinking = runCatching { a.thinking(null) }.getOrNull(),
                         serverVersion = health.optString("version").takeIf { it.isNotBlank() },
@@ -349,7 +354,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         checking = false, serverOk = true, sessions = data.sessions,
-                        sessionsFull = data.sessions.size < SESSIONS_PAGE,
+                        sessionsTotal = data.sessionsTotal,
+                        sessionsFull = !data.sessionsTruncated,
                         models = data.models,
                         thinkingLevel = data.thinking?.level ?: it.thinkingLevel,
                         thinkingLevels = data.thinking?.levels ?: it.thinkingLevels,
@@ -837,16 +843,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().sessions(limit = if (wantFull) FULL_SESSIONS_LIMIT else SESSIONS_PAGE) }
             }
-            result.onSuccess { fresh ->
-                // 只拉到首页（50 行）而本地是全量档 ⇒ 把老行按 id 拼回去并按 updatedAt 重排，
+            result.onSuccess { page ->
+                val fresh = page.items
+                // 全量档下只拉到首页（50 行）⇒ 把老行按 id 拼回去并按 updatedAt 重排，
                 // 不能因为一次轻量刷新就把「查看全部」里的老会话丢掉。
-                val list = if (full && !wantFull) mergeSessionPage(fresh, _state.value.sessions) else fresh
+                // wantFull 拉的是 1000 行上限，服务端 total 可能更大（truncated=true）：
+                // 也走合并，避免用 1000 行覆盖掉之前翻页拿到的老会话。
+                val list = if (full && (!wantFull || page.truncated)) mergeSessionPage(fresh, _state.value.sessions) else fresh
                 rememberCwds(list)
                 seedReadAtIfEmpty(list)
                 _state.update {
                     it.copy(
                         sessions = list, sessionsLoading = false, serverOk = true,
-                        sessionsFull = full || list.size < SESSIONS_PAGE,
+                        sessionsTotal = page.total,
+                        // 「全量」现在看服务端 truncated，而不是靠「本页 < pageSize」猜：
+                        // total 恰好等于页大小时旧猜法会把还有更多的列表误判成已齐。
+                        sessionsFull = full || !page.truncated,
                         workspaces = mergeWorkspaces(list, prefs.workspaces),
                     )
                 }
@@ -868,18 +880,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun fetchAllSessions() {
-        val list = withContext(Dispatchers.IO) {
-            runCatching { ensureApi().sessions(limit = FULL_SESSIONS_LIMIT) }
-        }.getOrElse { err ->
-            _state.update { it.copy(error = err.message ?: "会话列表加载失败") }
-            return
+        // 服务端单页硬顶 1000：total 超过 1000 时靠 `before` 游标继续翻（最多 20 页 = 2 万条），
+        // 直到 truncated=false / 空页 / 游标不前进。这样「全量档」才是真的全量。
+        val merged = LinkedHashMap<String, SessionItem>()
+        var before: String? = null
+        var total = 0
+        var pages = 0
+        while (pages++ < 20) {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().sessions(limit = FULL_SESSIONS_LIMIT, before = before) }
+            }
+            val page = res.getOrElse { err ->
+                _state.update { it.copy(error = err.message ?: "会话列表加载失败") }
+                return
+            }
+            page.items.forEach { merged[it.id] = it }
+            total = page.total
+            val next = page.items.lastOrNull()?.updatedAt
+            if (!page.truncated || page.items.isEmpty() || next.isNullOrBlank() || next == before) break
+            before = next
         }
+        val list = merged.values.sortedWith(
+            compareByDescending<SessionItem> { it.updatedMs }.thenBy { it.id },
+        )
         lastSessionsFetchAt = System.currentTimeMillis()
         rememberCwds(list)
         _state.update {
             it.copy(
                 sessions = list,
-                sessionsFull = true,
+                sessionsTotal = if (total > 0) total else list.size,
+                sessionsFull = list.size >= total || total == 0,
                 sessionsLoading = false,
                 workspaces = mergeWorkspaces(list, prefs.workspaces),
             )
@@ -2947,6 +2977,8 @@ internal fun editResendPlan(
 
 private data class ConnectData(
     val sessions: List<SessionItem>,
+    val sessionsTotal: Int,
+    val sessionsTruncated: Boolean,
     val models: List<ModelInfo>,
     val thinking: ThinkingInfo?,
     /** `/v1/health` 的 `version`（「关于」段显示服务端版本）；旧服务端可能没有。 */

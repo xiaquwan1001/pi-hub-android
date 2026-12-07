@@ -561,7 +561,16 @@ class HubApi(@Volatile var cfg: HubConfig) {
         return execute(req("/v1/workspace?path=$encoded&list=1"))
     }
 
-    fun sessions(limit: Int? = null, before: String? = null): List<SessionItem> {
+    /** 一页会话 + 服务端全量口径（`total/truncated`；旧服务端没有时按本页大小兜底）。 */
+    data class SessionPage(
+        val items: List<SessionItem>,
+        /** 去重后的全局会话数（含 live 行）；旧服务端 = 本页条数。 */
+        val total: Int,
+        /** 本页之外还有会话（旧服务端 = 本页是否顶到 limit）。 */
+        val truncated: Boolean,
+    )
+
+    fun sessions(limit: Int? = null, before: String? = null): SessionPage {
         val q = buildList {
             if (limit != null) add("limit=$limit")
             if (!before.isNullOrBlank()) add("before=${URLEncoder.encode(before, "UTF-8")}")
@@ -592,7 +601,14 @@ class HubApi(@Volatile var cfg: HubConfig) {
         // 服务端旧版本会把同一 id 吐多次（不同项目目录下同名会话文件、
         // 子代理 artifact 被当会话：id 全变成 "transcript"）——
         // 重复 id 在 LazyColumn 里就是「Key was already used」硬崩，客户端必须自己兜底去重。
-        return out.distinctBy { it.id }
+        val items = out.distinctBy { it.id }
+        val hasServerFields = obj.has("total") || obj.has("truncated")
+        return SessionPage(
+            items = items,
+            total = if (obj.has("total")) obj.optInt("total", items.size) else items.size,
+            truncated = if (hasServerFields) obj.optBoolean("truncated", false)
+            else (limit != null && items.size >= limit),
+        )
     }
 
     /**

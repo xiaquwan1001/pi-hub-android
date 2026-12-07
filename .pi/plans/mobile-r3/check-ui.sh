@@ -635,6 +635,21 @@ else
   fail "32 工作区语义缺:$missing"
 fi
 
+# ---------- 33 会话列表分页契约（服务端 total/truncated + before 游标） ----------
+missing=""
+grep -qF 'data class SessionPage(' "$API" || missing="$missing Api:SessionPage"
+grep -qF 'val total: Int' "$API" && grep -qF 'val truncated: Boolean' "$API" || missing="$missing Api:total/truncated"
+grep -qF 'fun sessions(limit: Int? = null, before: String? = null): SessionPage' "$API" || missing="$missing Api:返回 SessionPage"
+grep -qF 'sessionsTotal = page.total' "$VM" || missing="$missing connect:未接 total"
+grep -qF 'sessionsFull = full || !page.truncated' "$VM" || missing="$missing refresh:未按 truncated 判全量"
+grep -qF 'ensureApi().sessions(limit = FULL_SESSIONS_LIMIT, before = before)' "$VM" || missing="$missing fetchAll:未翻 before 游标"
+grep -qF '已载入 ${st.sessions.size} / 共 ${st.sessionsTotal} 个会话' "$UI" || missing="$missing Ui:截断可见提示"
+if [ -z "$missing" ]; then
+  pass "33 会话列表分页契约（SessionPage.total/truncated + before 翻页 + 截断提示）"
+else
+  fail "33 会话列表分页契约缺:$missing"
+fi
+
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1
 [ "$SKIP" -ne 0 ] && exit 77

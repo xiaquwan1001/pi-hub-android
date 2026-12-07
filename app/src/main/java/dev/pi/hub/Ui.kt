@@ -1649,6 +1649,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         vm.expandWorkspace(ws)
                         scope.launch { drawerState.close() }
                     },
+                    onLoadAllSessions = { vm.loadAllSessions() },
                     onToggleCollapsed = { path -> vm.toggleWorkspaceCollapsed(path) },
                     onAddWorkspace = { showAddWorkspace = true },
                     onToggleAutoRead = { vm.toggleAutoRead() },
@@ -3968,6 +3969,7 @@ private fun DrawerContent(
     onShareSessions: () -> Unit,
     onDeleteSessions: () -> Unit,
     onExpandWorkspace: (Workspace) -> Unit,
+    onLoadAllSessions: () -> Unit,
     onToggleCollapsed: (String) -> Unit,
     onAddWorkspace: () -> Unit,
     onToggleAutoRead: () -> Unit,
@@ -4158,6 +4160,18 @@ private fun DrawerContent(
                 }
             )
             }
+        }
+        if (!st.sessionsFull && st.sessionsTotal > st.sessions.size) {
+            // 列表被服务端截断时的可见提示 + 加载入口（分页契约 total/truncated）。
+            Text(
+                "已载入 ${st.sessions.size} / 共 ${st.sessionsTotal} 个会话 · 点此加载全部",
+                fontSize = 11.sp,
+                color = c.secondary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onLoadAllSessions() }
+                    .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 8.dp),
+            )
         }
         HorizontalDivider(color = c.outline)
         if (st.sessionSelection) {
