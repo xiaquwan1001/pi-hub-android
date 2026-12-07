@@ -217,6 +217,9 @@ private val PH_FONT_SIZE = 14.sp
 /** 卡片/行底色的淡色叠层（非占位符）；原有 0.6f/0.7f 两个值合并到此常量。 */
 private const val SURFACE_TINT_ALPHA = 0.6f
 
+/** 过程组子行右侧的度量（思考字数 / 工具耗时）：同一次要色再淡一档，比左侧标签低一级视觉权重。 */
+private const val CHILD_METRIC_ALPHA = 0.72f
+
 /** 示例路径口径，与 Web `index.html` 的占位符一致（UI-CONVENTIONS §4）。 */
 private const val EXAMPLE_PATH = "/home/me/project"
 
@@ -918,11 +921,14 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     var deleteTarget by remember { mutableStateOf<SessionItem?>(null) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
     val localPathSources = remember(st.recentCwds, st.workspaces, st.serverWorkspaces, st.sessions, st.activeCwd, st.cwd) { pathSources(st) }
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { vm.addAttachment(it, true) }
-    }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { vm.addAttachment(it, false) }
+    // 附件多选：图片一次最多挑 4 张（必须与 Attachments.kt 的 MAX_IMAGE_ATTACHMENTS 一致，
+    // ActivityResult 契约只收字面量上限），文档可一次挑多个；真正的配额判定在 VM 里
+    // 逐条做（超出的跳过并给提示，不回退成单选）。
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
+    ) { uris -> vm.addAttachments(uris, true) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.addAttachments(uris, false)
     }
     // file-download-r1：API 26–28 的落盘出口（29+ 直存 MediaStore，不会走到这里）。
     // 用户在系统选择器里挑位置，Uri 回传给 VM 写入 cache 里的那份下载。
@@ -2137,6 +2143,10 @@ private fun MessageItem(
             val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.8f).dp
             var menuOpen by remember(msg.key) { mutableStateOf(false) }
             val press = remember(msg.key) { PressPointTracker() }
+            // 图片附件点开全屏看（mobile-r13 #3）：非 null = 正在看哪一张
+            var viewerTarget by remember(msg.key) { mutableStateOf<MessageAttachment?>(null) }
+            val images = msg.attachments.filter { it.isImage }
+            val docs = msg.attachments.filterNot { it.isImage }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Box {
                     // 「编辑并发送」（r11 F1）：气泡原地换成多行编辑器，提交 = 在这条 entryId 上
@@ -2162,32 +2172,62 @@ private fun MessageItem(
                                 onLongClick = { menuOpen = true },
                             ),
                     ) {
-                        Row(
-                            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Text(
-                                msg.text,
-                                fontSize = 16.sp,
-                                lineHeight = 25.sp,
-                                color = c.userText,
-                                maxLines = if (collapsed) 1 else Int.MAX_VALUE,
-                                overflow = if (collapsed) TextOverflow.Ellipsis else TextOverflow.Clip,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            // 折叠态行尾的「…」标记：告诉你这气泡是被自己收起的，再点就展开。
-                            if (collapsed) {
-                                Spacer(Modifier.width(2.dp))
-                                Text("…", fontSize = 13.sp, color = c.secondary)
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            // 已发图片：缩略图行（点了全屏可缩放查看）——发完不再只剩文字（r13 #3）
+                            if (images.isNotEmpty()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    images.forEach { att ->
+                                        UserAttachmentThumb(att, size = 72) { viewerTarget = att }
+                                    }
+                                }
+                                if (msg.text.isNotBlank()) Spacer(Modifier.height(8.dp))
                             }
-                            if (selected) {
-                                Spacer(Modifier.width(6.dp))
-                                Icon(
-                                    Icons.Outlined.CheckCircle,
-                                    contentDescription = "已选中",
-                                    tint = c.primary,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                            Row(verticalAlignment = Alignment.Top) {
+                                if (msg.text.isNotBlank()) {
+                                    Text(
+                                        msg.text,
+                                        fontSize = 16.sp,
+                                        lineHeight = 25.sp,
+                                        color = c.userText,
+                                        maxLines = if (collapsed) 1 else Int.MAX_VALUE,
+                                        overflow = if (collapsed) TextOverflow.Ellipsis else TextOverflow.Clip,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                }
+                                // 折叠态行尾的「…」标记：告诉你这气泡是被自己收起的，再点就展开。
+                                if (collapsed) {
+                                    Spacer(Modifier.width(2.dp))
+                                    Text("…", fontSize = 13.sp, color = c.secondary)
+                                }
+                                if (selected) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(
+                                        Icons.Outlined.CheckCircle,
+                                        contentDescription = "已选中",
+                                        tint = c.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            // 已发文档：文件名 chip（点了走 hub 下载/打开链路，没有路径就用本地 uri）
+                            if (docs.isNotEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                val docRefs = docs.map { it.asFileRef() }
+                                FileChipRow(docRefs, onOpen = { ref ->
+                                    val doc = docs.firstOrNull { it.asFileRef() == ref }
+                                    when {
+                                        doc == null -> Unit
+                                        doc.hubPath != null -> onOpenFile(
+                                            FileRef(raw = doc.hubPath, path = doc.hubPath, name = doc.name),
+                                        )
+                                        doc.uri != null && openLocalAttachment(context, doc.uri) -> Unit
+                                        else -> Toast.makeText(
+                                            context,
+                                            "附件已失效，无法打开：${doc.name}",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                })
                             }
                         }
                     }
@@ -2213,6 +2253,15 @@ private fun MessageItem(
                         )
                     }
                 }
+            }
+            // 全屏查看（r13 #3）：双指缩放 + 单指平移 + 点空白关闭；图已失效时给提示不崩
+            viewerTarget?.let { target ->
+                FullScreenImage(
+                    context = context,
+                    uri = target.uri,
+                    title = target.name,
+                    onDismiss = { viewerTarget = null },
+                )
             }
         }
 
@@ -2466,7 +2515,8 @@ private fun ProcessItem(
 
 /**
  * 过程组里的「思考」子行（mobile-r12 F5 主选）：组内**不再**是第二张同款折叠卡，而是
- * 「淡标签 + 字数 + 正文」的纯文本块（无底色、无圆角、缩进比工具卡浅一层）。
+ * 无底色无圆角的纯文本块，但与工具行保持**同一视觉规格**（r13 B）：13dp 专属图标 + 8dp 左缩进 +
+ * 12sp Medium 标签 + 右侧 11sp 度量 + 14dp 折叠箭头；展开正文再缩进一层到 20dp。
  *
  * 手势唯一化：
  * - 点标签行 = 只折叠/展开**这段**思考（长思考默认折 3 行，先给工具卡让位）
@@ -2491,25 +2541,41 @@ private fun ProcessReasoning(
     val long = text.length > REASONING_COLLAPSE_CHARS
     val toggle: () -> Unit = { override = !expanded }
     Column(Modifier.fillMaxWidth()) {
-        Row(
+        Column(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(6.dp))
                 .clickable(onClick = toggle)
-                .padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                // r13 B：与工具行**同一视觉规格** —— 同款顶端淡分隔线、8dp 左缩进、13dp 专属图标、
+                // 12sp Medium 标签、右侧 11sp 度量、14dp 折叠箭头。层级=组头卡 > 子行(8dp) > 正文(20dp)
+                .drawBehind {
+                    drawRect(
+                        color = c.outline.copy(alpha = 0.5f),
+                        size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()),
+                    )
+                }
+                .padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 5.dp),
         ) {
-            Text("思考", fontSize = 11.sp, color = c.secondary)
-            Spacer(Modifier.width(6.dp))
-            // 度量：比标签更淡一档 —— 与工具行右侧的「完成 · 3s」不在同一视觉权重上
-            Text("${text.length} 字", fontSize = 11.sp, color = c.outline)
-            Spacer(Modifier.weight(1f))
-            Icon(
-                if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                contentDescription = if (expanded) "收起这段思考" else "展开这段思考",
-                tint = c.outline,
-                modifier = Modifier.size(14.dp),
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.Psychology,
+                    contentDescription = null,
+                    tint = c.secondary,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(7.dp))
+                Text("思考", fontSize = 12.sp, color = c.secondary, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.width(6.dp))
+                // 度量：比标签淡一档 —— 与工具行右侧「完成 · 850ms」同一档 11sp
+                Text("${text.length} 字", fontSize = 11.sp, color = c.secondary.copy(alpha = CHILD_METRIC_ALPHA))
+                Spacer(Modifier.weight(1f))
+                Icon(
+                    if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (expanded) "收起这段思考" else "展开这段思考",
+                    tint = c.secondary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
         }
         if (expanded) {
             Text(
@@ -2523,10 +2589,15 @@ private fun ProcessReasoning(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onCollapse)
-                    .padding(top = 2.dp),
+                    // 与工具行展开内容**同一个文字起点**：工具行是 8dp 行缩进 + 20dp 内容缩进 = 28dp，
+                    // 思考行没有外层 8dp 包着，所以这里直接给 28dp（否则正文比工具输出左移 8dp，真机看得出不齐）
+                    .padding(start = 28.dp, end = 4.dp, top = 2.dp),
             )
             if (long && override == null) {
-                TextButton(onClick = toggle, contentPadding = PaddingValues(0.dp)) {
+                TextButton(
+                    onClick = toggle,
+                    contentPadding = PaddingValues(start = 28.dp, top = 0.dp, bottom = 0.dp),
+                ) {
                     Text("全文", fontSize = 11.sp, color = c.primary)
                 }
             }

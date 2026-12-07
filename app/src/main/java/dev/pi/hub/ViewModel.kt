@@ -376,6 +376,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var sessionRaw = ArrayList<String>()
     /** 更早一页的 key 上界：新一页的 key 落在 `[floor-size, floor)`，已有条目的 key 不变。 */
     private var olderKeyFloor = 0L
+    /**
+     * 当前会话的已发附件索引：「用户正文键」→ 该条消息的附件（mobile-r13 #3/#4）。
+     * 内存权威，跟 [SessionCache] 一起持久化；[applyEvent] 的 `user_message` 升级与历史重载都读它。
+     */
+    private var sentAttachments: Map<String, List<MessageAttachment>> = emptyMap()
 
     /**
      * 当前生效的 SSE 订阅（每次 [startSse] 重建，[stopSse] 置 null）。
@@ -1291,6 +1296,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         maybePruneCache()
         sessionRaw = ArrayList()
         olderKeyFloor = 0L
+        sentAttachments = emptyMap()
         viewModelScope.launch {
             // ① 本地缓存先上屏：打开用过的会话不再先等一轮网络（用户在设置里关掉缓存就走老路径）
             if (_state.value.cacheEnabled) {
@@ -1298,6 +1304,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching { historyCache.load(session.id) }.getOrNull()
                 }
                 if (_state.value.currentId != session.id) return@launch
+                if (cached != null) {
+                    // 附件索引先落地：下面的历史（缓存或网络）都要按它把附件贴回 user 气泡
+                    sentAttachments = cached.attachments
+                }
                 if (cached != null && cached.raw.isNotEmpty()) {
                     applyHistory(cached.raw, hasMore = cached.hasMore, fromCache = true)
                     refreshCacheStats()
@@ -1334,7 +1344,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun applyHistory(raw: List<String>, hasMore: Boolean, fromCache: Boolean) {
         sessionRaw = ArrayList(raw)
         olderKeyFloor = 0L
-        val parsed = parseHistoryMessages(sessionRaw, 1L)
+        val parsed = attachUserAttachments(parseHistoryMessages(sessionRaw, 1L), sentAttachments)
         nextKey.set((parsed.maxOfOrNull { it.key } ?: 0L) + 1)
         _state.update {
             it.copy(
@@ -1385,7 +1395,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 把一页更早的历史插到列表前面（key 落在已有 key 之下，见 [planOlderKeys]）。 */
     private fun applyOlderPage(id: String, page: HubApi.HistoryPage) {
-        val parsed = parseHistoryMessages(page.raw, 1L)
+        val parsed = attachUserAttachments(parseHistoryMessages(page.raw, 1L), sentAttachments)
         val plan = planOlderKeys(parsed.size, olderKeyFloor)
         val older = parsed.mapIndexed { i, m -> m.copy(key = plan.keys[i]) }
         olderKeyFloor = plan.floor
@@ -1426,11 +1436,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /* --------------------------- 会话本地缓存 --------------------------- */
 
-    /** 写缓存（开关关掉就什么都不做）；IO 上写，写完刷新用量。 */
+    /** 写缓存（开关关掉就什么都不做）；IO 上写，写完刷新用量。附件索引一并写。 */
     private fun saveCache(id: String, raw: List<String>, hasMore: Boolean, total: Int) {
-        if (!_state.value.cacheEnabled || raw.isEmpty()) return
+        if (!_state.value.cacheEnabled) return
+        val attachments = sentAttachments
+        if (raw.isEmpty() && attachments.isEmpty()) return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching { historyCache.save(id, raw, hasMore, total) } }
+            withContext(Dispatchers.IO) {
+                runCatching { historyCache.save(id, raw, hasMore, total, attachments) }
+            }
             refreshCacheStats()
         }
     }
@@ -1606,31 +1620,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         leaseJob = null
     }
 
-    fun addAttachment(uri: Uri, isImage: Boolean) {
+    /**
+     * 系统选择器回传的多个 Uri（多选）：先读元数据，再按 [planAttachmentAdds] 逐条入列。
+     * 超限的只跳过该条（不连坐整批已合格的），首个拒绝原因写进 `error`。
+     */
+    fun addAttachments(uris: List<Uri>, isImage: Boolean) {
+        if (uris.isEmpty()) return
         viewModelScope.launch {
-            val (name, size) = withContext(Dispatchers.IO) { queryFileMeta(getApplication(), uri) }
+            val metas = withContext(Dispatchers.IO) { uris.map { queryFileMeta(getApplication(), it) } }
             val st = _state.value
-            val imageCount = st.attachments.count { it.isImage }
-            if (isImage && imageCount >= 4) {
-                _state.update { it.copy(error = "最多一次发送 4 张图片") }
+            val plan = planAttachmentAdds(
+                existingImageCount = st.attachments.count { it.isImage },
+                existingTotalCount = st.attachments.size,
+                candidates = metas.map { (name, size) -> AttachmentCandidate(isImage, size, name) },
+            )
+            if (plan.accepted.isEmpty()) {
+                _state.update { it.copy(error = plan.error) }
                 return@launch
             }
-            if (!isImage && size > 32L * 1024 * 1024) {
-                _state.update { it.copy(error = "文件超过 32 MB：$name") }
-                return@launch
-            }
-            if (st.attachments.size >= 5) {
-                _state.update { it.copy(error = "一次最多 5 个附件") }
-                return@launch
-            }
-            _state.update {
-                it.copy(
-                    attachments = it.attachments + PendingAttachment(
-                        id = it.attachments.size.toLong() + System.currentTimeMillis() % 100000,
-                        uri = uri, name = name, isImage = isImage, size = size,
-                    ),
-                    error = null,
-                )
+            _state.update { s ->
+                val added = plan.accepted.map { i ->
+                    val (name, size) = metas[i]
+                    PendingAttachment(
+                        id = s.attachments.size.toLong() + i + System.currentTimeMillis() % 100000,
+                        uri = uris[i], name = name, isImage = isImage, size = size,
+                    )
+                }
+                // 收下成功时清掉上一轮错误（与单条时代一致）；有拒绝就把提示留着
+                s.copy(attachments = s.attachments + added, error = plan.error)
             }
         }
     }
@@ -1741,11 +1758,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(error = "还没有工作目录：先在设置里填默认工作目录，或从抽屉选一个工作区") }
             return
         }
-        val attachmentNote = atts.joinToString("") { "\n\n📎 ${it.name}" }
+        // 附件元数据留在客户端（mobile-r13 #3）：乐观气泡直接带上去，气泡里画缩略图/chip，
+        // 不再拼 `📎 name` 文本（那是 #4 双渲染的成因之一：与服务端 `[附件] /path` 回显永远不相等）。
+        val sentMeta = rememberSentAttachments(body, atts)
         val key = nextKey.incrementAndGet()
         _state.update {
             it.copy(
-                messages = it.messages + ChatMessage(key, "user", body + attachmentNote),
+                messages = it.messages + ChatMessage(key, "user", body, attachments = sentMeta),
                 attachments = emptyList(),
                 streaming = true, statusText = "正在连接…", error = null,
             )
@@ -1771,11 +1790,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (level.isNotBlank()) {
                     withContext(Dispatchers.IO) { runCatching { apiNow.setThinking(id, level) } }
                 }
-                val (promptText, images) = composePrompt(apiNow, body, atts) { status ->
+                val composed = composePrompt(apiNow, body, atts) { status ->
                     _state.update { it.copy(statusText = status) }
                 }
+                // 文档已上传 ⇒ 把 hub 路径回填到索引与气泡（chip 点开走现有下载/打开链路）
+                applyHubPaths(body, atts, composed.docPaths)
+                persistSentAttachments(id)
                 withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
-                    withContext(Dispatchers.IO) { apiNow.prompt(id, promptText, images) }
+                    withContext(Dispatchers.IO) { apiNow.prompt(id, composed.text, composed.images) }
                 } ?: run {
                     _state.update {
                         it.copy(
@@ -1801,13 +1823,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 图片/文档附件 → (promptText, images)。空闲发送与执行中排队发送共用，onStatus 由调用方决定是否显示。 */
+    /** [composePrompt] 的结果：发给服务端的文本 + 内联图片 + 文档上传后的 hub 路径（与文档附件同序）。 */
+    private data class ComposedPrompt(
+        val text: String,
+        val images: List<ImagePayload>,
+        val docPaths: List<String> = emptyList(),
+    )
+
+    /** 图片/文档附件 → [ComposedPrompt]。空闲发送与执行中排队发送共用，onStatus 由调用方决定是否显示。 */
     private suspend fun composePrompt(
         apiNow: HubApi,
         body: String,
         atts: List<PendingAttachment>,
         onStatus: (String) -> Unit,
-    ): Pair<String, List<ImagePayload>> {
-        if (atts.isEmpty()) return body to emptyList()
+    ): ComposedPrompt {
+        if (atts.isEmpty()) return ComposedPrompt(body, emptyList())
         onStatus("上传附件…")
         val imageAtts = atts.filter { it.isImage }
         val failures = ArrayList<String>()
@@ -1835,7 +1865,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (paths.isNotEmpty()) {
             promptText += paths.joinToString("") { "\n\n[附件] $it" }
         }
-        return promptText to images
+        return ComposedPrompt(promptText, images, paths)
+    }
+
+    /**
+     * 把这批附件的元数据记进当前会话的索引（正文键 → 附件），返回给乐观气泡用的一份。
+     * `uri` 存 `toString()`：要写进缓存 JSON，进程重启后也不持对象。
+     */
+    private fun rememberSentAttachments(body: String, atts: List<PendingAttachment>): List<MessageAttachment> {
+        if (atts.isEmpty()) return emptyList()
+        atts.forEach { persistReadPermission(it.uri) }
+        val meta = atts.map {
+            MessageAttachment(name = it.name, uri = it.uri.toString(), isImage = it.isImage, size = it.size)
+        }
+        sentAttachments = sentAttachments + (attachmentBodyKey(body) to meta)
+        return meta
+    }
+
+    /**
+     * 尽量把这批 Uri 的读权限变成**跨进程重启**有效的（`OpenDocument` 来源可以，相册 PickVisualMedia
+     * 通常不给持久授权）。拿不到只是重启后缩略图降级成 chip，**绝不当失败**（catch 后忽略）。
+     */
+    private fun persistReadPermission(uri: Uri) {
+        runCatching {
+            getApplication<Application>().contentResolver
+                .takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    /**
+     * 文档上传成功后把 hub 路径回填到索引与**最后一条** user 气泡（[paths] 与文档附件同序）。
+     * 按本地 uri 匹配，不按文件名（同名文件能同时选上）。
+     */
+    private fun applyHubPaths(body: String, atts: List<PendingAttachment>, paths: List<String>) {
+        if (paths.isEmpty()) return
+        val docs = atts.filterNot { it.isImage }
+        val byUri = docs.mapIndexedNotNull { i, att ->
+            paths.getOrNull(i)?.let { att.uri.toString() to it }
+        }.toMap()
+        if (byUri.isEmpty()) return
+        fun patch(list: List<MessageAttachment>) =
+            list.map { m -> byUri[m.uri]?.let { m.copy(hubPath = it) } ?: m }
+        val key = attachmentBodyKey(body)
+        sentAttachments = sentAttachments.mapValues { (k, v) -> if (k == key) patch(v) else v }
+        _state.update { s ->
+            val idx = s.messages.indexOfLast { it.role == "user" && attachmentBodyKey(it.text) == key }
+            if (idx < 0) {
+                s
+            } else {
+                s.copy(messages = s.messages.toMutableList().also { it[idx] = it[idx].copy(attachments = patch(it[idx].attachments)) })
+            }
+        }
+    }
+
+    /** 附件索引落盘（跟着会话缓存走；缓存关掉就不写，和正文一个口径）。 */
+    private fun persistSentAttachments(id: String) {
+        if (sentAttachments.isEmpty() || !_state.value.cacheEnabled) return
+        val index = sentAttachments
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { historyCache.patchAttachments(id, index) } }
+            refreshCacheStats()
+        }
     }
 
     /**
@@ -1849,11 +1939,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val apiNow = ensureApi()
-                val (promptText, images) = composePrompt(apiNow, body, atts) { }
+                // 排队这条路没有乐观气泡：索引先记上，等 user_message 回显到达时按正文键把附件挂上去
+                rememberSentAttachments(body, atts)
+                val composed = composePrompt(apiNow, body, atts) { }
+                applyHubPaths(body, atts, composed.docPaths)
+                persistSentAttachments(id)
                 withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
                     // 执行中发送：必须带 streamingBehavior=followUp，不然 pi 直接 409 prompt_rejected。
                     withContext(Dispatchers.IO) {
-                        apiNow.prompt(id, promptText, images, streamingBehavior = "followUp")
+                        apiNow.prompt(id, composed.text, composed.images, streamingBehavior = "followUp")
                     }
                 } ?: run {
                     // 排队失败不能把用户刚打的字吞掉：回填到该会话草稿（输入框由 Ui 的 draftRestore 接）。
@@ -2522,9 +2616,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "user_message" -> {
                 val text = e.optString("text")
                 if (text.isBlank()) return
-                if (_state.value.messages.lastOrNull()?.let { it.role == "user" && it.text == text } == true) return
-                _state.update {
-                    it.copy(messages = it.messages + ChatMessage(nextKey.incrementAndGet(), "user", text), streaming = true)
+                // 去重/升级看**剥掉附件尾注后的正文键**（`attachmentBodyKey`），不再整串比：
+                // 乐观气泡只剩正文、回显带 `[附件] /path`，整串比必不相等 ⇒ 同一条消息两条气泡（r13 #4）。
+                val before = _state.value.messages
+                val merged = mergeUserEcho(before, text, nextKey.incrementAndGet(), sentAttachments)
+                if (merged === before) return
+                _state.update { it.copy(messages = merged, streaming = true) }
+                // 回显里带回了文档路径而本地索引没有（缓存被清/关掉）⇒ 补一份进索引，重载历史时仍在
+                val incomingKey = attachmentBodyKey(text)
+                if (incomingKey !in sentAttachments) {
+                    val derived = attachmentsFromEchoTail(text)
+                    if (derived.isNotEmpty()) {
+                        sentAttachments = sentAttachments + (incomingKey to derived)
+                        _state.value.currentId?.let { persistSentAttachments(it) }
+                    }
                 }
             }
 

@@ -101,6 +101,24 @@ data class ModelInfo(
 
 data class ThinkingInfo(val level: String, val levels: List<String>, val model: String?)
 
+/**
+ * 一条**已发出**的用户附件的客户端元数据（mobile-r13 #3：发完不能只剩文字）。
+ *
+ * 放在 Api.kt 而不是 Attachments.kt：它只被 [ChatMessage] 持有、跟消息一起走 [SessionCache]，
+ * 不碰 Android 的 Uri/Picker（Attachments.kt 的 `PendingAttachment` 是发送前的候选，带 Uri）。
+ *
+ * [uri] 用字符串存（`content://` 的 `toString()`）：要能写进缓存 JSON，进程重启后也不持有对象。
+ * 相册来源通常拿不到持久授权 ⇒ 读不到时 UI 退化成 chip，不崩。
+ * [hubPath] 只有**文档**有（`composePrompt` 上传后的服务端路径），图片是内联 base64、没有路径。
+ */
+data class MessageAttachment(
+    val name: String,
+    val uri: String? = null,
+    val isImage: Boolean = false,
+    val size: Long = 0L,
+    val hubPath: String? = null,
+)
+
 data class ChatMessage(
     val key: Long,
     val role: String, // user | assistant | tool | toolResult | error
@@ -122,6 +140,8 @@ data class ChatMessage(
     val streaming: Boolean = false,
     /** 重连补状态帧里的 `elapsedMs`：工具已运行时长（前端只展示，不自己累加）。 */
     val elapsedMs: Long? = null,
+    /** 这条 user 消息带出去的附件（mobile-r13 #3）：气泡里画缩略图/chip，历史重载后仍在。 */
+    val attachments: List<MessageAttachment> = emptyList(),
 )
 
 data class Workspace(
@@ -1805,6 +1825,133 @@ class Prefs(context: Context) {
     private companion object {
         const val DEFAULT_CACHE_RETENTION_DAYS = 7
     }
+}
+
+/* ------------------- mobile-r13 #3/#4：用户消息的附件尾注与回显合并 ------------------- */
+
+/** 客户端乐观气泡的附件尾注前缀（`send()` 曾经拼的 `📎 name`）；现在只用于**剥**，不再拼。 */
+private const val ATTACHMENT_THUMB_PREFIX = "📎"
+
+/** 服务端回显里文档附件的尾注前缀（`composePrompt` 交给 `prompt` 的 `[附件] /path`）。 */
+private const val ATTACHMENT_PATH_PREFIX = "[附件]"
+
+private fun isAttachmentTailLine(line: String): Boolean {
+    val t = line.trim()
+    if (t.startsWith(ATTACHMENT_PATH_PREFIX)) return true
+    return t == ATTACHMENT_THUMB_PREFIX || t.startsWith("$ATTACHMENT_THUMB_PREFIX ")
+}
+
+/**
+ * 用户消息的「正文键」：剥掉尾部的 `📎 name` 行与 `[附件] /path` 行（连同它们前面的空行），只留正文。
+ *
+ * 同一条消息在客户端乐观气泡与服务端回显里文本不同（一个拼文件名、一个拼路径），整串比永远不等
+ * ⇒ 气泡渲染两遍。按这个键比，两边都归一成用户正文（mobile-r13 #4）。
+ * 只剥**尾部**：正文中间行着 `📎`/`[附件]` 的内容原样保留。
+ */
+internal fun attachmentBodyKey(text: String): String {
+    val lines = text.lines()
+    var end = lines.size
+    var stripped = false
+    while (end > 0) {
+        val line = lines[end - 1]
+        if (isAttachmentTailLine(line)) {
+            end--
+            stripped = true
+            continue
+        }
+        // 尾注前面的空行是拼接产物，一起剥；正文自己的行尾空行不动（stripped 为假时立刻停）
+        if (stripped && line.isBlank()) {
+            end--
+            continue
+        }
+        break
+    }
+    return lines.subList(0, end).joinToString("\n")
+}
+
+/**
+ * 从服务端回显文本里推断文档附件（`[附件] /path` 行）。
+ *
+ * 本地缓存被清掉/关掉时，路径是唯一还能点开的入口：没有索引就退回这里，名字取路径末段。
+ * 图片内联在 prompt 里、回显没有痕迹，只能靠 [sentAttachments] 索引补。
+ */
+internal fun attachmentsFromEchoTail(text: String): List<MessageAttachment> =
+    text.lines()
+        .map { it.trim() }
+        .filter { it.startsWith("$ATTACHMENT_PATH_PREFIX ") }
+        .map { it.removePrefix("$ATTACHMENT_PATH_PREFIX ").trim() }
+        .filter { it.isNotEmpty() }
+        .map { path ->
+            MessageAttachment(
+                name = path.substringAfterLast('/').ifBlank { path },
+                uri = null,
+                isImage = false,
+                size = 0L,
+                hubPath = path,
+            )
+        }
+
+/**
+ * 把附件元数据贴回历史里的 user 消息，并把服务端尾注从**展示**文本里剥掉（正文存 `sessionRaw`，不丢）。
+ * [index] 是当前会话的「正文键 → 附件」索引（内存 + [SessionCache]）；没索引时退回回显里的路径。
+ */
+internal fun attachUserAttachments(
+    messages: List<ChatMessage>,
+    index: Map<String, List<MessageAttachment>>,
+): List<ChatMessage> = messages.map { msg ->
+    if (msg.role != "user") {
+        msg
+    } else {
+        val key = attachmentBodyKey(msg.text)
+        val attachments = index[key]?.takeIf { it.isNotEmpty() } ?: attachmentsFromEchoTail(msg.text)
+        if (attachments.isEmpty()) msg else msg.copy(text = key, attachments = attachments)
+    }
+}
+
+/**
+ * 用回显里的 `[附件] /path` 补上本地附件缺失的 [MessageAttachment.hubPath]（按文件名对，图片不补）。
+ * 乐观气泡先上屏、上传路径后到：两边都住时以本地 uri 为准，只把 hub 路径补进去。
+ */
+internal fun withEchoPaths(
+    attachments: List<MessageAttachment>,
+    derived: List<MessageAttachment>,
+): List<MessageAttachment> {
+    if (attachments.isEmpty() || derived.isEmpty()) return attachments
+    return attachments.map { att ->
+        if (att.isImage || att.hubPath != null) att
+        else att.copy(hubPath = derived.firstOrNull { it.name == att.name }?.hubPath)
+    }
+}
+
+/**
+ * `user_message` 回显与已有气泡的合并（纯函数，单测在 `UserEchoMergeTest`）。
+ *
+ * 最后一条是 user 且正文键（[attachmentBodyKey]）相同 ⇒ **就地升级**那条（正文换成回显正文、
+ * 附件回填），不追加第二条；文本整串相等时也照旧丢掉（没有附件的普通消息就是这条路）。
+ * 正文键不同（两条不同的发言）⇒ 照常追加，绝不误并。
+ */
+internal fun mergeUserEcho(
+    messages: List<ChatMessage>,
+    text: String,
+    newKey: Long,
+    index: Map<String, List<MessageAttachment>> = emptyMap(),
+): List<ChatMessage> {
+    val incomingKey = attachmentBodyKey(text)
+    val attachments = index[incomingKey]?.takeIf { it.isNotEmpty() } ?: attachmentsFromEchoTail(text)
+    // 尾注剥掉后的展示正文；没有附件时原样展示（普通消息一个字都不改）
+    val display = if (attachments.isEmpty()) text else incomingKey
+    val last = messages.lastOrNull()
+    if (last != null && last.role == "user" &&
+        (last.text == text || attachmentBodyKey(last.text) == incomingKey)
+    ) {
+        val merged = last.copy(
+            text = display,
+            attachments = withEchoPaths(last.attachments.ifEmpty { attachments }, attachmentsFromEchoTail(text)),
+        )
+        // 重复帧（内容一字未变）原样返回：调用方据此不再发一次状态更新
+        return if (merged == last) messages else messages.dropLast(1) + merged
+    }
+    return messages + ChatMessage(newKey, "user", display, attachments = attachments)
 }
 
 /**

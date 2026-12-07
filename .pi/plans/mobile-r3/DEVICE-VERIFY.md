@@ -592,3 +592,58 @@ adb -s <serial> shell uiautomator dump /sdcard/u.xml && adb -s <serial> pull /sd
   （`r15-07` 绿点即证）；收尾截图前的十几分钟该域名从手机不通（`未连接服务器`），属链路抖动，不在本 lane 修。
 - 未验：搜索时「会话结果 + 工作区组同时出现」的组合图（只截了「只有工作区命中」的 `melodia`）；`DORMANT` 折叠状态的跨进程恢复（`rememberSaveable`，配置变更时保存、退出即丢，按 PLAN §1.4 不落 prefs）只做了代码与单测覆盖，没做旋屏/进程重建实测。
 - 老服务端（无 `/v1/workspaces`，404 → 空表）的真机退化没单独截：单测与 `Api.kt:854` 分支覆盖，UI 侧 `serverWorkspaces` 空表时行为与 0.14.1 相同。
+
+## mobile-r13 lane A：附件多选（真机 ELS-AN00 / MDX5T20730009849）
+
+- APK：release 同签名 `app/build/outputs/apk/release/app-release.apk`（v0.14.2，cert SHA256 `a40fefb9…`，
+  `install -r` Success，`lastUpdateTime=2026-12-07 18:54:33`）。**注意**：设备上装的是 release 签名包，
+  `install -r app-debug.apk` 会 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` ⇒ 真机取证必须走 `scripts/release-android.sh`。
+- 前置：测试图两张推到 `/sdcard/Pictures/r13/{a,b}.png` 并触发 media scan。
+- 证据链（`/tmp/pi-hub-ui-r3/r13-A-*.png`）：
+  1. `r13-A-01-home.png` 首屏；`r13-A-02-picker.png`：点附件→图片，落到 `com.android.documentsui`
+     （本机无 GMS photo picker，`PickMultipleVisualMedia` 契约按 fallback 走 `ACTION_OPEN_DOCUMENT typ=image/*`，
+     `dumpsys activity` 实测 `Intent { act=android.intent.action.OPEN_DOCUMENT typ=image/* ... }`）。
+  2. `r13-A-06-r13.png` 进入 `/sdcard/Pictures/r13`（两张图）。
+  3. `r13-A-07-selection.png` 长按进入选择模式：`已选择 1 项` + 顶部「选择」——单选契约不会有这个模式。
+  4. `r13-A-08-two-selected.png` 点第二张 → `已选择 2 项`（两张同时打勾）。
+  5. `r13-A-09-two-attached.png` 确认回 App：输入区并排出现 `a.png` / `b.png` 两张缩略图，各带 ×。
+- 结论：多选在真机（含无 GMS 的 fallback 路径）成立；配额（图片 ≤4、总 ≤5）由 `AttachmentLimitTest` 7 条单测守。
+- 收尾：附件已 ×× 清除；`/sdcard/Pictures/r13/` 两张测试图保留给 lane C 复用。
+
+## mobile-r13 lane B：思考行与工具行排版对齐（真机 ELS-AN00 / MDX5T20730009849）
+
+- APK：release 同签名，`sha256 5ad55df4b911…`（cert `a40fefb9…`），`install -r` Success。
+- 现场：打开 `~/pi-plugins` 会话「我们现在的自动化有关的插件被拆分成了什么」→ 展开
+  `过程 · 思考 + 12 个工具`（历史渲染走的就是同一个 `ProcessReasoning`，不需要新跑一轮）。
+- 证据 `/tmp/pi-hub-ui-r3/r13-B-13-final.png`：
+  - 思考行：`Psychology` 图标（与工具行 `Build` 图标**同一 x**）+ `思考` 12sp Medium + 右侧 `132 字`（比标签淡一档）+ 折叠箭头；
+  - 思考正文与工具输出（`Successfully replaced 2 block(s)…` / `Successfully wrote to…`）**同一文字起点 x**；
+  - 折叠箭头在折/展两态都在，底部「收起过程」入口仍在。
+- 过程中发现并修掉的一处真机错位（单测/静态门当时没抓住）：第一版正文给 20dp，
+  而工具行是「外层行 8dp + 展开内容 20dp = 28dp」⇒ 思考正文比工具输出左移 8dp。
+  已改 28dp，并把 gate B6 改成**算绝对起点**（`body_r == row_t + body_t`）而不是「两边都有 20dp」，
+  负控（stash 旧代码）实测 B6 会红（`8dp ≠ 28dp`）。
+- 副产物（不是本轮改动引起，与 r13 无关，先记录）：本轮真机过程中出现过
+  `拉取最新内容失败，先显示本地缓存：timeout` 与发送后卡在「正在连接…」，同一时段 hub 侧仍收到 prompt ⇒
+  手机走 tailnet 到 hub 的链路不稳（USB 路径可用 `adb reverse tcp:6768 tcp:6768`）。
+
+## mobile-r13 lane C：已发附件可看 + 双渲染修复（真机 ELS-AN00 / MDX5T20730009849）
+
+- APK：release 同签名 `sha256 79150e01be18…`（cert `a40fefb9…`），`install -r` Success。
+- 链路：本次真机走 `http://127.0.0.1:6768`（`adb reverse tcp:6768 tcp:6768`）。同一时段地址表里
+  `https://xuqianhui.tail7a2807.ts.net` 探测 **14985 ms（超时）**、`127.0.0.1:6768` **9 ms** ⇒
+  App 按健康/测速选路，未手工改用户地址表（地址页只是测速表 + 添加地址）。
+- 证据链（`/tmp/pi-hub-ui-r3/r13-C-*.png`）：
+  1. `r13-C-18-pre-send.png`：输入区两张图（h.png / g.png）挂上，多选入口（lane A 的契约）复用无障碍。
+  2. `r13-C-19-bubble.png`：发送后**只有一条**用户气泡，气泡内两张图缩略图 + 正文；下接 `过程 · 思考`（lane B 版式）与回复 `ok`
+     ⇒ #4 双渲染消失（修复前同一条会出现「一条带 `[附件]` 路径链接 + 一条只有 📎 文件名」两条）。
+  3. `r13-C-20-fullscreen.png` / `r13-C-22-fullscreen2.png`：点缩略图 → 全屏查看原图（黑底、右上 `×` 关闭，`×` 关得掉）。
+  4. `r13-C-23-doc-bubble.png`：文档附件渲染成 chip `r13-doc.txt`（文件图标 + 下载箭头），同样只有一条气泡；
+     这一轮的回复还证实服务端真的读到了内容（`已收到文档附件（2 行内容：r13 lane C doc test / line2）`）。
+  5. `r13-C-24-doc-sheet.png`：点 chip → 现有文件面板，路径 `~/.pi/uploads/mxd77mz9-bdd0b2-r13-doc.txt`，
+     `保存到下载 / 用其他应用打开 / 复制路径` 三项都在 ⇒ #3 的文档侧闭环。
+  6. `r13-C-25-reopen.png`：`am force-stop` + 重开 App，从抽屉重进该会话 ⇒ 两张缩略图与 `r13-doc.txt` chip **都还在**
+     （附件索引随 `SessionCache` 落盘，按正文键贴回历史）。
+- 测试物料（留在设备上，无副作用）：`/sdcard/Pictures/r13/{a,b}.png`、`/sdcard/Download/r13-doc.txt`。
+- 已知降级（LANE-C.md 风险节同口径）：相册来源的 `takePersistableUriPermission` 常拿不到，
+  进程重启后**缩略图**可能退化成文件名 chip（不崩）；文档恒有 hub 路径，不受影响。

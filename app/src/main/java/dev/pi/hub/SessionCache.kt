@@ -14,13 +14,15 @@ data class CacheStats(
     val isEmpty: Boolean get() = sessions <= 0
 }
 
-/** 一个会话的本地缓存：服务端原始消息 + 分页状态（`hasMore`/`total`）。 */
+/** 一个会话的本地缓存：服务端原始消息 + 分页状态（`hasMore`/`total`）+ 附件索引。 */
 internal data class CachedSession(
     val id: String,
     val raw: List<String>,
     val hasMore: Boolean,
     val total: Int,
     val savedAt: Long,
+    /** 「用户正文键 → 该条消息的附件」（mobile-r13 #3）：重进会话/重开 App 后气泡里还能看见缩略图/chip。 */
+    val attachments: Map<String, List<MessageAttachment>> = emptyMap(),
 ) {
     val oldestEntryId: String?
         get() = raw.firstOrNull()?.let { rawEntryId(it) }
@@ -47,19 +49,22 @@ internal class SessionCache(context: Context) {
         if (!f.isFile) return null
         val text = runCatching { f.readText() }.getOrNull() ?: return null
         val obj = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        val attachments = decodeAttachmentIndex(obj.optJSONObject("attachments"))
         val arr = obj.optJSONArray("messages") ?: return null
         val raw = ArrayList<String>(arr.length())
         for (i in 0 until arr.length()) {
             val m = arr.optJSONObject(i) ?: continue
             raw += m.toString()
         }
-        if (raw.isEmpty()) return null
+        // 只有附件索引、正文还没缓存（刚发完附件就去重开 App）也算一份可用缓存
+        if (raw.isEmpty() && attachments.isEmpty()) return null
         val cached = CachedSession(
             id = obj.optString("id", id),
             raw = raw,
             hasMore = obj.optBoolean("hasMore", false),
             total = obj.optInt("total", raw.size),
             savedAt = obj.optLong("savedAt", f.lastModified()),
+            attachments = attachments,
         )
         // 打开即「使用过」：刷新 mtime，别让它被当成长期未用淘汰掉。
         runCatching { f.setLastModified(System.currentTimeMillis()) }
@@ -67,8 +72,15 @@ internal class SessionCache(context: Context) {
     }
 
     /** 写入（原子替换：先写 `.tmp` 再 rename，进程被杀不会留下半截 JSON）。 */
-    fun save(id: String, raw: List<String>, hasMore: Boolean, total: Int) {
-        if (raw.isEmpty()) return
+    fun save(
+        id: String,
+        raw: List<String>,
+        hasMore: Boolean,
+        total: Int,
+        attachments: Map<String, List<MessageAttachment>> = emptyMap(),
+    ) {
+        // 正文与附件都没有 = 没什么可存（但只有附件时仍要写：见 [CachedSession.attachments]）
+        if (raw.isEmpty() && attachments.isEmpty()) return
         val kept = if (raw.size > MAX_RAW_MESSAGES) raw.takeLast(MAX_RAW_MESSAGES) else raw
         val obj = JSONObject()
             .put("v", CACHE_VERSION)
@@ -76,6 +88,7 @@ internal class SessionCache(context: Context) {
             .put("savedAt", System.currentTimeMillis())
             .put("hasMore", hasMore || kept.size < raw.size)
             .put("total", maxOf(total, kept.size))
+            .put("attachments", encodeAttachmentIndex(attachments))
             // 必须逐条 parse 成 JSONObject 再放进数组：JSONArray(List<String>) 会把每条当成
             // **字符串值**（二次编码），读回时 optJSONObject 全是 null ⇒ 缓存等于没写（实测踩过）。
             .put("messages", JSONArray(kept.map { JSONObject(it) }))
@@ -93,6 +106,21 @@ internal class SessionCache(context: Context) {
 
     fun remove(id: String) {
         runCatching { fileFor(id).delete() }
+    }
+
+    /**
+     * 只更新附件索引（发完附件时调）：正文缓存可能还没写入（新会话），不能因此丢掉附件元数据。
+     * 已有缓存就带上原正文重写一遍（[load] 会刷新 mtime，不影响淘汰口径）。
+     */
+    fun patchAttachments(id: String, attachments: Map<String, List<MessageAttachment>>) {
+        val cached = load(id)
+        save(
+            id = id,
+            raw = cached?.raw ?: emptyList(),
+            hasMore = cached?.hasMore ?: false,
+            total = cached?.total ?: 0,
+            attachments = attachments,
+        )
     }
 
     fun stats(nowMs: Long = System.currentTimeMillis()): CacheStats {
@@ -130,4 +158,48 @@ internal class SessionCache(context: Context) {
         /** 单会话缓存上限（原始消息条数）：再长就只留最近这些，并把 `hasMore` 置真。 */
         const val MAX_RAW_MESSAGES = 4000
     }
+}
+
+/**
+ * 附件索引 → JSON（`{"<正文键>":[{name,uri,isImage,size,hubPath}]}`）。
+ * 与消息缓存同一份文件（`history-cache/<id>.json` 的 `attachments` 字段），服务端协议一个字不动。
+ */
+internal fun encodeAttachmentIndex(index: Map<String, List<MessageAttachment>>): JSONObject {
+    val out = JSONObject()
+    for ((key, list) in index) {
+        if (list.isEmpty()) continue
+        val arr = JSONArray()
+        for (a in list) {
+            val o = JSONObject().put("name", a.name).put("isImage", a.isImage).put("size", a.size)
+            a.uri?.let { o.put("uri", it) }
+            a.hubPath?.let { o.put("hubPath", it) }
+            arr.put(o)
+        }
+        out.put(key, arr)
+    }
+    return out
+}
+
+/** 附件索引 ← JSON；字段缺/坏一律跳过（老缓存没有这个字段 ⇒ 空表，不当缓存损坏处理）。 */
+internal fun decodeAttachmentIndex(obj: JSONObject?): Map<String, List<MessageAttachment>> {
+    if (obj == null) return emptyMap()
+    val out = LinkedHashMap<String, List<MessageAttachment>>()
+    for (key in obj.keys()) {
+        val arr = obj.optJSONArray(key) ?: continue
+        val list = ArrayList<MessageAttachment>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.optString("name")
+            if (name.isEmpty()) continue
+            list += MessageAttachment(
+                name = name,
+                uri = if (o.isNull("uri")) null else o.optString("uri").takeIf { it.isNotEmpty() },
+                isImage = o.optBoolean("isImage", false),
+                size = o.optLong("size", 0L),
+                hubPath = if (o.isNull("hubPath")) null else o.optString("hubPath").takeIf { it.isNotEmpty() },
+            )
+        }
+        if (list.isNotEmpty()) out[key] = list
+    }
+    return out
 }

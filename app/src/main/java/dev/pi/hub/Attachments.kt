@@ -36,6 +36,63 @@ data class PendingAttachment(
     val size: Long,
 )
 
+/** 附件配额：一次最多 5 个附件、其中图片最多 4 张、文档单文件 ≤32 MB。 */
+internal const val MAX_ATTACHMENTS = 5
+internal const val MAX_IMAGE_ATTACHMENTS = 4
+internal const val MAX_ATTACHMENT_BYTES = 32L * 1024 * 1024
+
+/**
+ * 批量入列的单条候选：已经用 [queryFileMeta] 从 Uri 读出的元数据。
+ * 单独成纯值是为了让配额判定能在 JVM 单测里跑（`PendingAttachment` 持有 Android `Uri`）。
+ */
+internal data class AttachmentCandidate(val isImage: Boolean, val size: Long, val name: String)
+
+/** [planAttachmentAdds] 的结果：[accepted] 是候选下标（保持系统返回顺序），[error] 是首个拒绝原因。 */
+internal data class AttachmentPlan(val accepted: List<Int>, val error: String?)
+
+/**
+ * 单条附件配额判定：返回要显示给用户的错误文案，null = 可以收。
+ * 纯函数，ViewModel 与批量入列共用同一份口径。
+ */
+internal fun attachmentReject(
+    imageCount: Int,
+    totalCount: Int,
+    isImage: Boolean,
+    size: Long,
+    name: String,
+): String? = when {
+    isImage && imageCount >= MAX_IMAGE_ATTACHMENTS -> "最多一次发送 4 张图片"
+    !isImage && size > MAX_ATTACHMENT_BYTES -> "文件超过 32 MB：$name"
+    totalCount >= MAX_ATTACHMENTS -> "一次最多 5 个附件"
+    else -> null
+}
+
+/**
+ * 多选批量入列决策：按系统返回顺序逐条判定，超限的只跳过该条、不连坐整批已合格的；
+ * 首个拒绝原因作为提示返回（不静默丢）。
+ */
+internal fun planAttachmentAdds(
+    existingImageCount: Int,
+    existingTotalCount: Int,
+    candidates: List<AttachmentCandidate>,
+): AttachmentPlan {
+    val accepted = ArrayList<Int>(candidates.size)
+    var imageCount = existingImageCount
+    var totalCount = existingTotalCount
+    var error: String? = null
+    candidates.forEachIndexed { index, candidate ->
+        val reject = attachmentReject(imageCount, totalCount, candidate.isImage, candidate.size, candidate.name)
+        if (reject != null) {
+            if (error == null) error = reject
+        } else {
+            accepted += index
+            totalCount++
+            if (candidate.isImage) imageCount++
+        }
+    }
+    return AttachmentPlan(accepted, error)
+}
+
 data class ImagePayload(val base64: String, val mimeType: String)
 
 fun queryFileMeta(context: Context, uri: Uri): Pair<String, Long> {
