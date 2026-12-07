@@ -450,14 +450,18 @@ missing=""
 grep -qF 'onCollapse = collapse' "$PROC" || missing="$missing 思考正文可收起"
 grep -qF '收起过程' "$PROC" || missing="$missing 底部收起入口"
 grep -qF 'fun ProcessReasoning(' "$UI" || missing="$missing ProcessReasoning"
-# 单条助手的「思考过程」块（ReasoningBlock）：正文也要能点收起
-RB=$(mktemp)
-trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$RB"' EXIT
-awk '/private fun ReasoningBlock\(/,/^}/' "$UI" > "$RB"
-if grep -qF 'val toggle: () -> Unit' "$RB" && [ "$(grep -cF 'clickable(onClick = toggle)' "$RB")" -ge 2 ]; then
-  pass "25b 思考过程块标题行 + 正文都可折叠"
+# 思考行（ProcessReasoning）：标签行可折叠自己 + 正文可点（收起整组）+ 长思考默认折 3 行
+#（mobile-r12 F5 主选：思考进组，组外不再有第二个折叠头，故本节从旧的 ReasoningBlock 改判到这里）
+PR=$(mktemp)
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$PR"' EXIT
+awk '/private fun ProcessReasoning\(/,/^}/' "$UI" > "$PR"
+if grep -qF 'val toggle: () -> Unit' "$PR" \
+   && grep -qF 'clickable(onClick = toggle)' "$PR" \
+   && grep -qF 'clickable(onClick = onCollapse)' "$PR" \
+   && grep -qF 'REASONING_COLLAPSE_CHARS' "$PR"; then
+  pass "25b 思考行可折叠自己 + 正文可收起整组 + 长思考折叠阈值"
 else
-  fail "25b 思考过程块正文不可折叠（必须翻回标题行）"
+  fail "25b 思考行折叠/收起入口或折叠阈值缺失"
 fi
 if [ -z "$missing" ] && grep -qF 'onCollapse: () -> Unit' "$UI"; then
   pass "25 过程折叠有三处入口（标题行 / 思考正文 / 底部「收起过程」）"
@@ -514,6 +518,98 @@ if [ -z "$missing" ] && [ "${n_reach:-0}" -ge 12 ]; then
   pass "28 /v1/reach 建议地址接线齐全（纯函数 + 单测 $n_reach 条 + 设置页入口）"
 else
   fail "28 /v1/reach 接线缺:$missing（@Test=$n_reach<12）"
+fi
+
+# 29) 回答末尾快捷操作行（mobile-r12 F1）+ 顶栏全局自动朗读开关（mobile-r12 F2）
+#     口径：只有「轮内最后一条已落定的回答」才挂（不是每条 / 不是底栏常驻），六个键齐，
+#     用量标识来自本轮口径的纯函数，顶栏朗读开关与新对话同一行。
+TURN_UI="$REPO/app/src/main/java/dev/pi/hub/TurnActions.kt"
+TURN_TEST="$REPO/app/src/test/java/dev/pi/hub/TurnActionsTest.kt"
+missing=""
+[ -f "$TURN_UI" ] || missing="$missing TurnActions.kt"
+grep -qF 'internal fun turnTails(' "$TURN_UI" 2>/dev/null || missing="$missing turnTails"
+grep -qF 'internal fun turnUsageChips(' "$TURN_UI" 2>/dev/null || missing="$missing turnUsageChips"
+grep -qF 'private fun ReplyQuickActions(' "$UI" || missing="$missing ReplyQuickActions"
+# 挂点唯一：MessageItem 里只有 tail != null 一处调用（不是每条都挂、不在底栏）
+n_qk=$(grep -c 'ReplyQuickActions(' "$UI")
+[ "$n_qk" = "2" ] || missing="$missing ReplyQuickActions 调用点=$n_qk≠2(定义+1处)"
+# 六个键的 contentDescription 文案
+for label in '"复制"' '"转发"' '"朗读"' '"用量统计"' '"分叉会话"' '"回滚编辑"'; do
+  awk '/private fun ReplyQuickActions\(/,/^}/' "$UI" | grep -qF "$label" || missing="$missing 键$label"
+done
+# 顶栏：自动朗读开关在 ChatTopBar 内、且与新对话同一 Row
+grep -qF 'onToggleAutoRead: () -> Unit,' "$UI" || missing="$missing ChatTopBar:autoRead"
+grep -qF 'onToggleAutoRead = { vm.toggleAutoRead() }' "$UI" || missing="$missing 顶栏接线"
+if [ -f "$TURN_TEST" ]; then
+  n_turn=$(grep -c '@Test' "$TURN_TEST")
+  [ "${n_turn:-0}" -ge 6 ] || missing="$missing 单测@Test=$n_turn<6"
+else
+  missing="$missing TurnActionsTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "29 回答末尾快捷操作行（6 键 + 本轮用量标识 + 顶栏朗读开关，单测 $n_turn 条）"
+else
+  fail "29 回答末尾快捷操作行缺:$missing"
+fi
+
+# 30) 阅读焦点锚定（mobile-r12 F3）+ 回会话拍底（F4）：没贴底时新内容不许拉动阅读位置
+ANCHOR_UI="$REPO/app/src/main/java/dev/pi/hub/ReadAnchor.kt"
+ANCHOR_TEST="$REPO/app/src/test/java/dev/pi/hub/ReadAnchorTest.kt"
+missing=""
+[ -f "$ANCHOR_UI" ] || missing="$missing ReadAnchor.kt"
+grep -qF 'internal fun anchorAction(' "$ANCHOR_UI" 2>/dev/null || missing="$missing anchorAction"
+grep -qF 'internal fun shouldSnapOnResume(' "$ANCHOR_UI" 2>/dev/null || missing="$missing shouldSnapOnResume"
+grep -qF 'anchorAction(held, frame.itemKey' "$UI" || missing="$missing Ui.kt:锚定接线"
+grep -qF 'listState.scrollToItem(idx, action.anchor.offsetPx)' "$UI" || missing="$missing Ui.kt:纠偏滚动"
+grep -qF 'shouldSnapOnResume(pausedCount, msgCountRef)' "$UI" || missing="$missing Ui.kt:回前台拍底"
+grep -qF 'LaunchedEffect(st.currentId, reversed.size)' "$UI" || missing="$missing Ui.kt:切会话拍底"
+if [ -f "$ANCHOR_TEST" ]; then
+  n_anchor=$(grep -c '@Test' "$ANCHOR_TEST")
+  [ "${n_anchor:-0}" -ge 8 ] || missing="$missing 单测@Test=$n_anchor<8"
+else
+  missing="$missing ReadAnchorTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "30 阅读焦点锚定（key 锚 + 切会话/回前台拍底，单测 $n_anchor 条）"
+else
+  fail "30 阅读焦点锚定缺:$missing"
+fi
+
+# 31) 过程区层级（mobile-r12 F5 主选，审计见 .pi/plans/mobile-r3/PROCESS-UI-AUDIT.md）
+#     口径：组头是唯一「有底色+圆角」的折叠头；组体无底色 + 左侧竖线 + 缩进；思考行是组内纯文本块
+#     （字号小于组头、字数用更淡色）；工具卡缩进更深 + 有分隔线；带思考的 assistant 折进组、正文单独成条。
+missing=""
+# 1) 组外不再有第二个折叠头
+grep -qF 'ReasoningBlock' "$UI" && missing="$missing Ui.kt:仍存在 ReasoningBlock"
+grep -qF 'private fun ProcessReasoning(' "$UI" || missing="$missing ProcessReasoning"
+awk '/private fun ProcessItem\(/,/^\/\*\*$/' "$UI" > /tmp/ci31-proc.txt
+[ "$(grep -c 'Surface(' /tmp/ci31-proc.txt)" = "1" ] || missing="$missing 组内折叠卡数≠1"
+grep -qF 'drawBehind' /tmp/ci31-proc.txt || missing="$missing 组体缺竖线"
+grep -qF 'padding(start = 9.dp, top = 6.dp)' /tmp/ci31-proc.txt || missing="$missing 组体缩进"
+# 2) 思考行（组内子行）：小字号 + 淡色字数（度量比标签更淡一档）
+awk '/private fun ProcessReasoning\(/,/^}/' "$UI" > /tmp/ci31-rea.txt
+grep -qF 'fontSize = 11.sp, color = c.secondary' /tmp/ci31-rea.txt || missing="$missing 思考标签字号"
+grep -qF 'color = c.outline' /tmp/ci31-rea.txt || missing="$missing 思考字数未降权"
+# 3) 工具卡：更深缩进 + 分隔线
+grep -qF 'private fun ToolRow(' "$UI" || missing="$missing ToolRow"
+awk '/private fun ToolRow\(/,/^}/' "$UI" > /tmp/ci31-tool.txt
+grep -qF 'padding(start = 8.dp' /tmp/ci31-tool.txt || missing="$missing 工具卡缩进"
+grep -qF 'drawBehind' /tmp/ci31-tool.txt || missing="$missing 工具卡分隔线"
+# 4) 纯函数：思考并入组 + 键不撞车 + 运行中标题前缀
+VM="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+grep -qF 'msg.role == "assistant" && msg.reasoning.isNotBlank()' "$VM" || missing="$missing ViewModel:思考进组"
+grep -qF 'key = -pending.first().key' "$VM" || missing="$missing ViewModel:负号命名空间"
+grep -qF 'val turnKey: Long = 0L' "$VM" || missing="$missing ViewModel:group.turnKey"
+grep -qF 'return "过程 · $tail"' "$VM" || missing="$missing ViewModel:运行中标题前缀"
+# 5) 单测：新语义（组+正文、键唯一、阈值常量）
+PGT="$REPO/app/src/test/java/dev/pi/hub/ProcessGroupTest.kt"
+for t in 'itemKeysAreUnique' 'finalAnswerThinkingSitsInsideTheGroupBeforeTheText' 'reasoningCollapseThresholdIsNamedConstant'; do
+  grep -qF "fun $t(" "$PGT" || missing="$missing 单测:$t"
+done
+if [ -z "$missing" ]; then
+  pass "31 过程区层级（组头唯一折叠卡 / 组体竖线+缩进 / 思考行降级 / 工具卡更深 / 思考进组）"
+else
+  fail "31 过程区层级缺:$missing"
 fi
 
 echo "fails=$FAIL skips=$SKIP"

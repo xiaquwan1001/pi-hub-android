@@ -37,12 +37,17 @@ class ProcessGroupTest {
     }
 
     @Test
-    fun plainAnswerStaysSingle() {
+    fun answerWithThinkingSplitsIntoGroupPlusText() {
+        // mobile-r12 F5（主选）：思考进「过程」组，正文单独成条 —— 组外不再出现第二个折叠头。
         val u = msg("user", "你好")
         val a = msg("assistant", "答案", reasoning = "想了想")
         val items = buildDisplayItems(listOf(u, a), streaming = false)
-        assertEquals(listOf(u.key, a.key), items.map { it.key })
-        assertTrue(process(items).isEmpty())
+        assertEquals(listOf(u.key, -a.key, a.key), items.map { it.key })
+        val group = process(items).single()
+        assertEquals(listOf(a.key), group.messages.map { it.key })
+        assertEquals(1, group.reasoningCount)
+        assertEquals("过程 · 思考", processLabel(group))
+        assertEquals(a.key, singles(items).last().key)
     }
 
     @Test
@@ -59,8 +64,8 @@ class ProcessGroupTest {
         assertEquals(listOf(u.key, answer.key), singles(items).map { it.key })
 
         val group = process(items).single()
-        // 组 key = 组内首条消息 key：LazyColumn 位置稳定，不随组内条数变化
-        assertEquals(think.key, group.key)
+        // 组 key = -组内首条消息 key（负数命名空间）：LazyColumn 位置稳定，且与正文消息 key 不撞车
+        assertEquals(-think.key, group.key)
         assertEquals(listOf(think.key, call.key, result.key), group.messages.map { it.key })
         assertEquals(1, group.toolCount)
         assertEquals(1, group.reasoningCount)
@@ -78,6 +83,7 @@ class ProcessGroupTest {
         val items = buildDisplayItems(listOf(call, result, answer), streaming = false)
         val group = process(items).single()
         assertEquals(listOf(call.key, result.key), group.messages.map { it.key })
+        assertEquals(-call.key, group.key)
         assertEquals(1, group.toolCount)
         assertEquals(0, group.reasoningCount)
         assertEquals("过程 · 1 个工具", processLabel(group))
@@ -89,7 +95,8 @@ class ProcessGroupTest {
         val items = buildDisplayItems(listOf(msg("user", "跑一下"), call), streaming = true)
         val group = process(items).single()
         assertTrue(group.active)
-        assertEquals("运行 bash…", processRunningLabel(group))
+        // 运行中标题也带固定前缀「过程 · 」，结束时不会因首字符变化而让行宽跳一下
+        assertEquals("过程 · 运行 bash…", processRunningLabel(group))
     }
 
     @Test
@@ -111,12 +118,14 @@ class ProcessGroupTest {
     }
 
     @Test
-    fun blankAssistantWithReasoningAtTailIsSingle() {
-        // 只有思考、正文还没来：旧体验是能直接看到思考流，不能在「过程」标签里被折叠掉。
+    fun blankAssistantWithReasoningAtTailIsActiveGroup() {
+        // 只有思考、正文还没来：折进「过程」组（运行中默认展开，思考流照样可见）。
         val think = msg("assistant", reasoning = "推理中", streaming = true)
         val items = buildDisplayItems(listOf(msg("user", "hi"), think), streaming = true)
-        assertTrue(process(items).isEmpty())
-        assertEquals(think.key, singles(items).last().key)
+        val group = process(items).single()
+        assertEquals(listOf(think.key), group.messages.map { it.key })
+        assertTrue(group.active)
+        assertEquals("过程 · 思考中…", processRunningLabel(group))
     }
 
     @Test
@@ -150,7 +159,7 @@ class ProcessGroupTest {
         val onlyResult = msg("toolResult", "孤立输出")
         val group = process(buildDisplayItems(listOf(onlyResult), streaming = false)).single()
         assertEquals("过程", processLabel(group))
-        assertEquals("思考中…", processRunningLabel(group))
+        assertEquals("过程 · 思考中…", processRunningLabel(group))
     }
 
     @Test
@@ -168,6 +177,40 @@ class ProcessGroupTest {
                 is DisplayItem.Process -> it.group.messages
             }
         }
-        assertEquals(msgs.map { it.key }, shown.map { it.key })
+        // 带思考的 assistant 会同时以「组内思考」和「组外正文」出现，故用「每条至少出现一次」判
+        assertEquals(msgs.map { it.key }, shown.map { it.key }.distinct())
+    }
+
+    @Test
+    fun itemKeysAreUnique() {
+        // 组 key 是负数命名空间：正文非空的 assistant 同时在组里和组外，正负号保证 LazyColumn 不撞 key
+        val u = msg("user", "q")
+        val a = msg("assistant", "答案", reasoning = "想了很久")
+        val b = msg("assistant", "追问后", reasoning = "再想")
+        val items = buildDisplayItems(listOf(u, a, b), streaming = false)
+        val keys = items.map { it.key }
+        assertEquals(keys.size, keys.distinct().size)
+    }
+
+    @Test
+    fun finalAnswerThinkingSitsInsideTheGroupBeforeTheText() {
+        // 用户看到的那一幕：`过程 · 思考 + 1 个工具` 之后紧跟 `思考过程 N 字` 两个折叠头。
+        // 现在压成一个：思考在组里（末位），正文在组外。
+        val u = msg("user", "q")
+        val think = msg("assistant", "", reasoning = "先想")
+        val call = msg("tool", toolName = "bash", toolDone = true)
+        val answer = msg("assistant", "正文", reasoning = "写之前的最后思考")
+        val items = buildDisplayItems(listOf(u, think, call, answer), streaming = false)
+        assertEquals(1, process(items).size)
+        val group = process(items).single()
+        assertEquals(listOf(think.key, call.key, answer.key), group.messages.map { it.key })
+        assertEquals(2, group.reasoningCount)
+        assertEquals(listOf(u.key, answer.key), singles(items).map { it.key })
+    }
+
+    @Test
+    fun reasoningCollapseThresholdIsNamedConstant() {
+        assertEquals(600, REASONING_COLLAPSE_CHARS)
+        assertTrue(REASONING_COLLAPSED_LINES >= 2)
     }
 }

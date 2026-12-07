@@ -3001,11 +3001,15 @@ internal sealed interface DisplayItem {
  * 只影响展示：messages 本身一条不丢，分叉/分享/选择仍按原消息走。
  */
 internal data class ProcessGroup(
+    /** LazyColumn 稳定 key：**负数命名空间**（`-首条消息 key`），与 `DisplayItem.Single` 的正数消息 key
+     * 不可能撞车——正文非空的 assistant 会同时出现在组里（只贡献思考）和组外（正文），两边 key 都取自它。 */
     val key: Long,
     val messages: List<ChatMessage>,
     val toolCount: Int,
     val reasoningCount: Int,
     val active: Boolean,
+    /** 该组所属轮的 key（轮首条消息 key）：轮次多选/分享按轮走，不能拿组 key 去查。 */
+    val turnKey: Long = 0L,
 )
 
 /**
@@ -3019,32 +3023,48 @@ internal fun buildDisplayItems(messages: List<ChatMessage>, streaming: Boolean):
     val out = ArrayList<DisplayItem>()
     val pending = ArrayList<ChatMessage>()
     val lastKey = messages.lastOrNull()?.key
+    var turnKey = messages.firstOrNull()?.key ?: 0L
 
     fun flush() {
         if (pending.isEmpty()) return
+        // assistant_start 刚建出来（正文与思考都还空）：此刻它就是「正在写的回答」，
+        // 不成组，否则会先闪一个空的「过程」标签。
+        if (pending.all { it.role == "assistant" && it.text.isBlank() && it.reasoning.isBlank() }) {
+            pending.forEach { out += DisplayItem.Single(it) }
+            pending.clear()
+            return
+        }
         out += DisplayItem.Process(
             ProcessGroup(
-                key = pending.first().key,
+                key = -pending.first().key,
                 messages = pending.toList(),
                 toolCount = pending.count { it.role == "tool" },
                 reasoningCount = pending.count { it.reasoning.isNotBlank() },
                 active = streaming && pending.last().key == lastKey,
+                turnKey = turnKey,
             )
         )
         pending.clear()
     }
 
     messages.forEach { msg ->
-        val isProcess = when (msg.role) {
-            "tool", "toolResult" -> true
-            "assistant" -> msg.text.isBlank() && msg.key != lastKey
-            else -> false
-        }
-        if (isProcess) {
-            pending += msg
-        } else {
-            flush()
-            out += DisplayItem.Single(msg)
+        if (msg.role == "user") turnKey = msg.key
+        when {
+            // 工具调用 / 工具输出：折叠进当前「过程」组
+            msg.role == "tool" || msg.role == "toolResult" -> pending += msg
+            // 正文还空着的 assistant（含正在写的尾条）：思考流式可见，仍折在组里
+            msg.role == "assistant" && msg.text.isBlank() -> pending += msg
+            // 正文非空但带思考（mobile-r12 F5「主选」）：**思考进组**，正文单独成条。
+            // 这样组外不再出现第二个折叠头（原来是「过程组 + 紧随其后的思考块」两个同款头）。
+            msg.role == "assistant" && msg.reasoning.isNotBlank() -> {
+                pending += msg
+                flush()
+                out += DisplayItem.Single(msg)
+            }
+            else -> {
+                flush()
+                out += DisplayItem.Single(msg)
+            }
         }
     }
     flush()
@@ -3059,10 +3079,14 @@ internal fun processLabel(group: ProcessGroup): String {
     return if (parts.isEmpty()) "过程" else "过程 · " + parts.joinToString(" + ")
 }
 
-/** 运行中的实时标题：最后一个未完成的工具名 → `运行 bash…`；否则 `思考中…`。 */
+/**
+ * 运行中的实时标题：固定前缀 `过程 · `（与结束后的 `过程 · 思考 + N 个工具` 对齐，
+ * 免得结束时首字符与行宽突然跳变）+ `运行 bash…` / `思考中…`。
+ */
 internal fun processRunningLabel(group: ProcessGroup): String {
     val running = group.messages.lastOrNull { it.role == "tool" && !it.toolDone }
-    return if (running != null) "运行 ${running.toolName?.takeIf { it.isNotBlank() } ?: "tool"}…" else "思考中…"
+    val tail = if (running != null) "运行 ${running.toolName?.takeIf { it.isNotBlank() } ?: "tool"}…" else "思考中…"
+    return "过程 · $tail"
 }
 
 /** 分享内容里单条消息对应的 markdown 行；工具调用折叠成一行，其他角色跳过。 */

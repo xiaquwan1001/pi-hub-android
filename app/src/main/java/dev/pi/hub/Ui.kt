@@ -50,6 +50,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.CallSplit
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -106,12 +108,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -149,6 +153,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1627,6 +1634,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 Column {
                     ChatTopBar(
                         title = st.currentTitle.ifBlank { "Pi" },
+                        autoRead = st.autoRead,
+                        onToggleAutoRead = { vm.toggleAutoRead() },
                         onMenu = { scope.launch { drawerState.open() } },
                         onNew = { vm.newChat(null) },
                     )
@@ -1905,13 +1914,16 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
 @Composable
 private fun ChatTopBar(
     title: String,
+    autoRead: Boolean,
+    onToggleAutoRead: () -> Unit,
     onMenu: () -> Unit,
     onNew: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    // PLAN ui-r11 E3：只留 菜单 / 标题 / 新对话一行。原来的副行（cwd · model · status + 连接状态点 +
+    // PLAN ui-r11 E3：只留 菜单 / 标题 / 自动朗读 / 新对话一行。原来的副行（cwd · model · status + 连接状态点 +
     // 状态 spinner）整行删除：它是常驻固定栏，把首屏消息区挤掉一行多的高度；
-    // 连接状态点在抽屉底部「服务器设置」行已经有，自动朗读入口移到抽屉 ⋯ 菜单（保持可达）。
+    // mobile-r12 F2：全局自动朗读开关回到顶栏（新建对话左边），不再只能从抽屉 ⋯ 菜单进——
+    // 它是「每次回答都念出来」的高频开关，藏在两层菜单后面等于不可用。
     Column(Modifier.fillMaxWidth().background(c.surface).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
@@ -1930,6 +1942,13 @@ private fun ChatTopBar(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
+            IconButton(onClick = onToggleAutoRead) {
+                Icon(
+                    if (autoRead) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
+                    contentDescription = if (autoRead) "自动朗读：开" else "自动朗读：关",
+                    tint = if (autoRead) c.primary else c.secondary,
+                )
+            }
             IconButton(onClick = onNew) {
                 Icon(Icons.Outlined.Add, contentDescription = "新对话", tint = c.onBackground)
             }
@@ -2423,6 +2442,8 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
         buildTurns(st.messages).forEach { (turnKey, msgs) -> msgs.forEach { map[it.key] = turnKey } }
         map
     }
+    // 回答末尾快捷操作行的落点（mobile-r12 F1）：只有「轮内最后一条有正文、且已落定」的回答才挂。
+    val tailsByMsg = remember(st.messages, st.streaming) { turnTails(st.messages, st.streaming) }
     val last = st.messages.lastOrNull()
     // reverseLayout：第 0 项就是最底部，长回答流式增长时仍贴着底边。
     //
@@ -2447,6 +2468,76 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     // 用户刚发出自己那条（r10 F7）：无论之前滚到哪，都把列表拍回底部（终端式「焦点回到底部」）。
     LaunchedEffect(snapToBottom) {
         if (snapToBottom > 0 && reversed.isNotEmpty()) runCatching { listState.scrollToItem(0) }
+    }
+    // 切换会话就回到底部（mobile-r12 F4）：listState 是整屏共用的一份，不主动归位就会停在
+    // 上一个会话（或上一次）滚到的 index 上 —— 用户看到的不是最新那条回答。
+    var snappedFor by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(st.currentId, reversed.size) {
+        val id = st.currentId ?: return@LaunchedEffect
+        if (reversed.isEmpty() || snappedFor == id) return@LaunchedEffect
+        snappedFor = id
+        runCatching { listState.scrollToItem(0) }
+    }
+    // 离开 App 去了别处、期间 AI 又写了一轮：回来拍回底部（停在「上次读到的位置」会让人以为没新东西）。
+    val msgCountRef by rememberUpdatedState(st.messages.size)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var pausedCount by remember { mutableStateOf<Int?>(null) }
+    var resumeSnap by remember { mutableStateOf(0) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> pausedCount = msgCountRef
+                Lifecycle.Event.ON_RESUME -> {
+                    if (shouldSnapOnResume(pausedCount, msgCountRef)) resumeSnap++
+                    pausedCount = null
+                }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(resumeSnap) {
+        if (resumeSnap > 0 && reversed.isNotEmpty()) runCatching { listState.scrollToItem(0) }
+    }
+    // 阅读焦点锚定（mobile-r12 F3）：没贴底时，下方新插入的条目/长高的过程段**不得**把读着的
+    // 那段顶走。LazyColumn 只记得「第几条可见 + 偏移」，不知道「哪条消息」；所以这里拿消息 key
+    // 当锚：位置一变（且不是用户自己在滚）就把同一条放回原偏移。贴底时不锚，交给跟随逻辑。
+    val reversedRef by rememberUpdatedState(reversed)
+    LaunchedEffect(listState) {
+        var held: ReadAnchor? = null
+        var misses = 0
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val first = info.visibleItemsInfo.firstOrNull()
+            AnchorFrame(
+                itemKey = first?.key,
+                offsetPx = first?.offset ?: 0,
+                atBottom = shouldFollowBottom(
+                    listState.firstVisibleItemIndex,
+                    listState.firstVisibleItemScrollOffset,
+                ),
+                scrolling = listState.isScrollInProgress,
+            )
+        }.collect { frame ->
+            when (val action = anchorAction(held, frame.itemKey, frame.offsetPx, frame.atBottom, frame.scrolling)) {
+                is AnchorAction.Rebase -> {
+                    held = action.anchor
+                    misses = 0
+                }
+                is AnchorAction.Restore -> {
+                    val idx = reversedRef.indexOfFirst { it.key == action.anchor.key }
+                    // 连试两次都放不回去（被钳位：目标偏移物理上达不到）就认当前落点，不无限重试。
+                    if (idx < 0 || misses >= 2) {
+                        held = frame.itemKey?.let { ReadAnchor(it, frame.offsetPx) }
+                        misses = 0
+                    } else {
+                        misses++
+                        runCatching { listState.scrollToItem(idx, action.anchor.offsetPx) }
+                    }
+                }
+            }
+        }
     }
     LaunchedEffect(followSignal) {
         followSignal.collect {
@@ -2516,7 +2607,8 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
         items(reversed, key = { it.key }) { item ->
             val turnKey = turnKeyByMsg[when (item) {
                 is DisplayItem.Single -> item.msg.key
-                is DisplayItem.Process -> item.group.key
+                // 组 key 是负数命名空间（见 ProcessGroup.key），轮 key 单独带在 group 上
+                is DisplayItem.Process -> item.group.turnKey
             }]
             val onSelectTurn: (() -> Unit)? = when {
                 turnKey == null -> null
@@ -2540,6 +2632,8 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                     onSpeak = { vm.speakMessage(item.msg) },
                     onFork = { vm.forkFromMessage(item.msg) },
                     onUsage = { vm.showUsage() },
+                    tail = tailsByMsg[item.msg.key],
+                    onEditTurnUser = { text -> vm.editAndResend(tailsByMsg[item.msg.key]?.rollbackEntryId, text) },
                     editing = st.editingMessageKey == item.msg.key,
                     onStartEdit = { vm.startEditMessage(item.msg) },
                     onCancelEdit = { vm.cancelEditMessage() },
@@ -2598,6 +2692,10 @@ private fun MessageItem(
     onSpeak: () -> Unit,
     onFork: () -> Unit,
     onUsage: () -> Unit,
+    /** 本轮尾部信息（mobile-r12 F1）：非 null 且已落定时，正文下方自动挂一行快捷操作键。 */
+    tail: TurnTail? = null,
+    /** 「回滚编辑」提交：从该轮 user 消息的 entryId 分叉并重发（文本由编辑器给）。 */
+    onEditTurnUser: (String) -> Unit = {},
     editing: Boolean = false,
     onStartEdit: () -> Unit = {},
     onCancelEdit: () -> Unit = {},
@@ -2605,6 +2703,9 @@ private fun MessageItem(
 ) {
     androidx.compose.runtime.SideEffect { if (msg.streaming) Recomp.onItem() }
     val c = LocalPiColors.current
+    val context = LocalContext.current
+    // 「回滚编辑」的编辑器开关（只对 answered 轮有意义，状态按消息 key 重建）。
+    var rollbackOpen by remember(msg.key) { mutableStateOf(false) }
     // 只有正在流式的那条气泡订阅草稿 flow；其他气泡不读它，delta 不会触发它们重组。
     val streamDraft by if (msg.role == "assistant" && msg.streaming) {
         draftFlow.collectAsStateWithLifecycle()
@@ -2701,9 +2802,8 @@ private fun MessageItem(
         "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             var menuOpen by remember(msg.key) { mutableStateOf(false) }
             val press = remember(msg.key) { PressPointTracker() }
-            if (view.reasoning.isNotBlank()) {
-                ReasoningBlock(view)
-            }
+            // mobile-r12 F5（主选）：思考画在「过程」组里（`buildDisplayItems` 把带思考的 assistant 折进组），
+            // 组外不再出现第二个折叠头 —— 这里只渲染正文。
             if (view.text.isNotBlank() || view.streaming || selected) {
                 Box {
                     Column(
@@ -2765,10 +2865,38 @@ private fun MessageItem(
                     color = c.secondary,
                 )
             }
-            // 常驻工具行已删除（4 个图标 × N 条 = 噪音）：全部动作进长按菜单（§3.1#1）；
+            // 常驻工具行只出现在「本轮回答末尾」（mobile-r12 F1）：四个图标 × N 条 = 噪音的旧问题
+            // 靠「只挂最后一轮」回避；历史轮次仍可长按菜单，能力集合不变。
+            if (!view.streaming && tail != null) {
+                ReplyQuickActions(
+                    usage = view.usage,
+                    durationMs = view.durationMs,
+                    speaking = speaking,
+                    onCopy = { copyTextToClipboard(context, view.text) },
+                    onForward = onShareTurn,
+                    onSpeak = onSpeak,
+                    onUsage = onUsage,
+                    onFork = onFork.takeIf { canFork },
+                    onRollback = {
+                        // 没有 entryId（老会话/服务端没给）就不弹编辑器：走已有的提示通道（同 startEditMessage 口径）
+                        if (tail.rollbackEntryId != null) rollbackOpen = true else onStartEdit()
+                    },
+                )
+            }
             // 只保留一个非可点的「朗读中」提示，否则全局朗读在单条上无法停止。
             if (!view.streaming && speaking) {
                 Text("朗读中 · 长按可停止", fontSize = 11.sp, color = c.primary)
+            }
+            // 回滚编辑（mobile-r12 F1）：弹出的编辑器预填该轮 user 原文，提交 = 从那条 entryId 分叉并重发。
+            if (rollbackOpen && tail != null && tail.userMsg != null) {
+                RollbackEditDialog(
+                    text = tail.userMsg.text,
+                    onSubmit = { text ->
+                        rollbackOpen = false
+                        onEditTurnUser(text)
+                    },
+                    onDismiss = { rollbackOpen = false },
+                )
             }
         }
 
@@ -2846,13 +2974,27 @@ private fun ProcessItem(
             }
         }
         AnimatedVisibility(visible = expanded) {
+            // 组体：**无底色 + 左侧 2dp 竖线 + 缩进**，与「有底色 + 圆角的组头」形成父子层差
+            //（v0.11.1 之前组体只是 4dp 缩进的裸 Column，跟组头看不出层级）。
+            val lineColor = c.outline
             Column(
-                Modifier.fillMaxWidth().padding(start = 4.dp, top = 6.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 9.dp, top = 6.dp)
+                    .drawBehind {
+                        val w = 2.dp.toPx()
+                        drawRect(
+                            color = lineColor,
+                            topLeft = Offset(-6.dp.toPx(), 0f),
+                            size = androidx.compose.ui.geometry.Size(w, size.height),
+                        )
+                    },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 group.messages.forEach { msg ->
                     when (msg.role) {
-                        // 思考正文本身也可点折叠：过程很长时不必翻回标题行才能收起
+                        // 思考行（组内子行）：标签行点 = 只折叠这段思考；正文点 = 收起整组
+                        //（读到底不用翻回组头）。正文非空的 assistant 在这里只贡献思考，正文在组外。
                         "assistant" -> if (msg.reasoning.isNotBlank()) {
                             ProcessReasoning(
                                 msg,
@@ -2888,7 +3030,14 @@ private fun ProcessItem(
     }
 }
 
-/** 过程组里的一段思考正文（流式的那条直接读草稿 flow）；点正文 = 收起整个过程。 */
+/**
+ * 过程组里的「思考」子行（mobile-r12 F5 主选）：组内**不再**是第二张同款折叠卡，而是
+ * 「淡标签 + 字数 + 正文」的纯文本块（无底色、无圆角、缩进比工具卡浅一层）。
+ *
+ * 手势唯一化：
+ * - 点标签行 = 只折叠/展开**这段**思考（长思考默认折 3 行，先给工具卡让位）
+ * - 点正文   = 收起整组（沿用 r11 的「读到底不用翻回组头」）
+ */
 @Composable
 private fun ProcessReasoning(
     msg: ChatMessage,
@@ -2899,16 +3048,55 @@ private fun ProcessReasoning(
     val c = LocalPiColors.current
     val draft by if (live) draftFlow.collectAsStateWithLifecycle() else remember { mutableStateOf<StreamDraft?>(null) }
     val text = if (live && draft?.key == msg.key && draft!!.reasoning.isNotBlank()) draft!!.reasoning else msg.reasoning
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onCollapse)
-            .padding(horizontal = 4.dp),
-    ) {
-        Text("思考", fontSize = 11.sp, color = c.secondary)
-        Spacer(Modifier.height(2.dp))
-        Text(text, fontSize = 13.sp, lineHeight = 20.sp, color = c.secondary, modifier = Modifier.fillMaxWidth())
+    // 短思考直接铺开（不多一次点击）；长思考默认折 3 行。流式中自动展开过就保持，
+    // 免得写到一半整段收起把阅读位置顶飞（与 autoExpandedOnce 同口径）。
+    var override by remember(msg.key) { mutableStateOf<Boolean?>(null) }
+    var autoShownOnce by remember(msg.key) { mutableStateOf(live || text.length <= REASONING_COLLAPSE_CHARS) }
+    LaunchedEffect(live) { if (live) autoShownOnce = true }
+    val expanded = override ?: autoShownOnce
+    val long = text.length > REASONING_COLLAPSE_CHARS
+    val toggle: () -> Unit = { override = !expanded }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = toggle)
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("思考", fontSize = 11.sp, color = c.secondary)
+            Spacer(Modifier.width(6.dp))
+            // 度量：比标签更淡一档 —— 与工具行右侧的「完成 · 3s」不在同一视觉权重上
+            Text("${text.length} 字", fontSize = 11.sp, color = c.outline)
+            Spacer(Modifier.weight(1f))
+            Icon(
+                if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (expanded) "收起这段思考" else "展开这段思考",
+                tint = c.outline,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        if (expanded) {
+            Text(
+                text,
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                color = c.secondary,
+                maxLines = if (long && override == null) REASONING_COLLAPSED_LINES else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onCollapse)
+                    .padding(top = 2.dp),
+            )
+            if (long && override == null) {
+                TextButton(onClick = toggle, contentPadding = PaddingValues(0.dp)) {
+                    Text("全文", fontSize = 11.sp, color = c.primary)
+                }
+            }
+        }
     }
 }
 
@@ -2946,6 +3134,120 @@ private fun messageMenuActions(
     if (onSelectTurn != null) actions += SheetAction("选择此轮") { onSelectTurn() }
     if (onShareTurn != null) actions += SheetAction("分享此轮") { onShareTurn() }
     return actions
+}
+
+/** 整个回答末尾的快捷操作行（mobile-r12 F1）：图标键 + 一行「符号 + 数字」本轮用量。
+ * 图标而不是文字：参考 App（DeepSeek）就是这个密度；文案走 contentDescription，无障碍/自动化都能读。 */
+@Composable
+private fun ReplyQuickActions(
+    usage: UsageInfo?,
+    durationMs: Long?,
+    speaking: Boolean,
+    onCopy: () -> Unit,
+    onForward: (() -> Unit)?,
+    onSpeak: () -> Unit,
+    onUsage: () -> Unit,
+    onFork: (() -> Unit)?,
+    onRollback: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    val chips = remember(usage, durationMs) { turnUsageChips(usage, durationMs) }
+    Column(Modifier.fillMaxWidth()) {
+        if (!chips.isEmpty) {
+            // 服务端没给就不显示这一行（老 hub / 历史会话），不要用 0 占位假装有数。
+            Text(chips.label, fontSize = 11.sp, color = c.secondary)
+            Spacer(Modifier.height(2.dp))
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            QuickKey(Icons.Outlined.ContentCopy, "复制", onCopy)
+            if (onForward != null) QuickKey(Icons.Outlined.Share, "转发", onForward)
+            QuickKey(
+                if (speaking) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
+                if (speaking) "停止朗读" else "朗读",
+                onSpeak,
+                active = speaking,
+            )
+            QuickKey(Icons.Outlined.QueryStats, "用量统计", onUsage)
+            if (onFork != null) QuickKey(Icons.Outlined.CallSplit, "分叉会话", onFork)
+            QuickKey(Icons.Outlined.Edit, "回滚编辑", onRollback)
+        }
+    }
+}
+
+/** 单个快捷键（图标 + contentDescription）；朗读中时染主题色，点了就是停止。 */
+@Composable
+private fun QuickKey(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    active: Boolean = false,
+) {
+    val c = LocalPiColors.current
+    Box(
+        Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .semantics { contentDescription = label }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (active) c.primary else c.secondary, modifier = Modifier.size(17.dp))
+    }
+}
+
+/** 复制到剪贴板 + Toast（回答末尾的「复制」与长按菜单同口径，不再两套写法）。 */
+private fun copyTextToClipboard(context: android.content.Context, text: String) {
+    if (text.isBlank()) return
+    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        ?: return
+    cm.setPrimaryClip(android.content.ClipData.newPlainText("pi", text))
+    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+}
+
+/** 「回滚编辑」对话框（mobile-r12 F1）：预填该轮 user 原文；提交 = 从那条 entryId 分叉并重发。 */
+@Composable
+private fun RollbackEditDialog(
+    text: String,
+    onSubmit: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    var value by remember(text) { mutableStateOf(text) }
+    val canSend = value.trim().isNotBlank()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("回滚并编辑这一轮") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    "改成你编辑后的版本，从这条消息开一个新分支重新回答（原分支保留）。",
+                    fontSize = 12.sp,
+                    color = c.secondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                    minLines = 3,
+                    maxLines = 10,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSubmit(value) }, enabled = canSend) {
+                Text("发送", color = if (canSend) c.primary else c.outline)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = c.secondary) }
+        },
+    )
 }
 
 /**
@@ -2994,76 +3296,6 @@ private fun MessageEditBox(
     }
 }
 
-@Composable
-private fun ReasoningBlock(msg: ChatMessage) {
-    val c = LocalPiColors.current
-    var expanded by remember(msg.key) { mutableStateOf(false) }
-    // 思考正文一旦自动显示过就保持显示：正文一开始流，「思考」整块突然收起会把阅读位置顶飞
-    // （用户报的「段落结束 + 文档重排导致跳变」）。收起只由用户点标题行。
-    var autoShownOnce by remember(msg.key) { mutableStateOf(msg.streaming && msg.text.isBlank()) }
-    LaunchedEffect(msg.streaming, msg.text.isBlank()) {
-        if (msg.streaming && msg.text.isBlank()) autoShownOnce = true
-    }
-    val showContent = expanded || autoShownOnce
-    // 两处折叠入口：标题行（切换）+ 正文本身（点了就收起）。思考很长时不用翻回标题行才能收。
-    val toggle: () -> Unit = {
-        if (showContent) {
-            expanded = false
-            autoShownOnce = false
-        } else {
-            expanded = true
-        }
-    }
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = toggle)
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.Psychology, contentDescription = null, tint = c.secondary, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                // r9 P1-13：折叠标题统一成网页的「思考过程」（流式未出正文时才说「思考中…」）。
-                if (msg.streaming && msg.text.isBlank()) "思考中…" else "思考过程",
-                fontSize = 13.sp,
-                color = c.secondary,
-            )
-            Spacer(Modifier.weight(1f))
-            // r9 P1-12：折叠态就能看出思考长短（决定值不值得展开），与网页 `thinkingHint` 同口径。
-            if (msg.reasoning.isNotBlank()) {
-                Text("${msg.reasoning.length} 字", fontSize = 11.sp, color = c.secondary)
-                Spacer(Modifier.width(4.dp))
-            }
-            Icon(
-                if (showContent) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                contentDescription = null,
-                tint = c.secondary,
-                modifier = Modifier.size(15.dp),
-            )
-        }
-        AnimatedVisibility(visible = showContent) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = toggle)
-                    .padding(top = 4.dp)
-                    .border(0.dp, Color.Transparent, RoundedCornerShape(10.dp))
-            ) {
-                Text(
-                    msg.reasoning,
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                    color = c.secondary,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun TypingDots() {
@@ -3081,7 +3313,14 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .clickable { onExpand() }
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            // 缩进比思考行深一层（8dp vs 0）+ 一条极淡分隔线：工具行是思考扇出的「下一级」
+            .drawBehind {
+                drawRect(
+                    color = c.outline.copy(alpha = 0.5f),
+                    size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()),
+                )
+            }
+            .padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 5.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Build, contentDescription = null, tint = c.secondary, modifier = Modifier.size(13.dp))
@@ -3257,6 +3496,18 @@ private fun elapsedLabel(ms: Long): String {
  * 阈值 32px（旧版 64px 太宽：差半屏也会被当成贴底拽回去）。
  */
 internal const val FOLLOW_BOTTOM_SLOP_PX = 32
+
+/** 思考超过这么多字就默认折 3 行（先给工具卡让位）；短思考直接铺开，不多一次点击。 */
+internal const val REASONING_COLLAPSE_CHARS = 600
+internal const val REASONING_COLLAPSED_LINES = 3
+
+/** [MessageList] 的锚定循环每帧要看的四个量（snapshotFlow 的取值快照）。 */
+private data class AnchorFrame(
+    val itemKey: Any?,
+    val offsetPx: Int,
+    val atBottom: Boolean,
+    val scrolling: Boolean,
+)
 
 internal fun shouldFollowBottom(firstVisibleIndex: Int, offsetPx: Int): Boolean =
     firstVisibleIndex == 0 && offsetPx < FOLLOW_BOTTOM_SLOP_PX
