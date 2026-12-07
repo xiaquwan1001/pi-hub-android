@@ -4771,6 +4771,7 @@ private fun SessionRow(
                 }
             )
             // A1-a：长按弹锚定触点的上下文菜单（同一行也走 trackPressPoint 记按下点）。
+            // 长按阈值 = Compose combinedClickable 默认 400ms（INTERACTION-SPEC X1 长按阈值 400ms）。
             .trackPressPoint(press)
             .combinedClickable(onClick = onClick, onLongClick = { onLongClick(press.lastPress) })
             // 密度：竖 padding 9→6dp，抽屉首屏可见会话数 ≥10（§3.1#2）。

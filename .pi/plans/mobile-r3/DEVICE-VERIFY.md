@@ -428,3 +428,18 @@ Funnel 入口（`https://xuqianhui.tail7a2807.ts.net`）从手机可达，改地
 未测（诚实跳过）：>600 字长思考的「默认折 3 行 + 全文」真机样本 —— 手边会话里只有 301/673 字的旧消息
 属于别的 workspace、当次抽屉行位不稳没点进去；判据是 `REASONING_COLLAPSE_CHARS = 600` 常量
 + 单测 `reasoningCollapseThresholdIsNamedConstant`，代码路径单一（`ProcessReasoning` 的 `maxLines`）。
+
+## §10 设置页恢复入口 / 默认 cwd `~` 展开 / 抽屉截断提示（2026-12-07 12:2x，P40 Pro）
+
+构建：`build-slot run pi-hub-android:release --jobs 6 -- bash scripts/release-android.sh`（release 签名与设备上
+已装 v0.12.0 同一证书 `a40fefb9…`，`adb install -r` 覆盖安装、数据保留）。设置页有 FLAG_SECURE，
+`screencap` 输出 0 字节，证据一律用 `uiautomator dump` 文本+bounds。
+
+| 用例 | 操作 | 证据（dump 文本） |
+|---|---|---|
+| 已隐藏工作区有恢复入口 | 工作区 ⋮ → 隐藏此工作区 → 抽屉底部「服务器设置」进设置页 → 下滚 | dump 出现 `已隐藏的工作区` / `侧边栏隐藏的工作区不会自动回来；要恢复就在这里逐条取消。` / `/home/xuqianhui/gopeed` / `取消隐藏`（`r3-45-hidden-unhide.xml`） |
+| 取消隐藏生效 | 点该行 `取消隐藏` | 同一位置再 dump：`已隐藏的工作区`、`取消隐藏`、`gopeed` 全部消失（`r3-46-settings-uiautomator.xml`） |
+| 默认 cwd 填 `~` 会被展开 | 设置页「默认工作目录」填 `~` → 保存并连接 → 重进设置页 | 字段值由 `~` 变为 `/home/xuqianhui`（主机 home 实测值；`r3-46-settings-uiautomator.xml` 同批 dump） |
+| 抽屉列表截断提示 | 打开抽屉，某工作区会话数超过本组显示上限 | dump 出现 `查看全部 10 个会话 ›`（`r3-47-drawer-truncation.xml`） |
+
+证据文件：`/tmp/pi-hub-ui-r3/r3-4x-*.xml`（设置页受 FLAG_SECURE 保护，无截图）。
