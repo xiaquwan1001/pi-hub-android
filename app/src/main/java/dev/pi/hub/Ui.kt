@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -141,6 +142,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -151,6 +153,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -3452,6 +3455,20 @@ private fun InputBar(
 
 /* ------------------------------- Drawer ------------------------------- */
 
+/**
+ * 底部安全区：优先用系统给的导航条 inset（一次，不多叠）；inset 报 0 时退回 [fallback]。
+ *
+ * 两个方向都踩过坑：
+ *   · 只 `navigationBarsPadding()`：EMUI 手势导航把窗口铺到屏幕最底、所有 inset 都报 0
+ *     （HUAWEI ELS-AN00 实测 nav/system/systemGestures/tappable 全 0），最后一行就压在手势条下面；
+ *   · 再叠死 48dp：inset 正常报数的机器（Android 15）上底栏悬空 48dp，列表还白少 48dp 高度。
+ */
+@Composable
+internal fun Modifier.bottomNavInset(fallback: Dp = 48.dp): Modifier {
+    val navPx = WindowInsets.navigationBars.getBottom(LocalDensity.current)
+    return this.navigationBarsPadding().padding(bottom = if (navPx > 0) 0.dp else fallback)
+}
+
 @Composable
 private fun DrawerContent(
     st: UiState,
@@ -3519,11 +3536,12 @@ private fun DrawerContent(
             }
         }
     }
-    // thinking-status-r1 T3：抽屉按屏幕全高排版，最后一行正好压在屏幕底边——这台机器把可用高度
-    // 报成 750dp（实际绘制 797dp），落在最后 46.5dp 的内容会被窗口/无障碍边界切掉，
-    // 底部「服务器设置」行因此只有 5.4dp 可点（V/N2 dump `[0,2468][1034,2486]`）。
-    // 留 48dp 底边距（与行最小高同一刻度），footer 整行落在可用区域内。
-    Column(Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 48.dp)) {
+    // 抽屉底部的「服务器设置」行必须贴住导航条上沿，不多留一条空带：
+    // 旧版为了绕开这台机器（HUAWEI ELS-AN00）窗口/无障碍边界把最后一行「切掉」的现象，
+    // 在这里硬加了 48dp 底边距 —— 真机上是「底栏悬空」，还白吃 48dp 列表高度（用户反馈）。
+    // 正确的做法只有一条：`navigationBarsPadding()` 预留一次手势条高度（insets 由系统给），
+    // 不再叠第二层固定 padding。会话列表仍是 weight(1f)，footer 高度就是行本身。
+    Column(Modifier.fillMaxSize().bottomNavInset()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,

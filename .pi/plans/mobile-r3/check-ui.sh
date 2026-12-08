@@ -657,6 +657,36 @@ else
   fail "33 会话列表分页契约缺:$missing"
 fi
 
+# ---------- 34 字号档位常驻（真机反馈「字号调节无法使用」） ----------
+# 以前档位 chips 包在 `if (fontScale != "follow")` 里，而默认就是 follow ⇒ 「显示」页只有一个
+# switch，用户找不到任何可点的字号档位。现在 chips 常驻、点任一档位直接落成手动档。
+missing=""
+grep -qF 'fontScale != "follow"' "$SETTINGS_KT" && missing="$missing Settings:档位仍被 follow 挡住"
+grep -qF 'internal fun FontScaleSection(' "$SETTINGS_KT" || missing="$missing Settings:FontScaleSection 缺失"
+for t in '"small" to "小"' '"normal" to "标准"' '"large" to "大"' '"xlarge" to "特大"' '"xxlarge" to "特大+"'; do
+  grep -qF "$t" "$SETTINGS_KT" || missing="$missing 档位:$t"
+done
+grep -qF '当前跟着手机系统的字号缩放' "$SETTINGS_KT" || missing="$missing Settings:follow 态提示文案"
+if [ -z "$missing" ]; then
+  pass "34 字号档位常驻（chips 不受「跟随系统」开关影响 + follow 态有说明）"
+else
+  fail "34 字号档位缺:$missing"
+fi
+
+# ---------- 35 抽屉 footer 贴底（真机反馈「服务器状态栏悬空」） ----------
+# inset 正常报数的机器上，固定 48dp 底边距 = 底栏悬空 + 列表白少 48dp；inset 报 0 的 EMUI
+# 又需要这层兜底 ⇒ 只允许走 bottomNavInset()，不允许再写死 padding(bottom = 48.dp)。
+missing=""
+grep -qF 'internal fun Modifier.bottomNavInset(' "$UI_MAIN" || missing="$missing Ui:bottomNavInset 缺失"
+grep -qF 'Column(Modifier.fillMaxSize().bottomNavInset()) {' "$UI_MAIN" || missing="$missing Ui:抽屉未用 bottomNavInset"
+grep -qF 'WindowInsets.navigationBars.getBottom(LocalDensity.current)' "$UI_MAIN" || missing="$missing Ui:未读系统导航条 inset"
+grep -qF 'padding(bottom = 48.dp)' "$UI_MAIN" && missing="$missing Ui:仍有写死 48dp 底边距"
+if [ -z "$missing" ]; then
+  pass "35 抽屉 footer 贴底（inset 优先 + 0 时报 48dp 兜底，无写死 padding）"
+else
+  fail "35 抽屉 footer 缺:$missing"
+fi
+
 rm -f "$UI_ALL"
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1

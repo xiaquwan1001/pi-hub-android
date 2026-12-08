@@ -413,6 +413,10 @@ data class AdminStatus(
     val canUpdate: Boolean = false,
     /** 不能自更新的原因（`PI_HUB_ALLOW_SELF_UPDATE` 未开启）。 */
     val updateDisabledReason: String? = null,
+    /** 真会执行的自更新命令（如 `npm i -g pi-hub-server@latest` / `git -C … pull --ff-only`）。 */
+    val updateMethod: String? = null,
+    /** 关着自更新时服务端给的主机侧命令（按实际部署方式生成，可直接复制）。 */
+    val updateHint: String? = null,
     val resumeAfterRestart: Boolean = false,
     val restartInProgress: Boolean = false,
     val lastRestart: RestartState? = null,
@@ -677,6 +681,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
             canRestart = obj.optBoolean("canRestart", false),
             canUpdate = obj.optBoolean("canUpdate", false),
             updateDisabledReason = obj.optStringOrNull("updateDisabledReason"),
+            updateMethod = obj.optStringOrNull("updateMethod"),
+            updateHint = obj.optStringOrNull("updateHint"),
             resumeAfterRestart = obj.optBoolean("resumeAfterRestart", false),
             restartInProgress = restart?.optBoolean("inProgress", false) ?: false,
             lastRestart = restart?.optJSONObject("last")?.let(::parseRestartState),

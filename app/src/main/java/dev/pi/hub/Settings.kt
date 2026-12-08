@@ -1012,36 +1012,45 @@ private fun DisplaySettingsPage(vm: AppViewModel, st: UiState) {
     }
 }
 
-/** 字号（F5）：跟随系统开关 + 关掉时一排横滑档位 chips（只缩放 sp，dp 布局不变）。首连页与「显示」页共用。 */
+/**
+ * 字号：一排横滑档位 chips 常驻 + 「跟随系统」开关（只缩放 sp，dp 布局不变）。
+ *
+ * 以前 chips 只在关掉「跟随系统」时才显示，而默认就是跟随 —— 用户打开「显示」只看得到
+ * 一个 switch（真机反馈「字号调节无法使用」）。现在档位始终可见：点任一档位就落到手动档，
+ * 同时把「跟随系统」关掉；开关打开时下面的提示说明当前是谁在管字号。
+ */
 @Composable
 internal fun FontScaleSection(
     fontScale: String,
     onSetFontScale: (String) -> Unit,
     onSetFontScaleFollow: (Boolean) -> Unit,
 ) {
-    ToggleRow(
-        title = "跟随系统",
-        checked = fontScale == "follow",
-        onCheckedChange = onSetFontScaleFollow,
-    )
-    if (fontScale != "follow") {
-        // 单行横滑：窄屏/特大字号下 5 个 chip 不换行也不被裁（与底栏 chip 同口径）
-        ChipRow {
-            listOf(
-                "small" to "小",
-                "normal" to "标准",
-                "large" to "大",
-                "xlarge" to "特大",
-                "xxlarge" to "特大+",
-            ).forEach { (mode, label) ->
-                FilterChip(
-                    selected = fontScale == mode,
-                    onClick = { onSetFontScale(mode) },
-                    label = { Text(label, fontSize = 13.sp) },
-                )
-            }
+    val following = fontScale == "follow"
+    ChipRow {
+        listOf(
+            "small" to "小",
+            "normal" to "标准",
+            "large" to "大",
+            "xlarge" to "特大",
+            "xxlarge" to "特大+",
+        ).forEach { (mode, label) ->
+            FilterChip(
+                selected = !following && fontScale == mode,
+                // 选档位 = 切到手动档（setFontScale 本身会把 follow 关掉），不需要先关开关
+                onClick = { onSetFontScale(mode) },
+                label = { Text(label, fontSize = 13.sp) },
+            )
         }
     }
+    ToggleRow(
+        title = "跟随系统",
+        checked = following,
+        onCheckedChange = onSetFontScaleFollow,
+    )
+    HintText(
+        if (following) "当前跟着手机系统的字号缩放；选上面任一档位即改为 App 内固定字号。"
+        else "App 内固定字号（不受手机系统字号影响）；打开「跟随系统」就回到系统缩放。",
+    )
 }
 
 /* -------------------------- 4 数据与缓存 -------------------------- */
@@ -1137,11 +1146,12 @@ private fun AdminSettingsPage(vm: AppViewModel, st: UiState) {
                 modifier = Modifier.weight(1f),
             )
         }
-        if (status != null && !status.canUpdate && !status.updateDisabledReason.isNullOrBlank()) {
+        if (status != null && !status.canUpdate) {
             Spacer(Modifier.height(SettingsDimens.GapRow))
-            HintText(
-                "自更新未开启：" + status.updateDisabledReason + "（在电脑上执行 npm i -g pi-hub-server@latest 再重启）",
-            )
+            // 原因 + 主机上真该执行的命令都由服务端给（git 检出部署不是 npm i -g），
+            // 这里只做折行展示，不把命令写死在客户端。
+            HintText("自更新未开启：" + (status.updateDisabledReason ?: "服务端未开启该开关"))
+            status.updateHint?.takeIf { it.isNotBlank() }?.let { HintText(it, tone = HintTone.Body) }
         }
         if (st.adminProgress != null) {
             Spacer(Modifier.height(SettingsDimens.GapRow))
@@ -1180,6 +1190,9 @@ private fun AdminStatusCard(status: AdminStatus, st: UiState) {
             "重启方式",
             if (status.mode == "systemd") "systemd（systemctl --user restart）" else "reexec（自己再起一份）",
         )
+        // 点「更新服务端」到底会跑什么：npm 全局装 / git 检出拉取（服务端 env 决定），
+        // 手机端看得见才能判断这台机器上点下去有没有意义。
+        status.updateMethod?.takeIf { it.isNotBlank() }?.let { AdminRow("更新方式", it) }
         AdminRow("live 会话", "${status.liveSessions.size} 个")
         status.lastRestart?.let { last ->
             AdminRow(

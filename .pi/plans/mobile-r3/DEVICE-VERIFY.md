@@ -647,3 +647,42 @@ adb -s <serial> shell uiautomator dump /sdcard/u.xml && adb -s <serial> pull /sd
 - 测试物料（留在设备上，无副作用）：`/sdcard/Pictures/r13/{a,b}.png`、`/sdcard/Download/r13-doc.txt`。
 - 已知降级（LANE-C.md 风险节同口径）：相册来源的 `takePersistableUriPermission` 常拿不到，
   进程重启后**缩略图**可能退化成文件名 chip（不崩）；文档恒有 hub 路径，不受影响。
+
+## v0.15.1 真机复验：字号档位 / 抽屉底栏 / 运维卡（2026-12-08，ELS-AN00 MDX5T20730009849）
+
+用户三条反馈 → 三条改动（APK = 本仓 HEAD debug `versionCode 22 / 0.15.1`，`install -r` Success）：
+
+### 1 字号调节「无法使用」（显示 → 字号）
+
+- 改前（用户截图 + 本机 v0.15.0 同版）：`FontScaleSection` 的档位 chips 包在 `if (fontScale != "follow")` 里，
+  而默认 `fontScale=follow` ⇒ 整页只有一个 switch，**没有任何可点的字号档位**。
+- 改后：5 档 chips 常驻；点档位即 `setFontScale(mode)`（落到手动档、自动关掉「跟随系统」），跟随态有说明行。
+- 真机 `uiautomator dump`（`/tmp/pi-hub-ui-r4/r4-03.xml`，`r4-03-display-font.png`）：
+  `小 [123,897][168,964]` / `标准 [306,897]` / `大 [532,897]` / `特大 [715,897]` / `特大+ [938,897]` 同一 `bounds.top`；
+  `跟随系统` switch 在 chips 下方，文案 `当前跟着手机系统的字号缩放；选上面任一档位即改为 App 内固定字号。`
+- 缩放真的生效：同一页点「特大+」后 `字号` 文本高 **70px → 119px**，说明行高 `100 → 246`（`31.xml` vs `32.xml`）。
+
+### 2 抽屉底部「服务器设置」行悬空 / 列表高度不够
+
+- 根因：v0.15.0 在抽屉 Column 上写死 `padding(bottom = 48.dp)`（为绕开 EMUI 的无障碍边界），
+  导航条 inset 正常报数的机器上 = 底栏悬空 48dp + 列表白少 48dp。
+- 改后：`Modifier.bottomNavInset()` —— `navigationBarsPadding()`（一次）+ **仅当 `navigationBars` inset 报 0** 时补 48dp。
+  本机实测所有 inset 均为 0（`nav/system/systemGestures/mandatorySystemGestures/tappable/caption` 全 0，
+  即「窗口铺到屏幕底、inset 不报数」的手势导航机型），走 48dp 兜底。
+- 真机 dump（`r4-01.xml`）：footer 可点行 `[0,2309][1034,2481]`（高 172px≈52dp，落在无障碍窗口 2486 内），
+  v0.15.0 同一元素是 `[0,0][0,0]`（被裁 / 点不到）；`已载入 50 / 共 1188 个会话` 行从 `2327` 上移到 `2163`（=48dp）。
+  点该行 → 进「设置」页（`r4-02-settings-from-footer.png`）。截图 `r4-01-drawer.png`。
+
+### 3 无法控制服务端更新（运维卡显示「自更新未开启」）
+
+- 根因：本机 hub 的 unit 没有 `PI_HUB_ALLOW_SELF_UPDATE=1` ⇒ `GET /v1/admin/status.canUpdate=false`；
+  且这台机器是 **git 检出 + systemd 直跑**，默认的 `npm i -g pi-hub-server@latest` 装了也不会被 unit 用到。
+- 服务端：`PI_HUB_UPDATE_CMD` 覆盖自更新命令（v0.16.2），本机 drop-in
+  `~/.config/systemd/user/pi-hub.service.d/20-self-update.conf`：
+  `PI_HUB_ALLOW_SELF_UPDATE=1` + `PI_HUB_UPDATE_CMD=git -C /home/xuqianhui/pi-hub-suite/pi-hub pull --ff-only`。
+- 隔离实例验证（同 token、独立 `CONFIG_DIR`，端口 6798，不影响线上 hub）：
+  `GET /v1/admin/status` → `canUpdate=true`、`updateMethod="git -C … pull --ff-only"`；
+  `POST /v1/admin/update` → `202 {updateId}`，`update.log` = `已经是最新的。`，`update.json.state=ok`。
+- App 侧（`r4-04-admin-update-enabled.png` / `40.xml`，App 临时指向该隔离实例，验完已把 `baseUrl` 还原）：
+  运维卡出现 `更新方式 | git -C … pull --ff-only`，`更新服务端` 按钮可点，无「自更新未开启」提示。
+- 线上 hub（PID 2747558）仍是旧进程（没有那两个 env）：**重启一次 hub 后** 手机端才会显示 `canUpdate=true`。
