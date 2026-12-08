@@ -38,4 +38,10 @@ class FollowBottomTest {
         assertFalse(shouldFollowBottom(1, 0))
         assertFalse(shouldFollowBottom(3, 12))
     }
+
+    @Test
+    fun `32px 容差内起手也不算跟随：闩锁否决（chat-scroll-r1 S5）`() {
+        assertTrue(shouldFollowBottom(0, 16))
+        assertFalse(shouldAutoSnap(following = false, atBottom = shouldFollowBottom(0, 16), explicit = false))
+    }
 }

@@ -8,14 +8,18 @@ import android.net.Uri
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.pi.hub.commitSessionOrder as applySessionOrderCommit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -126,6 +130,11 @@ data class UiState(
     val checking: Boolean = false,
     val serverOk: Boolean = false,
     val sessions: List<SessionItem> = emptyList(),
+    /**
+     * 抽屉会话列表的**稳定排序**（PLAN session-order-r1 §1.1）：两次提交之间只查 [SessionOrderState.ids]，
+     * 不再按实时 `updatedAt` 排，避免多工作区交替活跃时列表每次刷新都跳位。
+     */
+    val sessionOrder: SessionOrderState = SessionOrderState(),
     val sessionsLoading: Boolean = false,
     /** 服务端给出的全局会话数（`/v1/sessions.total`）；旧服务端 = 当前已载入条数。 */
     val sessionsTotal: Int = 0,
@@ -325,6 +334,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
+    /** 稳定排序的镜像流（[UiState.sessionOrder] 的便捷读法，供非 composition 调用点用）。 */
+    val orderSessions: StateFlow<SessionOrderState> = _state
+        .map { it.sessionOrder }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SessionOrderState())
 
     init {
         // 首次没有服务端 home 时，从缓存的最近路径猜一个，路径 `~` 缩写不用等联网。
@@ -368,6 +381,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var draftsSaveJob: Job? = null
     /** 前台标记（见 setAppResumed）：后台收到 settled 不算已读。 */
     private var appResumed: Boolean = true
+    /**
+     * 抽屉是否打开（PLAN session-order-r1 §1.2）：打开期间**不提交任何重排**，
+     * C2/C3 的活动只写进 [pendingOrderRanks]，等下一次 C1/C4 才生效。
+     */
+    private var drawerOpen: Boolean = false
+    /** 抽屉打开期间攒下的 rank（会话 id → epoch millis），提交时折进 ranks 并清空。 */
+    private val pendingOrderRanks = HashMap<String, Long>()
     /** 全量档（sessionsFull）下最后一次 quiet 轮询的时刻：降到 60 s 一次（R3）。 */
     private var lastQuietFullFetchAt = 0L
     /** 本地会话历史缓存（`filesDir/history-cache`，开关关掉后不再读写）。 */
@@ -1147,14 +1167,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val list = if (full && (!wantFull || page.truncated)) mergeSessionPage(fresh, _state.value.sessions) else fresh
                 rememberCwds(list)
                 seedReadAtIfEmpty(list)
+                val workspaces = mergeWorkspaces(list, prefs.workspaces)
+                val cur = _state.value
+                // 「全量」现在看服务端 truncated，而不是靠「本页 < pageSize」猜：
+                // total 恰好等于页大小时旧猜法会把还有更多的列表误判成已齐。
+                val nextFull = full || !page.truncated
+                // drawer-jank-r1 H2（防御性，**不是**卡顿主修复：MutableStateFlow 本身对等值写入不发射）：
+                // 内容一字未变的 quiet 轮询提前返回，省掉 update 之前那一堆主线程 prep
+                // （mergeWorkspaces / orderEntries / refreshHome），1000 行档实测 ~14 ms。
+                if (quiet && cur.serverOk && !cur.sessionsLoading &&
+                    list == cur.sessions && workspaces == cur.workspaces &&
+                    cur.sessionsTotal == page.total && cur.sessionsFull == nextFull
+                ) {
+                    return@onSuccess
+                }
+                // C5（session-order-r1 §1.2）：集合变了只插入/删除，其余会话相对顺序不变。
+                val nextOrder = insertNewSessions(cur.sessionOrder, orderEntries(list))
                 _state.update {
                     it.copy(
                         sessions = list, sessionsLoading = false, serverOk = true,
                         sessionsTotal = page.total,
-                        // 「全量」现在看服务端 truncated，而不是靠「本页 < pageSize」猜：
-                        // total 恰好等于页大小时旧猜法会把还有更多的列表误判成已齐。
+                        // 「全量」看服务端 truncated（total 恰好等于页大小时猜不出来）：见 nextFull。
                         sessionsFull = full || !page.truncated,
-                        workspaces = mergeWorkspaces(list, prefs.workspaces),
+                        workspaces = workspaces,
+                        sessionOrder = nextOrder,
                     )
                 }
                 refreshHome()
@@ -1219,9 +1255,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!page.truncated || page.items.isEmpty() || next.isNullOrBlank() || next == before) break
             before = next
         }
-        val list = merged.values.sortedWith(
-            compareByDescending<SessionItem> { it.updatedMs }.thenBy { it.id },
-        )
+        // updatedMs 每实例只解析一次（drawer-jank-r1 H1），再按 (时间, id) 定序。
+        val list = merged.values
+            .map { s -> s to s.updatedMs }
+            .sortedWith(compareByDescending<Pair<SessionItem, Long>> { it.second }.thenBy { it.first.id })
+            .map { it.first }
         lastSessionsFetchAt = System.currentTimeMillis()
         rememberCwds(list)
         _state.update {
@@ -1237,8 +1275,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 把这次拿到的 cwd 记到 prefs（分页后首页只有 50 条，靠它保住老工作区不消失）。 */
     private fun rememberCwds(list: List<SessionItem>) {
-        val seen = list.sortedByDescending { it.updatedMs }
-            .mapNotNull { it.cwd?.takeIf { c -> c.isNotBlank() } }
+        // 先一次性取键再排（drawer-jank-r1 H1：别让 selector 在 n log n 次比较里重复取值）。
+        val seen = list.map { it to it.updatedMs }
+            .sortedByDescending { it.second }
+            .mapNotNull { it.first.cwd?.takeIf { c -> c.isNotBlank() } }
         if (seen.isEmpty()) return
         prefs.knownCwds = (seen + prefs.knownCwds).distinct()
     }
@@ -1711,6 +1751,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun setAppResumed(resumed: Boolean) {
         appResumed = resumed
+        // C4（PLAN session-order-r1 §1.2）：回前台与「抽屉打开」同口径，重新提交一次顺序。
+        // 抽屉正开着时按 §1.2 的硬约束只挂 pending，不把用户正在看的列表挪走。
+        if (resumed && !drawerOpen) commitSessionOrder()
+    }
+
+    /* ------------------------- 会话列表稳定排序（session-order-r1） ------------------------- */
+
+    /**
+     * 记录抽屉开关（C1 的前置；Ui.kt 的 `LaunchedEffect(drawerState.isOpen)` 调用）。
+     * 关闭**不立刻提交**：打开期间攒的 pendingRank 等下一次 C1/C4 才生效。
+     */
+    fun setDrawerOpen(open: Boolean) {
+        drawerOpen = open
+    }
+
+    /**
+     * 提交一次稳定顺序（C1 抽屉打开 / C4 回前台；C2/C3 走 [noteSessionActivity]）。
+     * 只改 `ids`/`ranks`，不动 `sessions`；顺序没变时不发那次 `_state.update`。
+     */
+    fun commitSessionOrder() {
+        val st = _state.value
+        val now = System.currentTimeMillis()
+        val next = applySessionOrderCommit(
+            prev = st.sessionOrder,
+            sessions = orderEntries(st.sessions),
+            pendingRanks = pendingOrderRanks.toMap(),
+            currentId = st.currentId,
+            streamingIds = streamingSessionIds(st.sessions),
+            nowMs = now,
+        )
+        pendingOrderRanks.clear()
+        if (next == st.sessionOrder) return
+        _state.update { it.copy(sessionOrder = next) }
+    }
+
+    /**
+     * C2/C3：本会话刚有有效活动（自己发消息被服务端接受 / 这一轮 `settled`）。
+     * 抽屉开着时只把 rank 挂进 pending（PLAN §1.2：正在看的列表不许跳）。
+     */
+    fun noteSessionActivity(id: String?) {
+        val key = id?.trim().orEmpty()
+        if (key.isEmpty()) return
+        pendingOrderRanks[key] = maxOf(pendingOrderRanks[key] ?: 0L, System.currentTimeMillis())
+        if (drawerOpen) return
+        commitSessionOrder()
+    }
+
+    /** 排序视图：只带 id / rankMs / canonical 工作区（纯 Kotlin，见 SessionOrder.kt）。 */
+    private fun orderEntries(sessions: List<SessionItem>): List<OrderSession> {
+        val home = _state.value.home
+        return sessions.map { OrderSession(id = it.id, rankMs = it.updatedMs, group = canonicalWorkspacePath(it.cwd, home)) }
+    }
+
+    /** 正在跑的会话（PLAN §1.3.2）：组内豁免迟滞，直接上浮。 */
+    private fun streamingSessionIds(sessions: List<SessionItem>): Set<String> {
+        val ids = sessions.filter {
+            it.status == "running" || it.status == "thinking" || (it.live && it.lastStatus == "running")
+        }.mapTo(HashSet()) { it.id }
+        if (_state.value.streaming) _state.value.currentId?.let { ids += it }
+        return ids
     }
 
     /**
@@ -1820,6 +1920,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 _state.update { it.copy(statusText = "思考中…", serverOk = true) }
+                // C2（session-order-r1 §1.2）：自己发的消息被服务端接受 ⇒ 本会话必须立刻上浮。
+                noteSessionActivity(id)
                 refreshSessions()
             } catch (e: CancellationException) {
                 throw e
@@ -2942,6 +3044,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ?.let { startSpeaking(it) }
                 }
                 if (appResumed) markSessionRead(id)
+                // C3（session-order-r1 §1.2）：一轮真正结束 = 「有效活跃」；抽屉开着时只挂 pending。
+                noteSessionActivity(id)
                 refreshSessions()
                 refreshStats(id)
             }
@@ -3971,8 +4075,10 @@ internal fun orderWorkspaces(
         .filter { it.isNotBlank() }
         .distinct()
         .filterNot { it in hiddenNorm }
-    return candidates.sortedByDescending { lastUsed(it) }
-        .map { Workspace(it, workspaceName(it), it in custom, lastUsed(it)) }
+    // 先取一次 lastUsed 再排（drawer-jank-r1 H1：selector 预取，避免比较阶段反复查表）。
+    return candidates.map { it to lastUsed(it) }
+        .sortedByDescending { it.second }
+        .map { (path, ms) -> Workspace(path, workspaceName(path), path in custom, ms) }
 }
 
 /**

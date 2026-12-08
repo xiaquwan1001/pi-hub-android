@@ -83,3 +83,41 @@ internal fun anchorAction(
  */
 internal fun shouldSnapOnResume(countAtPause: Int?, countNow: Int): Boolean =
     countAtPause != null && countNow != countAtPause
+
+/**
+ * 列表滚动位置的一帧快照（[MessageList] 的跟随闩锁只看这两个量）。
+ * 列表是 `reverseLayout`（第 0 项 = 最底部），`index` 越大越旧。
+ */
+internal data class ScrollPos(val index: Int, val offsetPx: Int) {
+    /** 精确贴底：第 0 项且偏移 0（跟随闩锁只认这个位置，不认 32px 容差）。 */
+    val atBottom: Boolean get() = index == 0 && offsetPx == 0
+}
+
+/**
+ * 跟随闩锁（chat-scroll-r1 S5）：用户在滚动中把视图翻向**更旧**的方向（index 变大，或同 index 偏移变大）
+ * 就关掉自动贴底；回到最底才重新打开。非滚动帧（布局/内容变化触发的 index 漂移）**不改变**闩锁 ——
+ * 否则流式落地把 index 顶一格也会被误判成「用户上翻」。
+ *
+ * 为什么不用 32px 容差（[shouldFollowBottom]）：刚起手上滑时 offset < 32px 仍被当成贴底，
+ * 任何流式增量都会 `scrollToItem(0)`，这正是「进会话刚上翻就被拽回底部」的第三条根因。
+ */
+internal fun shouldKeepFollowing(
+    prev: ScrollPos,
+    next: ScrollPos,
+    scrolling: Boolean,
+    following: Boolean,
+): Boolean {
+    if (!scrolling) return following
+    if (next.atBottom) return true
+    val towardsOlder = next.index > prev.index ||
+        (next.index == prev.index && next.offsetPx > prev.offsetPx)
+    return if (towardsOlder) false else following
+}
+
+/**
+ * 是否允许自动贴底：显式意图（用户自己发消息）无条件贴底；其余自动贴底必须
+ * `following == true` **且** 当前仍在贴底。`following == false` 时即使 [atBottom] 为 true 也不许贴
+ * （用户正在读历史，任何二次内容落地/流式增量都不能把他拽下去）。
+ */
+internal fun shouldAutoSnap(following: Boolean, atBottom: Boolean, explicit: Boolean): Boolean =
+    explicit || (following && atBottom)

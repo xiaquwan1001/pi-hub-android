@@ -11,7 +11,8 @@ internal fun mergeSessionPage(fresh: List<SessionItem>, old: List<SessionItem>):
     val byId = LinkedHashMap<String, SessionItem>(fresh.size + old.size)
     fresh.forEach { byId[it.id] = it }
     old.forEach { if (!byId.containsKey(it.id)) byId[it.id] = it }
-    return byId.values.sortedWith(
-        compareByDescending<SessionItem> { it.updatedMs }.thenBy { it.id },
-    )
+    return byId.values
+        .map { s -> s to s.updatedMs }
+        .sortedWith(compareByDescending<Pair<SessionItem, Long>> { it.second }.thenBy { it.first.id })
+        .map { it.first }
 }

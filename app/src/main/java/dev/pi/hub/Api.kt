@@ -62,8 +62,14 @@ data class SessionItem(
             ?.let { if (it.length > 40) it.take(40) + "…" else it }
             ?: "新会话"
 
-    val updatedMs: Long
-        get() = runCatching { Instant.parse(updatedAt).toEpochMilli() }.getOrDefault(0L)
+    /**
+     * `updatedAt` 的毫秒值：**每实例只解析一次**（drawer-jank-r1 H1）。
+     * 旧实现是 getter（每次访问都 `Instant.parse` + `runCatching`），一次列表排序会解析 O(n log n) 次，
+     * 全落在主线程 composition 里。`by lazy` 不是主构造参数 ⇒ 不进 data class 的 equals/hashCode/copy。
+     */
+    val updatedMs: Long by lazy(LazyThreadSafetyMode.NONE) {
+        runCatching { Instant.parse(updatedAt).toEpochMilli() }.getOrDefault(0L)
+    }
 }
 
 data class UsageInfo(

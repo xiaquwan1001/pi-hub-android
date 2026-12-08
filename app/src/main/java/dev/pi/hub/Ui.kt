@@ -898,8 +898,14 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     // 抽屉打开时按返回键 = 关抽屉（否则会直接退出 App，实测）
     BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
     // F3 新鲜度：抽屉一打开就强制刷一次会话列表，不等 20 s 轮询 —— 主机侧新建的会话/新 cwd 立刻出现。
+    // C1（PLAN session-order-r1 §1.2）：打开抽屉 = 用户接受新顺序 ⇒ 提交一次稳定排序；
+    // 关闭只置位，不提交（打开期间攒的 pendingRank 等下一次打开/回前台才生效）。
     LaunchedEffect(drawerState.isOpen) {
-        if (drawerState.isOpen) vm.refreshSessions(force = true)
+        vm.setDrawerOpen(drawerState.isOpen)
+        if (drawerState.isOpen) {
+            vm.refreshSessions(force = true)
+            vm.commitSessionOrder()
+        }
     }
     // r10 F7：输入草稿按会话隔离（会话 id / 新会话窗口按工作区）。内存权威在 ViewModel，
     // 这里只是当前键的编辑副本；rememberSaveable 让旋转/切后台不丢正在打的那段。
@@ -992,7 +998,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         vm.openFileBrowser()
                         scope.launch { drawerState.close() }
                     },
-                    onListScroll = { sheetTarget = null },
+                    // drawer-jank-r1 H4：已经为 null 时不再写父级 state（每次滚动起手避免整块 MainScreen 重组）。
+                    onListScroll = { if (sheetTarget != null) sheetTarget = null },
                 )
             }
         },
@@ -1004,7 +1011,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     ChatTopBar(
                         title = st.currentTitle.ifBlank { "Pi" },
                         // thinking-status-r1 T1：「思考中…/正在连接…」从底栏挪到标题下方（10sp，不新增栏高）。
-                        statusText = st.statusText?.takeIf { it.isNotBlank() },
+                        // slow-upstream-r1：`streaming` 期间状态文字为空时兜底显示「思考中…」——
+                        // 上游慢/事件还没到的那段不能再渲染成 idle（用户 2026-12-08 的第二个口径）。
+                        statusText = topBarStatusText(st.statusText, st.streaming),
                         autoRead = st.autoRead,
                         onToggleAutoRead = { vm.toggleAutoRead() },
                         onMenu = { scope.launch { drawerState.open() } },
@@ -1894,6 +1903,26 @@ private fun Suggestion(text: String, onClick: () -> Unit) {
 private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     androidx.compose.runtime.SideEffect { Recomp.onList() }
     val listState = rememberLazyListState()
+    // 显式跟随闩锁（chat-scroll-r1 S5）：用户一上翻就关掉自动贴底，回到最底 / 自己发消息 / 换会话才重开。
+    // 所有自动贴底点都过 `shouldAutoSnap`，不再用「firstVisibleItemIndex <= 1」这种位置启发式。
+    val following = remember(st.currentId) { mutableStateOf(true) }
+    // 进度条手势/吸附进行中（S2/S4）：这段时间里的程序滚动不是「内容插入」，锚点循环必须重设而不是 Restore，
+    // 否则 scrollToItem 刚跳到的位置会被非滚动帧的 Restore 拽回原处（真机 S4 实测 53px 回弹）。
+    val barActive = remember { mutableStateOf(false) }
+    LaunchedEffect(listState, st.currentId) {
+        var prev = ScrollPos(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.isScrollInProgress,
+            )
+        }.collect { (index, offset, scrolling) ->
+            val next = ScrollPos(index, offset)
+            following.value = shouldKeepFollowing(prev, next, scrolling, following.value)
+            prev = next
+        }
+    }
     // 展示层：同一轮的思考 + 工具调用合成一个可折叠的「过程」标签（buildDisplayItems 纯函数）。
     // st.messages 本身不变，分享/分叉/选择仍按原消息走。
     val display = remember(st.messages, st.streaming) { buildDisplayItems(st.messages, st.streaming) }
@@ -1917,7 +1946,8 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     // 发热收敛（流式每 token 都改 text/reasoning 长度）：
     // ① 只用非动画 scrollToItem(0)，不再 animateScrollToItem——动画每帧插值都会触发滚动/布局。
     // ② 约定「贴底」= 第 0 项且偏移 < 32px 容差（r10 F8 从 64 收紧，差半屏不再被判成贴底）；
-    //    用户上滑看历史时不拽回，只有用户自己发送（snapToBottom）才无条件回底。
+    //    是否**允许**自动贴底由上面的 `following` 闩锁决定（用户上翻即关闭）：
+    //    `shouldAutoSnap(following, atBottom, explicit)`，只有用户自己发送（snapToBottom）无条件回底。
     // ③ 用一条 MutableStateFlow 只传递「又长长了」的信号并叠加 80ms 节流：collector 在 delay 期间
     //    新来的信号被 StateFlow 合并（conflate）成一次，滚动频率上限约 12 次/秒，而不是每个 token
     //    一次；这里用 collect 而非 collectLatest，否则连续 token 会不断取消 delay、尾部永远等不到。
@@ -1933,8 +1963,14 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
             .collect { if (reversed.isNotEmpty()) followSignal.value++ }
     }
     // 用户刚发出自己那条（r10 F7）：无论之前滚到哪，都把列表拍回底部（终端式「焦点回到底部」）。
+    // 显式意图把闩锁重新打开（PLAN §1.4）。
     LaunchedEffect(snapToBottom) {
-        if (snapToBottom > 0 && reversed.isNotEmpty()) runCatching { listState.scrollToItem(0) }
+        if (snapToBottom > 0 && reversed.isNotEmpty()) {
+            following.value = true
+            if (shouldAutoSnap(following.value, atBottom = true, explicit = true)) {
+                runCatching { listState.scrollToItem(0) }
+            }
+        }
     }
     // 切换会话就回到底部（mobile-r12 F4，mobile-r14 #1）：listState 是整屏共用的一份，不主动归位就会停在
     // 上一个会话（或上一次）滚到的 index 上 —— 用户看到的不是最新那条回答。
@@ -1946,14 +1982,17 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
         // 但第二阶段只在乎「用户没自己滚走」——否则会把正在读历史的人拽回底。
         val token = id + if (st.historyFromCache) "|cache" else "|live"
         if (snappedFor == token) return@LaunchedEffect
-        val sameSession = snappedFor?.substringBefore('|') == id
-        if (sameSession && listState.firstVisibleItemIndex > 1) return@LaunchedEffect
         // 内容刚变的那一帧布局还没跑完（空列表/旧列表上 scrollToItem 会被钳位成无效），
         // 等两帧再贴底，否则进会话仍停在上一个会话的 index（真机 #1）。
         withFrameNanos { }
         withFrameNanos { }
         snappedFor = token
-        runCatching { listState.scrollToItem(0) }
+        // S5：只有跟随闩锁还开着才贴底。这里的 atBottom 传 true 是刻意的——内容落地本身就意味着
+        // 「该会话的初始位置」（listState 是整屏共用的一份，可能还停在别的会话的 index 上），
+        // 所以唯一的判据是「用户没在这两帧里上翻」（following）。用户已在读历史 ⇒ 留在原位置。
+        if (shouldAutoSnap(following.value, atBottom = true, explicit = false)) {
+            runCatching { listState.scrollToItem(0) }
+        }
     }
     // 离开 App 去了别处、期间 AI 又写了一轮：回来拍回底部（停在「上次读到的位置」会让人以为没新东西）。
     val msgCountRef by rememberUpdatedState(st.messages.size)
@@ -1975,7 +2014,12 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(resumeSnap) {
-        if (resumeSnap > 0 && reversed.isNotEmpty()) runCatching { listState.scrollToItem(0) }
+        if (resumeSnap > 0 && reversed.isNotEmpty()) {
+            val atBottom = shouldFollowBottom(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+            if (shouldAutoSnap(following.value, atBottom, explicit = false)) {
+                runCatching { listState.scrollToItem(0) }
+            }
+        }
     }
     // 阅读焦点锚定（mobile-r12 F3）：没贴底时，下方新插入的条目/长高的过程段**不得**把读着的
     // 那段顶走。LazyColumn 只记得「第几条可见 + 偏移」，不知道「哪条消息」；所以这里拿消息 key
@@ -1999,7 +2043,7 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                     listState.firstVisibleItemIndex,
                     listState.firstVisibleItemScrollOffset,
                 ),
-                scrolling = listState.isScrollInProgress,
+                scrolling = listState.isScrollInProgress || barActive.value,
             )
         }.collect { frame ->
             // 会话刚切换：上一帧的锚点属于上一个会话，必须先丢弃（否则 Restore 把旧位置带回来，#1）。
@@ -2029,7 +2073,9 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
             delay(80)
             val atBottom = shouldFollowBottom(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
             val alreadyThere = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-            if (atBottom && !alreadyThere) runCatching { listState.scrollToItem(0) }
+            if (shouldAutoSnap(following.value, atBottom, explicit = false) && !alreadyThere) {
+                runCatching { listState.scrollToItem(0) }
+            }
         }
     }
     var pagingAnchor by remember { mutableStateOf<PagingAnchor?>(null) }
@@ -2084,88 +2130,99 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
         pagingAnchor = null
         if (target in reversed.indices) runCatching { listState.scrollToItem(target, anchor.offsetPx) }
     }
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        reverseLayout = true,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        items(reversed, key = { it.key }) { item ->
-            val turnKey = turnKeyByMsg[when (item) {
-                is DisplayItem.Single -> item.msg.key
-                // 组 key 是负数命名空间（见 ProcessGroup.key），轮 key 单独带在 group 上
-                is DisplayItem.Process -> item.group.turnKey
-            }]
-            val onSelectTurn: (() -> Unit)? = when {
-                turnKey == null -> null
-                st.turnSelection -> ({ vm.toggleTurnSelection(turnKey) })
-                else -> ({ vm.startTurnSelection(turnKey) })
-            }
-            when (item) {
-                is DisplayItem.Single -> MessageItem(
-                    item.msg,
-                    draftFlow = vm.draft,
-                    speaking = st.speakingKey == item.msg.key,
-                    canFork = st.currentId != null && !st.streaming,
-                    selected = turnKey != null && turnKey in st.selectedTurnKeys,
-                    // 点击折叠只在不处于轮次多选时生效（多选时单击留给选中语义，不能被折叠抢走）。
-                    collapsed = collapseKeyOf(item.msg) in st.collapsedUserKeys,
-                    onToggleCollapse = if (st.turnSelection) null else ({
-                        vm.toggleUserCollapse(collapseKeyOf(item.msg))
-                    }),
-                    onSelectTurn = onSelectTurn,
-                    onShareTurn = if (turnKey != null) ({ vm.shareTurn(turnKey) }) else null,
-                    onSpeak = { vm.speakMessage(item.msg) },
-                    onFork = { vm.forkFromMessage(item.msg) },
-                    onUsage = { vm.showUsage() },
-                    tail = tailsByMsg[item.msg.key],
-                    contextWindow = contextWindow,
-                    onEditTurnUser = { text -> vm.editAndResend(tailsByMsg[item.msg.key]?.rollbackEntryId, text) },
-                    editing = st.editingMessageKey == item.msg.key,
-                    onStartEdit = { vm.startEditMessage(item.msg) },
-                    onCancelEdit = { vm.cancelEditMessage() },
-                    onSubmitEdit = { text -> vm.editAndResend(item.msg.entryId, text) },
-                    onOpenFile = { vm.openFileSheet(it) },
-                )
-                is DisplayItem.Process -> ProcessItem(
-                    group = item.group,
-                    draftFlow = vm.draft,
-                    onExpand = { vm.toggleExpand(it) },
-                    onOpenFile = { vm.openFileSheet(it) },
-                )
-            }
-        }
-        // 懒加载：首屏只拉最近 HISTORY_PAGE 条，尾部（视觉上在顶部，因为 reverseLayout）给「加载更早」。
-        // key 用 more- 前缀（check-lazy-keys.sh 白名单）；全量替换后旧条目 key 不变，滚动位置不跳。
-        // P1-4：这段历史来自本地缓存（网络还没回来）——必须让用户看见，否则分不清缓存还是最新。
-        // key 带 more- 前缀（check-lazy-keys 白名单），和「加载更早」同属列表尾部的辅助行。
-        if (st.historyFromCache) {
-            item(key = "more-cache-hint") {
-                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                    Text("本地缓存（正在后台刷新）", fontSize = 11.sp, color = LocalPiColors.current.secondary)
+    // 进度条叠层（chat-scroll-r1 S1）：列表不动，右侧 18dp 竖条接手势，正文不被挤占。
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            reverseLayout = true,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            items(reversed, key = { it.key }) { item ->
+                val turnKey = turnKeyByMsg[when (item) {
+                    is DisplayItem.Single -> item.msg.key
+                    // 组 key 是负数命名空间（见 ProcessGroup.key），轮 key 单独带在 group 上
+                    is DisplayItem.Process -> item.group.turnKey
+                }]
+                val onSelectTurn: (() -> Unit)? = when {
+                    turnKey == null -> null
+                    st.turnSelection -> ({ vm.toggleTurnSelection(turnKey) })
+                    else -> ({ vm.startTurnSelection(turnKey) })
+                }
+                when (item) {
+                    is DisplayItem.Single -> MessageItem(
+                        item.msg,
+                        draftFlow = vm.draft,
+                        speaking = st.speakingKey == item.msg.key,
+                        canFork = st.currentId != null && !st.streaming,
+                        selected = turnKey != null && turnKey in st.selectedTurnKeys,
+                        // 点击折叠只在不处于轮次多选时生效（多选时单击留给选中语义，不能被折叠抢走）。
+                        collapsed = collapseKeyOf(item.msg) in st.collapsedUserKeys,
+                        onToggleCollapse = if (st.turnSelection) null else ({
+                            vm.toggleUserCollapse(collapseKeyOf(item.msg))
+                        }),
+                        onSelectTurn = onSelectTurn,
+                        onShareTurn = if (turnKey != null) ({ vm.shareTurn(turnKey) }) else null,
+                        onSpeak = { vm.speakMessage(item.msg) },
+                        onFork = { vm.forkFromMessage(item.msg) },
+                        onUsage = { vm.showUsage() },
+                        tail = tailsByMsg[item.msg.key],
+                        contextWindow = contextWindow,
+                        onEditTurnUser = { text -> vm.editAndResend(tailsByMsg[item.msg.key]?.rollbackEntryId, text) },
+                        editing = st.editingMessageKey == item.msg.key,
+                        onStartEdit = { vm.startEditMessage(item.msg) },
+                        onCancelEdit = { vm.cancelEditMessage() },
+                        onSubmitEdit = { text -> vm.editAndResend(item.msg.entryId, text) },
+                        onOpenFile = { vm.openFileSheet(it) },
+                    )
+                    is DisplayItem.Process -> ProcessItem(
+                        group = item.group,
+                        draftFlow = vm.draft,
+                        onExpand = { vm.toggleExpand(it) },
+                        onOpenFile = { vm.openFileSheet(it) },
+                    )
                 }
             }
-        }
-        if (st.historyTruncated) {
-            item(key = "more-history") {
-                Box(
-                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (st.loadingMoreHistory) {
-                        CircularProgressIndicator(Modifier.size(16.dp), color = LocalPiColors.current.primary, strokeWidth = 2.dp)
-                    } else {
-                        TextButton(onClick = {
-                            recordPagingAnchor()
-                            vm.loadEarlier()
-                        }) {
-                            Text("加载更早的消息", fontSize = 13.sp, color = LocalPiColors.current.primary)
+            // 懒加载：首屏只拉最近 HISTORY_PAGE 条，尾部（视觉上在顶部，因为 reverseLayout）给「加载更早」。
+            // key 用 more- 前缀（check-lazy-keys.sh 白名单）；全量替换后旧条目 key 不变，滚动位置不跳。
+            // P1-4：这段历史来自本地缓存（网络还没回来）——必须让用户看见，否则分不清缓存还是最新。
+            // key 带 more- 前缀（check-lazy-keys 白名单），和「加载更早」同属列表尾部的辅助行。
+            if (st.historyFromCache) {
+                item(key = "more-cache-hint") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                        Text("本地缓存（正在后台刷新）", fontSize = 11.sp, color = LocalPiColors.current.secondary)
+                    }
+                }
+            }
+            if (st.historyTruncated) {
+                item(key = "more-history") {
+                    Box(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (st.loadingMoreHistory) {
+                            CircularProgressIndicator(Modifier.size(16.dp), color = LocalPiColors.current.primary, strokeWidth = 2.dp)
+                        } else {
+                            TextButton(onClick = {
+                                recordPagingAnchor()
+                                vm.loadEarlier()
+                            }) {
+                                Text("加载更早的消息", fontSize = 13.sp, color = LocalPiColors.current.primary)
+                            }
                         }
                     }
                 }
             }
         }
+        ChatScrollBar(
+            listState = listState,
+            items = reversed,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxSize(),
+            activeState = barActive,
+            // 拖到旧段落 ⇒ 关掉自动跟随（否则后续流式增量会把用户拽回底部）；拖到最新段则重开。
+            onSeek = { index -> following.value = index <= 0 },
+        )
     }
 }
 
@@ -3122,6 +3179,14 @@ internal fun shouldFollowBottom(firstVisibleIndex: Int, offsetPx: Int): Boolean 
     firstVisibleIndex == 0 && offsetPx < FOLLOW_BOTTOM_SLOP_PX
 
 /**
+ * 顶栏状态文字（slow-upstream-r1）：显式状态优先；`streaming == true` 但状态还没到（上游慢、
+ * 事件尚未下发、attach 刚投递）时兜底「思考中…」 —— 这段等待**绝不能**渲染成空（= 看起来 idle/已停止）。
+ * `streaming == false` 时才允许为空。
+ */
+internal fun topBarStatusText(statusText: String?, streaming: Boolean): String? =
+    statusText?.takeIf { it.isNotBlank() } ?: if (streaming) "思考中…" else null
+
+/**
  * 「加载更早」前的可见锚点（r11 F2）：第 [index] 项的 key、它当时的滚动偏移，以及当时的条目数。
  * 新页落地后按 [key] 找回新 index，再用同一个 [offsetPx] 还原，屏幕第一行内容不变。
  */
@@ -3558,8 +3623,8 @@ private fun DrawerContent(
     onListScroll: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    val groups = remember(st.sessions, st.workspaces, searchQuery, st.home) {
-        buildWorkspaceGroups(st.sessions, st.workspaces, searchQuery, st.home)
+    val groups = remember(st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder) {
+        buildWorkspaceGroups(st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder)
     }
     // 搜索命中的工作区（名称/路径，PLAN workspace-search-r1 §2.2）：单独一组置顶，
     // 这样「只在工作区名里出现的词」也能搜到，不依赖它恰好有会话标题匹配。
@@ -3578,20 +3643,35 @@ private fun DrawerContent(
         }
         byPath
     }
+    // drawer-jank-r1 H7：搜索态每个可见工作区行要显示「本地会话数」。分组阶段就一次算好，
+    // 不在 item 组合体内对 st.sessions 再扫 O(可见行 × N) 遍 canonicalWorkspacePath。
+    val sessionCountByCwd = remember(st.sessions, st.home) {
+        val counts = HashMap<String, Int>()
+        st.sessions.forEach { s ->
+            val path = canonicalWorkspacePath(s.cwd, st.home)
+            counts[path] = (counts[path] ?: 0) + 1
+        }
+        counts
+    }
     // 折叠状态只活在会话里、不写 prefs（PLAN §1.4）：值 = 已展开的档位名。
     var expandedTiers by rememberSaveable { mutableStateOf(listOf<String>()) }
     val searching = searchQuery.isNotBlank()
-    // 分档基准时刻：工作区列表变化时重取一次就够（不需要每帧都算）。
-    val nowMs = remember(st.workspaces) { System.currentTimeMillis() }
+    // 分档基准时刻：列表/顺序变化时重取一次就够（PLAN §1.6：nowMs 现取，档位边界跨过才会移动）。
+    val nowMs = remember(st.sessions, st.sessionOrder) { System.currentTimeMillis() }
+    // 分档用**提交时冻结的 rank**（组内最新会话 rank 的最大值），不用实时 updatedAt：
+    // 否则同一会话会在「最近 / 7 天」两档间来回跳（PLAN §1.6）。
     val tierSections = remember(groups, nowMs) {
-        groups.groupBy { workspaceTier(it.first.lastUsedMs, nowMs) }
+        groups.groupBy { workspaceTier(it.rankMs, nowMs) }
     }
     // 会话列表滚动状态必须留在 DrawerContent，头部逐级收起只读它，避免整块重组丢掉滚动位置。
     val listState = rememberLazyListState()
     // r9 P2-12-2：上下文菜单挂在 Popup 上不感知滚动；列表一动就销毁，免得菜单漂在错位置
     // （网页在 pointerdown/blur/Escape/滚动/resize 五条件下都会关菜单）。
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) onListScroll()
+    // drawer-jank-r1 H4'：滚动状态只在协程里读（snapshotFlow）。旧写法把 `listState.isScrollInProgress`
+    // 当 LaunchedEffect 的 key ⇒ 它在**组合期**被求值，每个 fling 起手/停止都重组整个 DrawerContent。
+    LaunchedEffect(Unit) {
+        snapshotFlow { listState.isScrollInProgress }
+            .collect { scrolling -> if (scrolling) onListScroll() }
     }
     // 点状态点开详情弹窗（点整行仍进设置页）。
     var showServerStatus by remember { mutableStateOf(false) }
@@ -3643,7 +3723,7 @@ private fun DrawerContent(
         if (st.sessionSelection) {
             SelectionToolbar(
                 countLabel = "已选 ${st.selectedSessionIds.size}",
-                onSelectAll = { onSelectAllSessions(groups.flatMap { it.second }.map { s -> s.id }) },
+                onSelectAll = { onSelectAllSessions(groups.flatMap { it.sessions }.map { s -> s.id }) },
                 onCancel = onCancelSelection,
             )
         } else {
@@ -3709,8 +3789,9 @@ private fun DrawerContent(
                 contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
             ) {
                 // 一个工作区 = 头部一行 + 它的会话（折叠/预览条数与会话行本身的交互都不变）。
-                fun LazyListScope.workspaceGroup(entry: Pair<Workspace, List<SessionItem>>) {
-                    val (ws, sessions) = entry
+                fun LazyListScope.workspaceGroup(entry: WorkspaceGroup) {
+                    val ws = entry.workspace
+                    val sessions = entry.sessions
                     val active = ws.path == st.activeCwd && ws.path.isNotBlank()
                     // mobile-r14 #9：搜索态下命中工作区的组整体不画（见下方 hitPaths），这里只走
                     // 「未命中工作区」的原有折叠状态；平时怎么折还是怎么折。
@@ -3736,7 +3817,7 @@ private fun DrawerContent(
                             SessionRow(
                                 session = s,
                                 active = s.id == st.currentId,
-                                readAt = st.readAt,
+                                readAtMs = st.readAt[s.id] ?: 0L,
                                 selecting = st.sessionSelection,
                                 selected = s.id in st.selectedSessionIds,
                                 onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
@@ -3758,9 +3839,7 @@ private fun DrawerContent(
                             WorkspaceSearchRow(
                                 workspace = ws,
                                 server = serverByPath[ws.path],
-                                localSessions = st.sessions.count {
-                                    canonicalWorkspacePath(it.cwd, st.home) == ws.path
-                                },
+                                localSessions = sessionCountByCwd[ws.path] ?: 0,
                                 nowMs = nowMs,
                                 onClick = { onExpandWorkspace(ws) },
                             )
@@ -3770,7 +3849,7 @@ private fun DrawerContent(
                     // 用户 #9 的重复观感）：命中项点进去就是该工作区的会话二级页，等于默认折进工作区。
                     val hitPaths = workspaceMatches.mapTo(HashSet()) { it.path }
                     groups.forEach { entry ->
-                        if (entry.first.path !in hitPaths) workspaceGroup(entry)
+                        if (entry.workspace.path !in hitPaths) workspaceGroup(entry)
                     }
                 } else {
                     tierSections[WorkspaceTier.RECENT].orEmpty().forEach { workspaceGroup(it) }
@@ -4260,19 +4339,56 @@ private fun workspaceColor(path: String): Color {
     return palette[(path.hashCode() and Int.MAX_VALUE) % palette.size]
 }
 
+/** 抽屉里的一个工作区分组：会话已按稳定顺序排好，[rankMs] 是冻结的组 rank（分档用，PLAN §1.6）。 */
+private data class WorkspaceGroup(
+    val workspace: Workspace,
+    val sessions: List<SessionItem>,
+    val rankMs: Long,
+)
+
+/**
+ * 抽屉分组 + 组内/组间排序（PLAN session-order-r1 §1.3–1.7）。
+ *
+ * 组内顺序 = [SessionOrderState.ids] 的位置（提交式稳定顺序），**不再**按实时 `updatedAt` 排；
+ * 组顺序 = 同一套冻结 rank + 迟滞（[orderWorkspaceGroups]）。搜索态例外：按相关度
+ * （标题命中 > 正文命中 > 路径/名称）排，**不写回**稳定顺序（搜索退出即回到原顺序）。
+ */
 private fun buildWorkspaceGroups(
     sessions: List<SessionItem>,
     workspaces: List<Workspace>,
     query: String,
     home: String?,
-): List<Pair<Workspace, List<SessionItem>>> {
+    sessionOrder: SessionOrderState,
+): List<WorkspaceGroup> {
     val q = query.trim().lowercase()
-    val filtered = if (q.isEmpty()) sessions else sessions.filter { s ->
-        s.title.lowercase().contains(q) ||
-            (s.preview ?: "").lowercase().contains(q) ||
-            (s.cwd ?: "").lowercase().contains(q) ||
-            (s.name ?: "").lowercase().contains(q)
+    val searching = q.isNotEmpty()
+    // drawer-jank-r1 H3：canonical cwd 每会话只算一次（分组 + 「未分类」反查共用这张表）。
+    // 旧实现每 ws 都扫一遍 filtered，n=1000/W=10 时 ≥2 万次字符串规范化，全在主线程。
+    val cwdOf = HashMap<String, String>(sessions.size)
+    sessions.forEach { s -> cwdOf[s.id] = canonicalWorkspacePath(s.cwd, home) }
+    val orderIndex = HashMap<String, Int>(sessionOrder.ids.size)
+    sessionOrder.ids.forEachIndexed { i, id -> orderIndex[id] = i }
+    // 搜索相关度只用本次查询，不改 ranks/ids（PLAN §1.7）。
+    val relevance = HashMap<String, Int>()
+    if (searching) {
+        sessions.forEach { s ->
+            relevance[s.id] = searchRelevance(s.title, s.preview, s.cwd, s.name, q) ?: Int.MAX_VALUE
+        }
     }
+    val filtered = if (!searching) sessions else sessions.filter { relevance.getValue(it.id) != Int.MAX_VALUE }
+    val comparator: Comparator<SessionItem> = if (searching) {
+        compareBy<SessionItem> { relevance.getValue(it.id) }
+            .thenByDescending { sessionOrder.ranks[it.id] ?: it.updatedMs }
+            .thenBy { it.id }
+    } else {
+        // 稳定顺序是唯一真源；索引缺失（还没提交过的新会话）按冻结 rank、再按 id 兜底。
+        compareBy<SessionItem> { orderIndex[it.id] ?: Int.MAX_VALUE }
+            .thenByDescending { sessionOrder.ranks[it.id] ?: 0L }
+            .thenBy { it.id }
+    }
+    val buckets = HashMap<String, MutableList<SessionItem>>()
+    filtered.forEach { s -> buckets.getOrPut(cwdOf.getValue(s.id)) { ArrayList() } += s }
+    buckets.values.forEach { it.sortWith(comparator) }
     // mobile-r14 #9：两侧都先 canonical（`~/x` 与 `/home/me/x` 同组），工作区本身再按 path 去重
     // —— 同一个目录在抽屉里只能出现一行。
     val byPath = LinkedHashMap<String, Workspace>()
@@ -4282,16 +4398,29 @@ private fun buildWorkspaceGroups(
         val prev = byPath[row.path]
         if (prev == null || row.lastUsedMs > prev.lastUsedMs) byPath[row.path] = row
     }
-    val groups = ArrayList<Pair<Workspace, List<SessionItem>>>()
+    val rest = filtered.filter { cwdOf.getValue(it.id) !in byPath.keys }.sortedWith(comparator)
+    // 组 rank = 组内会话冻结 rank 的最大值；没有会话时用 serverWorkspace.lastUsedMs 兜底（§1.5）。
+    val groupRanks = LinkedHashMap<String, Long>()
     byPath.values.forEach { ws ->
-        val items = filtered.filter { canonicalWorkspacePath(it.cwd, home) == ws.path }
-            .sortedByDescending { it.updatedMs }
-        if (items.isNotEmpty() || q.isEmpty()) groups += ws to items
+        groupRanks[ws.path] = groupRank(sessionOrder.ranks, buckets[ws.path].orEmpty().map { it.id }, ws.lastUsedMs)
     }
-    val rest = filtered
-        .filter { s -> byPath.keys.none { it == canonicalWorkspacePath(s.cwd, home) } }
-        .sortedByDescending { it.updatedMs }
-    if (rest.isNotEmpty()) groups += Workspace("", "未分类", false) to rest
+    if (rest.isNotEmpty() && UNCLASSIFIED_WORKSPACE !in groupRanks) {
+        groupRanks[UNCLASSIFIED_WORKSPACE] = groupRank(sessionOrder.ranks, rest.map { it.id }, 0L)
+    }
+    val prevGroupOrder = sessionOrder.ids.mapNotNull { cwdOf[it] }.distinct()
+    val orderedPaths = orderWorkspaceGroups(prevGroupOrder, groupRanks, System.currentTimeMillis(), ORDER_MOVE_UP_MS)
+    val groups = ArrayList<WorkspaceGroup>(orderedPaths.size)
+    orderedPaths.forEach { path ->
+        if (path == UNCLASSIFIED_WORKSPACE) return@forEach
+        val ws = byPath[path] ?: return@forEach
+        val items = buckets[path].orEmpty()
+        if (items.isNotEmpty() || !searching) {
+            groups += WorkspaceGroup(ws, items, groupRanks.getValue(path))
+        }
+    }
+    if (rest.isNotEmpty()) {
+        groups += WorkspaceGroup(Workspace("", "未分类", false), rest, groupRanks.getValue(UNCLASSIFIED_WORKSPACE))
+    }
     return groups
 }
 
@@ -4517,7 +4646,8 @@ internal fun statusBadge(
 private fun SessionRow(
     session: SessionItem,
     active: Boolean,
-    readAt: Map<String, Long>,
+    // drawer-jank-r1 H6：每行只拿一个稳定 Long（而不是整张 readAt Map）⇒ 参数可跳过，父级重组时行不再真重建。
+    readAtMs: Long,
     selecting: Boolean = false,
     selected: Boolean = false,
     onClick: () -> Unit,
@@ -4530,7 +4660,7 @@ private fun SessionRow(
         status = session.status,
         lastStatus = session.lastStatus,
         updatedMs = session.updatedMs,
-        readAtMs = readAt[session.id] ?: 0L,
+        readAtMs = readAtMs,
     )
     Row(
         Modifier
@@ -4654,8 +4784,17 @@ private fun WorkspaceSessionsOverlay(
     onClose: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    val sessions = remember(st.sessions, workspace.path) {
-        st.sessions.filter { (it.cwd ?: "") == workspace.path }.sortedByDescending { it.updatedMs }
+    // 二级页与抽屉同口径：查提交式稳定顺序（PLAN session-order-r1 §1.1），不再按实时 updatedAt 排。
+    val sessions = remember(st.sessions, st.sessionOrder, workspace.path, st.home) {
+        val orderIndex = HashMap<String, Int>(st.sessionOrder.ids.size)
+        st.sessionOrder.ids.forEachIndexed { i, id -> orderIndex[id] = i }
+        st.sessions
+            .filter { canonicalWorkspacePath(it.cwd, st.home) == workspace.path }
+            .sortedWith(
+                compareBy<SessionItem> { orderIndex[it.id] ?: Int.MAX_VALUE }
+                    .thenByDescending { st.sessionOrder.ranks[it.id] ?: 0L }
+                    .thenBy { it.id },
+            )
     }
     // 二级页只有「关闭」一个控件，系统返回键也走关闭。
     BackHandler(enabled = true) { onClose() }
@@ -4708,7 +4847,7 @@ private fun WorkspaceSessionsOverlay(
                     SessionRow(
                         session = s,
                         active = s.id == st.currentId,
-                        readAt = st.readAt,
+                        readAtMs = st.readAt[s.id] ?: 0L,
                         selecting = st.sessionSelection,
                         selected = s.id in st.selectedSessionIds,
                         onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
