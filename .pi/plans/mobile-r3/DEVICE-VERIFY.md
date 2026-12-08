@@ -686,3 +686,28 @@ adb -s <serial> shell uiautomator dump /sdcard/u.xml && adb -s <serial> pull /sd
 - App 侧（`r4-04-admin-update-enabled.png` / `40.xml`，App 临时指向该隔离实例，验完已把 `baseUrl` 还原）：
   运维卡出现 `更新方式 | git -C … pull --ff-only`，`更新服务端` 按钮可点，无「自更新未开启」提示。
 - 线上 hub（PID 2747558）仍是旧进程（没有那两个 env）：**重启一次 hub 后** 手机端才会显示 `canUpdate=true`。
+
+## v0.15.2 真机复验：地址编辑不再被右边界截断（2026-12-08，ELS-AN00 MDX5T20730009849）
+
+用户反馈：「编辑服务器地址时，网址在右边界无法滚动」。APK = debug `versionCode 23 / 0.15.2`（`install -r` Success，
+设置首页显示 `Pi Hub v0.15.2 (code 23)`）。
+
+根因（两件事叠在一起）：
+
+1. 编辑行复用 `PiFieldRow(trailing = 保存/取消)`：两个按钮吃掉右侧 ~120dp，单行输入框只剩一半宽；
+2. 单行 Compose `TextField` 的横向滚动只跟着光标走（手指横拖是选区，不是滚动），
+   所以地址的 `host:port` 尾巴既看不到也「滚不动」——`uiautomator` 里该节点 `scrollable="false"`。
+
+改法：编辑/添加地址一律「整行宽 + 最多折 3 行 + 按钮另起一行右对齐」；`PiTextField`/`PiFieldRow` 加 `maxLines`。
+
+真机 dump 证据（`/tmp/pi-hub-ui-r4/6{0..5}.xml`）：
+
+| 状态 | 节点 bounds | 结论 |
+|---|---|---|
+| 改前（编辑 `http://192.168.42.97:6768`，v0.15.1） | 编辑框文本 `[66,700][723,886]`，`保存 [802,760]` `取消 [994,760]` 同行 | 输入框只有 657px 宽（整行 1068px） |
+| 改后（同一地址） | 文本 `[66,700][1134,886]`，`取消 [775,945]` `保存 [994,945]` 另起一行 | 整行宽、地址完整可见 |
+| 改后（50 字符：`http://192.168.42.97:6768:6768/abcdef…xyz`） | 文本 `[66,700][1134,940]`（3 行，240px） | 折行后整串可见，不需要横向滚动 |
+| 改后（添加框，61 字符 `https://xuqianhui.tail7a2807.ts.net:8443/pi-hub-long-tail-check`） | 文本 `[66,927][1134,1167]`（3 行），`添加 [994,1226]` 另起一行 | 同样的口径 |
+
+注：`连接与地址` 页是 FLAG_SECURE（含地址/令牌），本机 `screencap` 直接 rc=1、0 字节 ⇒ 这一屏只能拿
+`uiautomator dump` 当证据（a11y 数据不受 secure 影响），不再为了截图去关安全窗口。

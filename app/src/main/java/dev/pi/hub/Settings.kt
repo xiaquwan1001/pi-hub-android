@@ -335,6 +335,8 @@ private fun PiTextField(
     letterSpacing: TextUnit = 0.sp,
     centered: Boolean = false,
     secret: Boolean = false,
+    /** >1 时允许折行（地址这种长 URL 不该靠横向滚动看尾巴，见 [AddressEditRow]）。 */
+    maxLines: Int = 1,
 ) {
     val c = LocalPiColors.current
     // secret 字段默认密文显示，点眼睛临时看到明文（A2-P0-4：截图/肩萨带不走 token）
@@ -344,7 +346,8 @@ private fun PiTextField(
         onValueChange = onValueChange,
         modifier = modifier,
         enabled = enabled,
-        singleLine = true,
+        singleLine = maxLines == 1,
+        maxLines = maxLines,
         shape = RoundedCornerShape(SettingsDimens.RadiusControl),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
@@ -382,8 +385,13 @@ private fun PiTextField(
 }
 
 /**
- * 表单行（唯一实现）：label 独占一行（13sp）+ 控件全宽；[trailing] 与控件同一行（「添加」这类）。
+ * 表单行（唯一实现）：label 独占一行（13sp）+ 控件占整行宽。
+ *
  * label 不再带 `start = 2.dp` 补偿 —— 左边缘就是骨架给的 20dp 内容线。
+ * 值字段**不与「保存/添加」按钮同行**（真机反馈）：以前按钮占掉右侧 ~120dp，
+ * 剩下的单行输入框装不下 `https://xuqianhui.tail7a2807.ts.net` 这种地址，尾部永远在框外，
+ * 而单行 TextField 只能靠光标移动横向滚动（手指横拖是选区）——用户体感就是「滚不动」。
+ * 现在输入框独占整行 + [maxLines] 允许折行，按钮另起一行由调用方渲染。
  */
 @Composable
 private fun PiFieldRow(
@@ -393,7 +401,7 @@ private fun PiFieldRow(
     placeholder: String? = null,
     secret: Boolean = false,
     mono: Boolean = false,
-    trailing: (@Composable () -> Unit)? = null,
+    maxLines: Int = 1,
 ) {
     val c = LocalPiColors.current
     Column(Modifier.fillMaxWidth()) {
@@ -405,20 +413,15 @@ private fun PiFieldRow(
                 modifier = Modifier.padding(bottom = SettingsDimens.GapInner),
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PiTextField(
-                value = value,
-                onValueChange = onChange,
-                modifier = Modifier.weight(1f),
-                placeholder = placeholder,
-                secret = secret,
-                mono = mono,
-            )
-            if (trailing != null) {
-                Spacer(Modifier.width(SettingsDimens.GapRow))
-                trailing()
-            }
-        }
+        PiTextField(
+            value = value,
+            onValueChange = onChange,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = placeholder,
+            secret = secret,
+            mono = mono,
+            maxLines = maxLines,
+        )
     }
 }
 
@@ -634,24 +637,15 @@ private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: S
         SectionLabel("服务器地址")
         st.hostAddresses.forEach { addr ->
             if (editingAddress != null && normalizeBaseUrl(editingAddress!!) == normalizeBaseUrl(addr)) {
-                PiFieldRow(
-                    label = null,
+                AddressEditRow(
                     value = editingAddressText,
                     onChange = { editingAddressText = it },
-                    mono = true,
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            PiTextButton(
-                                text = "保存",
-                                onClick = {
-                                    vm.updateHostAddress(addr, editingAddressText)
-                                    editingAddress = null
-                                },
-                                enabled = editingAddressText.trim().isNotBlank(),
-                            )
-                            PiTextButton(text = "取消", onClick = { editingAddress = null }, secondary = true)
-                        }
+                    canSave = editingAddressText.trim().isNotBlank(),
+                    onSave = {
+                        vm.updateHostAddress(addr, editingAddressText)
+                        editingAddress = null
                     },
+                    onCancel = { editingAddress = null },
                 )
             } else {
                 HostAddressRow(
@@ -676,17 +670,24 @@ private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: S
             value = newAddress,
             onChange = { newAddress = it },
             placeholder = "添加地址（校园网 / Tailscale…）",
-            trailing = {
-                PiTextButton(
-                    text = "添加",
-                    onClick = {
-                        vm.addHostAddressEntry(newAddress)
-                        newAddress = ""
-                    },
-                    enabled = newAddress.trim().isNotBlank(),
-                )
-            },
+            maxLines = 3,
         )
+        // 添加按钮另起一行（不再与输入框同行）：地址要能看到结尾的 host:port，
+        // 「添加」占右侧 120dp 时尾部永远在框外。
+        Row(
+            Modifier.fillMaxWidth().padding(top = SettingsDimens.GapInner),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PiTextButton(
+                text = "添加",
+                onClick = {
+                    vm.addHostAddressEntry(newAddress)
+                    newAddress = ""
+                },
+                enabled = newAddress.trim().isNotBlank(),
+            )
+        }
         // 前缀/去重提示：预览要跟真落盘的值一致（没写端口的 http 地址会被套上「端口」框里那个）。
         val addPreview = withDefaultPort(newAddress, st.defaultPort)
         when {
@@ -1341,6 +1342,36 @@ internal fun TutorialEntryRow(onOpen: () -> Unit) {
 /* --------------------------- 地址表的一行 --------------------------- */
 
 /**
+ * 行内编辑服务器地址（真机反馈：编辑时 URL 在右边界被裁、手指拖不动也看不到尾部）。
+ *
+ * 以前这一行复用 `PiFieldRow(trailing = 保存/取消)`：两个按钮占掉右侧 ~120dp，单行输入框只剩
+ * 一半宽；单行 TextField 的横向滚动只跟着光标走（手指横拖是选区，不是滚动），
+ * 所以长地址（`https://xuqianhui.tail7a2807.ts.net`）的 `host:port` 尾巴永远够不到。
+ * 现在：输入框独占整行 + 允许折到 3 行（地址不再需要横向滚动），按钮另起一行右对齐。
+ */
+@Composable
+private fun AddressEditRow(
+    value: String,
+    onChange: (String) -> Unit,
+    canSave: Boolean,
+    onSave: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        PiFieldRow(label = null, value = value, onChange = onChange, mono = true, maxLines = 3)
+        Row(
+            Modifier.fillMaxWidth().padding(top = SettingsDimens.GapInner),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PiTextButton(text = "取消", onClick = onCancel, secondary = true)
+            Spacer(Modifier.width(SettingsDimens.GapRow))
+            PiTextButton(text = "保存", onClick = onSave, enabled = canSave)
+        }
+    }
+}
+
+/**
  * 多地址列表的一行（F1）：完整 URL + 延迟徽标 + 选中点 + 编辑/删除。
  * 点整行 = 手动选用（写 baseUrl 并重建连接；同时关掉「自动选最快」= 用户接管）；只剩一个地址时删除禁用。
  *
@@ -1369,11 +1400,12 @@ private fun HostAddressRow(
             modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.width(SettingsDimens.GapRow))
+        // 两行：右侧还有两个图标，单行会把 `host:port` 省略掉（同一类「看不到右边界」反馈）。
         Text(
             address,
             fontSize = 13.sp,
             color = c.onBackground,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )

@@ -687,6 +687,24 @@ else
   fail "35 抽屉 footer 缺:$missing"
 fi
 
+# ---------- 36 地址编辑不再靠横向滚动（真机反馈「网址在右边界无法滚动」） ----------
+# 单行 TextField 的横向滚动只跟光标走（手指横拖是选区），而编辑行又被「保存/取消」挤掉一半宽，
+# 长地址的 host:port 永远够不到 ⇒ 编辑/添加地址一律「整行宽 + 允许折行 + 按钮另起一行」。
+missing=""
+grep -qF 'private fun AddressEditRow(' "$SETTINGS_KT" || missing="$missing Settings:AddressEditRow 缺失"
+grep -qF 'PiFieldRow(label = null, value = value, onChange = onChange, mono = true, maxLines = 3)' "$SETTINGS_KT" \
+  || missing="$missing Settings:编辑框未用整行宽+折行"
+grep -qF 'trailing: (@Composable () -> Unit)?' "$SETTINGS_KT" && missing="$missing Settings:PiFieldRow 仍有同行 trailing 按钮"
+grep -qE '^[[:space:]]+singleLine = true,?$' "$SETTINGS_KT" && missing="$missing Settings:PiTextField 仍写死 singleLine"
+grep -qF 'maxLines = maxLines' "$SETTINGS_KT" || missing="$missing Settings:PiTextField 未透传 maxLines"
+grep -qF 'placeholder = "添加地址（校园网 / Tailscale…）",' "$SETTINGS_KT" && grep -qF 'maxLines = 3,' "$SETTINGS_KT" \
+  || missing="$missing Settings:添加地址框未允许折行"
+if [ -z "$missing" ]; then
+  pass "36 地址编辑/添加整行宽+折行（不再被按钮挤成需要横向滚动）"
+else
+  fail "36 地址编辑缺:$missing"
+fi
+
 rm -f "$UI_ALL"
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1
