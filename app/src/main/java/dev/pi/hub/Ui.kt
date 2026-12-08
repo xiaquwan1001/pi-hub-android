@@ -999,6 +999,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 Column {
                     ChatTopBar(
                         title = st.currentTitle.ifBlank { "Pi" },
+                        // thinking-status-r1 T1：「思考中…/正在连接…」从底栏挪到标题下方（10sp，不新增栏高）。
+                        statusText = st.statusText?.takeIf { it.isNotBlank() },
                         autoRead = st.autoRead,
                         onToggleAutoRead = { vm.toggleAutoRead() },
                         onMenu = { scope.launch { drawerState.open() } },
@@ -1030,9 +1032,6 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     InputBar(
                         value = input,
                         focusRequester = inputFocus,
-                        // 只显示 hub 自己的会话状态；扩展 setStatus 上报（如 "auto on"）不再进这条线：
-                        // 它会常驻成第二条「底栏」，正是用户要求去掉的固定栏。
-                        statusText = st.statusText?.takeIf { it.isNotBlank() },
                         onValueChange = {
                             input = it
                             vm.setDraft(draftKey, it)
@@ -1324,6 +1323,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
 @Composable
 private fun ChatTopBar(
     title: String,
+    /** 会话内状态（思考中… / 正在连接…）：标题下方 10sp 一行，只吃剩余竖向空间，不新增栏高。 */
+    statusText: String? = null,
     autoRead: Boolean,
     onToggleAutoRead: () -> Unit,
     onMenu: () -> Unit,
@@ -1342,16 +1343,35 @@ private fun ChatTopBar(
             IconButton(onClick = onMenu) {
                 Icon(Icons.Outlined.Menu, contentDescription = "会话列表", tint = c.onBackground)
             }
-            Text(
-                title,
-                modifier = Modifier.weight(1f),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                color = c.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
+            // 标题 + 状态两行放在同一个 52dp 行内：两行合计约 34dp，栏高与图标按钮都不变。
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    title,
+                    modifier = Modifier.fillMaxWidth(),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                if (!statusText.isNullOrBlank()) {
+                    Text(
+                        statusText,
+                        modifier = Modifier.fillMaxWidth(),
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        color = c.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
+            }
             IconButton(onClick = onToggleAutoRead) {
                 Icon(
                     if (autoRead) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
@@ -2441,7 +2461,8 @@ private fun ProcessItem(
                     color = c.secondary,
                     fontWeight = FontWeight.Medium,
                 )
-                Spacer(Modifier.weight(1f))
+                // thinking-status-r1 T2：箭头紧跟标签（4dp），不再被 weight 推到行尾。
+                Spacer(Modifier.width(4.dp))
                 Icon(
                     if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     contentDescription = if (expanded) "收起过程" else "展开过程",
@@ -2500,7 +2521,7 @@ private fun ProcessItem(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("收起过程", fontSize = 12.sp, color = c.secondary)
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.width(4.dp))
                     Icon(
                         Icons.Outlined.ExpandLess,
                         contentDescription = "收起过程",
@@ -2568,7 +2589,7 @@ private fun ProcessReasoning(
                 Spacer(Modifier.width(6.dp))
                 // 度量：比标签淡一档 —— 与工具行右侧「完成 · 850ms」同一档 11sp
                 Text("${text.length} 字", fontSize = 11.sp, color = c.secondary.copy(alpha = CHILD_METRIC_ALPHA))
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(4.dp))
                 Icon(
                     if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     contentDescription = if (expanded) "收起这段思考" else "展开这段思考",
@@ -2841,13 +2862,14 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 Text("已运行 ${elapsedLabel(msg.elapsedMs)}", fontSize = 11.sp, color = c.secondary)
             }
-            Spacer(Modifier.weight(1f))
             // r9 P1-2：完成/失败与耗时在折叠态就可见（不用展开才知道跑了多久、是不是失败）。
+            // thinking-status-r1 T2：度量与箭头也紧跟标签，不再用 weight 推到行尾。
             if (msg.toolDone) {
                 val took = formatDurationLabel(msg.durationMs)
                 val state = (if (msg.isError) "失败" else "完成") + if (took.isBlank()) "" else " · $took"
-                Text(state, fontSize = 11.sp, color = if (msg.isError) c.danger else c.secondary)
                 Spacer(Modifier.width(6.dp))
+                Text(state, fontSize = 11.sp, color = if (msg.isError) c.danger else c.secondary)
+                Spacer(Modifier.width(4.dp))
             }
             Icon(
                 if (msg.expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -2923,6 +2945,10 @@ private fun ToolResultRow(msg: ChatMessage, onExpand: () -> Unit) {
     }
 }
 
+/**
+ * 顶部/底部沿用的状态横幅。多行消息（安卓 `/help` 会把整张内置命令表倒出来）曾把底栏撑到
+ * 盖住顶栏：这里给上限（屏高 30%）+ 内部纵向滚动，单行短消息仍按内容高度（上限不生效）。
+ */
 @Composable
 private fun NoticeBanner(message: String, level: BannerLevel, onDismiss: () -> Unit) {
     val c = LocalPiColors.current
@@ -2932,20 +2958,31 @@ private fun NoticeBanner(message: String, level: BannerLevel, onDismiss: () -> U
         BannerLevel.ERROR -> c.danger
     }
     val mark = if (level == BannerLevel.INFO) "ℹ" else "⚠"
+    val maxHeight = bannerMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(max = maxHeight)
             .background(tint.copy(alpha = 0.14f))
             .border(1.dp, tint.copy(alpha = 0.35f))
             .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("$mark $message", fontSize = 12.sp, color = tint, modifier = Modifier.weight(1f))
+        Text(
+            "$mark $message",
+            fontSize = 12.sp,
+            color = tint,
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+        )
         IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
             Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = tint, modifier = Modifier.size(15.dp))
         }
     }
 }
+
+/** 横幅最大高度（dp）= 屏高 30%，下限 72dp（小屏/分屏时仍能读两行）。单行消息不受影响。 */
+internal fun bannerMaxHeightDp(screenHeightDp: Int): Int =
+    (screenHeightDp * 30 / 100).coerceAtLeast(72)
 
 @Composable
 private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
@@ -3081,6 +3118,7 @@ private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) ->
         Column(Modifier.padding(vertical = 4.dp)) {
             commands.forEach { cmd ->
                 val (label, tint) = when (cmd.source) {
+                    "builtin" -> nativeSourceLabel(cmd.source) to c.primary
                     "skill" -> "skill" to c.primary
                     "prompt" -> "prompt" to c.success
                     else -> "ext" to c.warn
@@ -3131,8 +3169,6 @@ private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) ->
 private fun InputBar(
     value: String,
     focusRequester: FocusRequester,
-    /** 会话内状态（思考中/压缩上下文…/扩展 setStatus）：非空时才渲染一行，空闲时零高度（R2 F-05）。 */
-    statusText: String? = null,
     onValueChange: (String) -> Unit,
     streaming: Boolean,
     thinkingLevel: String,
@@ -3321,21 +3357,9 @@ private fun InputBar(
                 }
             }
         }
-        if (!statusText.isNullOrBlank()) {
-            Text(
-                statusText,
-                fontSize = 11.sp,
-                color = c.secondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 4.dp),
-            )
-        }
         val slashQuery = slashQueryOf(value)
-        val candidates = remember(slashQuery, commands) {
-            if (slashQuery == null) emptyList()
-            else commands.filter { it.name.startsWith(slashQuery, ignoreCase = true) }.take(8)
-        }
+        // 只列可执行的命令（builtin 里 supported=false 的不占候选位），与网页 slashCandidates 同口径
+        val candidates = remember(slashQuery, commands) { slashCandidates(commands, slashQuery) }
         if (candidates.isNotEmpty()) {
             CommandSuggestions(candidates, onPick = onPickCommand)
             Spacer(Modifier.height(8.dp))
@@ -3495,7 +3519,11 @@ private fun DrawerContent(
             }
         }
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    // thinking-status-r1 T3：抽屉按屏幕全高排版，最后一行正好压在屏幕底边——这台机器把可用高度
+    // 报成 750dp（实际绘制 797dp），落在最后 46.5dp 的内容会被窗口/无障碍边界切掉，
+    // 底部「服务器设置」行因此只有 5.4dp 可点（V/N2 dump `[0,2468][1034,2486]`）。
+    // 留 48dp 底边距（与行最小高同一刻度），footer 整行落在可用区域内。
+    Column(Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 48.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -3718,6 +3746,7 @@ private fun DrawerContent(
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clickable { onSettings() }
                     .padding(start = 8.dp, end = 20.dp, top = 14.dp, bottom = 14.dp)
                     .semantics { contentDescription = "服务器设置" },

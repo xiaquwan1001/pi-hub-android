@@ -202,7 +202,40 @@ data class RemoteStats(
 )
 
 /** `/v1/commands` 的候选命令；skill 的 name 自带 `skill:` 前缀。 */
-data class SlashCommand(val name: String, val description: String?, val source: String)
+data class SlashCommand(
+    val name: String,
+    val description: String?,
+    val source: String,
+    /** `builtin` 命令的别名（服务端 `BUILTIN_COMMANDS.aliases`）；老服务端为空。 */
+    val aliases: List<String> = emptyList(),
+    /** `false` = 只能在 pi 终端执行（候选不列，直接输入时显示 [hint]）。 */
+    val supported: Boolean = true,
+    val hint: String? = null,
+    val usage: String? = null,
+)
+
+/** `/v1/sessions/:id/command` 的返回（native-slash-r1）：只带客户端用得到的字段。 */
+data class NativeCommandResult(
+    val command: String,
+    val message: String? = null,
+    /** `/copy` 的最后一条回答文本（客户端写进剪贴板）。 */
+    val text: String? = null,
+    /** `/session` 的统计（复用用量弹窗）。 */
+    val stats: RemoteStats? = null,
+    /** `/fork`、`/clone` 的新会话（客户端直接打开）。 */
+    val session: SessionItem? = null,
+    /** `/export` 生成的 HTML 路径（走现有下载链路）。 */
+    val path: String? = null,
+    val size: Long = 0L,
+    /** `/model` 回显的模型别名。 */
+    val model: String? = null,
+    /** `/name` 回显的会话名。 */
+    val name: String? = null,
+    /** `/thinking` 回显的档位。 */
+    val level: String? = null,
+    /** `/clear` 清掉的排队消息条数。 */
+    val removed: Int = 0,
+)
 
 data class QueueSnapshot(val steering: List<String>, val followUp: List<String>) {
     val texts: List<String> get() = (steering + followUp).filter { it.isNotBlank() }
@@ -848,17 +881,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         val obj = execute(req("/v1/sessions/$id/fork", "POST", body))
         if (obj.optBoolean("cancelled")) return null
         val s = obj.optJSONObject("session") ?: return null
-        return SessionItem(
-            id = s.optString("id"),
-            name = s.optStringOrNull("name"),
-            preview = null,
-            cwd = normalizeCwd(s.optStringOrNull("cwd")),
-            model = s.optJSONObject("model")?.optString("id") ?: s.optStringOrNull("model"),
-            updatedAt = null,
-            createdAt = null,
-            live = true,
-            status = s.optStringOrNull("status"),
-        )
+        return sessionFrom(s)
     }
 
     fun checkWorkspace(path: String): JSONObject {
@@ -1011,18 +1034,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
     fun createSession(cwd: String): SessionItem {
         val obj = execute(req("/v1/sessions", "POST", JSONObject().put("cwd", cwd)))
-        val s = obj.getJSONObject("session")
-        return SessionItem(
-            id = s.getString("id"),
-            name = s.optStringOrNull("name"),
-            preview = null,
-            cwd = normalizeCwd(s.optStringOrNull("cwd")),
-            model = s.optJSONObject("model")?.optString("id") ?: s.optStringOrNull("model"),
-            updatedAt = null,
-            createdAt = null,
-            live = true,
-            status = s.optStringOrNull("status"),
-        )
+        return sessionFrom(obj.getJSONObject("session"))
     }
 
     /**
@@ -1099,8 +1111,10 @@ class HubApi(@Volatile var cfg: HubConfig) {
         execute(req("/v1/sessions/$id/ui/$uiId", "POST", payload))
     }
 
-    fun stats(id: String): RemoteStats {
-        val s = execute(req("/v1/sessions/$id/stats")).optJSONObject("stats") ?: JSONObject()
+    fun stats(id: String): RemoteStats =
+        statsFrom(execute(req("/v1/sessions/$id/stats")).optJSONObject("stats") ?: JSONObject())
+
+    private fun statsFrom(s: JSONObject): RemoteStats {
         val tokens = s.optJSONObject("tokens")
         val usage = if (tokens == null) null else UsageInfo(
             input = tokens.optLong("input", 0),
@@ -1131,6 +1145,41 @@ class HubApi(@Volatile var cfg: HubConfig) {
         )
     }
 
+    /**
+     * `POST /v1/sessions/:id/command`：执行 pi 内置斜杠命令（native-slash-r1）。
+     * 400 的错误码（`unsupported_native_command` / `invalid_command_args`…）由
+     * [HubHttpException.errorCode] / [HubHttpException.hint] 带出，UI 直接显示 hint。
+     */
+    fun runNativeCommand(id: String, text: String): NativeCommandResult {
+        val obj = execute(req("/v1/sessions/$id/command", "POST", JSONObject().put("text", text)))
+        return NativeCommandResult(
+            command = obj.optString("command"),
+            message = obj.optStringOrNull("message"),
+            text = obj.optStringOrNull("text"),
+            stats = obj.optJSONObject("stats")?.let { statsFrom(it) },
+            session = obj.optJSONObject("session")?.let { sessionFrom(it) },
+            path = obj.optStringOrNull("path"),
+            size = obj.optLong("size", 0L),
+            model = obj.optStringOrNull("model"),
+            name = obj.optStringOrNull("name"),
+            level = obj.optStringOrNull("level"),
+            removed = obj.optInt("removed", 0),
+        )
+    }
+
+    /** `session` 对象 → [SessionItem]（fork / 建会话 / `/fork`、`/clone` 命令共用一份解析）。 */
+    private fun sessionFrom(s: JSONObject): SessionItem = SessionItem(
+        id = s.optString("id"),
+        name = s.optStringOrNull("name"),
+        preview = null,
+        cwd = normalizeCwd(s.optStringOrNull("cwd")),
+        model = s.optJSONObject("model")?.optString("id") ?: s.optStringOrNull("model"),
+        updatedAt = null,
+        createdAt = null,
+        live = true,
+        status = s.optStringOrNull("status"),
+    )
+
     fun commands(): List<SlashCommand> {
         val arr = execute(req("/v1/commands")).optJSONArray("commands") ?: return emptyList()
         val out = ArrayList<SlashCommand>(arr.length())
@@ -1138,10 +1187,17 @@ class HubApi(@Volatile var cfg: HubConfig) {
             val c = arr.optJSONObject(i) ?: continue
             val name = c.optString("name")
             if (name.isBlank()) continue
+            val aliases = ArrayList<String>()
+            c.optJSONArray("aliases")?.let { a -> for (j in 0 until a.length()) a.optString(j).takeIf { it.isNotBlank() }?.let { aliases += it } }
             out += SlashCommand(
                 name = name.removePrefix("/"),
                 description = c.optStringOrNull("description"),
                 source = c.optStringOrNull("source") ?: "extension",
+                aliases = aliases,
+                // 老服务端没有这个字段 ⇒ 一律当可执行（与升级前一致）
+                supported = c.optBoolean("supported", true),
+                hint = c.optStringOrNull("hint"),
+                usage = c.optStringOrNull("usage"),
             )
         }
         return out

@@ -7,16 +7,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,6 +35,8 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,7 +70,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -78,6 +88,15 @@ import androidx.compose.ui.unit.sp
  * FLAG_SECURE 按子页收窄（与独立 `AboutScreen`/`TutorialScreen` 同口径：**不含凭据的页面不设**）：
  * 只有「连接与地址」（有服务器地址/IP）与「设备与配对」（有访问令牌、设备 id/name）进安全窗口；
  * 设置首页 / 显示 / 数据与缓存 / 服务器运维 / 关于与教程 不设 —— 所以这几页可以真机截图。
+ *
+ * 布局契约（crossalign-r1 A1，审计 `SETTINGS-AUDIT.md` 的 5 个 P0 / 9 个 P1）：
+ *  1. 页边距唯一 [SettingsDimens.PageMargin]（20dp）；滚动容器内只有骨架这一层水平 padding。
+ *  2. 文字左边缘只有三条：内容线 20dp、卡内内容线 34dp（20+14）、地址行文本线 44dp（20+16+8）。
+ *     第 4 条是页标题（48dp 返回槽位之后，与 `AboutScreen`/`TutorialScreen` 同一骨架口径）。
+ *  3. 表单行 / 主按钮 / 次按钮 / 文本次按钮 / 危险按钮 / 说明文字 / 可点行 / 卡片 / chip 行 / 开关行
+ *     各只有**一套**实现（见下面 §构件），页面里不再各写 height/padding/圆角/字号。
+ *  4. 可点行一律 `heightIn(min = 48dp)`；行内 IconButton 一律 48dp 点按区（禁止 30dp）。
+ *  5. 说明文字永远在控件下方整行（不与控件同行）；动态标题 `maxLines = 1` + 省略号。
  */
 
 /** 六类的路由 id（放 `UiState.settingsSection`，null = 设置首页）。 */
@@ -87,6 +106,38 @@ internal const val SETTINGS_SECTION_DISPLAY = "display"
 internal const val SETTINGS_SECTION_DATA = "data"
 internal const val SETTINGS_SECTION_ADMIN = "admin"
 internal const val SETTINGS_SECTION_ABOUT = "about"
+
+/**
+ * 设置页唯一的尺寸刻度（crossalign-r1 A1 §1.4）。
+ *
+ * 间距只允许 4/8/16/24/32（段内 4–8、段间 16、页间 24、页尾 32）；圆角只有 12/14；
+ * 页边距 20 与卡内 14 是仅有的两档水平内缩 —— 页面里不许再出现 2/4/10dp 的补偿缩进。
+ */
+internal object SettingsDimens {
+    /** 页面唯一水平页边距（骨架给，页面内容不再自加）。 */
+    val PageMargin = 20.dp
+
+    /** 卡内 / 可点面块的内缩（= 20 + 14 得到第二条内容线 34dp）。 */
+    val CardPadding = 14.dp
+
+    /** 所有可点行与按钮的最小高（A1 硬指标 48dp）。 */
+    val RowMinHeight = 48.dp
+
+    /** 图标槽：16dp 图标 + 8dp 间隔；卡内非标题行用等宽 spacer 保证同一条文本线。 */
+    val IconSlot = 24.dp
+
+    /** 展开列表条目的悬挂缩进。 */
+    val ListIndent = 12.dp
+
+    val GapInner = 4.dp
+    val GapRow = 8.dp
+    val GapSection = 16.dp
+    val GapPage = 24.dp
+    val GapBottom = 32.dp
+
+    val RadiusRow = 12.dp
+    val RadiusControl = 14.dp
+}
 
 /** 设置首页的一行：标题 + 一句「这里面有什么」+ 路由 id。 */
 internal data class SettingsCategory(val id: String, val title: String, val subtitle: String)
@@ -107,6 +158,9 @@ private val THEME_OPTIONS = listOf(
     THEME_MODE_LIGHT to "浅色",
     THEME_MODE_DARK to "深色",
 )
+
+/** 与 `Ui.kt` 的 `PH_ALPHA` 同值（那边是 private，不能引用）；只给 [PiTextField] 的占位符用。 */
+private const val PLACEHOLDER_ALPHA = 0.6f
 
 /**
  * [addressPrefill] = 「智能推荐连接地址」的默认项（`UiState.addressPrefill`，由 AppRoot 显式传入）：
@@ -148,63 +202,388 @@ private fun SecureWindow(enabled: Boolean) {
     }
 }
 
+/* ============================ 构件（每族只有一套） ============================ */
+
+/** 说明文字的强调档位：字号唯一 12sp，层级靠颜色而不是字号（审计 P1-9）。 */
+private enum class HintTone { Secondary, Body, Primary, Success, Warn, Danger }
+
+/** 说明文字的唯一实现：12sp / 17sp 行高 / 无额外缩进；强调请传 [tone]。 */
+@Composable
+private fun HintText(
+    text: String,
+    modifier: Modifier = Modifier,
+    tone: HintTone = HintTone.Secondary,
+    mono: Boolean = false,
+) {
+    val c = LocalPiColors.current
+    Text(
+        text,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+        fontFamily = if (mono) FontFamily.Monospace else null,
+        color = when (tone) {
+            HintTone.Secondary -> c.secondary
+            HintTone.Body -> c.onBackground
+            HintTone.Primary -> c.primary
+            HintTone.Success -> c.success
+            HintTone.Warn -> c.warn
+            HintTone.Danger -> c.danger
+        },
+        modifier = modifier,
+    )
+}
+
+/** 分组标签（唯一实现）：与内容同一条 20dp 内容线，下面留 8dp。 */
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text,
+        fontSize = 13.sp,
+        color = LocalPiColors.current.secondary,
+        modifier = Modifier.padding(bottom = SettingsDimens.GapRow),
+    )
+}
+
+/** 主按钮（唯一实现）：48dp 最小高 + 14dp 圆角 + 16sp；页底全宽，行内用 weight 分配。 */
+@Composable
+private fun PrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    loading: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalPiColors.current
+    Button(
+        onClick = onClick,
+        enabled = enabled && !loading,
+        modifier = modifier.fillMaxWidth().heightIn(min = SettingsDimens.RowMinHeight),
+        shape = RoundedCornerShape(SettingsDimens.RadiusControl),
+        colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+    ) {
+        if (loading) {
+            CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+        } else {
+            Text(text, fontSize = 16.sp)
+        }
+    }
+}
+
+/** 次按钮（唯一实现）：与主按钮同高同圆角，容器色 `surfaceVariant`、字号 14sp。 */
+@Composable
+private fun SecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalPiColors.current
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.fillMaxWidth().heightIn(min = SettingsDimens.RowMinHeight),
+        shape = RoundedCornerShape(SettingsDimens.RadiusControl),
+        colors = ButtonDefaults.buttonColors(containerColor = c.surfaceVariant, contentColor = c.onBackground),
+    ) { Text(text, fontSize = 14.sp) }
+}
+
+/** 文本次按钮（唯一实现）：13sp + 48dp 点按区；[secondary] = 次级色（取消 / 收起这类）。 */
+@Composable
+private fun PiTextButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    secondary: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalPiColors.current
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = SettingsDimens.RowMinHeight),
+    ) { Text(text, fontSize = 13.sp, color = if (secondary) c.secondary else c.primary) }
+}
+
+/**
+ * 危险文本按钮（唯一实现）：只封装「TextButton + 红字」。
+ * 审计 §4.1-2：本 App 的危险操作一律红字不红底，别改成填充色，也别给普通次按钮套 danger。
+ */
+@Composable
+private fun DangerTextButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalPiColors.current
+    TextButton(onClick = onClick, modifier = modifier.heightIn(min = SettingsDimens.RowMinHeight)) {
+        Text(text, fontSize = 13.sp, color = c.danger)
+    }
+}
+
+/**
+ * 文本输入框的唯一实现（表单行、端口、配对码、地址编辑都走它）。
+ *
+ * `placeholder` 显式 `maxLines = 1` + 省略号：`singleLine = true` 只管 value，不管 placeholder，
+ * 特大字号下占位符会换行把输入框从 56dp 撑到 105dp（审计 P0-5）。
+ */
+@Composable
+private fun PiTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    enabled: Boolean = true,
+    mono: Boolean = false,
+    fontSize: TextUnit = 14.sp,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    letterSpacing: TextUnit = 0.sp,
+    centered: Boolean = false,
+    secret: Boolean = false,
+) {
+    val c = LocalPiColors.current
+    // secret 字段默认密文显示，点眼睛临时看到明文（A2-P0-4：截图/肩萨带不走 token）
+    var reveal by rememberSaveable { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        singleLine = true,
+        shape = RoundedCornerShape(SettingsDimens.RadiusControl),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
+        placeholder = placeholder?.let { text ->
+            {
+                Text(
+                    text,
+                    fontSize = fontSize,
+                    color = c.secondary.copy(alpha = PLACEHOLDER_ALPHA),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        trailingIcon = if (secret) {
+            {
+                IconButton(onClick = { reveal = !reveal }, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
+                    Icon(
+                        if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = if (reveal) "隐藏" else "显示",
+                        tint = c.secondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        } else null,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(
+            color = c.onBackground,
+            fontSize = fontSize,
+            fontFamily = if (mono) FontFamily.Monospace else null,
+            letterSpacing = letterSpacing,
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+        ),
+    )
+}
+
+/**
+ * 表单行（唯一实现）：label 独占一行（13sp）+ 控件全宽；[trailing] 与控件同一行（「添加」这类）。
+ * label 不再带 `start = 2.dp` 补偿 —— 左边缘就是骨架给的 20dp 内容线。
+ */
+@Composable
+private fun PiFieldRow(
+    label: String?,
+    value: String,
+    onChange: (String) -> Unit,
+    placeholder: String? = null,
+    secret: Boolean = false,
+    mono: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val c = LocalPiColors.current
+    Column(Modifier.fillMaxWidth()) {
+        if (label != null) {
+            Text(
+                label,
+                fontSize = 13.sp,
+                color = c.secondary,
+                modifier = Modifier.padding(bottom = SettingsDimens.GapInner),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PiTextField(
+                value = value,
+                onValueChange = onChange,
+                modifier = Modifier.weight(1f),
+                placeholder = placeholder,
+                secret = secret,
+                mono = mono,
+            )
+            if (trailing != null) {
+                Spacer(Modifier.width(SettingsDimens.GapRow))
+                trailing()
+            }
+        }
+    }
+}
+
+/** 可点整行（唯一实现，也是全文件唯一 `clickable` 的手写处）：最小高 48dp + 12dp 圆角。 */
+@Composable
+private fun PiClickableRow(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    background: Color = Color.Transparent,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(SettingsDimens.RadiusRow))
+            .background(background)
+            .clickable(onClick = onClick)
+            .heightIn(min = SettingsDimens.RowMinHeight)
+            .padding(vertical = SettingsDimens.GapRow),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+/**
+ * 导航行（唯一实现）：分类行 / 本版更新内容 / 关于 / 使用教程共用一份。
+ * [expanded] 为 null 时右侧是 `›`（导航），非 null 时是展开/收起图标（原地折叠）。
+ */
+@Composable
+private fun NavRow(
+    title: String,
+    onClick: () -> Unit,
+    subtitle: String? = null,
+    trailingText: String? = null,
+    trailingColor: Color? = null,
+    expanded: Boolean? = null,
+) {
+    val c = LocalPiColors.current
+    PiClickableRow(onClick = onClick) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                fontSize = 14.sp,
+                color = c.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle != null) {
+                Text(subtitle, fontSize = 12.sp, color = c.secondary, lineHeight = 17.sp)
+            }
+        }
+        if (!trailingText.isNullOrBlank()) {
+            Spacer(Modifier.width(SettingsDimens.GapRow))
+            Text(trailingText, fontSize = 12.sp, color = trailingColor ?: c.secondary, maxLines = 1)
+        }
+        Spacer(Modifier.width(SettingsDimens.GapInner))
+        Icon(
+            when (expanded) {
+                null -> Icons.Outlined.ChevronRight
+                true -> Icons.Outlined.ExpandLess
+                false -> Icons.Outlined.ExpandMore
+            },
+            contentDescription = if (expanded == null) null else if (expanded) "收起" else "展开",
+            tint = c.secondary,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/** 分组卡（唯一实现）：1dp 描边 + 14dp 圆角 + 卡内 14dp、行距 8dp。 */
+@Composable
+private fun PiCard(content: @Composable ColumnScope.() -> Unit) {
+    val c = LocalPiColors.current
+    Surface(
+        color = c.surface,
+        shape = RoundedCornerShape(SettingsDimens.RadiusControl),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, c.outline, RoundedCornerShape(SettingsDimens.RadiusControl)),
+    ) {
+        Column(
+            Modifier.padding(SettingsDimens.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(SettingsDimens.GapRow),
+            content = content,
+        )
+    }
+}
+
+/** 开关行（唯一实现）：标题 + 可选说明吃剩余宽度，开关右止于内容线。 */
+@Composable
+private fun ToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    caption: String? = null,
+    enabled: Boolean = true,
+) {
+    val c = LocalPiColors.current
+    Row(Modifier.fillMaxWidth().heightIn(min = SettingsDimens.RowMinHeight), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, color = c.onBackground)
+            if (caption != null) HintText(caption)
+        }
+        Spacer(Modifier.width(SettingsDimens.GapRow))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            colors = SwitchDefaults.colors(checkedTrackColor = c.primary),
+        )
+    }
+}
+
+/**
+ * 横滑 chip 行（唯一实现）：8dp 间距 + 右端预留一个页边距。
+ * 三处 chip 行都不换行（窄屏必须横滑，见审计 §4.1-7）；右端 spacer 让末 chip 在特大字号下
+ * 不会压到屏幕物理边（审计 P1-2）。
+ */
+@Composable
+private fun ChipRow(content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(SettingsDimens.GapRow),
+        verticalAlignment = Alignment.CenterVertically,
+        content = {
+            content()
+            Spacer(Modifier.width(SettingsDimens.PageMargin))
+        },
+    )
+}
+
 /* ----------------------------- 首页 ----------------------------- */
 
 @Composable
 private fun SettingsHomePage(vm: AppViewModel, st: UiState) {
     val c = LocalPiColors.current
     val updateHint = updateHomeHint(st.appInfo.result, st.appInfo.versionName, st.appInfo.error, st.appInfo.checking)
+    val hintColor = if (updateHint?.startsWith("发现新版本") == true) c.primary else c.secondary
     SettingsPage(title = "设置", onBack = { vm.closeSettings() }) {
         SETTINGS_CATEGORIES.forEach { cat ->
-            SettingsCategoryRow(
-                category = cat,
-                trailing = if (cat.id == SETTINGS_SECTION_ABOUT) updateHint else null,
+            NavRow(
+                title = cat.title,
+                subtitle = cat.subtitle,
+                trailingText = if (cat.id == SETTINGS_SECTION_ABOUT) updateHint else null,
+                trailingColor = hintColor,
                 onClick = { vm.openSettingsSection(cat.id) },
             )
+            HorizontalDivider(color = c.outline.copy(alpha = 0.6f))
         }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            "Pi Hub v${st.appInfo.versionName} (code ${st.appInfo.versionCode})",
-            fontSize = 12.sp,
-            color = c.secondary,
-        )
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        HintText("Pi Hub v${st.appInfo.versionName} (code ${st.appInfo.versionCode})")
     }
-}
-
-/** 分类行：标题 + 副标题 + 可选右侧提示（关于那行显示「发现新版本 vX」，§2.7 P1-6）。 */
-@Composable
-private fun SettingsCategoryRow(category: SettingsCategory, trailing: String?, onClick: () -> Unit) {
-    val c = LocalPiColors.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(category.title, fontSize = 15.sp, color = c.onBackground)
-            Text(category.subtitle, fontSize = 12.sp, color = c.secondary, lineHeight = 16.sp)
-        }
-        if (!trailing.isNullOrBlank()) {
-            Text(
-                trailing,
-                fontSize = 12.sp,
-                color = if (trailing.startsWith("发现新版本")) c.primary else c.secondary,
-            )
-            Spacer(Modifier.width(4.dp))
-        }
-        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary)
-    }
-    HorizontalDivider(color = c.outline.copy(alpha = 0.6f))
 }
 
 /* -------------------------- 二级页骨架 -------------------------- */
 
-/** 二级页统一骨架：返回键 + 标题 + 一个滚动容器（每页自己决定内容密度）。 */
+/**
+ * 二级页统一骨架：返回键 + 标题 + **一个**滚动容器。
+ *
+ * 水平 padding 只在这里出现一次（[SettingsDimens.PageMargin]）；页面内容不再自加水平缩进。
+ * 返回键保持 48dp 点按区（A1 硬指标），标题跟在槽位之后 —— 与 `Ui.kt` 的 `AboutScreen`、
+ * `Tutorial.kt` 同一骨架口径（审计 §4.1-4：不引入 material3 TopAppBar 的 elevation/滚动行为）。
+ */
 @Composable
-private fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+private fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalPiColors.current
     Column(
         Modifier
@@ -213,35 +592,32 @@ private fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = SettingsDimens.PageMargin),
     ) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Outlined.ArrowBack, contentDescription = "返回", tint = c.onBackground)
+        Row(
+            Modifier.fillMaxWidth().padding(top = SettingsDimens.GapRow),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
+                Icon(
+                    Icons.Outlined.ArrowBack,
+                    contentDescription = "返回",
+                    tint = c.onBackground,
+                    modifier = Modifier.size(20.dp),
+                )
             }
             Text(title, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(SettingsDimens.GapRow))
         content()
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(SettingsDimens.GapBottom))
     }
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(
-        text,
-        fontSize = 13.sp,
-        color = LocalPiColors.current.secondary,
-        modifier = Modifier.padding(bottom = 6.dp, start = 2.dp),
-    )
 }
 
 /* ------------------------ 1 连接与地址 ------------------------ */
 
 @Composable
 private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: String) {
-    val c = LocalPiColors.current
     // 「添加地址」输入框：智能推荐的默认项会**自动填进来**（§2.7），只填不落盘，用户可改。
     var newAddress by rememberSaveable { mutableStateOf("") }
     // 「端口」输入框：本地留一份文本，合法值才往上落盘。
@@ -258,31 +634,25 @@ private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: S
         SectionLabel("服务器地址")
         st.hostAddresses.forEach { addr ->
             if (editingAddress != null && normalizeBaseUrl(editingAddress!!) == normalizeBaseUrl(addr)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = editingAddressText,
-                        onValueChange = { editingAddressText = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = c.onBackground,
-                            fontSize = 14.sp,
-                            fontFamily = FontFamily.Monospace,
-                        ),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    TextButton(
-                        onClick = {
-                            vm.updateHostAddress(addr, editingAddressText)
-                            editingAddress = null
-                        },
-                        enabled = editingAddressText.trim().isNotBlank(),
-                    ) { Text("保存", fontSize = 14.sp) }
-                    TextButton(onClick = { editingAddress = null }) {
-                        Text("取消", fontSize = 13.sp, color = c.secondary)
-                    }
-                }
+                PiFieldRow(
+                    label = null,
+                    value = editingAddressText,
+                    onChange = { editingAddressText = it },
+                    mono = true,
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            PiTextButton(
+                                text = "保存",
+                                onClick = {
+                                    vm.updateHostAddress(addr, editingAddressText)
+                                    editingAddress = null
+                                },
+                                enabled = editingAddressText.trim().isNotBlank(),
+                            )
+                            PiTextButton(text = "取消", onClick = { editingAddress = null }, secondary = true)
+                        }
+                    },
+                )
             } else {
                 HostAddressRow(
                     address = addr,
@@ -299,82 +669,64 @@ private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: S
                     onDelete = { vm.removeHostAddress(addr) },
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(SettingsDimens.GapInner))
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = newAddress,
-                onValueChange = { newAddress = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { PiPlaceholder("添加地址（校园网 / Tailscale…）") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
-            )
-            Spacer(Modifier.width(8.dp))
-            TextButton(
-                onClick = {
-                    vm.addHostAddressEntry(newAddress)
-                    newAddress = ""
-                },
-                enabled = newAddress.trim().isNotBlank(),
-            ) { Text("添加", fontSize = 14.sp) }
-        }
+        PiFieldRow(
+            label = null,
+            value = newAddress,
+            onChange = { newAddress = it },
+            placeholder = "添加地址（校园网 / Tailscale…）",
+            trailing = {
+                PiTextButton(
+                    text = "添加",
+                    onClick = {
+                        vm.addHostAddressEntry(newAddress)
+                        newAddress = ""
+                    },
+                    enabled = newAddress.trim().isNotBlank(),
+                )
+            },
+        )
         // 前缀/去重提示：预览要跟真落盘的值一致（没写端口的 http 地址会被套上「端口」框里那个）。
         val addPreview = withDefaultPort(newAddress, st.defaultPort)
         when {
             newAddress.isBlank() -> Unit
-            st.hostAddresses.any { normalizeBaseUrl(it) == normalizeBaseUrl(addPreview) } -> Text(
-                "这条已经在列表里，重复的不会再加一条",
-                fontSize = 11.sp,
-                color = c.secondary,
-                modifier = Modifier.padding(start = 2.dp),
-            )
-            addPreview != newAddress.trim() -> Text(
-                "将使用 $addPreview",
-                fontSize = 11.sp,
-                color = c.secondary,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier.padding(start = 2.dp),
-            )
+            st.hostAddresses.any { normalizeBaseUrl(it) == normalizeBaseUrl(addPreview) } ->
+                HintText("这条已经在列表里，重复的不会再加一条")
+            addPreview != newAddress.trim() -> HintText("将使用 $addPreview", mono = true)
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(SettingsDimens.GapRow))
         // 端口与地址分开配：只影响「没写端口的 http 地址 / 用着旧默认端口的地址」，https 不动。
+        // 说明文字下沉到控件下方整行：xxlarge 下不再把 PortField 挤在同行（审计 P0-1）。
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("端口", fontSize = 13.sp, color = c.secondary, modifier = Modifier.width(48.dp))
+            Text(
+                "端口",
+                fontSize = 13.sp,
+                color = LocalPiColors.current.secondary,
+                modifier = Modifier.widthIn(min = 40.dp),
+            )
+            Spacer(Modifier.width(SettingsDimens.GapRow))
             PortField(portText = portText, onTextChange = { portText = it }) { input ->
                 if (normalizePort(input) != null) vm.setDefaultPort(input)
             }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "http 地址没写端口就用它",
-                fontSize = 11.sp,
-                color = if (normalizePort(portText) == null) c.danger else c.secondary,
-            )
         }
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { vm.probeAllAddresses() }, enabled = !st.probingAddresses) {
-                Text(if (st.probingAddresses) "测速中…" else "全部测速", fontSize = 13.sp)
-            }
-            Spacer(Modifier.weight(1f))
-            Text("自动选最快", fontSize = 13.sp, color = c.onBackground)
-            Spacer(Modifier.width(6.dp))
-            Switch(
-                checked = st.autoAddress,
-                onCheckedChange = { vm.setAutoAddress(it) },
-                colors = SwitchDefaults.colors(checkedTrackColor = c.primary),
-            )
-        }
-        if (!st.autoAddress) {
-            Text(
-                "已关闭自动选最快：手动选的地址会被保留（想恢复就打开这个开关）。",
-                fontSize = 11.sp,
-                color = c.secondary,
-                lineHeight = 15.sp,
-                modifier = Modifier.padding(start = 2.dp),
-            )
-        }
+        Spacer(Modifier.height(SettingsDimens.GapInner))
+        HintText(
+            "http 地址没写端口就用它",
+            tone = if (normalizePort(portText) == null) HintTone.Danger else HintTone.Secondary,
+        )
+        Spacer(Modifier.height(SettingsDimens.GapRow))
+        PiTextButton(
+            text = if (st.probingAddresses) "测速中…" else "全部测速",
+            onClick = { vm.probeAllAddresses() },
+            enabled = !st.probingAddresses,
+        )
+        ToggleRow(
+            title = "自动选最快",
+            checked = st.autoAddress,
+            onCheckedChange = { vm.setAutoAddress(it) },
+            caption = if (st.autoAddress) null else "已关闭自动选最快：手动选的地址会被保留（想恢复就打开这个开关）。",
+        )
         // 「智能推荐连接地址」：地址来自服务端 /v1/reach + 手机侧实测，点名 + 推荐项自动填入上面的输入框。
         ReachSuggestionSection(
             suggestions = st.reachSuggestions,
@@ -389,17 +741,15 @@ private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: S
             onPrefill = { newAddress = it },
             onDismiss = { vm.dismissReachSuggestions() },
         )
-        Spacer(Modifier.height(16.dp))
-        Button(
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        PrimaryButton(
+            text = "保存并连接",
             onClick = { vm.saveConfig(st.baseUrl, st.token, st.cwd) },
             enabled = st.baseUrl.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-        ) { Text("保存并连接", fontSize = 16.sp) }
+        )
         if (st.serverOk) {
-            Spacer(Modifier.height(8.dp))
-            Text("已连接", color = c.success, fontSize = 13.sp)
+            Spacer(Modifier.height(SettingsDimens.GapRow))
+            HintText("已连接", tone = HintTone.Success)
         }
     }
 }
@@ -407,6 +757,8 @@ private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: S
 /**
  * 端口输入框（P1-1）：设置页与首连页共用一份实现（以前两份逐字拷贝：校验、红字、110dp 宽度）。
  * 只有 [PortField] 调 [onTextChange]；合法值才由调用方落盘（非法输入红字提示、不落盘）。
+ *
+ * 审计 §4.1-1：`width(110.dp)` / 数字键盘 / `take(5)` 截断都是刻意行为，**不要**改成全宽。
  */
 @Composable
 internal fun PortField(
@@ -414,22 +766,16 @@ internal fun PortField(
     onTextChange: (String) -> Unit,
     onValueChange: (String) -> Unit,
 ) {
-    OutlinedTextField(
+    PiTextField(
         value = portText,
         onValueChange = { input ->
             val digits = input.filter { it.isDigit() }.take(5)
             onTextChange(digits)
             onValueChange(digits)
         },
-        singleLine = true,
-        shape = RoundedCornerShape(12.dp),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        textStyle = MaterialTheme.typography.bodyMedium.copy(
-            color = LocalPiColors.current.onBackground,
-            fontSize = 14.sp,
-            fontFamily = FontFamily.Monospace,
-        ),
         modifier = Modifier.width(110.dp),
+        mono = true,
+        keyboardType = KeyboardType.Number,
     )
 }
 
@@ -455,41 +801,38 @@ private fun ReachSuggestionSection(
 ) {
     val c = LocalPiColors.current
     val clipboard = LocalClipboardManager.current
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(SettingsDimens.GapSection))
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onLoadReach, enabled = !loading) {
-            Text(if (loading) "获取中…" else "智能推荐连接地址", fontSize = 13.sp)
-        }
+        PiTextButton(
+            text = if (loading) "获取中…" else "智能推荐连接地址",
+            onClick = onLoadReach,
+            enabled = !loading,
+        )
         Spacer(Modifier.weight(1f))
         if (suggestions != null || error != null) {
-            TextButton(onClick = onDismiss) { Text("收起", fontSize = 12.sp, color = c.secondary) }
+            PiTextButton(text = "收起", onClick = onDismiss, secondary = true)
         }
     }
     if (listen != null) {
-        Text(
+        HintText(
             "服务端监听 " + listenLabel(listen),
-            fontSize = 11.sp,
-            color = if (listen.loopbackOnly) c.warn else c.secondary,
-            lineHeight = 15.sp,
-            modifier = Modifier.padding(start = 2.dp),
+            tone = if (listen.loopbackOnly) HintTone.Warn else HintTone.Secondary,
         )
     }
     if (error != null) {
-        Text(error, fontSize = 12.sp, color = c.danger, lineHeight = 17.sp, modifier = Modifier.padding(start = 2.dp))
+        HintText(error, tone = HintTone.Danger)
     }
     if (suggestions != null) {
         if (suggestions.isEmpty()) {
             // 服务端说「只监听回环」时，把它的建议（USB / Tailscale）抬到前面：用户要的是「那我该怎么办」。
-            Text(
+            HintText(
                 nextStep?.takeIf { it.isNotBlank() } ?: "没有可用候选地址（服务端 /v1/reach 没给出来）",
-                fontSize = 12.sp,
-                color = c.onBackground,
-                lineHeight = 17.sp,
-                modifier = Modifier.padding(start = 2.dp),
+                tone = HintTone.Body,
             )
+            Spacer(Modifier.height(SettingsDimens.GapRow))
         }
         suggestions.forEach { s ->
-            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(SettingsDimens.GapInner)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         reachModeLabel(s.candidate.mode) + " · " + s.url,
@@ -504,45 +847,48 @@ private fun ReachSuggestionSection(
                     else if (s.known) Badge("已在列表", c.secondary)
                     if (s.recommended) Badge("推荐", c.success)
                 }
-                Text(
+                HintText(
                     suggestionStatusText(s),
-                    fontSize = 11.sp,
-                    color = when {
-                        s.phoneReachable == true -> c.success
-                        s.phoneReachable == false || !s.serverUsable -> c.warn
-                        else -> c.secondary
+                    tone = when {
+                        s.phoneReachable == true -> HintTone.Success
+                        s.phoneReachable == false || !s.serverUsable -> HintTone.Warn
+                        else -> HintTone.Secondary
                     },
-                    lineHeight = 15.sp,
                 )
                 if (!s.action.isNullOrBlank()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             s.action,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = c.secondary,
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = { clipboard.setText(AnnotatedString(s.action)) }) {
-                            Text("复制", fontSize = 12.sp)
-                        }
+                        PiTextButton(
+                            text = "复制",
+                            onClick = { clipboard.setText(AnnotatedString(s.action)) },
+                        )
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(
+                    PiTextButton(
+                        text = "填入",
                         onClick = { onPrefill(s.url) },
                         enabled = !s.current && prefilled != s.url,
-                    ) { Text("填入", fontSize = 12.sp) }
-                    TextButton(
+                    )
+                    PiTextButton(
+                        text = "加入",
                         onClick = { onAdoptReach(s.url) },
                         enabled = !s.known,
-                    ) { Text("加入", fontSize = 12.sp) }
-                    TextButton(
+                    )
+                    PiTextButton(
+                        text = "加入并切换",
                         onClick = { onAdoptAndSwitch(s.url) },
                         enabled = !s.current,
-                    ) { Text("加入并切换", fontSize = 12.sp) }
+                    )
                 }
             }
+            Spacer(Modifier.height(SettingsDimens.GapRow))
             HorizontalDivider(color = c.outline.copy(alpha = 0.5f))
         }
     }
@@ -552,14 +898,14 @@ private fun ReachSuggestionSection(
 private fun Badge(text: String, color: Color) {
     Text(
         text,
-        fontSize = 10.sp,
+        fontSize = 12.sp,
         color = color,
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(SettingsDimens.GapInner))
             .background(color.copy(alpha = 0.12f))
-            .padding(horizontal = 5.dp, vertical = 1.dp),
+            .padding(SettingsDimens.GapInner),
     )
-    Spacer(Modifier.width(4.dp))
+    Spacer(Modifier.width(SettingsDimens.GapInner))
 }
 
 /** 服务端监听态 → 一行中文（`127.0.0.1:6768（仅本机回环）`）。 */
@@ -595,7 +941,6 @@ private fun reasonSuffix(reason: String?): String = when (reason) {
 
 @Composable
 private fun PairingSettingsPage(vm: AppViewModel, st: UiState) {
-    val c = LocalPiColors.current
     var token by rememberSaveable(st.token) { mutableStateOf(st.token) }
     var cwd by rememberSaveable(st.cwd) { mutableStateOf(st.cwd) }
     val home = st.home
@@ -609,29 +954,32 @@ private fun PairingSettingsPage(vm: AppViewModel, st: UiState) {
             onClaim = { code -> vm.claimPairing(st.baseUrl, code) },
             onUnpair = { vm.unpairLocal() },
         )
-        Spacer(Modifier.height(12.dp))
-        Field("访问令牌（高级 / 回退）", token, { token = it }, placeholder = UiCopy.token, secret = true)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "已配对时只带设备令牌（Bearer），不再签名；这里的长期令牌只在未配对/回退时用。",
-            fontSize = 12.sp,
-            color = c.secondary,
-            lineHeight = 17.sp,
-            modifier = Modifier.padding(start = 2.dp),
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        PiFieldRow(
+            label = "访问令牌（高级 / 回退）",
+            value = token,
+            onChange = { token = it },
+            placeholder = UiCopy.token,
+            secret = true,
         )
-        Spacer(Modifier.height(12.dp))
-        Field("默认工作目录", cwd, { cwd = it }, placeholder = UiCopy.cwd)
-        Spacer(Modifier.height(16.dp))
-        Button(
+        Spacer(Modifier.height(SettingsDimens.GapInner))
+        HintText("已配对时只带设备令牌（Bearer），不再签名；这里的长期令牌只在未配对/回退时用。")
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        PiFieldRow(
+            label = "默认工作目录",
+            value = cwd,
+            onChange = { cwd = it },
+            placeholder = UiCopy.cwd,
+        )
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        PrimaryButton(
+            text = "保存令牌与目录",
             onClick = { vm.saveConfig(st.baseUrl, token, cwd) },
             enabled = st.baseUrl.trim().isNotBlank() &&
                 (token.trim().isNotBlank() || st.pairingState == PairingState.Paired) &&
                 // 默认 cwd 可留空；填了就必须是绝对路径（`~` 先展开，与手输对话框同口径）
                 (cwd.isBlank() || resolveHomePath(cwd, home).trim().startsWith("/")),
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-        ) { Text("保存令牌与目录", fontSize = 16.sp) }
+        )
     }
 }
 
@@ -639,13 +987,9 @@ private fun PairingSettingsPage(vm: AppViewModel, st: UiState) {
 
 @Composable
 private fun DisplaySettingsPage(vm: AppViewModel, st: UiState) {
-    val c = LocalPiColors.current
     SettingsPage(title = "显示", onBack = { vm.closeSettingsSection() }) {
         SectionLabel("主题")
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        ChipRow {
             THEME_OPTIONS.forEach { (mode, label) ->
                 FilterChip(
                     selected = st.themeMode == mode,
@@ -654,12 +998,11 @@ private fun DisplaySettingsPage(vm: AppViewModel, st: UiState) {
                 )
             }
         }
-        Text(
-            if (st.themeMode == THEME_MODE_SYSTEM) "跟随手机系统的深色/浅色设置" else "固定为${if (st.themeMode == THEME_MODE_DARK) "深色" else "浅色"}，不随系统变化",
-            fontSize = 11.sp,
-            color = c.secondary,
+        HintText(
+            if (st.themeMode == THEME_MODE_SYSTEM) "跟随手机系统的深色/浅色设置"
+            else "固定为${if (st.themeMode == THEME_MODE_DARK) "深色" else "浅色"}，不随系统变化",
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(SettingsDimens.GapSection))
         SectionLabel("字号")
         FontScaleSection(
             fontScale = st.fontScale,
@@ -676,22 +1019,14 @@ internal fun FontScaleSection(
     onSetFontScale: (String) -> Unit,
     onSetFontScaleFollow: (Boolean) -> Unit,
 ) {
-    val c = LocalPiColors.current
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("跟随系统", fontSize = 13.sp, color = c.onBackground)
-        Spacer(Modifier.weight(1f))
-        Switch(
-            checked = fontScale == "follow",
-            onCheckedChange = onSetFontScaleFollow,
-            colors = SwitchDefaults.colors(checkedTrackColor = c.primary),
-        )
-    }
+    ToggleRow(
+        title = "跟随系统",
+        checked = fontScale == "follow",
+        onCheckedChange = onSetFontScaleFollow,
+    )
     if (fontScale != "follow") {
         // 单行横滑：窄屏/特大字号下 5 个 chip 不换行也不被裁（与底栏 chip 同口径）
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        ChipRow {
             listOf(
                 "small" to "小",
                 "normal" to "标准",
@@ -713,7 +1048,6 @@ internal fun FontScaleSection(
 
 @Composable
 private fun DataSettingsPage(vm: AppViewModel, st: UiState) {
-    val c = LocalPiColors.current
     val onUnhideWorkspace: (String) -> Unit = remember(vm) { { path -> vm.unhideWorkspace(path) } }
     SettingsPage(title = "数据与缓存", onBack = { vm.closeSettingsSection() }) {
         SessionCacheSection(
@@ -725,26 +1059,24 @@ private fun DataSettingsPage(vm: AppViewModel, st: UiState) {
             onClear = { vm.clearCacheNow() },
         )
         if (st.hiddenWorkspaces.isNotEmpty()) {
-            Spacer(Modifier.height(20.dp))
-            Text("已隐藏的工作区", fontSize = 13.sp, color = c.secondary)
-            Text(
-                "侧边栏隐藏的工作区不会自动回来；要恢复就在这里逐条取消。",
-                fontSize = 12.sp,
-                color = c.secondary,
-                lineHeight = 17.sp,
-                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
-            )
+            Spacer(Modifier.height(SettingsDimens.GapPage))
+            SectionLabel("已隐藏的工作区")
+            HintText("侧边栏隐藏的工作区不会自动回来；要恢复就在这里逐条取消。")
+            Spacer(Modifier.height(SettingsDimens.GapRow))
             st.hiddenWorkspaces.forEach { path ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = SettingsDimens.RowMinHeight),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         path,
                         fontSize = 12.sp,
-                        color = c.onBackground,
+                        color = LocalPiColors.current.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { onUnhideWorkspace(path) }) { Text("取消隐藏", fontSize = 13.sp) }
+                    PiTextButton(text = "取消隐藏", onClick = { onUnhideWorkspace(path) })
                 }
             }
         }
@@ -755,7 +1087,6 @@ private fun DataSettingsPage(vm: AppViewModel, st: UiState) {
 
 @Composable
 private fun AdminSettingsPage(vm: AppViewModel, st: UiState) {
-    val c = LocalPiColors.current
     var confirmRestart by rememberSaveable { mutableStateOf(false) }
     // 进这一页才拉状态（旧服务端 404 → 卡片显示「升级 hub」）；监听态来自 /v1/reach.listen。
     LaunchedEffect(Unit) {
@@ -764,81 +1095,60 @@ private fun AdminSettingsPage(vm: AppViewModel, st: UiState) {
     }
     val status = st.adminStatus
     SettingsPage(title = "服务器运维", onBack = { vm.closeSettingsSection() }) {
-        Text(
-            "只重启/更新电脑上的 hub 进程，不改会话内容。默认不自动恢复中断的会话（保守）。",
-            fontSize = 12.sp,
-            color = c.secondary,
-            lineHeight = 17.sp,
-        )
-        Spacer(Modifier.height(12.dp))
+        HintText("只重启/更新电脑上的 hub 进程，不改会话内容。默认不自动恢复中断的会话（保守）。")
+        Spacer(Modifier.height(SettingsDimens.GapSection))
         when {
-            status == null && st.adminLoading -> Text("读取服务端状态…", fontSize = 13.sp, color = c.secondary)
+            status == null && st.adminLoading -> HintText("读取服务端状态…")
             status == null -> {
-                Text(
+                HintText(
                     st.adminError ?: "还没读到服务端状态",
-                    fontSize = 12.sp,
-                    color = if (st.adminError != null) c.danger else c.secondary,
-                    lineHeight = 17.sp,
+                    tone = if (st.adminError != null) HintTone.Danger else HintTone.Secondary,
                 )
-                TextButton(onClick = { vm.loadAdminStatus() }) { Text("重试", fontSize = 13.sp) }
+                PiTextButton(text = "重试", onClick = { vm.loadAdminStatus() })
             }
             else -> AdminStatusCard(status, st)
         }
         if (st.adminError != null && status != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(st.adminError!!, fontSize = 12.sp, color = c.danger, lineHeight = 17.sp)
+            Spacer(Modifier.height(SettingsDimens.GapRow))
+            HintText(st.adminError!!, tone = HintTone.Danger)
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(SettingsDimens.GapSection))
         // 「重载后恢复中断会话」：默认关（§2.4 保守语义：不自动 spawn、不重放任何消息）。
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("重载后恢复中断会话", fontSize = 14.sp, color = c.onBackground)
-                Text(
-                    "打开后重启会把中断的会话按 idle 重建（不重发消息、不跑工具）；关闭时只在上面提示。",
-                    fontSize = 11.sp,
-                    color = c.secondary,
-                    lineHeight = 15.sp,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Switch(
-                checked = status?.resumeAfterRestart ?: false,
-                onCheckedChange = { vm.setResumeAfterRestart(it) },
-                enabled = status != null,
-                colors = SwitchDefaults.colors(checkedTrackColor = c.primary),
-            )
-        }
-        Spacer(Modifier.height(14.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(
+        ToggleRow(
+            title = "重载后恢复中断会话",
+            checked = status?.resumeAfterRestart ?: false,
+            onCheckedChange = { vm.setResumeAfterRestart(it) },
+            caption = "打开后重启会把中断的会话按 idle 重建（不重发消息、不跑工具）；关闭时只在上面提示。",
+            enabled = status != null,
+        )
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        // 主/次按钮同族同高（审计 P0-4）：并排各占一半，间距 8dp。
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SettingsDimens.GapRow)) {
+            PrimaryButton(
+                text = "重启服务端",
                 onClick = { confirmRestart = true },
                 enabled = status != null && st.adminProgress == null,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-            ) { Text("重启服务端", fontSize = 14.sp) }
-            Spacer(Modifier.width(10.dp))
-            Button(
+                modifier = Modifier.weight(1f),
+            )
+            SecondaryButton(
+                text = "更新服务端",
                 onClick = { vm.updateHub() },
                 enabled = status?.canUpdate == true && st.adminProgress == null,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = c.surfaceVariant),
-            ) { Text("更新服务端", fontSize = 14.sp, color = c.onBackground) }
+                modifier = Modifier.weight(1f),
+            )
         }
         if (status != null && !status.canUpdate && !status.updateDisabledReason.isNullOrBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(
+            Spacer(Modifier.height(SettingsDimens.GapRow))
+            HintText(
                 "自更新未开启：" + status.updateDisabledReason + "（在电脑上执行 npm i -g pi-hub-server@latest 再重启）",
-                fontSize = 11.sp,
-                color = c.secondary,
-                lineHeight = 15.sp,
             )
         }
         if (st.adminProgress != null) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(SettingsDimens.GapRow))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(14.dp), color = c.primary, strokeWidth = 2.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(st.adminProgress!!, fontSize = 12.sp, color = c.onBackground)
+                CircularProgressIndicator(Modifier.size(16.dp), color = LocalPiColors.current.primary, strokeWidth = 2.dp)
+                Spacer(Modifier.width(SettingsDimens.GapRow))
+                HintText(st.adminProgress!!, modifier = Modifier.weight(1f), tone = HintTone.Body)
             }
         }
     }
@@ -858,102 +1168,94 @@ private fun AdminSettingsPage(vm: AppViewModel, st: UiState) {
 @Composable
 private fun AdminStatusCard(status: AdminStatus, st: UiState) {
     val c = LocalPiColors.current
-    Surface(
-        color = c.surface,
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(14.dp)),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            AdminRow("版本", status.version?.let { "v$it" } ?: "未知")
-            AdminRow("运行时长", formatUptime(status.startedAt, System.currentTimeMillis()) ?: "未知")
+    PiCard {
+        AdminRow("版本", status.version?.let { "v$it" } ?: "未知")
+        AdminRow("运行时长", formatUptime(status.startedAt, System.currentTimeMillis()) ?: "未知")
+        AdminRow(
+            "监听",
+            st.reachListen?.let { listenLabel(it) }
+                ?: "在「连接与地址 → 智能推荐」里查看",
+        )
+        AdminRow(
+            "重启方式",
+            if (status.mode == "systemd") "systemd（systemctl --user restart）" else "reexec（自己再起一份）",
+        )
+        AdminRow("live 会话", "${status.liveSessions.size} 个")
+        status.lastRestart?.let { last ->
             AdminRow(
-                "监听",
-                st.reachListen?.let { listenLabel(it) }
-                    ?: "在「连接与地址 → 智能推荐」里查看",
+                "上次重启",
+                last.state + (last.startedAt?.let { " · $it" } ?: "") +
+                    if (last.resume) "（恢复 ${last.resumed} / 跳过 ${last.skipped}）" else "（未恢复会话）",
             )
-            AdminRow(
-                "重启方式",
-                if (status.mode == "systemd") "systemd（systemctl --user restart）" else "reexec（自己再起一份）",
+        }
+        if (status.interrupted.isNotEmpty()) {
+            HintText(
+                "上次重启中断了 ${status.interrupted.size} 个会话" +
+                    if (status.resumeAfterRestart) "（已按开关尝试恢复）" else "（未自动恢复，内容还在磁盘上）",
+                tone = HintTone.Warn,
             )
-            AdminRow("live 会话", "${status.liveSessions.size} 个")
-            status.lastRestart?.let { last ->
-                AdminRow(
-                    "上次重启",
-                    last.state + (last.startedAt?.let { " · $it" } ?: "") +
-                        if (last.resume) "（恢复 ${last.resumed} / 跳过 ${last.skipped}）" else "（未恢复会话）",
-                )
-            }
-            if (status.interrupted.isNotEmpty()) {
-                Spacer(Modifier.height(2.dp))
+            status.interrupted.take(5).forEach { s ->
+                // 会话标题只占一行（审计 P0-2）：以前单条 7 行会把状态卡撑成一堵字墙、把按钮推出首屏。
                 Text(
-                    "上次重启中断了 ${status.interrupted.size} 个会话" +
-                        if (status.resumeAfterRestart) "（已按开关尝试恢复）" else "（未自动恢复，内容还在磁盘上）",
+                    "· " + (s.title ?: s.sessionId.take(8)) + if (s.wasStreaming) "（当时正在生成）" else "",
                     fontSize = 12.sp,
-                    color = c.warn,
-                    lineHeight = 17.sp,
+                    color = c.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                status.interrupted.take(5).forEach { s ->
-                    Text(
-                        "· " + (s.title ?: s.sessionId.take(8)) + if (s.wasStreaming) "（当时正在生成）" else "",
-                        fontSize = 11.sp,
-                        color = c.secondary,
-                    )
-                }
             }
         }
     }
 }
 
+/**
+ * 卡内标签行：标签列是**最小** 72dp（不再是硬编码固定宽），值列吃满剩余宽度并允许换行。
+ * 特大字号下 4 字标签撑开标签列也不会被截断，值列宽度保持与重排前一致（审计 P1-3）。
+ */
 @Composable
 private fun AdminRow(label: String, value: String) {
     val c = LocalPiColors.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Text(label, fontSize = 12.sp, color = c.secondary, modifier = Modifier.width(72.dp))
-        Text(value, fontSize = 12.sp, color = c.onBackground, modifier = Modifier.weight(1f))
+        Text(label, fontSize = 12.sp, color = c.secondary, modifier = Modifier.widthIn(min = 72.dp))
+        Text(value, fontSize = 12.sp, color = c.onBackground, lineHeight = 17.sp, modifier = Modifier.weight(1f))
     }
 }
 
 /** 重启二次确认：列出 live 会话（§2.3 要求用户看见会被打断的是什么）+ 当前 resume 开关状态。 */
 @Composable
 private fun RestartConfirmDialog(status: AdminStatus, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    val c = LocalPiColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("重启服务端？", fontSize = 16.sp) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
+            Column(verticalArrangement = Arrangement.spacedBy(SettingsDimens.GapInner)) {
+                HintText(
                     "手机连接会断 1–3 秒，重启后自动重连。当前方式：" +
                         if (status.mode == "systemd") "systemd" else "reexec",
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
+                    tone = HintTone.Body,
                 )
                 if (status.liveSessions.isEmpty()) {
-                    Text("当前没有正在运行的会话。", fontSize = 12.sp, color = c.secondary)
+                    HintText("当前没有正在运行的会话。")
                 } else {
-                    Text("会打断这些会话：", fontSize = 12.sp, color = c.warn)
+                    HintText("会打断这些会话：", tone = HintTone.Warn)
                     status.liveSessions.take(6).forEach { s ->
-                        Text(
+                        HintText(
                             "· " + (s.title ?: s.id.take(8)) + if (s.streaming) "（正在生成）" else "",
-                            fontSize = 12.sp,
+                            tone = HintTone.Body,
                         )
                     }
                     if (status.liveSessions.size > 6) {
-                        Text("… 还有 ${status.liveSessions.size - 6} 个", fontSize = 12.sp, color = c.secondary)
+                        HintText("… 还有 ${status.liveSessions.size - 6} 个")
                     }
                 }
-                Text(
+                HintText(
                     if (status.resumeAfterRestart) "重载后会按开关尝试恢复（idle 重建，不重发消息）。"
                     else "当前不恢复中断会话（只在运维页提示）。",
-                    fontSize = 11.sp,
-                    color = c.secondary,
                 )
             }
         },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("确认重启", color = c.danger, fontSize = 13.sp) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", fontSize = 13.sp) } },
+        confirmButton = { DangerTextButton("确认重启", onConfirm) },
+        dismissButton = { PiTextButton("取消", onDismiss) },
     )
 }
 
@@ -961,63 +1263,51 @@ private fun RestartConfirmDialog(status: AdminStatus, onDismiss: () -> Unit, onC
 
 @Composable
 private fun AboutSettingsPage(vm: AppViewModel, st: UiState) {
-    val c = LocalPiColors.current
     var notesOpen by rememberSaveable { mutableStateOf(false) }
     val hint = updateHomeHint(st.appInfo.result, st.appInfo.versionName, st.appInfo.error, st.appInfo.checking)
     SettingsPage(title = "关于与教程", onBack = { vm.closeSettingsSection() }) {
         // 本版更新内容（vX）：离线来自 assets/CHANGELOG.md（gradle copyChangelog 生成）。
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { notesOpen = !notesOpen }
-                .padding(vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("本版更新内容（v${st.appInfo.versionName}）", fontSize = 14.sp, color = c.onBackground, modifier = Modifier.weight(1f))
-            Icon(
-                if (notesOpen) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                contentDescription = if (notesOpen) "收起" else "展开",
-                tint = c.secondary,
-            )
-        }
+        NavRow(
+            title = "本版更新内容（v${st.appInfo.versionName}）",
+            expanded = notesOpen,
+            onClick = { notesOpen = !notesOpen },
+        )
         if (notesOpen) {
             val notes = st.versionNotes
             if (notes == null) {
-                Text("没找到本版更新内容（assets/CHANGELOG.md 未生成）", fontSize = 12.sp, color = c.secondary)
+                HintText("没找到本版更新内容（assets/CHANGELOG.md 未生成）")
             } else {
-                notes.title?.let { Text(it, fontSize = 12.sp, color = c.onBackground, lineHeight = 17.sp) }
+                notes.title?.let { HintText(it, tone = HintTone.Body) }
                 notes.items.forEach { item ->
-                    Text("· $item", fontSize = 12.sp, color = c.secondary, lineHeight = 17.sp)
+                    HintText("· $item", modifier = Modifier.padding(start = SettingsDimens.ListIndent))
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(SettingsDimens.GapRow))
         }
         if (!hint.isNullOrBlank()) {
-            Text(
+            HintText(
                 hint,
-                fontSize = 12.sp,
-                color = when {
-                    hint.startsWith("发现新版本") -> c.primary
-                    hint == "检查失败" || hint == "无法确认最新版本" -> c.warn
-                    else -> c.secondary
+                tone = when {
+                    hint.startsWith("发现新版本") -> HintTone.Primary
+                    hint == "检查失败" || hint == "无法确认最新版本" -> HintTone.Warn
+                    else -> HintTone.Secondary
                 },
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(SettingsDimens.GapRow))
         }
         // 服务端对客户端版本的 release notes（`android.notes`，§2.1）：**只有真的比本机新**才显示
         // （服务端给的是 GitHub latest 的 body，本机已装更新版时会比本机旧 —— 那种不能叫「新版本」）。
         st.appInfo.result?.android?.notes
             ?.takeIf { compareVersions(it.version, st.appInfo.versionName) > 0 }
             ?.let { notes ->
-            Text("新版本 v${notes.version} 的更新内容", fontSize = 12.sp, color = c.onBackground)
-            notes.items.take(6).forEach { item ->
-                Text("· $item", fontSize = 12.sp, color = c.secondary, lineHeight = 17.sp)
+                HintText("新版本 v${notes.version} 的更新内容", tone = HintTone.Body)
+                notes.items.take(6).forEach { item ->
+                    HintText("· $item", modifier = Modifier.padding(start = SettingsDimens.ListIndent))
+                }
+                Spacer(Modifier.height(SettingsDimens.GapRow))
             }
-            Spacer(Modifier.height(8.dp))
-        }
-        HorizontalDivider(color = c.outline)
-        Spacer(Modifier.height(8.dp))
+        HorizontalDivider(color = LocalPiColors.current.outline)
+        Spacer(Modifier.height(SettingsDimens.GapRow))
         AboutEntryRow(versionName = st.appInfo.versionName, onOpen = { vm.openAbout() })
         TutorialEntryRow(onOpen = { vm.openTutorial() })
     }
@@ -1026,46 +1316,23 @@ private fun AboutSettingsPage(vm: AppViewModel, st: UiState) {
 /** 设置/首连页尾部的「关于 ›」入口：一行可点，右侧带当前客户端版本。 */
 @Composable
 internal fun AboutEntryRow(versionName: String, onOpen: () -> Unit) {
-    val c = LocalPiColors.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onOpen)
-            .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("关于", fontSize = 14.sp, color = c.onBackground, modifier = Modifier.weight(1f))
-        Text("v$versionName", fontSize = 13.sp, color = c.secondary)
-        Spacer(Modifier.width(4.dp))
-        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary)
-    }
+    NavRow(title = "关于", trailingText = "v$versionName", onClick = onOpen)
 }
 
-/** 「使用教程 ›」入口：复用关于行的一行样式，不新造控件。 */
+/** 「使用教程 ›」入口：复用导航行的一份实现，不新造控件。 */
 @Composable
 internal fun TutorialEntryRow(onOpen: () -> Unit) {
-    val c = LocalPiColors.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onOpen)
-            .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("使用教程", fontSize = 14.sp, color = c.onBackground, modifier = Modifier.weight(1f))
-        Text("配对 / 换网络", fontSize = 12.sp, color = c.secondary)
-        Spacer(Modifier.width(4.dp))
-        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary)
-    }
+    NavRow(title = "使用教程", trailingText = "配对 / 换网络", onClick = onOpen)
 }
 
 /* --------------------------- 地址表的一行 --------------------------- */
 
 /**
- * 多地址列表的一行（F1）：完整 URL + 延迟徽标 + 选中点 + 删除。
+ * 多地址列表的一行（F1）：完整 URL + 延迟徽标 + 选中点 + 编辑/删除。
  * 点整行 = 手动选用（写 baseUrl 并重建连接；同时关掉「自动选最快」= 用户接管）；只剩一个地址时删除禁用。
+ *
+ * 两个行内 IconButton 都是 48dp 点按区（审计 P0-3：以前 `size(30.dp)` 只有 29.9dp 宽、且两个同款控件
+ * 一个 29.9 / 一个 48，右边缘还差 1dp）。
  */
 @Composable
 private fun HostAddressRow(
@@ -1078,14 +1345,9 @@ private fun HostAddressRow(
     onDelete: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (active) c.surfaceVariant else Color.Transparent)
-            .clickable(onClick = onSelect)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    PiClickableRow(
+        onClick = onSelect,
+        background = if (active) c.surfaceVariant else Color.Transparent,
     ) {
         Icon(
             if (active) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
@@ -1093,7 +1355,7 @@ private fun HostAddressRow(
             tint = if (active) c.primary else c.secondary,
             modifier = Modifier.size(16.dp),
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(SettingsDimens.GapRow))
         Text(
             address,
             fontSize = 13.sp,
@@ -1103,18 +1365,23 @@ private fun HostAddressRow(
             modifier = Modifier.weight(1f),
         )
         if (latency != null) {
-            Spacer(Modifier.width(6.dp))
-            Text(latency, fontSize = 11.sp, color = if (latency == "超时") c.danger else c.success)
+            Spacer(Modifier.width(SettingsDimens.GapRow))
+            HintText(latency, tone = if (latency == "超时") HintTone.Danger else HintTone.Success)
         }
-        IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
-            Icon(Icons.Outlined.Edit, contentDescription = "编辑地址", tint = c.secondary, modifier = Modifier.size(16.dp))
+        IconButton(onClick = onEdit, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
+            Icon(
+                Icons.Outlined.Edit,
+                contentDescription = "编辑地址",
+                tint = c.secondary,
+                modifier = Modifier.size(18.dp),
+            )
         }
-        IconButton(onClick = onDelete, enabled = canDelete, modifier = Modifier.size(30.dp)) {
+        IconButton(onClick = onDelete, enabled = canDelete, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
             Icon(
                 Icons.Outlined.DeleteOutline,
                 contentDescription = "删除地址",
                 tint = if (canDelete) c.secondary else c.outline,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -1125,6 +1392,9 @@ private fun HostAddressRow(
 /**
  * 「设备与配对」卡片（PLAN auth-simple §1.5）：输入电脑上显示的 6 位码 → 一次 claim → 已配对。
  * 首连页与设置页共用（首连页也必须能配对）。
+ *
+ * 卡内所有非标题行都补一个 24dp 图标槽（16 图标 + 8 间隔）：以前标题行有 icon+7dp spacer、摘要行没有，
+ * 卡内两条文本基线错 22dp（审计 P1-4）。
  */
 @Composable
 internal fun DevicePairingCard(
@@ -1148,87 +1418,85 @@ internal fun DevicePairingCard(
                 Text(
                     "本机会忘掉设备令牌，下次要重新输 6 位码。电脑端的设备记录仍在（彻底作废用 pi-hub devices --revoke）。",
                     fontSize = 13.sp,
+                    lineHeight = 17.sp,
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                DangerTextButton("解除配对", onClick = {
                     confirmUnpair = false
                     repair = false
                     onUnpair()
-                }) { Text("解除配对", color = c.danger, fontSize = 13.sp) }
+                })
             },
-            dismissButton = { TextButton(onClick = { confirmUnpair = false }) { Text("取消", fontSize = 13.sp) } },
+            dismissButton = { PiTextButton("取消", onClick = { confirmUnpair = false }) },
         )
     }
-    Surface(
-        color = c.surface,
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(14.dp)),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Memory, contentDescription = null, tint = c.primary, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(7.dp))
-                Text("设备配对", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    when (state) {
-                        is PairingState.Paired -> "已配对"
-                        is PairingState.Pairing -> "配对中…"
-                        is PairingState.Error -> "配对失败"
-                        PairingState.Idle -> "未配对"
-                    },
-                    fontSize = 11.sp,
-                    color = if (state is PairingState.Paired) c.success else c.secondary,
-                )
-            }
+    PiCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Memory, contentDescription = null, tint = c.primary, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(SettingsDimens.GapRow))
+            Text("设备配对", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
+            Spacer(Modifier.weight(1f))
+            Text(
+                when (state) {
+                    is PairingState.Paired -> "已配对"
+                    is PairingState.Pairing -> "配对中…"
+                    is PairingState.Error -> "配对失败"
+                    PairingState.Idle -> "未配对"
+                },
+                fontSize = 12.sp,
+                color = if (state is PairingState.Paired) c.success else c.secondary,
+            )
+        }
 
-            when (state) {
-                is PairingState.Paired -> {
-                    // F4：已配对时只留一行摘要 + 两个链接，不摆输入框/配对按钮。
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "已配对 · ${deviceName.ifBlank { "本机" }} · ${deviceId.take(8)}",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = c.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (pairedAt > 0) {
-                            val whenText = java.time.Instant.ofEpochMilli(pairedAt)
-                                .atZone(java.time.ZoneId.systemDefault())
-                                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                            Text(whenText, fontSize = 11.sp, color = c.secondary)
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { repair = !repair }) {
-                            Text(if (repair) "取消重新配对" else "重新配对", fontSize = 13.sp)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { confirmUnpair = true }) {
-                            Text("解除本机配对", color = c.danger, fontSize = 13.sp)
-                        }
+        when (state) {
+            is PairingState.Paired -> {
+                // F4：已配对时只留一行摘要 + 两个链接，不摆输入框/配对按钮。
+                Row(
+                    Modifier.fillMaxWidth().padding(start = SettingsDimens.IconSlot),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "已配对 · ${deviceName.ifBlank { "本机" }} · ${deviceId.take(8)}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (pairedAt > 0) {
+                        val whenText = java.time.Instant.ofEpochMilli(pairedAt)
+                            .atZone(java.time.ZoneId.systemDefault())
+                            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                        Spacer(Modifier.width(SettingsDimens.GapRow))
+                        HintText(whenText)
                     }
                 }
-
-                else -> PairCodeForm(state = state, code = code, onCode = { code = it }, onClaim = onClaim)
+                Row(
+                    Modifier.fillMaxWidth().padding(start = SettingsDimens.IconSlot),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PiTextButton(text = if (repair) "取消重新配对" else "重新配对", onClick = { repair = !repair })
+                    Spacer(Modifier.weight(1f))
+                    DangerTextButton("解除本机配对", onClick = { confirmUnpair = true })
+                }
             }
 
-            // 展开后的重新配对（F4）：输入框/按钮只在这里出现，已配对摘要区永远没有。
-            if (state is PairingState.Paired && repair) {
-                PairCodeForm(
-                    state = state,
-                    code = code,
-                    onCode = { code = it },
-                    onClaim = { c2 ->
-                        repair = false
-                        onClaim(c2)
-                    },
-                )
-            }
+            else -> PairCodeForm(state = state, code = code, onCode = { code = it }, onClaim = onClaim)
+        }
+
+        // 展开后的重新配对（F4）：输入框/按钮只在这里出现，已配对摘要区永远没有。
+        if (state is PairingState.Paired && repair) {
+            PairCodeForm(
+                state = state,
+                code = code,
+                onCode = { code = it },
+                onClaim = { c2 ->
+                    repair = false
+                    onClaim(c2)
+                },
+            )
         }
     }
 }
@@ -1236,46 +1504,30 @@ internal fun DevicePairingCard(
 /** 6 位配对码表单（未配对卡片与「重新配对」共用）：输入框 + 配对按钮 + 错误文言。 */
 @Composable
 private fun PairCodeForm(state: PairingState, code: String, onCode: (String) -> Unit, onClaim: (String) -> Unit) {
-    val c = LocalPiColors.current
     val busy = state is PairingState.Pairing
-    Text(
+    HintText(
         "在电脑上打开 pi-hub，屏幕/终端会显示一个 6 位配对码（5 分钟内有效、只能用一次），输在下面。",
-        fontSize = 12.sp,
-        color = c.onBackground,
-        lineHeight = 17.sp,
+        tone = HintTone.Body,
     )
-    OutlinedTextField(
+    PiTextField(
         value = code,
         onValueChange = { input -> onCode(input.filter { it.isDigit() }.take(6)) },
-        singleLine = true,
-        enabled = !busy,
-        placeholder = { PiPlaceholder(UiCopy.pairCode, fontSize = 15.sp) },
-        textStyle = androidx.compose.ui.text.TextStyle(
-            color = c.onBackground,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 6.sp,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        ),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
+        placeholder = UiCopy.pairCode,
+        enabled = !busy,
+        fontSize = 22.sp,
+        keyboardType = KeyboardType.Number,
+        letterSpacing = 6.sp,
+        centered = true,
     )
-    Button(
+    PrimaryButton(
+        text = "配对",
         onClick = { onClaim(code) },
         enabled = !busy && code.length == 6,
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        if (busy) {
-            CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-        } else {
-            Text("配对", fontSize = 14.sp)
-        }
-    }
+        loading = busy,
+    )
     if (state is PairingState.Error) {
-        Text(state.message, fontSize = 12.sp, color = c.danger, lineHeight = 17.sp)
+        HintText(state.message, tone = HintTone.Danger)
     }
 }
 
@@ -1286,6 +1538,7 @@ private fun PairCodeForm(state: PairingState, code: String, onCode: (String) -> 
  *
  * 缓存让「打开用过的会话」先出内容再联网；正文属于隐私面，所以关掉时**同时清空**已缓存内容
  * （见 AppViewModel.setCacheEnabled），清理档位按「最后使用时刻」判（`cacheExpired`）。
+ * 页首不再有裸分割线（审计 P1-6）：二级页首元素统一是骨架给的 8dp 空白。
  */
 @Composable
 private fun SessionCacheSection(
@@ -1296,33 +1549,15 @@ private fun SessionCacheSection(
     onSetRetention: (Int) -> Unit,
     onClear: () -> Unit,
 ) {
-    val c = LocalPiColors.current
-    HorizontalDivider(color = c.outline)
-    Spacer(Modifier.height(14.dp))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("本地缓存会话", fontSize = 14.sp, color = c.onBackground)
-            Text(
-                "打开用过的会话先显示缓存内容，再后台拉最新；关掉会清空已缓存内容",
-                fontSize = 12.sp,
-                color = c.secondary,
-                lineHeight = 17.sp,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Switch(
-            checked = enabled,
-            onCheckedChange = onSetEnabled,
-            colors = SwitchDefaults.colors(checkedTrackColor = c.primary),
-        )
-    }
-    Spacer(Modifier.height(10.dp))
-    Text("自动清理", fontSize = 12.sp, color = c.secondary)
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    ToggleRow(
+        title = "本地缓存会话",
+        checked = enabled,
+        onCheckedChange = onSetEnabled,
+        caption = "打开用过的会话先显示缓存内容，再后台拉最新；关掉会清空已缓存内容",
+    )
+    Spacer(Modifier.height(SettingsDimens.GapRow))
+    SectionLabel("自动清理")
+    ChipRow {
         // 0 = 不自动清理；其余是「超过 N 天没打开就清」
         listOf(0 to "不自动清理", 7 to "7 天未用", 30 to "30 天未用").forEach { (days, label) ->
             FilterChip(
@@ -1333,21 +1568,21 @@ private fun SessionCacheSection(
             )
         }
     }
-    Spacer(Modifier.height(10.dp))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
+        HintText(
             when {
                 !enabled -> "缓存已关闭"
                 stats.isEmpty -> "还没有缓存"
                 stats.oldestAgeDays > 0 -> "已缓存 ${stats.sessions} 个会话 · ${formatBytes(stats.bytes)} · 最旧 ${stats.oldestAgeDays} 天"
                 else -> "已缓存 ${stats.sessions} 个会话 · ${formatBytes(stats.bytes)}"
             },
-            fontSize = 12.sp,
-            color = c.secondary,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = { onClear() }, enabled = !stats.isEmpty) {
-            Text("立即清理", fontSize = 13.sp, color = if (stats.isEmpty) c.secondary else c.primary)
-        }
+        PiTextButton(
+            text = "立即清理",
+            onClick = { onClear() },
+            enabled = !stats.isEmpty,
+            secondary = stats.isEmpty,
+        )
     }
 }

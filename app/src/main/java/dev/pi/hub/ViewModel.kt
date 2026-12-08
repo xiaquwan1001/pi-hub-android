@@ -1,6 +1,9 @@
 package dev.pi.hub
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.AndroidViewModel
@@ -1744,6 +1747,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (typed.isEmpty() && atts.isEmpty()) return
         val body = typed.ifEmpty { if (atts.any { it.isImage }) "请看这些图片。" else "请查看附件。" }
         stopSpeaking()
+        // pi 内置斜杠命令（native-slash-r1 §1.3）：在「乐观气泡 / 建会话 / 排队」之前分流，
+        // 因为命令不是发给模型的用户消息。带附件时不当命令；命令表没拉到时 parse 返回 null，行为不回归。
+        if (typed.startsWith("/") && atts.isEmpty()) {
+            val native = parseNativeSlash(typed, st0.commands)
+            if (native != null) {
+                runNativeSlash(native, typed)
+                return
+            }
+        }
         // 执行中发送（r10 F9）：不再被 streaming 挡住，改成服务端排队的 follow-up。
         // 当前流、消息列表、会话 id 一律不动——只在 SSE 里等 pi 说完再接这条。
         if (st0.streaming) {
@@ -1820,6 +1832,130 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /**
+     * 执行内置斜杠命令（native-slash-r1 §1.3）：unsupported 直接提示，supported 调 `/command`。
+     * **不**把命令文本加进 messages（那不是用户发言），失败走 error/notice 通道。
+     */
+    private fun runNativeSlash(parsed: NativeSlash, text: String) {
+        val cmd = parsed.cmd
+        if (!cmd.supported) {
+            _state.update { it.copy(error = cmd.hint ?: "/${cmd.name} 不能在手机上执行") }
+            return
+        }
+        if (cmd.name == "help") {
+            _state.update { it.copy(uiNotice = nativeHelpText(_state.value.commands)) }
+            return
+        }
+        val id = _state.value.currentId
+        if (id == null) {
+            _state.update { it.copy(error = "先新建会话再执行 /${cmd.name}") }
+            return
+        }
+        _state.update { it.copy(error = null) }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().runNativeCommand(id, text) }
+            }
+            outcome.onSuccess { result -> applyNativeResult(id, result) }
+                .onFailure { err ->
+                    // 400 的 errorCode/hint 是契约：hint 优于 message（中文说明）
+                    val msg = if (err is HubHttpException) err.hint ?: err.message else err.message
+                    _state.update { it.copy(error = "/${cmd.name} 失败：$msg") }
+                }
+        }
+    }
+
+    /** 命令结果落地：text→剪贴板 / session→打开新会话 / path→下载 / stats→用量弹窗 / 其余 uiNotice。 */
+    private suspend fun applyNativeResult(id: String, result: NativeCommandResult) {
+        result.text?.let { copied ->
+            copyToClipboard(copied)
+            _state.update { it.copy(uiNotice = result.message ?: "已复制最后一条回答") }
+            return
+        }
+        result.session?.let { created ->
+            openSession(created)
+            refreshSessions(force = true, quiet = true)
+            _state.update { it.copy(uiNotice = result.message ?: "已新建会话") }
+            return
+        }
+        if (!result.path.isNullOrBlank()) {
+            downloadExportedFile(result.path)
+            return
+        }
+        result.stats?.let { stats ->
+            _state.update {
+                it.copy(
+                    serverStats = stats,
+                    contextUsage = stats.contextUsage,
+                    showUsage = true,
+                    uiNotice = result.message,
+                )
+            }
+            return
+        }
+        when (result.command) {
+            "model" -> {
+                val model = result.model
+                if (model != null) {
+                    _state.update { it.copy(currentModel = model) }
+                    refreshThinking(id)
+                } else {
+                    // 无参 `/model`（V-2）：服务端回 `{current, list}`，只显示「当前模型 X」等于把
+                    // 可选清单丢了。[NativeCommandResult] 不解析 `list`，这里用既有的 `GET /v1/models`
+                    // 取同一份模型表（与网页从 `result.list` 取的是同一批模型）。
+                    refreshThinking(id)
+                    val models = withContext(Dispatchers.IO) {
+                        runCatching { ensureApi().models() }.getOrDefault(emptyList())
+                    }
+                    val aliases = models.map { "${it.provider}/${it.id}" }
+                    _state.update { it.copy(uiNotice = nativeModelListText(result.message, aliases)) }
+                    return
+                }
+            }
+            "thinking" -> {
+                result.level?.let { level -> _state.update { it.copy(thinkingLevel = level) } }
+                refreshThinking(id)
+            }
+            "name" -> {
+                result.name?.let { name -> _state.update { it.copy(currentTitle = name) } }
+                refreshSessions(force = true, quiet = true)
+            }
+            "session" -> refreshStats(id)
+        }
+        _state.update { it.copy(uiNotice = result.message ?: "/${result.command} 已执行") }
+    }
+
+    /** `/export`：服务端已落盘，这里只走现有流式下载（大 HTML 不整块进内存）。 */
+    private suspend fun downloadExportedFile(remotePath: String) {
+        val name = remotePath.substringAfterLast('/').ifBlank { "session.html" }
+        _state.update { it.copy(exporting = true, statusText = "正在下载导出…") }
+        val outcome = withContext(Dispatchers.IO) {
+            runCatching {
+                val apiNow = ensureApi()
+                val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
+                apiNow.downloadTo(remotePath, null, File(dir, name))
+            }
+        }
+        _state.update { it.copy(exporting = false, statusText = null) }
+        outcome.onSuccess { file ->
+            _state.update {
+                it.copy(
+                    shareFile = file.absolutePath,
+                    warnBanner = "已导出 ${file.name}（点「分享」可发送给其他应用）",
+                    warnLevel = BannerLevel.INFO,
+                )
+            }
+        }.onFailure { err ->
+            _state.update { it.copy(warnBanner = "导出文件下载失败：${err.message}", warnLevel = BannerLevel.ERROR) }
+        }
+    }
+
+    /** `/copy`：写系统剪贴板（Android 13+ 会由系统弹出复制预览）。 */
+    private fun copyToClipboard(text: String) {
+        val manager = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        manager.setPrimaryClip(ClipData.newPlainText("pi-hub", text))
     }
 
     /** 图片/文档附件 → (promptText, images)。空闲发送与执行中排队发送共用，onStatus 由调用方决定是否显示。 */
