@@ -689,8 +689,9 @@ adb -s <serial> shell uiautomator dump /sdcard/u.xml && adb -s <serial> pull /sd
 
 ## v0.15.2 真机复验：地址编辑不再被右边界截断（2026-12-08，ELS-AN00 MDX5T20730009849）
 
-用户反馈：「编辑服务器地址时，网址在右边界无法滚动」。APK = debug `versionCode 23 / 0.15.2`（`install -r` Success，
-设置首页显示 `Pi Hub v0.15.2 (code 23)`）。
+用户反馈：「编辑服务器地址时，网址在右边界无法滚动」。本段在华为上的 dump 用的是**改完代码后的 debug 构建**
+（当时 `versionCode 22 / 0.15.1`，版本号尚未 bump —— 布局代码与 0.15.2 完全一致）；0.15.2 的
+**签名 release APK 另外在 Android 15 模拟器上复验了一遍**（见下一节）。
 
 根因（两件事叠在一起）：
 
@@ -711,3 +712,24 @@ adb -s <serial> shell uiautomator dump /sdcard/u.xml && adb -s <serial> pull /sd
 
 注：`连接与地址` 页是 FLAG_SECURE（含地址/令牌），本机 `screencap` 直接 rc=1、0 字节 ⇒ 这一屏只能拿
 `uiautomator dump` 当证据（a11y 数据不受 secure 影响），不再为了截图去关安全窗口。
+
+## Android 15 复验（签名 release APK v0.15.2 / versionCode 23，2026-12-08）
+
+为什么加这一屏：华为 ELS-AN00 的窗口**所有 inset 都报 0**（`nav/system/systemGestures/mandatorySystemGestures/
+tappable/caption` 全 0），`bottomNavInset()` 只会走「48dp 兜底」那一支；而用户反馈的「底栏悬空」发生在
+**inset 正常报数**的机器上（手机是 1080×2400 / 3.0x），那一支必须单独验。
+
+设备：新建专用 AVD `pihub-a35`（Android 15 / sdk 35 / 1080×2400 / 420dpi / 手势导航，`-no-window` 无头），
+`adb -s emulator-5556`；链路 = `adb -s emulator-5556 reverse tcp:6768 tcp:6768` + App 里地址 `http://127.0.0.1:6768`
+（首连页直接连上，之后 `GET /v1/sessions` 200 正常轮询）。
+装的是 GitHub Release 的签名包：`pi-hub-android-v0.15.2-release.apk`（aria2c 下，11 659 069 B）。
+
+| 检查 | 实测（`uiautomator dump` / 截图） | 结论 |
+|---|---|---|
+| 抽屉 footer 贴底 | 内容区 `[0,128][1080,2337]`（导航条 inset 63px=24dp），footer 可点行 `[0,2169][819,2337]` | **底边正好压在 inset 上沿，没有多出来的 48dp**（`e15b-20-drawer.png`） |
+| 字号档位常驻 | 显示页：`小/标准/大/特大/特大+` 5 个 chip 全在，`跟随系统` 开关在下方，提示文案「App 内固定字号…」 | 点「特大+」后整页字号变化（`e15b-30-display.png`） |
+| 地址编辑整行宽+折行 | 编辑框文本 `[53,411][1027,575]`（整行 974px），`取消 [706,610]` `保存 [893,610]` 另起一行；追加 30 字符后 `[53,411][1027,735]`（3 行） | 整串可见，不需要横向滚动（`e15b-23.xml` / `e15b-24.xml`） |
+| 首连页字号段 | 首连页同样出现 5 档 chips + 跟随开关（`FontScaleSection` 复用） | 一致（`e15b-02.xml`） |
+
+踩坑记录（写给下一次）：`emulator-5554` 是 **Median 项目**的 AVD（`median-ui`，09:05 起，另一个会话在用），
+按「同一 AVD 不可并发」的约定已把误装的 `dev.pi.hub` 从那里卸掉、改用自己的 `pihub-a35`（5556 端口）。
