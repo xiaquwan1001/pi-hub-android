@@ -349,6 +349,19 @@ internal fun ChatScrollBar(
         // 要让 U 增加 d（往旧的方向为正）：正向探针成立就 +d，否则 -d。
         runCatching { listState.scrollBy(if (positiveGoesOlder) d else -d) }
         withFrameNanos { }
+
+        // 闭环修正（最多 3 次）：上面的 d 只吃「scrollToItem 后立即测到的 item.size」，
+        // 高度表/间距的估计误差会把段首落在视口上方或下方一点。这里按**屏幕实测**残余量再滚，
+        // 与初值无关地收敛到「目标上边缘贴视口上沿」（真机 S2 的验收口径）。
+        repeat(3) {
+            val info = listState.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+            val top = (info.viewportEndOffset - item.offset - item.size).toFloat()
+            val residual = top - info.viewportStartOffset
+            if (abs(residual) <= 8f) return
+            runCatching { listState.scrollBy(if (positiveGoesOlder) residual else -residual) }
+            withFrameNanos { }
+        }
     }
 
     Box(

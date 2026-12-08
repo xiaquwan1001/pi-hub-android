@@ -135,6 +135,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -162,6 +164,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
@@ -2134,7 +2137,33 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                // S5（chat-scroll-r1）：**手势级**的用户意图闩锁 —— 内容还没加载完/根本不可滚时，
+                // 位置快照看不出「用户已经在往上翻」，两帧后的 history 贴底会把这一翻吃掉。
+                // 这里只观察不消费（不调用 consume），不干扰列表自己的滚动。
+                .pointerInput(st.currentId) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val slop = viewConfiguration.touchSlop
+                        var moved = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            if (abs(change.position.y - down.position.y) > slop) {
+                                moved = true
+                                break
+                            }
+                        }
+                        if (moved) {
+                            following.value = false
+                        } else if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+                            // 只是点了一下、而且本来就在底部：保持跟随。
+                            following.value = true
+                        }
+                    }
+                },
             reverseLayout = true,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
