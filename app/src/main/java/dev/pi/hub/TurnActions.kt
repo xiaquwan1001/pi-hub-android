@@ -33,9 +33,12 @@ internal fun turnTails(messages: List<ChatMessage>, streaming: Boolean): Map<Lon
 }
 
 /**
- * 回答末尾那行「符号 + 数字」用量标识（本轮口径，不是会话累计）：
- * `⚡99%` 缓存命中 · `◫36k` 本轮上下文长度 · `⇢74 tok/s` 平均生成速度。
- * 缺数据（老服务器没给 usage / 没有耗时）就给 null，UI 不显示也不报错。
+ * 回答末尾那行用量标识（本轮口径，不是会话累计，mobile-r14 #7）：
+ * `缓存命中 98.2% · 本轮上下文 10.0k/200.0k · 速率 100.0 tok/s`。
+ *
+ * 与网页 `turnUsageText` 的字段名/小数位一致：命中率 1 位小数（用户口径：以前取整到 100% 不等于
+ * 全命中）、窗口已知时给 `prompt/window`、否则只给 `prompt`。缺数据（老服务器没给 usage / 没有耗时）
+ * 对应字段不出现，UI 不显示也不报错。
  */
 internal data class TurnUsageChips(
     val cacheHit: String? = null,
@@ -46,15 +49,23 @@ internal data class TurnUsageChips(
     val label: String get() = listOfNotNull(cacheHit, context, speed).joinToString(" · ")
 }
 
-internal fun turnUsageChips(usage: UsageInfo?, durationMs: Long?): TurnUsageChips {
+internal fun turnUsageChips(usage: UsageInfo?, durationMs: Long?, contextWindow: Long = 0L): TurnUsageChips {
     if (usage == null) return TurnUsageChips()
     // 本轮喂进去的上下文 = 新输入 + 缓存读 + 缓存写（与 UsageInfo.cacheHitRate 的分母同源）。
     val prompt = usage.input + usage.cacheRead + usage.cacheWrite
-    val cacheHit = if (prompt > 0) "⚡" + String.format("%.0f%%", usage.cacheHitRate * 100) else null
-    val context = if (prompt > 0) "◫" + formatTokens(prompt) else null
+    val cacheHit = if (prompt > 0) {
+        "缓存命中 " + String.format("%.1f%%", usage.cacheHitRate * 100)
+    } else {
+        null
+    }
+    val context = when {
+        prompt <= 0 -> null
+        contextWindow > 0 -> "本轮上下文 " + formatTokens(prompt) + "/" + formatTokens(contextWindow)
+        else -> "本轮上下文 " + formatTokens(prompt)
+    }
     val ms = durationMs ?: 0L
     val speed = if (ms > 0 && usage.output > 0) {
-        "⇢" + String.format("%.0f tok/s", usage.output * 1000.0 / ms)
+        "速率 " + String.format("%.1f tok/s", usage.output * 1000.0 / ms)
     } else {
         null
     }

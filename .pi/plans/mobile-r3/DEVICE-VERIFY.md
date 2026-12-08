@@ -733,3 +733,87 @@ tappable/caption` 全 0），`bottomNavInset()` 只会走「48dp 兜底」那一
 
 踩坑记录（写给下一次）：`emulator-5554` 是 **Median 项目**的 AVD（`median-ui`，09:05 起，另一个会话在用），
 按「同一 AVD 不可并发」的约定已把误装的 `dev.pi.hub` 从那里卸掉、改用自己的 `pihub-a35`（5556 端口）。
+
+## mobile-r14（用户 9 条反馈的安卓 7 条：#1 #2 #4 #5 #6 #7 #9，2026-12-08）
+
+设备 `MDX5T20730009849`（ELS-AN00，独占；所有 adb 都带 `-s`），APK =
+`pi-hub-android/app/build/outputs/apk/debug/app-debug.apk`
+交付构建 sha256 `c4a33365f70a5a2d706cd7a8082a686f3f77e16e41aa7d262c0c27a5850f278b`（18 952 240 B，
+`versionName 0.15.2` debug 包，已安装并复验抽屉/截断提示 ×/会话列表）；
+下面这些截图取自功能等价的上一构建 `230dfd62…54`（18 952 482 B，唯一差异是删掉了一个不再被调用的
+`AppViewModel.exportCurrent()`，与本文任何一条验收无关）。hub `192.168.42.97:6768`（本机 pi-hub 工作树）。
+截图目录 `/tmp/pi-hub-ui-r14/`（`r14-NN-*.png`）。测量一律 `adb -s MDX5T20730009849 shell uiautomator dump`
+取节点 `bounds`/文案，不用肉眼估。
+
+### 1 进会话贴底（切 3 个会话）
+
+| 操作 | 读数 | 结论 |
+|---|---|---|
+| 抽屉 → `y700-elden` / 最近那条会话 | 屏内最后一块 = 最后一条回答 + 用量行 `缓存命中 100.0% · 本轮上下文 185.5k · 速率 25.5 tok/s` + 6 键操作行，下面直接是输入栏（`r14-06-session-a-bottom.png`） | 停在底部最新一轮，不是上一个会话的旧 index |
+| 抽屉 → `lobcorp-remake-rs` / 44 分钟前那条 | 最后一条回答 + `缓存命中 100.0% · 本轮上下文 164.7k/1.00M · 速率 38 tok/s`（`r14-21-session-b-bottom.png`） | 同一结论，且这是**另一个工作区**，说明 listState 被正确归位 |
+| 新对话（`~/pi-hub-suite`，「在此工作区新对话」）→ 一轮工具调用结束 | 回答 + `缓存命中 98.8% · 本轮上下文 15.1k/1.00M · 速率 41.9 tok/s` 贴底（`r14-17-usage-chips.png`） | 会话进入 + 首帧内容落地后贴底（`snappedFor` token 按 `id|cache/live` 两段置位） |
+
+代码口径：`LaunchedEffect(st.currentId, reversed.size)` 里 `withFrameNanos {}` 等两帧再 `scrollToItem(0)`；
+锚定循环 `LaunchedEffect(listState)` 用 `currentIdRef` 比对出「会话刚切换」⇒ `anchorAction(..., sessionChanged=true)`
+返回 `Rebase(null)` 丢弃旧锚点，`pagingAnchor` 也随 `st.currentId` 清空。
+
+### 2 折叠过程后不抖动
+
+| 操作 | 读数 | 结论 |
+|---|---|---|
+| 展开态组头 | `过程 · 思考 + 1 个工具`（`r14-07-process-expanded.png`） | 展开态跟真实内容走 |
+| 点组头折叠 | 组头文案变 `过程 · 已折叠`，`content-desc="展开过程"`（`r14-08-process-collapsed.png` / `r14-18-process-collapsed-stable.png`） | **折叠态是固定文案**（旧版这里会显示「过程 · 思考 + N 个工具」/「运行 bash…」，每来一个工具就变） |
+| 折叠后发一轮「两次 bash（各 sleep 25s）」 | t+1s 与 t+13s 两次 dump：`过程 · 已折叠 [..,1202]`、上一条回答 `Two sequential bash calls… [600,406]`、用量行 `[564,554]` **逐项不变**（`r14-19-collapsed-tool1.png` → `r14-20-collapsed-tool2-still.png`） | 新工具调用在飞时折叠组高度/文案不动，阅读位置不跳 |
+
+纯函数证据（真红）：`DisplayKeyTest` 7 条 —— 把 `resolveAnchorIndex` 换回「只比展示项 key」会红 3 条，
+把 `processHeaderLabel` 换回「折叠态也跟工具数走」会红 2 条（读数是 A-REPORT 的坏样本表）。
+
+### 4 工作区删除
+
+| 步骤 | 读数 | 结论 |
+|---|---|---|
+| 工作区 ⋮ | 菜单最后一项 `删除工作区 [703,1843]`（`r14-14-workspace-menu-delete.png`） | 入口在一级菜单里 |
+| 点「删除工作区」（真实工作区 `~/y700-elden`，5 个会话） | 对话框标题 `删除工作区`，正文 `会删除该工作区的 5 个会话（不可恢复），不会删除磁盘上的目录/文件。`，按钮 `取消 [735,1583]` / `删除 [954,1583]`（`r14-15-workspace-delete-confirm.png`） | 会话数按 canonical path 现算；文案写明不删磁盘 ⇒ 点**取消**（不毁用户数据） |
+| 造一个空工作区 `/tmp/pi-r14-del-test`（`新建工作区`，宿主 `mkdir` 同目录）后删除 | 对话框 `会删除该工作区的 0 个会话…`；确认后抽屉里该行消失，App 顶部横幅 `⚠ 已删除 0 个会话（磁盘目录/文件未动）`（`r14-16-workspace-deleted.png`） | 真跑了一遍删除链路（会话删除 + 四个 prefs 来源清理 + 列表强制刷新）；`ls -d /tmp/pi-r14-del-test` 仍存在 ⇒ **磁盘未动** |
+| 删完后当前 cwd | 删的是 activeCwd 时回退顺序 = 默认 cwd → 剩下最新工作区 → 空。第一次实测退了「空」导致「还没有工作目录」横幅，已补兜底（`prefs.cwd.ifBlank { 最新工作区 }`） | 修完复验：删除后不再留死状态 |
+
+### 5 截断提示可关闭
+
+| 状态 | 读数 | 结论 |
+|---|---|---|
+| 抽屉底部提示 | `已载入 50 / 共 1205 个会话 · 点此加载全部` + 右侧 `关闭提示 [961,2243]`（`r14-03-truncation-hint-before.png`） | 截断提示带 × |
+| 点 × | 该行整行消失，`uiautomator` 里 `text="已载入…"` 计数 0（`r14-04-truncation-hint-closed.png`） | 本次提示可关；`rememberSaveable(st.sessionsTotal, st.sessions.size)` 让数字一变就重新出现 |
+
+### 6 抽屉 ⋮ 只留「文件」+ 文件「上级」回根
+
+| 检查 | 读数 | 结论 |
+|---|---|---|
+| 抽屉标题行 ⋮ | 下拉只有一项 `文件 [827,412]`（`r14-02-overflow-menu.png`） | 自动朗读（顶栏 `自动朗读：关 [949,241]`）与「导出并分享当前会话」（会话长按菜单 `导出会话（HTML）`）不再重复出现在 ⋮ |
+| 文件面板根 | `会话目录 / 上传目录`，路径 `~/y700-elden`，条目 `out backup reports scripts wt logs archive versions`（`r14-09-files-root.png`） | 打开正常 |
+| 进一级子目录 `backup` | 路径 `~/y700-elden/backup`，`上级 [297,971] enabled=true`（`r14-10-files-subdir-up-enabled.png`） | **这就是原来点不动的那个位置**：服务端给 `parent:""`，修前被 `optStringOrNull` 吞成 null ⇒ 灰；修后 `isNull("parent")` 才当 null |
+| 点「上级」 | 回到 `~/y700-elden`，条目重新是根层（`r14-11-files-up-back-to-root.png`） | 空串当合法值 ⇒ 一级子目录能回根 |
+
+### 7 每轮用量口径
+
+| 会话 | 实测文案 | 结论 |
+|---|---|---|
+| 窗口已知（`ctx 1.5%` 那条） | `缓存命中 98.8% · 本轮上下文 15.1k/1.00M · 速率 41.9 tok/s`（`r14-17-usage-chips.png`） | 1 位小数、`prompt/window`、无图标，与网页 `turnUsageText` 同字段名/小数位 |
+| 窗口未知（服务端 stats 没给 window） | `缓存命中 100.0% · 本轮上下文 185.5k · 速率 25.5 tok/s`（`r14-06-session-a-bottom.png`） | 只给已用值（口径要求「窗口未知时只 10.0k」） |
+| 老旧会话（没有 usage） | 整段不出现 | 缺数据不显示 |
+
+### 9 搜索去重 / 命中折叠 / 回顶部
+
+| 检查 | 读数 | 结论 |
+|---|---|---|
+| 搜索框 placeholder | `搜索工作区/会话…`（与网页一致） | 文案已统一 |
+| 查询 `y700` | `工作区` 段置顶：`y700-elden ~/y700-elden 253 个会话 · 最后使用 1 分钟前 · 运行中`、`y700-elden /…/xuqianhui1001/y700-elden 8 个会话`（**两个不同 home 的真实不同路径，不是重复**）；下面同名工作区的会话组只剩一行 `y700-elden ~/y700-elden 5 个会话 › + ⋮`（`r14-12-search-hit-collapsed.png`） | 命中工作区置顶且**会话组默认折起**，组头带「N 个会话」 |
+| 点组头箭头 | 展开出该组会话（`r14-13-search-group-expanded.png`），再点收起 | 展开状态只在本次搜索态内 |
+| 查询 `pi-hub-suite` | `工作区` 段**只有一行** `~/pi-hub-suite 47 个会话 · 最后使用 17 分钟前`，没有 `~/pi-hub-suite` + `/home/…/pi-hub-suite` 两行重复 | canonical（`~` 展开）后 `distinct` 生效 |
+| 输入查询 | 列表回到第 0 项（`LaunchedEffect(searchQuery)` + `withFrameNanos` 后 `scrollToItem(0)`） | 换查询就回顶 |
+
+### 收尾
+
+- 设备状态复原：`svc power stayon false`、`settings put system screen_off_timeout 60000`（本轮为取证临时改过）——
+  已复原；最终交付构建复验截图 `r14-23-final-build-drawer.png`（抽屉 + `已载入 50 / 共 1206 个会话 · 点此加载全部` + `关闭提示`）。
+- 本轮在 `~/pi-hub-suite` 会话里留下一条验证用对话（`Run bash wice: date, whoami, uptime…` 及其后续两轮工具调用），
+  未删除：它本身是 #2/#7 的取证素材。

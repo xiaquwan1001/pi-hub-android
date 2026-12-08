@@ -292,7 +292,7 @@ internal fun FileBrowserSheet(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onUp, enabled = list?.parent != null) {
+                    TextButton(onClick = onUp, enabled = list?.canGoUp() == true) {
                         Icon(Icons.Outlined.ArrowUpward, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("上级", fontSize = 13.sp)

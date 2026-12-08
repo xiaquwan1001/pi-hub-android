@@ -118,22 +118,24 @@ else
   fail "8 联想候选缺:$missing（PathField=$n_field<3 或组件缺失）"
 fi
 
-# 9) 抽屉里不再有「导出并分享当前会话」整行（#2）：只允许出现在标题行 ⋮ 菜单里
+# 9) 抽屉标题行 ⋮ 只剩「文件」（mobile-r14 #6 改写本条的判据；mobile-r6 #2 的诉求不变：
+#    抽屉里不许有占整行的导出入口）。用户口径：⋮ 的前两项（自动朗读 / 导出并分享当前会话）被替代 ——
+#    自动朗读在顶栏有开关、导出在会话长按菜单里，⋮ 里再放一遍就是同一个能力三处入口。
+#    本条同时守住能力不丢：会话长按菜单必须仍有「导出会话（HTML）」。
 bad_row=$(grep -cF 'DrawerAction("导出' "$UI")
-occ=$(grep -cF '导出并分享当前会话' "$UI")
-in_menu=$(python3 - "$UI" <<'PYEOF'
-import sys
-s = open(sys.argv[1], encoding='utf-8').read()
-menu = s.find('private fun DrawerOverflowMenu(')
-hit = s.find('Text("导出并分享当前会话"')
-print(1 if menu >= 0 and hit > menu else 0)
-PYEOF
-)
-if [ "${bad_row:-0}" -eq 0 ] && [ "$in_menu" = 1 ]; then
-  pass "9 抽屉无独立导出整行（仅标题行 ⋮ 一处）"
+MENU_DUMP=$(mktemp)
+awk '/private fun DrawerOverflowMenu\(/,/^@Composable/' "$UI" > "$MENU_DUMP"
+missing=""
+grep -qF '自动朗读' "$MENU_DUMP" && missing="$missing ⋮内仍有自动朗读"
+grep -qF '导出并分享' "$MENU_DUMP" && missing="$missing ⋮内仍有导出并分享"
+grep -qF 'Text("文件"' "$MENU_DUMP" || missing="$missing ⋮内缺文件入口"
+grep -qF '导出会话（HTML）' "$UI" || missing="$missing 会话长按菜单丢了导出会话（HTML）"
+if [ "${bad_row:-0}" -eq 0 ] && [ -z "$missing" ]; then
+  pass "9 抽屉 ⋮ 只留「文件」（自动朗读在顶栏 / 导出在会话长按）"
 else
-  fail "9 抽屉仍有独立导出入口（DrawerAction导出=$bad_row 文案$occ 处、首次出现位于⋮内=$in_menu）"
+  fail "9 抽屉 ⋮ 口径不符（DrawerAction导出=$bad_row 缺:$missing）"
 fi
+rm -f "$MENU_DUMP"
 
 # 10) 长按 / ⋮ 统一到一个动作浮层（#3）
 AS=$(grep -cF 'private fun ActionSheet(' "$UI")

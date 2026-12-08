@@ -41,9 +41,23 @@ internal fun workspaceTier(
 /**
  * 抽屉搜索里的「工作区」结果（纯函数）：匹配**名称或路径**，不区分大小写。
  * 空查询返回空表——搜索框没输入时不该多出一组「全部工作区」（那时列表本身就是全部）。
+ *
+ * mobile-r14 #9：先按 [canonicalWorkspacePath] 归并（`~/work` 与 `/home/me/work` 是同一行，取
+ * `lastUsedMs` 最新的那条）再匹配，否则抽屉里会出现两行同名工作区。
  */
-internal fun searchWorkspaceMatches(workspaces: List<Workspace>, query: String): List<Workspace> {
+internal fun searchWorkspaceMatches(
+    workspaces: List<Workspace>,
+    query: String,
+    home: String? = null,
+): List<Workspace> {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return emptyList()
-    return workspaces.filter { it.name.lowercase().contains(q) || it.path.lowercase().contains(q) }
+    val byPath = LinkedHashMap<String, Workspace>()
+    workspaces.forEach { ws ->
+        val path = canonicalWorkspacePath(ws.path, home).ifBlank { ws.path }
+        val row = ws.copy(path = path)
+        val prev = byPath[path]
+        byPath[path] = if (prev == null || row.lastUsedMs > prev.lastUsedMs) row else prev
+    }
+    return byPath.values.filter { it.name.lowercase().contains(q) || it.path.lowercase().contains(q) }
 }

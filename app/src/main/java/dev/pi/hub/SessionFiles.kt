@@ -1,5 +1,7 @@
 package dev.pi.hub
 
+import java.net.URLEncoder
+
 /*
  * 「会话文件」域模型（PLAN file-download-r1 §2.2）：`GET /v1/files/list` 的一层列举结果。
  * 放在单独文件里而不是 Api.kt：浏览面板（FileBrowser.kt）与下载面板（FileDownload.kt/FileLinks.kt）
@@ -34,3 +36,35 @@ data class FileList(
  */
 fun FileList.absolutePathOf(entry: FileEntry): String =
     if (root.isBlank()) entry.rel else root.trimEnd('/') + "/" + entry.rel.trimStart('/')
+
+/**
+ * 「上级」按钮能不能点（mobile-r14 #6）：[FileList.parent] 非 null 就能回到上一级。
+ * **根上才是 null**；一级子目录的 `parent` 是空串（上一级 = 根），旧代码把空串当 null
+ * ⇒ 按钮永远置灰，用户回不到根。
+ */
+fun FileList.canGoUp(): Boolean = parent != null
+
+/**
+ * 「上级」打开哪一层（mobile-r14 #6）：直接把 [parent] 传给列举接口；空串/ null 都是根
+ * （`/v1/files/list` 的 `dir` 留空 = 根）。
+ */
+fun FileList.upDir(): String? = parent
+
+/**
+ * `GET /v1/files/list` 的查询串（纯函数，单测 `SessionFilesTest`）：
+ * [root] 非空列上传目录，否则用 [sessionId] 的会话 cwd；[dir] 空白（含空串 = 根）时不发 `dir`
+ * —— 这就是「上级回根」能落地的前提。
+ */
+internal fun fileListQuery(
+    sessionId: String?,
+    root: String?,
+    dir: String?,
+    includeHidden: Boolean = false,
+): String {
+    val query = ArrayList<String>()
+    if (!root.isNullOrBlank()) query += "root=" + URLEncoder.encode(root, "UTF-8")
+    else if (!sessionId.isNullOrBlank()) query += "session=" + URLEncoder.encode(sessionId, "UTF-8")
+    if (!dir.isNullOrBlank()) query += "dir=" + URLEncoder.encode(dir, "UTF-8")
+    if (includeHidden) query += "includeHidden=1"
+    return query.joinToString("&")
+}

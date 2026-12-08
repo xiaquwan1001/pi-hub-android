@@ -58,11 +58,31 @@ class TurnActionsTest {
     @Test
     fun `用量标识取本轮缓存命中、上下文长度与平均速度`() {
         val usage = UsageInfo(input = 100, output = 2000, cacheRead = 9900, cacheWrite = 0, totalTokens = 12000)
-        val chips = turnUsageChips(usage, durationMs = 20_000)
-        assertEquals("⚡99%", chips.cacheHit)
-        assertEquals("◫10.0k", chips.context)
-        assertEquals("⇢100 tok/s", chips.speed)
-        assertEquals("⚡99% · ◫10.0k · ⇢100 tok/s", chips.label)
+        val chips = turnUsageChips(usage, durationMs = 20_000, contextWindow = 200_000)
+        // mobile-r14 #7：与网页同口径 —— 1 位小数、无图标、窗口已知给 prompt/window
+        assertEquals("缓存命中 99.0%", chips.cacheHit)
+        assertEquals("本轮上下文 10.0k/200.0k", chips.context)
+        assertEquals("速率 100.0 tok/s", chips.speed)
+        assertEquals("缓存命中 99.0% · 本轮上下文 10.0k/200.0k · 速率 100.0 tok/s", chips.label)
+    }
+
+    @Test
+    fun `缓存命中不再取整到 100%（坏样本：9900 读 + 100 输入）`() {
+        // 旧口径 `%.0f%%` 会把 99.0% 显示成 99%，把 99.6% 显示成 100% —— 用户口径要求 1 位小数
+        val chips = turnUsageChips(
+            UsageInfo(input = 100, output = 50, cacheRead = 9900),
+            durationMs = 1_000,
+            contextWindow = 0,
+        )
+        assertEquals("缓存命中 99.0%", chips.cacheHit)
+        val near = turnUsageChips(UsageInfo(input = 4, output = 50, cacheRead = 996), durationMs = 1_000)
+        assertEquals("缓存命中 99.6%", near.cacheHit)
+    }
+
+    @Test
+    fun `窗口未知时本轮上下文只给已用值`() {
+        val chips = turnUsageChips(UsageInfo(input = 100, output = 10, cacheRead = 900), 2_000, 0)
+        assertEquals("本轮上下文 1000", chips.context)
     }
 
     @Test
@@ -70,11 +90,20 @@ class TurnActionsTest {
         assertTrue(turnUsageChips(null, 5_000).isEmpty)
         val noDuration = turnUsageChips(UsageInfo(input = 10, output = 20, cacheRead = 90), null)
         assertNull(noDuration.speed)
-        assertEquals("⚡90%", noDuration.cacheHit)
-        // 分母为 0（老服务器给的用量全 0）⇒ 缓存命中与上下文都不显示，避免 "⚡0%" 的假数字
-        val empty = turnUsageChips(UsageInfo(), 1_000)
+        assertEquals("缓存命中 90.0%", noDuration.cacheHit)
+        assertEquals("本轮上下文 100", noDuration.context)
+        // 分母为 0（老服务器给的用量全 0）⇒ 缓存命中与上下文都不显示，避免 "缓存命中 0.0%" 的假数字
+        val empty = turnUsageChips(UsageInfo(), 1_000, 200_000)
         assertNull(empty.cacheHit)
         assertNull(empty.context)
         assertNull(empty.speed)
+        assertTrue(empty.isEmpty)
+    }
+
+    @Test
+    fun `输出为 0 时不给速率（避免 0 tok 每秒的假数字）`() {
+        val chips = turnUsageChips(UsageInfo(input = 100, cacheRead = 900, output = 0), 5_000, 8_000)
+        assertNull(chips.speed)
+        assertEquals("缓存命中 90.0% · 本轮上下文 1000/8000", chips.label)
     }
 }

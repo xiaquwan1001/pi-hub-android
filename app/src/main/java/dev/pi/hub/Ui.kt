@@ -123,6 +123,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -235,7 +236,7 @@ internal object UiCopy {
     const val token = "~/.config/pi-hub/token"
     const val cwd = EXAMPLE_PATH
     const val pairCode = "6 位配对码"
-    const val searchSessions = "搜索会话 / 工作区…"
+    const val searchSessions = "搜索工作区/会话…"
     const val composeMessage = "给 Pi 发送消息…"
     const val uiInput = "输入…"
     const val uiEditor = "输入文本…"
@@ -922,6 +923,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     var renameTarget by remember { mutableStateOf<SessionItem?>(null) }
     // 会话长按菜单「删除」的二次确认目标（F6）。
     var deleteTarget by remember { mutableStateOf<SessionItem?>(null) }
+    // 工作区菜单「删除工作区」的二次确认目标（mobile-r14 #4）：删的是会话，不是磁盘目录。
+    var workspaceDeleteTarget by remember { mutableStateOf<Workspace?>(null) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
     val localPathSources = remember(st.recentCwds, st.workspaces, st.serverWorkspaces, st.sessions, st.activeCwd, st.cwd) { pathSources(st) }
     // 附件多选：图片一次最多挑 4 张（必须与 Attachments.kt 的 MAX_IMAGE_ATTACHMENTS 一致，
@@ -981,12 +984,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     onLoadAllSessions = { vm.loadAllSessions() },
                     onToggleCollapsed = { path -> vm.toggleWorkspaceCollapsed(path) },
                     onAddWorkspace = { showAddWorkspace = true },
-                    onToggleAutoRead = { vm.toggleAutoRead() },
                     onSettings = {
                         vm.openSettings()
                         scope.launch { drawerState.close() }
                     },
-                    onExport = { vm.exportCurrent() },
                     onFiles = {
                         vm.openFileBrowser()
                         scope.launch { drawerState.close() }
@@ -1225,6 +1226,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 ) {
                     if (target.item.custom) vm.removeWorkspace(target.item.path) else vm.hideWorkspace(target.item.path)
                 },
+                // mobile-r14 #4：整个工作区一次删干净（会话归档 + 入口清除），磁盘目录不动。
+                SheetAction("删除工作区", enabled = target.item.path.isNotBlank()) {
+                    workspaceDeleteTarget = target.item
+                },
             ),
             onDismiss = { sheetTarget = null },
         )
@@ -1250,6 +1255,30 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             onConfirm = {
                 vm.deleteSession(target.id)
                 deleteTarget = null
+            },
+        )
+    }
+
+    // 删除工作区的二次确认（mobile-r14 #4）：先告诉用户到底会删掉多少个会话，并写明
+    // 「不删磁盘目录/文件」——这是「隐藏/删除」二选一时最容易误解的一点。
+    workspaceDeleteTarget?.let { ws ->
+        val doomed = workspaceSessionIds(st.sessions, ws.path, st.home).size
+        AlertDialog(
+            onDismissRequest = { workspaceDeleteTarget = null },
+            title = { Text("删除工作区") },
+            text = {
+                Text(
+                    "会删除该工作区的 $doomed 个会话（不可恢复），不会删除磁盘上的目录/文件。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteWorkspace(ws.path)
+                    workspaceDeleteTarget = null
+                }) { Text("删除", color = c.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { workspaceDeleteTarget = null }) { Text("取消") }
             },
         )
     }
@@ -1313,7 +1342,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         FileBrowserSheet(
             st = st,
             onOpenDir = { rel -> vm.loadFiles(rel, st.fileBrowserRoot) },
-            onUp = { vm.loadFiles(st.fileList?.parent, st.fileBrowserRoot) },
+            onUp = { vm.loadFiles(st.fileList?.upDir(), st.fileBrowserRoot) },
             onSwitchRoot = { root -> vm.loadFiles(null, root) },
             onOpenFile = { entry -> vm.openEntrySheet(entry) },
             onRetry = { vm.loadFiles(st.fileList?.dir, st.fileBrowserRoot) },
@@ -1878,6 +1907,11 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     // 回答末尾快捷操作行的落点（mobile-r12 F1）：只有「轮内最后一条有正文、且已落定」的回答才挂。
     val tailsByMsg = remember(st.messages, st.streaming) { turnTails(st.messages, st.streaming) }
     val last = st.messages.lastOrNull()
+    // 每轮用量行要写「本轮上下文 10.0k/200.0k」（#7）：窗口优先取服务端 stats（最准），
+    // 老服务端/刚打开时退回会话 contextUsage；都没有就 0 ⇒ 只显示已用值。
+    val contextWindow = st.serverStats?.contextUsage?.contextWindow
+        ?: st.contextUsage?.contextWindow
+        ?: 0L
     // reverseLayout：第 0 项就是最底部，长回答流式增长时仍贴着底边。
     //
     // 发热收敛（流式每 token 都改 text/reasoning 长度）：
@@ -1902,13 +1936,23 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     LaunchedEffect(snapToBottom) {
         if (snapToBottom > 0 && reversed.isNotEmpty()) runCatching { listState.scrollToItem(0) }
     }
-    // 切换会话就回到底部（mobile-r12 F4）：listState 是整屏共用的一份，不主动归位就会停在
+    // 切换会话就回到底部（mobile-r12 F4，mobile-r14 #1）：listState 是整屏共用的一份，不主动归位就会停在
     // 上一个会话（或上一次）滚到的 index 上 —— 用户看到的不是最新那条回答。
     var snappedFor by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(st.currentId, reversed.size) {
         val id = st.currentId ?: return@LaunchedEffect
-        if (reversed.isEmpty() || snappedFor == id) return@LaunchedEffect
-        snappedFor = id
+        if (reversed.isEmpty()) return@LaunchedEffect
+        // 缓存页先到、最新页后到：#1 要求「首帧内容落地」才置位，所以 token 带缓存/最新两个阶段；
+        // 但第二阶段只在乎「用户没自己滚走」——否则会把正在读历史的人拽回底。
+        val token = id + if (st.historyFromCache) "|cache" else "|live"
+        if (snappedFor == token) return@LaunchedEffect
+        val sameSession = snappedFor?.substringBefore('|') == id
+        if (sameSession && listState.firstVisibleItemIndex > 1) return@LaunchedEffect
+        // 内容刚变的那一帧布局还没跑完（空列表/旧列表上 scrollToItem 会被钳位成无效），
+        // 等两帧再贴底，否则进会话仍停在上一个会话的 index（真机 #1）。
+        withFrameNanos { }
+        withFrameNanos { }
+        snappedFor = token
         runCatching { listState.scrollToItem(0) }
     }
     // 离开 App 去了别处、期间 AI 又写了一轮：回来拍回底部（停在「上次读到的位置」会让人以为没新东西）。
@@ -1937,14 +1981,19 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     // 那段顶走。LazyColumn 只记得「第几条可见 + 偏移」，不知道「哪条消息」；所以这里拿消息 key
     // 当锚：位置一变（且不是用户自己在滚）就把同一条放回原偏移。贴底时不锚，交给跟随逻辑。
     val reversedRef by rememberUpdatedState(reversed)
+    val currentIdRef by rememberUpdatedState(st.currentId)
     LaunchedEffect(listState) {
         var held: ReadAnchor? = null
+        var anchoredId = currentIdRef
         var misses = 0
         snapshotFlow {
             val info = listState.layoutInfo
             val first = info.visibleItemsInfo.firstOrNull()
+            // LazyColumn 给的是**展示项 key**（过程组是负数）：锚点要的是消息 key，
+            // 否则「尾部回答并入过程组」时组 key 变了就找不回原位置（#2 抱动）。
+            val msgKey = first?.key?.let { k -> reversedRef.firstOrNull { it.key == k }?.let(::anchorKeyOf) }
             AnchorFrame(
-                itemKey = first?.key,
+                itemKey = msgKey,
                 offsetPx = first?.offset ?: 0,
                 atBottom = shouldFollowBottom(
                     listState.firstVisibleItemIndex,
@@ -1953,13 +2002,16 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                 scrolling = listState.isScrollInProgress,
             )
         }.collect { frame ->
-            when (val action = anchorAction(held, frame.itemKey, frame.offsetPx, frame.atBottom, frame.scrolling)) {
+            // 会话刚切换：上一帧的锚点属于上一个会话，必须先丢弃（否则 Restore 把旧位置带回来，#1）。
+            val sessionChanged = anchoredId != currentIdRef
+            if (sessionChanged) anchoredId = currentIdRef
+            when (val action = anchorAction(held, frame.itemKey, frame.offsetPx, frame.atBottom, frame.scrolling, sessionChanged)) {
                 is AnchorAction.Rebase -> {
                     held = action.anchor
                     misses = 0
                 }
                 is AnchorAction.Restore -> {
-                    val idx = reversedRef.indexOfFirst { it.key == action.anchor.key }
+                    val idx = resolveAnchorIndex(reversedRef, action.anchor.key)
                     // 连试两次都放不回去（被钳位：目标偏移物理上达不到）就认当前落点，不无限重试。
                     if (idx < 0 || misses >= 2) {
                         held = frame.itemKey?.let { ReadAnchor(it, frame.offsetPx) }
@@ -1981,6 +2033,8 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
         }
     }
     var pagingAnchor by remember { mutableStateOf<PagingAnchor?>(null) }
+    // 换会话必须丢掉分页焦点（#1）：旧会话的「第一条可见 key」在新会话里毫无意义。
+    LaunchedEffect(st.currentId) { pagingAnchor = null }
     // 锚点必须在**触发加载的那一帧**记录：本机/局域网响应很快时 loadingMoreHistory 的
     // true→false 可能落在同一帧，事后再读 firstVisibleItemIndex 就晚了（R2 F-06）。
     // 整屏只剩「加载更早」占位行时（小屏/超大字号）用 more-history 回落，别直接放弃。
@@ -2066,6 +2120,7 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                     onFork = { vm.forkFromMessage(item.msg) },
                     onUsage = { vm.showUsage() },
                     tail = tailsByMsg[item.msg.key],
+                    contextWindow = contextWindow,
                     onEditTurnUser = { text -> vm.editAndResend(tailsByMsg[item.msg.key]?.rollbackEntryId, text) },
                     editing = st.editingMessageKey == item.msg.key,
                     onStartEdit = { vm.startEditMessage(item.msg) },
@@ -2138,6 +2193,8 @@ private fun MessageItem(
     onUsage: () -> Unit,
     /** 本轮尾部信息（mobile-r12 F1）：非 null 且已落定时，正文下方自动挂一行快捷操作键。 */
     tail: TurnTail? = null,
+    /** 本轮上下文窗口（mobile-r14 #7）：用量行 `本轮上下文 10.0k/200.0k` 的分母；0 = 未知。 */
+    contextWindow: Long = 0L,
     /** 「回滚编辑」提交：从该轮 user 消息的 entryId 分叉并重发（文本由编辑器给）。 */
     onEditTurnUser: (String) -> Unit = {},
     editing: Boolean = false,
@@ -2369,6 +2426,7 @@ private fun MessageItem(
                 ReplyQuickActions(
                     usage = view.usage,
                     durationMs = view.durationMs,
+                    contextWindow = contextWindow,
                     speaking = speaking,
                     onCopy = { copyTextToClipboard(context, view.text) },
                     onForward = onShareTurn,
@@ -2435,6 +2493,10 @@ private fun ProcessItem(
     LaunchedEffect(group.key, group.active) { if (group.active) autoExpandedOnce = true }
     val expanded = override ?: (group.active || autoExpandedOnce)
     val collapse: () -> Unit = { override = false }
+    // 折叠态组头文案必须是**稳定形态**（mobile-r14 #2）：用户手动收起后，工具数变化 / 新一轮工具调用
+    // 不得再改文案（旧版每来一次工具就「过程 · 思考 + N 个工具」变一行，行宽与行高都在跳）。
+    // 纯函数口径见 `processHeaderLabel`。
+    val headerLabel = processHeaderLabel(group, userCollapsed = override == false)
     // 只有正在流式的那条 assistant 读草稿 flow：其余行不订阅，token 不会触发整组重组
     val liveReasoningKey = group.messages.lastOrNull { it.role == "assistant" && it.streaming }?.key
     Column(Modifier.fillMaxWidth()) {
@@ -2459,7 +2521,7 @@ private fun ProcessItem(
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (group.active) processRunningLabel(group) else processLabel(group),
+                    headerLabel,
                     fontSize = 13.sp,
                     color = c.secondary,
                     fontWeight = FontWeight.Medium,
@@ -2671,6 +2733,7 @@ private fun messageMenuActions(
 private fun ReplyQuickActions(
     usage: UsageInfo?,
     durationMs: Long?,
+    contextWindow: Long = 0L,
     speaking: Boolean,
     onCopy: () -> Unit,
     onForward: (() -> Unit)?,
@@ -2680,7 +2743,7 @@ private fun ReplyQuickActions(
     onRollback: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    val chips = remember(usage, durationMs) { turnUsageChips(usage, durationMs) }
+    val chips = remember(usage, durationMs, contextWindow) { turnUsageChips(usage, durationMs, contextWindow) }
     Column(Modifier.fillMaxWidth()) {
         if (!chips.isEmpty) {
             // 服务端没给就不显示这一行（老 hub / 历史会话），不要用 0 占位假装有数。
@@ -3048,7 +3111,8 @@ internal const val REASONING_COLLAPSED_LINES = 3
 
 /** [MessageList] 的锚定循环每帧要看的四个量（snapshotFlow 的取值快照）。 */
 private data class AnchorFrame(
-    val itemKey: Any?,
+    /** 锚点消息 key（见 `anchorKeyOf`）；null = 列表里还没有可见项。 */
+    val itemKey: Long?,
     val offsetPx: Int,
     val atBottom: Boolean,
     val scrolling: Boolean,
@@ -3489,23 +3553,31 @@ private fun DrawerContent(
     onLoadAllSessions: () -> Unit,
     onToggleCollapsed: (String) -> Unit,
     onAddWorkspace: () -> Unit,
-    onToggleAutoRead: () -> Unit,
     onSettings: () -> Unit,
-    onExport: () -> Unit,
     onFiles: () -> Unit,
     onListScroll: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    val groups = remember(st.sessions, st.workspaces, searchQuery) {
-        buildWorkspaceGroups(st.sessions, st.workspaces, searchQuery)
+    val groups = remember(st.sessions, st.workspaces, searchQuery, st.home) {
+        buildWorkspaceGroups(st.sessions, st.workspaces, searchQuery, st.home)
     }
     // 搜索命中的工作区（名称/路径，PLAN workspace-search-r1 §2.2）：单独一组置顶，
     // 这样「只在工作区名里出现的词」也能搜到，不依赖它恰好有会话标题匹配。
-    val workspaceMatches = remember(st.workspaces, searchQuery) {
-        searchWorkspaceMatches(st.workspaces, searchQuery)
+    // mobile-r14 #9：按 canonical path 去重（`~/work` 与 `/home/me/work` 不能算两个）。
+    val workspaceMatches = remember(st.workspaces, searchQuery, st.home) {
+        searchWorkspaceMatches(st.workspaces, searchQuery, st.home)
     }
     // 服务端口径的会话数 / 最后使用（含本页没载入的老会话）。
-    val serverByPath = remember(st.serverWorkspaces) { st.serverWorkspaces.associateBy { it.path } }
+    val serverByPath = remember(st.serverWorkspaces, st.home) {
+        // mobile-r14 #9：服务端汇总也按 canonical path 去重（同 path 取 lastUsedAt 最新）
+        val byPath = LinkedHashMap<String, ServerWorkspace>()
+        st.serverWorkspaces.forEach { ws ->
+            val canonical = canonicalWorkspacePath(ws.path, st.home).ifBlank { ws.path }
+            val prev = byPath[canonical]
+            if (prev == null || ws.lastUsedMs > prev.lastUsedMs) byPath[canonical] = ws
+        }
+        byPath
+    }
     // 折叠状态只活在会话里、不写 prefs（PLAN §1.4）：值 = 已展开的档位名。
     var expandedTiers by rememberSaveable { mutableStateOf(listOf<String>()) }
     val searching = searchQuery.isNotBlank()
@@ -3523,6 +3595,13 @@ private fun DrawerContent(
     }
     // 点状态点开详情弹窗（点整行仍进设置页）。
     var showServerStatus by remember { mutableStateOf(false) }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isNotBlank()) {
+            // 搜索结果换了一批：等这一帧新列表落地再回顶，否则滚的还是旧列表（等同没滚）
+            withFrameNanos { }
+            runCatching { listState.scrollToItem(0) }
+        }
+    }
     val statusColor = serverStatusColor(st, c)
     // 0 = 顶部（三行全在）；1 = 已收起「新建工作区」；2 = 只剩常驻的搜索行。
     val headerLevel by remember {
@@ -3556,14 +3635,9 @@ private fun DrawerContent(
             Text("Pi", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
             if (!st.sessionSelection) {
                 Spacer(Modifier.weight(1f))
-                // 抽屉级操作收在三个点里，不再各占一整行（导出曾单占一行，把底部的
-                // 会话列表挤短；同粒度的工作区导出早已在各自 ⋮ 里）。
-                DrawerOverflowMenu(
-                    autoRead = st.autoRead,
-                    onToggleAutoRead = onToggleAutoRead,
-                    onExport = onExport,
-                    onFiles = onFiles,
-                )
+                // 抽屉级操作收在三个点里（mobile-r14 #6：只留「文件」）：自动朗读在顶栏，
+                // 导出在会话长按菜单，不再两处重复。
+                DrawerOverflowMenu(onFiles = onFiles)
             }
         }
         if (st.sessionSelection) {
@@ -3638,6 +3712,8 @@ private fun DrawerContent(
                 fun LazyListScope.workspaceGroup(entry: Pair<Workspace, List<SessionItem>>) {
                     val (ws, sessions) = entry
                     val active = ws.path == st.activeCwd && ws.path.isNotBlank()
+                    // mobile-r14 #9：搜索态下命中工作区的组整体不画（见下方 hitPaths），这里只走
+                    // 「未命中工作区」的原有折叠状态；平时怎么折还是怎么折。
                     val collapsed = ws.path in st.collapsedWorkspaces
                     val limit = workspacePreviewLimit(sessions.size, active)
                     // 搜索时用户明确找过：不截断，直接给全
@@ -3682,13 +3758,20 @@ private fun DrawerContent(
                             WorkspaceSearchRow(
                                 workspace = ws,
                                 server = serverByPath[ws.path],
-                                localSessions = st.sessions.count { (it.cwd ?: "") == ws.path },
+                                localSessions = st.sessions.count {
+                                    canonicalWorkspacePath(it.cwd, st.home) == ws.path
+                                },
                                 nowMs = nowMs,
                                 onClick = { onExpandWorkspace(ws) },
                             )
                         }
                     }
-                    groups.forEach { workspaceGroup(it) }
+                    // 命中工作区的会话组不再单独画一行（否则同一工作区会出现「顶部结果 + 组头」两遍，
+                    // 用户 #9 的重复观感）：命中项点进去就是该工作区的会话二级页，等于默认折进工作区。
+                    val hitPaths = workspaceMatches.mapTo(HashSet()) { it.path }
+                    groups.forEach { entry ->
+                        if (entry.first.path !in hitPaths) workspaceGroup(entry)
+                    }
                 } else {
                     tierSections[WorkspaceTier.RECENT].orEmpty().forEach { workspaceGroup(it) }
                     listOf(
@@ -3741,15 +3824,38 @@ private fun DrawerContent(
         }
         if (!st.sessionsFull && st.sessionsTotal > st.sessions.size) {
             // 列表被服务端截断时的可见提示 + 加载入口（分页契约 total/truncated）。
-            Text(
-                "已载入 ${st.sessions.size} / 共 ${st.sessionsTotal} 个会话 · 点此加载全部",
-                fontSize = 11.sp,
-                color = c.secondary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onLoadAllSessions() }
-                    .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 8.dp),
-            )
+            // mobile-r14 #5：右侧 × 可以关掉这一行（用户不想每次开抽屉都被它顶住）；
+            // key 带总数/已载入数 ⇒ 列表换了一批就重新出现，不是永久隐藏。
+            var hintDismissed by rememberSaveable(st.sessionsTotal, st.sessions.size) {
+                mutableStateOf(false)
+            }
+            if (!hintDismissed) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "已载入 ${st.sessions.size} / 共 ${st.sessionsTotal} 个会话 · 点此加载全部",
+                        fontSize = 11.sp,
+                        color = c.secondary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onLoadAllSessions() }
+                            .padding(start = 20.dp, end = 4.dp, top = 6.dp, bottom = 8.dp),
+                    )
+                    IconButton(
+                        onClick = { hintDismissed = true },
+                        modifier = Modifier.padding(end = 8.dp).size(28.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.Close,
+                            contentDescription = "关闭提示",
+                            tint = c.secondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+            }
         }
         HorizontalDivider(color = c.outline)
         if (st.sessionSelection) {
@@ -3856,17 +3962,14 @@ private fun DrawerAction(label: String, icon: androidx.compose.ui.graphics.vecto
 }
 
 /**
- * 抽屉标题行右侧的 ⋮：抽屉级（对整个客户端而不是某个工作区）的操作都放这里。
- * 现在有「导出并分享当前会话」与「自动朗读」（PLAN ui-r11 E3：顶栏不再放朗读按钮，入口收进这里）；
- * 以后加同类项直接往这里塞，别再往会话列表下面加整行。
+ * 抽屉标题行右侧的 ⋮：只剩「文件」一项（mobile-r14 #6）。
+ *
+ * 用户口径：「自动朗读」本来就在顶栏有开关，「导出并分享当前会话」在会话长按菜单里有，
+ * ⋮ 里再放一遍就是同一个能力三处入口 —— 而且它占的是抽屉最贵的位置。现在只保留
+ * 会话工作目录 + 上传目录的文件浏览入口；以后加同类项直接往这里塞，别再往会话列表下面加整行。
  */
 @Composable
-private fun DrawerOverflowMenu(
-    autoRead: Boolean,
-    onToggleAutoRead: () -> Unit,
-    onExport: () -> Unit,
-    onFiles: () -> Unit,
-) {
+private fun DrawerOverflowMenu(onFiles: () -> Unit) {
     val c = LocalPiColors.current
     var menu by remember { mutableStateOf(false) }
     Box {
@@ -3879,28 +3982,6 @@ private fun DrawerOverflowMenu(
             )
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text(if (autoRead) "自动朗读：开" else "自动朗读：关", fontSize = 13.sp) },
-                leadingIcon = {
-                    Icon(
-                        if (autoRead) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp),
-                    )
-                },
-                onClick = {
-                    menu = false
-                    onToggleAutoRead()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("导出并分享当前会话", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(17.dp)) },
-                onClick = {
-                    menu = false
-                    onExport()
-                },
-            )
             // file-download-r1：当前会话的工作目录 + 上传目录的文件浏览入口
             DropdownMenuItem(
                 text = { Text("文件", fontSize = 13.sp) },
@@ -4183,6 +4264,7 @@ private fun buildWorkspaceGroups(
     sessions: List<SessionItem>,
     workspaces: List<Workspace>,
     query: String,
+    home: String?,
 ): List<Pair<Workspace, List<SessionItem>>> {
     val q = query.trim().lowercase()
     val filtered = if (q.isEmpty()) sessions else sessions.filter { s ->
@@ -4191,12 +4273,23 @@ private fun buildWorkspaceGroups(
             (s.cwd ?: "").lowercase().contains(q) ||
             (s.name ?: "").lowercase().contains(q)
     }
-    val groups = ArrayList<Pair<Workspace, List<SessionItem>>>()
+    // mobile-r14 #9：两侧都先 canonical（`~/x` 与 `/home/me/x` 同组），工作区本身再按 path 去重
+    // —— 同一个目录在抽屉里只能出现一行。
+    val byPath = LinkedHashMap<String, Workspace>()
     workspaces.forEach { ws ->
-        val items = filtered.filter { (it.cwd ?: "") == ws.path }.sortedByDescending { it.updatedMs }
+        val canonical = canonicalWorkspacePath(ws.path, home)
+        val row = if (canonical.isBlank()) ws else ws.copy(path = canonical)
+        val prev = byPath[row.path]
+        if (prev == null || row.lastUsedMs > prev.lastUsedMs) byPath[row.path] = row
+    }
+    val groups = ArrayList<Pair<Workspace, List<SessionItem>>>()
+    byPath.values.forEach { ws ->
+        val items = filtered.filter { canonicalWorkspacePath(it.cwd, home) == ws.path }
+            .sortedByDescending { it.updatedMs }
         if (items.isNotEmpty() || q.isEmpty()) groups += ws to items
     }
-    val rest = filtered.filter { s -> workspaces.none { it.path == (s.cwd ?: "") } }
+    val rest = filtered
+        .filter { s -> byPath.keys.none { it == canonicalWorkspacePath(s.cwd, home) } }
         .sortedByDescending { it.updatedMs }
     if (rest.isNotEmpty()) groups += Workspace("", "未分类", false) to rest
     return groups

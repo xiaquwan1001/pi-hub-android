@@ -99,6 +99,32 @@ class WorkspaceTierTest {
     }
 
     @Test
+    fun searchDedupesHomeExpandedPaths() {
+        // mobile-r14 #9：`~/work` 与 `/home/me/work` 是同一个工作区，搜索结果不能出现两行
+        val list = listOf(
+            Workspace("~/work", "work", custom = true, lastUsedMs = 0L),
+            Workspace("/home/me/work", "work", custom = false, lastUsedMs = 1_700_000_000_000L),
+            Workspace("/home/me/other", "other"),
+        )
+        val hits = searchWorkspaceMatches(list, "work", home = "/home/me")
+        assertEquals(listOf("/home/me/work"), hits.map { it.path })
+        // 取 lastUsedAt 最新的那条（列表里两行都匹配）
+        assertEquals(1_700_000_000_000L, hits.single().lastUsedMs)
+    }
+
+    @Test
+    fun searchKeepsDistinctPathsApart() {
+        val list = listOf(Workspace("/home/me/work", "work"), Workspace("/srv/work", "work"))
+        assertEquals(2, searchWorkspaceMatches(list, "work", home = "/home/me").size)
+    }
+
+    @Test
+    fun searchWithoutHomeKeepsTildeForm() {
+        val list = listOf(Workspace("~/work", "work"))
+        assertEquals(listOf("~/work"), searchWorkspaceMatches(list, "work").map { it.path })
+    }
+
+    @Test
     fun chineseWorkspaceNameMatches() {
         val list = listOf(Workspace("/home/me/文档/编译原理", "编译原理"))
         assertEquals(listOf("编译原理"), searchWorkspaceMatches(list, "编译").map { it.name })

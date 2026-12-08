@@ -2275,16 +2275,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 导出当前会话 HTML 到 cacheDir，交给 UI 用 FileProvider 分享。 */
-    fun exportCurrent() {
-        val id = _state.value.currentId
-        if (id == null) {
-            _state.update { it.copy(warnBanner = "还没有可导出的会话", warnLevel = BannerLevel.WARN) }
-            return
-        }
-        exportSession(id)
-    }
-
     /**
      * 导出指定会话（r9 P0-1）。[share] = true 时导出完成后交给 UI 弹系统分享面板（`shareFile`），
      * false = 只导出到缓存目录（菜单项「导出会话（HTML）」）。分享项走 [shareSession]。
@@ -3369,7 +3359,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val sources = listOf(st0.cwd, st0.activeCwd) + st0.recentCwds +
             st0.workspaces.map { it.path } + st0.sessions.mapNotNull { it.cwd }
         val home = guessHome(sources, serverHome ?: st0.home) ?: return
-        if (home != st0.home) _state.update { it.copy(home = home) }
+        if (home != st0.home) {
+            // home 晚到（服务端 /v1/workspace 或从会话路径猜出）时必须重算工作区：
+            // 否则早先按 home=null 生成的 `~/x` 与后来的 `/home/<user>/x` 会同时留在抽屉里（#9 重复）。
+            _state.update {
+                it.copy(
+                    home = home,
+                    workspaces = mergeWorkspaces(it.sessions, prefs.workspaces, it.serverWorkspaces, home),
+                )
+            }
+        }
     }
 
     /** 当前会话 / 新会话窗口的草稿键（纯函数见 [draftKeyOf]）。 */
@@ -3556,6 +3555,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         sessions: List<SessionItem>,
         saved: List<String>,
         server: List<ServerWorkspace> = _state.value.serverWorkspaces,
+        home: String? = _state.value.home,
     ): List<Workspace> {
         // 分页后首页只有 50 条会话：历史上见过的 cwd 也算候选，否则老工作区会从侧边栏消失；
         // 排序与隐藏过滤都在纯函数里（F3：组内最新会话全局降序，新 cwd 自然前移）。
@@ -3569,6 +3569,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             hidden = prefs.hiddenWorkspaces,
             serverCwds = server.map { it.path },
             serverLastUsed = server.associate { it.path to it.lastUsedMs },
+            home = home,
         )
     }
 
@@ -3622,6 +3623,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (cur != null && ids.contains(cur)) newChat()
             _state.update { it.copy(sessionSelection = false, selectedSessionIds = emptySet()) }
             refreshSessions(force = true)
+        }
+    }
+
+    /**
+     * 整个工作区删除（mobile-r14 #4）：**删会话 + 移入口，不碰磁盘目录/文件**。
+     *
+     * 先补拉全量会话（分页只拿了首页）；按 canonical path 找出该工作区的所有会话逐个删
+     * （404/409 不中断，最后一次性汇报）；再清 prefs 里的四个来源（保存项 / knownCwds /
+     * hiddenWorkspaces / recentCwds），当前会话被删则回新对话，最后强制刷一次列表。
+     */
+    fun deleteWorkspace(path: String) {
+        val home = _state.value.home
+        val target = canonicalWorkspacePath(path, home)
+        if (target.isBlank()) return
+        viewModelScope.launch {
+            if (!_state.value.sessionsFull) fetchAllSessions()
+            val ids = workspaceSessionIds(_state.value.sessions, target, home)
+            val failed = ArrayList<String>()
+            withContext(Dispatchers.IO) {
+                ids.forEach { id ->
+                    runCatching { ensureApi().delete(id) }
+                        .onFailure { failed += id }
+                }
+            }
+            val plan = workspaceDeletePlan(
+                path = target,
+                home = home,
+                saved = prefs.workspaces,
+                knownCwds = prefs.knownCwds,
+                hidden = prefs.hiddenWorkspaces,
+                recent = prefs.recentCwds,
+            )
+            prefs.workspaces = plan.workspaces
+            prefs.knownCwds = plan.knownCwds
+            prefs.hiddenWorkspaces = plan.hidden
+            prefs.recentCwds = plan.recent
+            val leavesActive = canonicalWorkspacePath(prefs.activeCwd, home) == target
+            if (leavesActive) {
+                // 兜底顺序：默认 cwd → 剩下最新用过的那个工作区 → 空（让用户自己选）。
+                // 只退回 prefs.cwd 会在它为空时把用户留在「还没有工作目录」的死状态里。
+                prefs.activeCwd = prefs.cwd.ifBlank {
+                    mergeWorkspaces(_state.value.sessions, prefs.workspaces).firstOrNull()?.path.orEmpty()
+                }
+            }
+            val cur = _state.value.currentId
+            _state.update {
+                it.copy(
+                    workspaces = mergeWorkspaces(it.sessions, prefs.workspaces),
+                    hiddenWorkspaces = prefs.hiddenWorkspaces.map(::normalizeCwd).distinct().sorted(),
+                    recentCwds = prefs.recentCwds,
+                    activeCwd = prefs.activeCwd,
+                    expandedWorkspace = null,
+                )
+            }
+            if (cur != null && ids.contains(cur)) newChat()
+            refreshSessions(force = true)
+            val okCount = ids.size - failed.size
+            warn(
+                if (failed.isEmpty()) "已删除 $okCount 个会话（磁盘目录/文件未动）"
+                else "已删除 $okCount 个会话，${failed.size} 个失败"
+            )
         }
     }
 
@@ -3868,17 +3930,21 @@ internal fun orderWorkspaces(
     hidden: Set<String>,
     serverCwds: List<String> = emptyList(),
     serverLastUsed: Map<String, Long> = emptyMap(),
+    home: String? = null,
 ): List<Workspace> {
-    // 归一化后再比：`/w`、`/w/`、`/w/./` 是同一个工作区（F-1）。
-    val hiddenNorm = hidden.map(::normalizeCwd).toSet()
-    val savedNorm = saved.map(::normalizeCwd).filter { it.isNotBlank() }
-    val knownNorm = knownCwds.map(::normalizeCwd).filter { it.isNotBlank() }
-    val serverNorm = serverCwds.map(::normalizeCwd).filter { it.isNotBlank() }
-    val activeNorm = normalizeCwd(active)
-    val sessionCwds = sessions.mapNotNull { s -> normalizeCwd(s.cwd).takeIf { it.isNotBlank() } }
+    // 归一化后再比：`/w`、`/w/`、`/w/./` 是同一个工作区（F-1）；
+    // mobile-r14 #9 再把 `~/w` 用 home 展开（canonical）——否则同一目录会出现两行。
+    fun canon(raw: String?): String = canonicalWorkspacePath(raw, home)
+    // hidden 也走两步：F-1 归一化（normalizeCwd）+ `~` 展开（canonical），与其它来源同口径。
+    val hiddenNorm = hidden.map(::normalizeCwd).toSet().map { canonicalWorkspacePath(it, home) }.toSet()
+    val savedNorm = saved.map(::canon).filter { it.isNotBlank() }
+    val knownNorm = knownCwds.map(::canon).filter { it.isNotBlank() }
+    val serverNorm = serverCwds.map(::canon).filter { it.isNotBlank() }
+    val activeNorm = canon(active)
+    val sessionCwds = sessions.mapNotNull { s -> canon(s.cwd).takeIf { it.isNotBlank() } }
     val serverUsed = HashMap<String, Long>()
     serverLastUsed.forEach { (raw, ms) ->
-        val path = normalizeCwd(raw)
+        val path = canon(raw)
         if (path.isBlank() || ms <= 0L) return@forEach
         val prev = serverUsed[path]
         if (prev == null || ms > prev) serverUsed[path] = ms
@@ -3890,7 +3956,7 @@ internal fun orderWorkspaces(
         if (prev == null || ms > prev) latest[path] = ms
     }
     sessions.forEach { s ->
-        val cwd = normalizeCwd(s.cwd).takeIf { it.isNotBlank() } ?: return@forEach
+        val cwd = canon(s.cwd).takeIf { it.isNotBlank() } ?: return@forEach
         note(cwd, s.updatedMs)
     }
     knownNorm.forEach { note(it, 0L) }
@@ -3907,6 +3973,47 @@ internal fun orderWorkspaces(
         .filterNot { it in hiddenNorm }
     return candidates.sortedByDescending { lastUsed(it) }
         .map { Workspace(it, workspaceName(it), it in custom, lastUsed(it)) }
+}
+
+/**
+ * 工作区里的会话 id（mobile-r14 #4，纯函数，单测 `WorkspaceDeleteTest`）：
+ * 两侧都过 [canonicalWorkspacePath]，`~/work` 与 `/home/me/work` 算同一组；空 path 不命中任何会话。
+ */
+internal fun workspaceSessionIds(sessions: List<SessionItem>, path: String, home: String?): List<String> {
+    val target = canonicalWorkspacePath(path, home)
+    if (target.isBlank()) return emptyList()
+    return sessions.filter { canonicalWorkspacePath(it.cwd, home) == target }.map { it.id }
+}
+
+/**
+ * 删除工作区后 prefs 四个来源的清理结果（mobile-r14 #4，纯函数）。
+ * 只移**入口**（保存项 / 见过的 cwd / 隐藏项 / 最近使用），不删磁盘目录/文件 —— 列表里的
+ * 旧字符串原样保留，命中的那几条按 canonical 比对后移除。
+ */
+internal data class WorkspaceDeletePlan(
+    val workspaces: List<String>,
+    val knownCwds: List<String>,
+    val hidden: Set<String>,
+    val recent: List<String>,
+)
+
+internal fun workspaceDeletePlan(
+    path: String,
+    home: String?,
+    saved: List<String>,
+    knownCwds: List<String>,
+    hidden: Set<String>,
+    recent: List<String>,
+): WorkspaceDeletePlan {
+    val target = canonicalWorkspacePath(path, home)
+    if (target.isBlank()) return WorkspaceDeletePlan(saved, knownCwds, hidden, recent)
+    fun keep(list: List<String>) = list.filterNot { canonicalWorkspacePath(it, home) == target }
+    return WorkspaceDeletePlan(
+        workspaces = keep(saved),
+        knownCwds = keep(knownCwds),
+        hidden = hidden.filterNot { canonicalWorkspacePath(it, home) == target }.toSet(),
+        recent = keep(recent),
+    )
 }
 
 /** 把消息按「轮」分组：每条 user 消息开启一轮，后续 assistant/tool 归入该轮；key 取该轮首条消息。 */
@@ -4017,6 +4124,19 @@ internal fun processLabel(group: ProcessGroup): String {
     if (group.reasoningCount > 0) parts += "思考"
     if (group.toolCount > 0) parts += "${group.toolCount} 个工具"
     return if (parts.isEmpty()) "过程" else "过程 · " + parts.joinToString(" + ")
+}
+
+/**
+ * 组头文案（纯函数，单测 `DisplayKeyTest`）。
+ *
+ * mobile-r14 #2：用户手动折叠后（[userCollapsed]）必须是**稳定形态**——固定「过程 · 已折叠」，
+ * 不随工具数/运行中状态变。旧版折叠态也渲染「过程 · 思考 + N 个工具」/「运行 bash…」，
+ * 每来一次工具调用文案就变，行宽行高跟着跳，看起来就是列表在抖。
+ */
+internal fun processHeaderLabel(group: ProcessGroup, userCollapsed: Boolean): String = when {
+    userCollapsed -> "过程 · 已折叠"
+    group.active -> processRunningLabel(group)
+    else -> processLabel(group)
 }
 
 /**

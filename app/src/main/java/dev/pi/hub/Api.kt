@@ -1310,12 +1310,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
         dir: String?,
         includeHidden: Boolean = false,
     ): FileList {
-        val query = ArrayList<String>()
-        if (!root.isNullOrBlank()) query += "root=" + URLEncoder.encode(root, "UTF-8")
-        else if (!sessionId.isNullOrBlank()) query += "session=" + URLEncoder.encode(sessionId, "UTF-8")
-        if (!dir.isNullOrBlank()) query += "dir=" + URLEncoder.encode(dir, "UTF-8")
-        if (includeHidden) query += "includeHidden=1"
-        val obj = execute(req("/v1/files/list?" + query.joinToString("&")))
+        val query = fileListQuery(sessionId, root, dir, includeHidden)
+        val obj = execute(req("/v1/files/list?" + query))
         val entries = ArrayList<FileEntry>()
         obj.optJSONArray("entries")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -1334,7 +1330,9 @@ class HubApi(@Volatile var cfg: HubConfig) {
         return FileList(
             root = obj.optString("root"),
             dir = obj.optString("dir"),
-            parent = obj.optStringOrNull("parent"),
+            // mobile-r14 #6：一级子目录的上一级就是根，服务端给的是 `parent: ""`（空串），
+            // 旧代码走 optStringOrNull 把空串当成 null ⇒「上级」按钮永远置灰，回不到根。
+            parent = if (obj.isNull("parent")) null else obj.optString("parent"),
             entries = entries,
             truncated = obj.optBoolean("truncated", false),
         )
