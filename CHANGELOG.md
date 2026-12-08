@@ -5,6 +5,18 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.17.1 — 2026-12-08（versionCode 26）
+
+**进度条吸附闭环 + 手势级「不拽回底部」+ 真机验收落地**
+
+- 进度条吸附补闭环：`scrollToItem` 后按 `h_i - V` 再滚一次，并用**屏幕实测残余量**迭代修正（最多 3 次），
+  段首上边缘真正贴到视口上沿（真机三档点按实测 top=326/326/365px）。
+- 「进会话刚上翻被拽回底部」补手势级闩锁：内容还没加载完/列表根本不可滚时，位置快照看不出用户意图，
+  现在按垂直拖动（超过 touch slop）直接关掉自动跟随；只是点一下且本来在底部则保持跟随。
+- 真机验收（chat-scroll-r1 S1–S5 / session-order-r1 o1–o3）全 PASS：`check.sh --device` 两个都 exit 0；
+  抽屉滚动 gfxinfo：351 帧、janky 2.85%、p90 16 ms。
+- 单测 362 / 0 失败。
+
 ## v0.17.0 — 2026-12-08（versionCode 25）
 
 **会话右侧进度条 / 上翻不再被拽回底部 / 等待首 token 不再渲染成 idle / 会话列表稳定排序 + 滚动卡顿**
