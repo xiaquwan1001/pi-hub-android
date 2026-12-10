@@ -820,3 +820,75 @@ tappable/caption` 全 0），`bottomNavInset()` 只会走「48dp 兜底」那一
   已复原；最终交付构建复验截图 `r14-23-final-build-drawer.png`（抽屉 + `已载入 50 / 共 1206 个会话 · 点此加载全部` + `关闭提示`）。
 - 本轮在 `~/pi-hub-suite` 会话里留下一条验证用对话（`Run bash wice: date, whoami, uptime…` 及其后续两轮工具调用），
   未删除：它本身是 #2/#7 的取证素材。
+
+## 2026-12-10 v0.17.9 D1/D2 复验
+
+> 设备 vivo `10AF5J0FHQ0039G`（V2454A / Android 17 / SDK 37），租约 `pi-hub-android:lineage-d2`
+> （先释放上一轮 pid 3524228 的残留租约再 take，60m，用完已释放）。**未碰 MDX5T20730009849**。
+> 复验的是 `r6-compat/DEVICE-VERIFY-vivo.md` §3 的 D1（同排双徽标被裁到屏外）与 D2（面包屑三段全截成 `# M…`）；
+> 截图/dump 都在本 plan 目录（`r2-*`）。
+
+### 1. 安装
+
+| 步骤 | 读数 | 结论 |
+|---|---|---|
+| 本地 APK `/tmp/pi-hub-apk/apk-0.17.9.apk` | `install -r` → `INSTALL_PARSE_FAILED_NO_CERTIFICATES: Failed to collect certificates … SHA-256 digest of contents did not verify`；`sha256sum` = `17f1696c…aacfa`，与 Release 资产 digest `a7f16880…947e72` **不一致**（同尺寸 11747889 B ⇒ 上一轮下载内容损坏，不是签名不兼容） | 不卸载、不改 App 数据，改从发布页重取 |
+| `gh release download v0.17.9 --pattern pi-hub-android-v0.17.9-release.apk` → `/tmp/pi-hub-apk/apk-0.17.9-re.apk` | `sha256sum` = `a7f16880a44304f6eb32be4b284e225da5e0a0939185dda326747aadc2947e72`（= Release digest） | 资产与发布页一致 |
+| `adb -s 10AF5J0FHQ0039G install -r apk-0.17.9-re.apk` | `Performing Streamed Install` / `Success` | 同签名覆盖安装成功，token/配对照旧（未重配对） |
+| `dumpsys package dev.pi.hub` | `versionName=0.17.9`、`versionCode=34`、`lastUpdateTime=2026-12-10 15:29:30` | 旧版是 0.17.8 / 33 |
+| `wm size` | `Physical size: 1440x3168` | D1 的「屏幕宽」判据取 **1440** |
+
+首启弹「已更新到 v0.17.9」更新说明（文案里直接写了 D1/D2 的修法），点「知道了」进入主界面。
+
+### 2. 连接
+
+- App 里保存的服务器地址仍是上一轮取证用的 `127.0.0.1:6796`，**没有改 App 配置**：
+  `adb reverse tcp:6796 tcp:6768` 把该端口接到生产 hub（`/v1/health` → `version 0.25.2`，`/v1/workspaces` 里 Median 17 个会话）。
+- 同时加 `adb reverse tcp:6768 tcp:6768` 作备用。重启 App 后首屏不再显示「未连接服务器」，
+  抽屉底部 `● 服务器设置 127.0.0.1:6796` 为绿点（`r2-01-drawer.png`）。
+- 取证结束已 `reverse --remove` 两条，设备恢复原状。
+
+### 3. D1 — 同排双徽标不再被裁到屏外
+
+入口：抽屉 → 搜索 `Median` → 工作区 `~/Median`（17 个会话）。**注**：搜索态下「运行中」的工作区行没有展开箭头
+（点行直接进工作区会话页），所以明细取在工作区会话页；它和抽屉行用同一个行组件。
+`uiautomator dump` 全文见 `r2-02-d1-dump.xml`，截图 `r2-02-d1-chips.png`。
+
+| 行 | chip 文本（dump `text`） | bounds | 右边界 vs 屏宽 1440 |
+|---|---|---|---|
+| 父会话 | `⑂ 派生出 # Median 浏览器 r6 收尾：重派批 3（M3 文案外置 / W4 英文…` | `[125,643][1344,833]` | 1344 < 1440 ✅ |
+| 子会话 | `⑂ 派生自（TUI） # Median 浏览器 r6 收尾：重派批 3（M3 文案外置 / W4 英文…` | `[125,1134][1344,1299]` | 1344 < 1440 ✅ |
+| 同一子会话 | `⑂ 派生出 # Median 浏览器 r6 收尾：重派批 3（M3 文案外置 / W4 英文…` | `[125,1299][1344,1530]` | 1344 < 1440 ✅（**换行到第二行**） |
+| 下一对 | `⑂ 派生自（TUI） …` / `⑂ 派生出 …` | `[125,1831][1344,1996]` / `[125,1996][1344,2227]` | 1344 < 1440 ✅ |
+| 再下一对 | `⑂ 派生自（TUI） …` / `⑂ 派生出 …` | `[125,2528][1344,2693]` / `[125,2693][1344,2924]` | 1344 < 1440 ✅ |
+
+- 旧缺陷读数（`r6-compat/DEVICE-VERIFY-vivo.md` D1）：第二个 chip `[1229,913][1440,1144]`，右边界 = 1440（贴屏边被裁）。
+- 新读数：所有 chip 右边界统一 1344（= 1440 − 24dp 边距 − 内边距），且「派生自/派生出」不再同排挤在一行，
+  改为**一徽标一行**；截图里两个 chip 的文字都能看到尾部（`r2-02-d1-chips.png`）。
+- 反假绿口径：上表是 dump 里的**完整 bounds**，且同一条目下两 chip 的 `y` 区间不重叠（1134–1299 / 1299–1530）。
+
+### 4. D2 — 面包屑三段可区分
+
+入口：抽屉 → 搜索 `memfd` → 展开 `~/P40pro` 组 → 打开子会话 `# P40pro 非持久 root 第三轮：exec 绕 MAC（memfd/f…`
+（该会话 `lineage.depth=2`，父链正好三段：`我们本地的。有关非持久化root…` → `# P40pro 非持久 root：P7′ 已实证成立（uid0+41caps，…` → 当前）。
+`uiautomator dump` 全文见 `r2-03-d2-dump.xml`，截图 `r2-03-d2-breadcrumb.png`。
+
+| 段 | 顶栏 `text`（`compactBreadcrumbLabels` 结果） | bounds |
+|---|---|---|
+| 祖先 | `…评估的地方。暂时…` | `[232,277][462,508]` |
+| 父 | `…+41caps，…` | `[489,277][720,508]` |
+| 当前 | `…（memfd/f…` | `[764,356][961,429]` |
+
+- 三段 `text` 互不相同（旧缺陷是三段都为 `# M…`，前缀相同 ⇒ 无法区分）。截图里三段渲染为 `…评… › …+… › …（…`，
+  人眼也能看出三个尾部不同（Compose 在 1/3 宽内又做了一次省略，但保留的仍是各自的尾部）。
+- 另在 Median 的 fork 链上复核：该批 fork 的标题截到 40 字后**逐字相同**（`# Median 浏览器 r6 收尾：重派批 3（M3 文案外置 / W4 英文…`），
+  所以父/当前两段必然同文案 —— 这是标题本身相同，不是裁剪退化；`LineageTest` 第 13 条的阴性对照也按「不同标题」界定。
+  可区分的三段取证以上面 P40pro 链为准。
+
+### 5. 产物与收尾
+
+- 截图：`mobile-r3/r2-01-drawer.png`（抽屉 + 绿点）、`r2-02-d1-chips.png`（Median 双 chip 分行）、`r2-03-d2-breadcrumb.png`（三段面包屑）。
+  dump：`mobile-r3/r2-02-d1-dump.xml`、`r2-03-d2-dump.xml`；原始文件在 `/tmp/pi-hub-ui-lineage-r2/`。
+- 复原：`reverse --remove tcp:6768/tcp:6796`；输入法还原 `com.sohu.inputmethod.sogou/.SogouIME`
+  （取证时临时切到 KDE Connect IME 才能 `input text` 输入 ASCII 查询词）；删 `/sdcard/u.xml`。
+- 租约 `dev-lease release pi-hub-android:lineage-d2 --serial 10AF5J0FHQ0039G`，`dev-lease status` 复查该机无 holder。
