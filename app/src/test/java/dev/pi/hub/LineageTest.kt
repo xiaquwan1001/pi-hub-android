@@ -166,4 +166,29 @@ class LineageTest {
         assertEquals(3, chain.size) // "…" + b + a，环被 seen 截断
         assertTrue(chain.mapNotNull { it.id }.toSet() == setOf("a", "b"))
     }
+
+    /**
+     * 13（vivo 真机 D2）：同前缀标题的面包屑不能退化成三条一样的 `# M…`。
+     * 总长不超预算 ⇒ 原样；超了 ⇒ 留尾截头（尾巴才区分得出是哪一个会话）。
+     */
+    @Test
+    fun compactBreadcrumbLabelsKeepsDistinguishingTails() {
+        val same = listOf(
+            "# Median 浏览器 r6 收尾：重派批 3",
+            "# Median 浏览器 r6 收尾：重派批 4",
+            "# Median 浏览器 r6 收尾：重派批 5",
+        )
+        val out = compactBreadcrumbLabels(same)
+        assertEquals(3, out.size)
+        assertTrue("每段至少 ${BREADCRUMB_MIN_CHARS} 字：$out", out.all { it.length >= BREADCRUMB_MIN_CHARS })
+        assertTrue("超预算的段必须留尾截头：$out", out.all { it.startsWith("…") })
+        assertEquals("尾巴必须区分得开，不能三段一样：$out", 3, out.toSet().size)
+
+        // 阴性对照：总额没超预算 ⇒ 一字不改（不许无脑截）
+        val short = listOf("A", "B", "C")
+        assertEquals(short, compactBreadcrumbLabels(short))
+        // 单段不参与缩放（当前会话标题自己会 ellipsis）
+        val longOne = "很长很长很长很长很长很长很长很长"
+        assertEquals(listOf(longOne), compactBreadcrumbLabels(listOf(longOne)))
+    }
 }

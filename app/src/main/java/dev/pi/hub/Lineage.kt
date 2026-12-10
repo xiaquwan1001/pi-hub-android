@@ -119,6 +119,44 @@ internal fun mergeAddedSession(
 /** 面包屑一段；`clickable=false` 的段（当前会话、折叠省略号）点了不切会话。 */
 internal data class BreadcrumbSegment(val id: String?, val label: String, val clickable: Boolean)
 
+/**
+ * 面包屑每条最多显示的字符数预算（三段 + 分隔符在 1440px / 10sp 下大约就这么多）。
+ *
+ * 为什么要预算：同一批 fork/handoff 的标题前缀一模一样（`# Median 浏览器 r6 收尾…`），
+ * 三段各分到 1/3 宽度后被 Compose 从**头部**截断 ⇒ 三段全变成 `# M…`，祖先/父/当前
+ * 完全无法区分（vivo 真机取证 `r6-compat/DEVICE-VERIFY-vivo.md` D2）。
+ */
+internal const val BREADCRUMB_CHAR_BUDGET = 30
+
+/** 每段至少留几个字符，否则不如只画 `…`。 */
+internal const val BREADCRUMB_MIN_CHARS = 4
+
+/**
+ * 面包屑标签的「保住尾巴」缩放（纯函数，单测 `LineageTest`）：总量超预算时，超长的段**留尾截头**
+ * （前缀是共享的，尾巴才区分得出是哪一个会话），短段原样保留。
+ *
+ * 每条结果要么是原标签（放得下），要么以 `…` 开头（截了头），且长度 ≥ [BREADCRUMB_MIN_CHARS]。
+ * 不试图做精确排版：只保证「不同标题不会退化成同一样的省略号」。
+ */
+internal fun compactBreadcrumbLabels(labels: List<String>, budget: Int = BREADCRUMB_CHAR_BUDGET): List<String> {
+    val cleaned = labels.map { it.trim() }
+    val total = cleaned.sumOf { it.length }
+    if (total <= budget || cleaned.size <= 1) return cleaned
+    // 先按长度比例分配，再把每段钳到 [MIN, len]；剩下的空间再给最长的那些段（简单两轮，不做最优化）。
+    val quota = DoubleArray(cleaned.size)
+    for (i in cleaned.indices) {
+        quota[i] = (budget.toDouble() * cleaned[i].length / total).coerceIn(1.0, cleaned[i].length.toDouble())
+    }
+    return cleaned.mapIndexed { index, label ->
+        val keep = quota[index].toInt().coerceAtLeast(1)
+        if (keep >= label.length) label
+        else {
+            val tail = label.takeLast(maxOf(BREADCRUMB_MIN_CHARS - 1, keep - 1))
+            "…$tail"
+        }
+    }
+}
+
 /** 面包屑最多几段：`祖先 › 父 › 当前`。 */
 internal const val BREADCRUMB_MAX_SEGMENTS = 3
 

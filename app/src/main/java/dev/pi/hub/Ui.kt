@@ -1460,6 +1460,11 @@ private fun ChatTopBar(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (breadcrumb.size > 1) {
+                            // 同一批 fork/handoff 的标题前缀相同：交给 compactBreadcrumbLabels 留尾截头，
+                            // 否则三段各分 1/3 宽度后全变成 `# M…`（vivo 真机 D2）。
+                            val compact = remember(breadcrumb) {
+                                compactBreadcrumbLabels(breadcrumb.map { it.label })
+                            }
                             breadcrumb.forEachIndexed { index, segment ->
                                 if (index > 0) {
                                     Text(" › ", fontSize = 10.sp, lineHeight = 12.sp, color = c.secondary, maxLines = 1)
@@ -1467,7 +1472,7 @@ private fun ChatTopBar(
                                 val target = segment.id
                                 val clickable = segment.clickable && target != null && onOpenSession != null
                                 Text(
-                                    segment.label,
+                                    compact.getOrElse(index) { segment.label },
                                     modifier = Modifier
                                         .weight(1f, fill = false)
                                         .then(
@@ -5297,7 +5302,9 @@ private fun SessionRow(
             // 已有子会话则补 `⇄ 交棒给 N` / `⑂ 派生出 N`。整行可点 ⇒ 直接切到那个会话。
             if (lineageChips.isNotEmpty()) {
                 Spacer(Modifier.height(2.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // 一徽标一行：两个 chip 攼在一行时，第二个会被裁到屏外（vivo 真机 D1：
+                // uiautomator 给的 bounds 是 `[1229,913][1440,1144]`，可见区里什么都看不到）。
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     lineageChips.forEach { chip ->
                         LineageChipView(chip = chip, onOpen = onOpenLineage)
                     }

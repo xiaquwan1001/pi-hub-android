@@ -5,6 +5,17 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.17.9 — 2026-12-10（versionCode 34）
+
+**修 vivo 真机取证抓到的两个血缘 UI 缺陷（D1/D2）**
+
+- **D1 徽标被裁到屏外**：抽屉行里同时有 `⑂ 派生自` 与 `⑂ 派生出` 两个徽标时，第二个原来挤在同一行被裁掉
+  （真机 uiautomator 给的 bounds 是 `[1229,913][1440,1144]`，可见区右侧空白）。徽标区改为一徽标一行。
+- **D2 面包屑三段全截成 `# M…`**：同一批 fork/handoff 的标题前缀相同，三段各分 1/3 宽度后被从头部截断 ⇒
+  祖先/父/当前无法区分。新增纯函数 `compactBreadcrumbLabels`（总长超预算时**留尾截头**，短标签一字不改、单段不缩放），
+  并接进顶栏面包屑；单测 `LineageTest` 第 13 条（含阴性对照），450 单测全绿。
+- 真机取证：vivo `10AF5J0FHQ0039G` 上装本 tag 的签名 release APK（与现有 release 签名一致，可覆盖安装、不丢 token）。
+
 ## v0.17.8 — 2026-12-10（versionCode 33）
 
 **会话血缘可见（交棒/分叉的父子关系）+ 插件注入消息可分类**
