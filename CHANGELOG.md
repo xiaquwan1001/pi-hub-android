@@ -5,6 +5,31 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.17.5 — 2026-12-10（versionCode 30）
+
+**上翻“跨越/退一整轮”三个根因一起修 + 拖进度条不再被阅读锚点拽回**
+
+真机 logcat（`PiScrollR2` TAG）坐实的是三个叠加缺陷，不是一个：
+
+- **H3（主因，退整屏）：阅读锚点回写偏移量口径错**。`LazyListItemInfo.offset` 在 reverseLayout 下是
+  **负数**（= `-firstVisibleItemScrollOffset`），旧代码直接拿去 `scrollToItem(idx, off)` ⇒ 每次都把那条
+  消息朝“新”的方向推走整个偏移量（真机：`off=6141 → 0`，一次拽回 6141px）。现改为与
+  `scrollToItem` 同口径的 `firstVisibleItemScrollOffset`。
+- **H2（分页落地漂移）：`following=false` 时直接放弃纠偏**。用户正在读历史时恰恰最需要保持位置，
+  旧代码在那里 `return`，每次分页落地留下的 106px 位移无人纠（4 次实测一致）。现改为按**请求帧**
+  锚点纠一次（`PREPEND_REANCHOR_MAX_DRIFT_PX=240`），判据不看 `following`。
+- **H1（落点算错）：分页锚点存的是展示项 key**。`DisplayItem.Process` 的 key 是 `-组内首条消息 key`，
+  新页尾部并进当前组时组 key 就变了 ⇒ 查不到 ⇒ 退回纯下标推算。现存 `anchorKeyOf(item)`（组取组内首条
+  消息 key）并用 `resolveAnchorIndex` 按组成员找回。
+  判据抽成 `PagingPrepend.kt` + `PagingPrependTest.kt`（7 条）。
+- **B3：拖进度条第一下被拽回**。手势按下那一帧就同步置 `barActive`（不再等 `LaunchedEffect` 晚一帧），
+  锚点循环按 `scrolling=true` 走 Rebase。真机：旧版 `off=6141→0`（6141px 拽回）⇒ 新版 `i=31/off=615` 全程不动。
+- 真机验收：分页落地 106px 漂移 + `PAGE_SKIP` ⇒ `resolved=19 target=19 reposition=true`、0px；
+  `chat-scroll-r2 --lane android --device` = 0（10 PASS）、`chat-scroll-r1` = 0、`check-ui.sh` = 0；单测 394/0。
+- **已知限制（AD3 复验部分 FAIL，不属本版引入）**：列表停在内容端时折叠/展开大过程组，
+  补偿方向被 `canScrollForward=false` 吞掉（探针 `Stuck → rollback`），残留 = 全部生长（874/1653px）；
+  屏中部两处展开补偿 `residual=0px`（PASS）。证据在 `.pi/plans/chat-scroll-r2/DEVICE-VERIFY.md` §AD3.3。
+
 ## v0.17.4 — 2026-12-10（versionCode 29）
 
 **进度条去吸附改线性拖拽（含死区修正）+ 折叠不再被新工具顶开**

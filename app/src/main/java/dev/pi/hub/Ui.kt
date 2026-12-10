@@ -1,5 +1,6 @@
 package dev.pi.hub
 
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1950,6 +1951,11 @@ private fun MessageList(
      * 自动路径还要额外满足**精确贴底**（32px 容差只留给底部按钮/进度条展示）。
      */
     fun requestSnapBottom(reason: SnapReason) {
+        ScrollTrace.log(
+            "SNAP",
+            "reason=$reason allowed=${gate.shouldSnap(reason)} pos=${currentPos().index}/${currentPos().offsetPx} " +
+                "follow=${gate.following} exp=${expanding.value}",
+        )
         if (!gate.shouldSnap(reason)) return
         if (reason == SnapReason.Follow && (!currentPos().atBottom || expanding.value)) return
         if (reason == SnapReason.ExplicitSend) gate.onExplicitSend()
@@ -1971,14 +1977,29 @@ private fun MessageList(
             if (scrolling && !expanding.value) {
                 val towardsOlder = next.index > prev.index ||
                     (next.index == prev.index && next.offsetPx > prev.offsetPx)
+                val wasFollowing = gate.following
                 gate.onUserScroll(next, movedTowardsNew = !towardsOlder)
+                if (gate.following != wasFollowing) {
+                    ScrollTrace.log(
+                        "FOLLOW",
+                        "->${gate.following} pos=${next.index}/${next.offsetPx} towardsOlder=$towardsOlder",
+                    )
+                }
             }
             prev = next
         }
     }
     // 展示层：同一轮的思考 + 工具调用合成一个可折叠的「过程」标签（buildDisplayItems 纯函数）。
     // st.messages 本身不变，分享/分叉/选择仍按原消息走。
-    val display = remember(st.messages, st.streaming) { buildDisplayItems(st.messages, st.streaming) }
+    val display = remember(st.messages, st.streaming) {
+        buildDisplayItems(st.messages, st.streaming).also { built ->
+            ScrollTrace.log(
+                "DISPLAY",
+                "msgs=${st.messages.size} items=${built.size} groups=${built.count { it is DisplayItem.Process }} " +
+                    "newestKey=${built.lastOrNull()?.key} oldestKey=${built.firstOrNull()?.key}",
+            )
+        }
+    }
     val reversed = remember(display) { display.asReversed() }
     // 消息 key → 所属轮 key（轮首条消息的 key）：点哪条都选中整轮
     val turnKeyByMsg = remember(st.messages) {
@@ -2073,7 +2094,10 @@ private fun MessageList(
             val msgKey = first?.key?.let { k -> reversedRef.firstOrNull { it.key == k }?.let(::anchorKeyOf) }
             AnchorFrame(
                 itemKey = msgKey,
-                offsetPx = first?.offset ?: 0,
+                // 必须与 `scrollToItem(index, offset)` 同口径（chat-scroll-r2 B2 / H3）：
+                // reverseLayout 下 `LazyListItemInfo.offset` 是**负数**（-firstVisibleItemScrollOffset），
+                // 拿它去 Restore 会把那条消息朝「新」的方向推走一整个偏移量（真机 B3：off=6141 → 0）。
+                offsetPx = listState.firstVisibleItemScrollOffset,
                 // 阅读锚点的贴底判据也是**精确口径**（32px 容差不得穿进来，mobile-r15 §1.2）。
                 atBottom = ScrollPos(
                     listState.firstVisibleItemIndex,
@@ -2085,7 +2109,15 @@ private fun MessageList(
             // 会话刚切换：上一帧的锚点属于上一个会话，必须先丢弃（否则 Restore 把旧位置带回来，#1）。
             val sessionChanged = anchoredId != currentIdRef
             if (sessionChanged) anchoredId = currentIdRef
-            when (val action = anchorAction(held, frame.itemKey, frame.offsetPx, frame.atBottom, frame.scrolling, sessionChanged)) {
+            val act = anchorAction(held, frame.itemKey, frame.offsetPx, frame.atBottom, frame.scrolling, sessionChanged)
+            if (act is AnchorAction.Restore) {
+                ScrollTrace.log(
+                    "ANCHOR_RESTORE",
+                    "key=${frame.itemKey} off=${frame.offsetPx} held=${held?.key}/${held?.offsetPx} " +
+                        "follow=${gate.following} exp=${expanding.value}",
+                )
+            }
+            when (val action = act) {
                 is AnchorAction.Rebase -> {
                     held = action.anchor
                     misses = 0
@@ -2110,6 +2142,8 @@ private fun MessageList(
                             misses = 0
                         } else {
                             misses++
+                            // 偏移口径必须与 `firstVisibleItemScrollOffset` 一致（见上面的 AnchorFrame）：
+                            // 负数在 reverseLayout 下等于「把它往新的方向推」，量级是整屏（真机 B3 实测 6141px）。
                             runCatching { listState.scrollToItem(idx, action.anchor.offsetPx) }
                         }
                     }
@@ -2121,6 +2155,35 @@ private fun MessageList(
         followSignal.collect {
             delay(80)
             requestSnapBottom(SnapReason.Follow)
+        }
+    }
+    // B2 取证（chat-scroll-r2）：每帧可见位置 + 列表规模 + 分页计数 + 跟随闸读数（仅 debug 包）。
+    if (BuildConfig.DEBUG) {
+        LaunchedEffect(listState) {
+            snapshotFlow {
+                val info = listState.layoutInfo
+                val i = listState.firstVisibleItemIndex
+                val topKey = reversedRef.getOrNull(i)?.key
+                val topAnchor = reversedRef.getOrNull(i)?.let(::anchorKeyOf)
+                listOf(
+                    i,
+                    listState.firstVisibleItemScrollOffset,
+                    topKey,
+                    topAnchor,
+                    reversedRef.size,
+                    st.olderPagesLoaded,
+                    listState.isScrollInProgress,
+                    barActive.value,
+                    expanding.value,
+                    info.visibleItemsInfo.size,
+                )
+            }.collect { f ->
+                ScrollTrace.log(
+                    "FRAME",
+                    "i=${f[0]} off=${f[1]} topKey=${f[2]} topMsg=${f[3]} size=${f[4]} pages=${f[5]} " +
+                        "scroll=${f[6]} bar=${f[7]} exp=${f[8]} vis=${f[9]} follow=${gate.following}",
+                )
+            }
         }
     }
     var pagingAnchor by remember { mutableStateOf<PagingAnchor?>(null) }
@@ -2141,12 +2204,19 @@ private fun MessageList(
             val index = listState.firstVisibleItemIndex
             val item = reversed.getOrNull(index)
             pagingAnchor = PagingAnchor(
-                anchorKey = item?.key ?: "more-history",
+                // 存**消息 key**（H1）：`DisplayItem.Process` 的展示 key 是 `-组内首条消息 key`，
+                // 新页尾部并进当前组时组 key 就变了，展示 key 直接失效 ⇒ 只能退回纯下标推算。
+                anchorKey = item?.let(::anchorKeyOf) ?: "more-history",
                 index = index,
                 offsetPx = listState.firstVisibleItemScrollOffset,
                 size = reversed.size,
                 sessionId = st.currentId,
                 pagesLoaded = st.olderPagesLoaded,
+            )
+            ScrollTrace.log(
+                "PAGE_REQ",
+                "key=${pagingAnchor?.anchorKey} idx=$index off=${listState.firstVisibleItemScrollOffset} " +
+                    "size=${reversed.size} pages=${st.olderPagesLoaded} follow=${gate.following}",
             )
         }
     }
@@ -2171,9 +2241,14 @@ private fun MessageList(
             vm.loadEarlier()
         }
     }
-    // 分页焦点（r11 F2）：LazyColumn 按 index 记住位置，更早一页插进来后视图会跟着新内容一起往上跳。
-    // 加载前把「第一条可见消息的 key + 偏移」记下来；新页落地（olderPagesLoaded 只增）后按 key
-    // 回到同一个偏移。全量重拉会重排 key，不算一页（ViewModel 只在 applyOlderPage 里加计数）。
+    // 分页焦点（r11 F2 / chat-scroll-r2 B2）：加载前把「第一条可见项的**消息 key** + 偏移」记下来；
+    // 新页落地（olderPagesLoaded 只增）后按消息 key 回到同一条（`PagingPrepend.kt` 有纯判据与单测）。
+    //
+    // B2 修的是两处：① 锚点存的是**消息 key** 而不是展示项 key —— 过程组的 key 是 `-组内首条消息 key`，
+    // 新页尾部并进当前组时组 key 就变了，展示 key 直接失效（H1）；② 纠偏**不再看 `following`** ——
+    // 用户正在读历史时（`following == false`）恰恰最需要保持位置，旧代码在那里直接 return（H2）。
+    // 「不拽回」的保护改由 `shouldRepositionAfterPrepend` 承担：只有当前落点还停在锚点附近才纠一次，
+    // 用户已经自己滑走就认他的落点。
     LaunchedEffect(st.olderPagesLoaded) {
         val anchor = pagingAnchor ?: return@LaunchedEffect
         // 会话变了 / 全量重拉（计数没增）：旧锚点作废（mobile-r15 A5）。
@@ -2182,17 +2257,24 @@ private fun MessageList(
             return@LaunchedEffect
         }
         if (reversed.size <= anchor.size) return@LaunchedEffect
-        // 分页焦点也要过闸（mobile-r15 §1.2 G）：用户已经离开底部时宁可让内容漂一点，也不跳。
-        if (!gate.following) {
-            pagingAnchor = null
-            return@LaunchedEffect
-        }
-        // key 优先：display 分组可能把新页并进已有「过程」组，条数不等于新增消息数；
-        // 按 key 找不到（分组 key 变了）才用纯函数按条数推。
-        val byKey = reversed.indexOfFirst { it.key == anchor.anchorKey }
-        val target = if (byKey >= 0) byKey else anchorAfterPrepend(anchor.index, reversed.size - anchor.size)
         pagingAnchor = null
-        if (target in reversed.indices) runCatching { listState.scrollToItem(target, anchor.offsetPx) }
+        // key 优先：display 分组可能把新页并进已有「过程」组，条数不等于新增消息数；
+        // 按 key 找不到才用纯函数按条数推（辅助行这类非数字锚点也走这条路）。
+        val resolved = resolvePrependAnchorIndex(reversed, anchor.anchorKey)
+        val target = if (resolved >= 0) resolved else anchorAfterPrepend(anchor.index, reversed.size - anchor.size)
+        val currentIndex = listState.firstVisibleItemIndex
+        val currentOffset = listState.firstVisibleItemScrollOffset
+        val reposition = shouldRepositionAfterPrepend(resolved, currentIndex, currentOffset, anchor.offsetPx)
+        ScrollTrace.log(
+            "PAGE_LAND",
+            "key=${anchor.anchorKey} idx=${anchor.index} off=${anchor.offsetPx} oldSize=${anchor.size} " +
+                "size=${reversed.size} pages=${st.olderPagesLoaded} follow=${gate.following} " +
+                "first=$currentIndex/$currentOffset resolved=$resolved target=$target reposition=$reposition",
+        )
+        if (reposition && target in reversed.indices) {
+            ScrollTrace.log("PAGE_SEEK", "target=$target off=${anchor.offsetPx}")
+            runCatching { listState.scrollToItem(target, anchor.offsetPx.coerceAtLeast(0)) }
+        }
     }
     // 展开态上提（mobile-r15 #1）：从 ProcessItem 的 `remember(group.key)` 提上来、按会话保存 ——
     // 滚出视口再回来不会重新折叠（那就是第二次高度跳变），且三处入口（组头 / 思考正文 /
@@ -2266,6 +2348,7 @@ private fun MessageList(
                 runCatching { listState.scrollToItem(restore.index, restore.offsetPx) }
                 withFrameNanos { }
             }
+            var kExpanded = expandedNow
             try {
                 // 1) 列表停稳再记基线（在途 fling 会把补偿量吃掉一次）。
                 withTimeoutOrNull(EXPAND_ANCHOR_SETTLE_TIMEOUT_MS) {
@@ -2274,13 +2357,26 @@ private fun MessageList(
                 val h0 = groupHeight[key]
                 val before = headerTopY[key]
                 expandedGroups[key] = !expandedNow
+                kExpanded = !expandedNow
+                ScrollTrace.log(
+                    "EXPAND_BEGIN",
+                    "key=$key expand=$kExpanded h0=$h0 before=$before pos=${restore.index}/${restore.offsetPx}",
+                )
                 if (h0 == null || before == null) return@launch
                 // 2) 等组体高度真的变化（折叠的 fadeOut 要 300ms 才收高度）。
                 val h1 = withTimeoutOrNull(EXPAND_ANCHOR_MEASURE_TIMEOUT_MS) {
                     snapshotFlow { groupHeight[key] }.first { it != null && it != h0 }
-                } ?: return@launch
+                } ?: run {
+                    ScrollTrace.log("EXPAND_TIMEOUT", "key=$key h0=$h0 now=${groupHeight[key]} header=${headerTopY[key]}")
+                    return@launch
+                }
                 val after = headerTopY[key] ?: return@launch
                 val growth = (h1 - h0).toFloat()
+                ScrollTrace.log(
+                    "EXPAND_MEASURE",
+                    "key=$key expand=$kExpanded h0=$h0 h1=$h1 growth=$growth " +
+                        "measured=${before - after} matches=${expandGrowthMatchesMeasured(growth, before - after)}",
+                )
                 val plan = when (val p = expandCompensation(growth, expandCompensationPx(before, after))) {
                     is ExpandCompensation.Scroll -> p.px
                     ExpandCompensation.None -> return@launch
@@ -2315,6 +2411,11 @@ private fun MessageList(
                 }
                 // 让这一帧在 expanding=true 下被锚点/闸门吞掉，再放开（finally 收尾）。
                 withFrameNanos { }
+                // AD3 真机复验口径：残留的组头位移（px），判据 ≤4px 且不该有「先飞再回来」。
+                ScrollTrace.log(
+                    "EXPAND_END",
+                    "key=$key before=$before residual=${expandCompensationPx(before, headerTopY[key] ?: return@launch)}",
+                )
             } finally {
                 // 只有当前这一轮才有资格放开闸：连点时新 job 已经接管，旧 job 的收尾不许把标志提前落下。
                 if (expandJob.value === job) expanding.value = false
@@ -2429,8 +2530,10 @@ private fun MessageList(
             }
             if (st.historyTruncated) {
                 item(key = "more-history") {
+                    // 高度**固定**：两种状态（按钮 / 转圈）换高会把可见内容挤一下（真机 B2 实测 106px），
+                    // 那就是「往上翻不均匀」的一半。40dp ≈ 按钮原本占的高度。
                     Box(
-                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        Modifier.fillMaxWidth().height(40.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (st.loadingMoreHistory) {
@@ -3446,6 +3549,18 @@ internal fun shouldFollowBottom(firstVisibleIndex: Int, offsetPx: Int): Boolean 
  */
 internal fun topBarStatusText(statusText: String?, streaming: Boolean): String? =
     statusText?.takeIf { it.isNotBlank() } ?: if (streaming) "思考中…" else null
+
+/**
+ * B2 取证日志（chat-scroll-r2）：滚动/分页/分组每帧读数，**只在 debug 包输出**（`logcat -s PiScrollR2`）；
+ * release 包在编译期被 `BuildConfig.DEBUG` 摘掉，不留运行时开销。
+ */
+internal object ScrollTrace {
+    const val TAG = "PiScrollR2"
+
+    fun log(event: String, detail: String) {
+        if (BuildConfig.DEBUG) Log.i(TAG, "$event $detail")
+    }
+}
 
 /**
  * 「加载更早」前的可见锚点（r11 F2）：第 [index] 项的 key、它当时的滚动偏移，以及当时的条目数。

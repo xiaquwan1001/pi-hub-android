@@ -1,0 +1,67 @@
+package dev.pi.hub
+
+import kotlin.math.abs
+
+/*
+ * 「更早一页」落地后的重新落位（chat-scroll-r2 B2，真机取证见
+ * `.pi/plans/chat-scroll-r2/DEVICE-VERIFY.md` 的 B2 小节）。
+ *
+ * 现象：长会话（大段工具输出）往上翻，隔一会儿内容突然「退一整轮」或「跳到很上方」。
+ *
+ * 真机 logcat（TAG `PiScrollR2`）坐实的是三件事，不是一个：
+ * ① 分页落地时列表里其实**没有**下标位移（新页插在逆序列表尾部），真正会动的是
+ *    `loadingMoreHistory` 切换那一帧尾部「加载更早」占位行换高，实测把可见内容挤 106px
+ *    （有的会话里还会把顶部那一行挤到邻位）；`following == false` 时旧代码**直接放弃**纠偏，
+ *    用户正在读的那段就带着这点位移留着 —— 这是 H2。
+ * ② 纠偏本身认的是**展示项 key**：`DisplayItem.Process` 的 key 是 `-组内首条消息 key`，
+ *    新页尾部并进当前组时组 key 就变了 ⇒ 查不到 ⇒ 退回纯下标推算，落点整轮漂 —— 这是 H1。
+ * ③ 更大的那种「退一整轮」来自阅读锚点的 Restore：它把 `LazyListItemInfo.offset`（reverseLayout
+ *    下是**负数**）当 `scrollToItem` 的偏移传回去，`scrollToItem(idx, -3038)` 会把那条消息
+ *    往**新**的方向推 3038px（真机 B3 实测：i=0/off=6141 → 被拉回 i=0/off=0）。
+ *
+ * 本文件只放 ①② 的纯判据；③ 的修法在 `Ui.kt`（锚点偏移改成 `firstVisibleItemScrollOffset`
+ * 同口径）与 `ChatScrollBar.kt`（手势开始那一帧同步置 `barActive`，不给 Restore 抢跑的机会）。
+ */
+
+/**
+ * 分页落地后允许「纠一次」的最大偏移漂移（px）：行高变化挤一下的量级（真机实测 106px），
+ * 留到 240px 仍不会把用户自己滑走的位置拽回。
+ */
+internal const val PREPEND_REANCHOR_MAX_DRIFT_PX = 240
+
+/**
+ * 更早一页落地后要不要按**请求帧**记下的锚点纠偏一次。
+ *
+ * 判据只看「当前落点是不是还停在锚点附近」，**不看 `following`**：用户正在读历史
+ * （`following == false`）恰恰是最需要保持位置的时候，旧代码在那里直接 `return` 是本轮 H2 的根因。
+ *
+ * - 锚点在落地后的列表里找不到（[resolvedIndex] < 0）⇒ 不纠，认当前落点；
+ * - 同下标且偏移差 ≤ [PREPEND_REANCHOR_MAX_DRIFT_PX] ⇒ 纠（就是那一帧的行高挤压）；
+ * - 被挤到邻位（下标差 1）⇒ 纠（两行高度不同，偏移不可比，只认下标）；
+ * - 用户已经自己滑走（下标差 > 1）⇒ 不拽回。
+ */
+internal fun shouldRepositionAfterPrepend(
+    resolvedIndex: Int,
+    currentIndex: Int,
+    currentOffsetPx: Int,
+    anchorOffsetPx: Int,
+): Boolean {
+    if (resolvedIndex < 0) return false
+    val delta = currentIndex - resolvedIndex
+    if (delta == 0) return abs(currentOffsetPx - anchorOffsetPx) <= PREPEND_REANCHOR_MAX_DRIFT_PX
+    return abs(delta) == 1
+}
+
+/**
+ * 分页锚点在落地后列表里的下标。
+ *
+ * 数字锚点是**消息 key**（`anchorKeyOf`）：走 [resolveAnchorIndex]，组成员命中即可 ——
+ * 新页并进过程组、组 key 换了也照样找回同一条（H1）。
+ * 非数字锚点是尾部辅助行（`"more-history"`），退回展示 key 匹配。找不到 -1（调用方退回下标推算）。
+ */
+internal fun resolvePrependAnchorIndex(items: List<DisplayItem>, anchorKey: Any?): Int =
+    if (anchorKey is Long) {
+        resolveAnchorIndex(items, anchorKey)
+    } else {
+        items.indexOfFirst { it.key == anchorKey }
+    }

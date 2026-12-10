@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
@@ -291,7 +292,16 @@ internal fun ChatScrollBar(
     var active by remember { mutableStateOf(false) }
     // 让 MessageList 的锚点循环知道「现在是进度条在动」：否则 scrollToItem 被当成内容插入，
     // 非滚动帧的 Restore 会把刚跳到的位置又拽回原处（真机 S4 回弹的根因）。
-    LaunchedEffect(active) { activeState?.value = active }
+    //
+    // 必须**同步**写（chat-scroll-r2 B3）：`LaunchedEffect(active)` 要等下一次组合才生效，而 seek
+    // 在同一帧就落地 ⇒ 真机实测那一帧 `barActive` 还是 false，锚点循环按非滚动帧 Restore，
+    // 把刚跳到的位置拽了回去（`following == true` 时尤其明显：i=0/off=6141 → 被拉回 off=0）。
+    fun setActive(next: Boolean) {
+        active = next
+        activeState?.value = next
+    }
+    // 兜底：容器销毁导致 `active` 没走抬手分支时，别把「进度条在动」永远留在锚点循环里。
+    DisposableEffect(activeState) { onDispose { activeState?.value = false } }
     val onSeekRef by rememberUpdatedState(onSeek)
     // 手指当前指向的「距底部内容位置」：拖动预览只拿它找最近的轮首文案，不影响落点。
     var fingerOffsetFromBottom by remember { mutableStateOf<Float?>(null) }
@@ -374,7 +384,7 @@ internal fun ChatScrollBar(
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             releaseJob?.cancel()
-                            active = true
+                            setActive(true)
                             var offset = offsetAt(down.position.y)
                             fingerOffsetFromBottom = offset
                             // 按下/拖动都走同一条线性映射（单击 = 一次按下）：手势块是 RestrictedSuspend
@@ -400,7 +410,7 @@ internal fun ChatScrollBar(
                             // 抬手后轨道保持粗 300ms 再回落（PLAN §1.3）。
                             releaseJob = scope.launch {
                                 delay(SCROLL_BAR_ACTIVE_HOLD_MS)
-                                active = false
+                                setActive(false)
                                 fingerOffsetFromBottom = null
                             }
                         }
