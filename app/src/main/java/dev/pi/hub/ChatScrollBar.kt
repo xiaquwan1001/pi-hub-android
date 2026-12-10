@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -30,7 +30,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -46,17 +45,20 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /*
- * 会话右侧进度条（chat-scroll-r1 S1–S4）。口径见 `.pi/plans/chat-scroll-r1/PLAN.md` §1：
+ * 会话右侧进度条（chat-scroll-r1 S1–S4，chat-scroll-r2 去吸附）。口径见
+ * `.pi/plans/chat-scroll-r2/PLAN.md` §1：
  *
  * - 列表是 reverseLayout（第 0 项 = 最底部），所以「内容里的位置」一律从**底部**量；
  * - 一段 = 一轮，段首 = `DisplayItem.Single` 且 `role == "user"` 的条目；
- * - 点/拖只吸附到**段首**（用户要的是「定位到每段发言的开头」，不是任意像素比例）；
+ * - 点/拖是**线性映射**：手指位移按轨道比例映射到内容位移（`dragScrollOffset`），不吸附段首；
+ *   段首只作刻度标记与预览文案提示，不参与落点；
  * - 常驻 3dp、按住 6dp；只有 18dp 竖条内起手才接管手势，正文不被挤占。
  *
  * 几何/映射全部是纯函数（单测 `ChatScrollBarTest`），Compose 层只负责订阅布局与画图。
@@ -170,32 +172,29 @@ internal fun previewOf(item: DisplayItem): String {
     return if (line.length > SCROLL_BAR_PREVIEW_MAX_CHARS) line.take(SCROLL_BAR_PREVIEW_MAX_CHARS) + "…" else line
 }
 
-/** 手指 y 换算成「内容里距底部的目标位置」（PLAN §1.2 的映射）。 */
-internal fun targetFromBottomPx(
-    fingerY: Float,
-    railHeightPx: Float,
-    contentPx: Float,
-    viewportPx: Float,
-): Float {
-    if (railHeightPx <= 0f || contentPx <= 0f) return 0f
-    val p = (fingerY / railHeightPx).coerceIn(0f, 1f)
-    return (1f - p) * contentPx - viewportPx
-}
-
-/** 离目标位置最近的段首在逆序列表里的下标；没有段首返回 -1。 */
-internal fun nearestSegmentIndex(segments: List<ScrollSegment>, targetFromBottomPx: Float): Int =
-    segments.minByOrNull { abs(it.startPxFromBottom - targetFromBottomPx) }?.index ?: -1
-
-/** 手指 y（轨道内坐标）→ 吸附到哪一段（-1 = 无段首）。 */
-internal fun segmentIndexForFinger(
+/**
+ * 手指 y（轨道内坐标）→ 内容里距底部的目标位置（chat-scroll-r2 §1.1 的**线性**映射）：
+ * `p = clamp(fingerY / railH)`，`o = (1 - p) * contentPx - viewportPx`，钳到 `[0, contentPx - viewportPx]`。
+ *
+ * 不读 `layout.segments`：同一 layout 下 fingerY 等差 ⇒ 目标偏移等差，换任何一组段首结果都不变。
+ * 窗口块 top = `1 - (o + viewport) / content` = p，所以块跟着手指 1:1 走，没有吸附/停顿。
+ */
+internal fun dragScrollOffset(
     layout: ScrollLayout,
     fingerY: Float,
     railHeightPx: Float,
     viewportPx: Float,
-): Int = nearestSegmentIndex(
-    layout.segments,
-    targetFromBottomPx(fingerY, railHeightPx, layout.contentPx, viewportPx),
-)
+): Float {
+    val contentPx = layout.contentPx
+    if (railHeightPx <= 0f || contentPx <= 0f) return 0f
+    val maxOffset = (contentPx - viewportPx).coerceAtLeast(0f)
+    val p = (fingerY / railHeightPx).coerceIn(0f, 1f)
+    return ((1f - p) * contentPx - viewportPx).coerceIn(0f, maxOffset)
+}
+
+/** 离目标位置最近的段首在逆序列表里的下标（**仅供拖动预览文案**，不参与落点）；无段首返回 -1。 */
+internal fun nearestSegmentIndex(segments: List<ScrollSegment>, targetFromBottomPx: Float): Int =
+    segments.minByOrNull { abs(it.startPxFromBottom - targetFromBottomPx) }?.index ?: -1
 
 /**
  * 可见窗口块：`offsetFromBottomPx = Σ_{j<first} h_j + firstVisibleItemScrollOffset`，
@@ -218,29 +217,28 @@ internal fun visibleWindow(
     return ScrollWindow(top, height)
 }
 
-/**
- * 吸附补偿距离（纯函数）：`scrollToItem(i)` 把目标顶到视口下沿，要让它上边缘贴视口上沿
- * 还需要滚动 `h_i - V`（h_i = 目标高、V = 视口高）。短消息为负（往新的方向回退）、超长消息为正。
- * 符号如何落到 `scrollBy` 由 `seekToSegment` 的 1px 探针实测（reverseLayout 下与直觉相反）。
- */
-internal fun seekDeltaPx(itemSizePx: Float, viewportPx: Float): Float = itemSizePx - viewportPx
-
 /** 段首刻度在轨道上的 y 比例（0 = 顶）：段首在该项**上边缘**。 */
 internal fun tickRatio(segment: ScrollSegment, contentPx: Float): Float =
     if (contentPx <= 0f) 0f else (1f - segment.startPxFromBottom / contentPx).coerceIn(0f, 1f)
 
 /**
- * 会话右侧进度条叠层（S1–S4）。放在列表的 `Box` 里，`Alignment.CenterEnd` + 18dp 宽：
- * 视觉轨道细（3dp），按下变粗（6dp），拖动时左侧浮出目标段预览；松手/单击都吸附到最近段首。
+ * 会话右侧进度条叠层（S1–S4，R2 去吸附）。放在列表的 `Box` 里，`Alignment.CenterEnd` + 18dp 宽：
+ * 视觉轨道细（3dp），按下变粗（6dp），拖动时左侧浮出「离手指最近的轮首」预览；
+ * 落点=手指位置的**线性映射**（无吸附、无动画），轮首只作刻度标记/预览提示。
  */
 @Composable
 internal fun ChatScrollBar(
     listState: LazyListState,
     items: List<DisplayItem>,
     modifier: Modifier = Modifier,
-    /** 手势/吸附进行中（MessageList 据此暂停阅读锚点 Restore，不把程序滚动又拽回去）。 */
+    /** 手势/线性拖拽进行中（MessageList 据此暂停阅读锚点 Restore，不把程序滚动又拽回去）。 */
     activeState: MutableState<Boolean>? = null,
-    /** 本次吸附到的段首下标（0 = 最新）：>0 时调用方应关掉自动跟随闩锁。 */
+    /**
+     * 展开补偿进行中（mobile-r15 #1）：这一段的可见高度/窗口是跳变的中间帧，不进高度表
+     * （否则进度条会把中间值当成真高度，段位与窗口块跟着偏）。补偿结束那一帧再落账。
+     */
+    expandingState: State<Boolean>? = null,
+    /** 本次落点在逆序列表里的下标（0 = 贴底）：>0 表示用户已离开底部（调用方据此关跟随闩锁）。 */
     onSeek: (Int) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -248,12 +246,21 @@ internal fun ChatScrollBar(
     val padPx = with(density) { SCROLL_BAR_VERTICAL_PADDING_DP.dp.toPx() }
     // 已测得的高度按 key 记住：滑出屏幕的条目仍然有真值，未测得的用中位数估（PLAN §1.2）。
     val heights = remember(items) { mutableStateMapOf<Long, Float>() }
-    LaunchedEffect(listState, items) {
+    LaunchedEffect(listState, items, expandingState) {
+        // expanding 帧只暂存不落账：等它变 false 的那一帧把最后的真高度写进去（不需要再滚动一次）。
+        var pending: Map<Long, Float> = emptyMap()
         snapshotFlow {
-            listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+            (expandingState?.value == true) to listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
                 (info.key as? Long)?.let { key -> key to info.size.toFloat() }
             }
-        }.collect { measured -> measured.forEach { (key, px) -> heights[key] = px } }
+        }.collect { (expanding, measured) ->
+            if (expanding) {
+                pending = measured.toMap()
+            } else {
+                (measured + pending.toList()).forEach { (key, px) -> heights[key] = px }
+                pending = emptyMap()
+            }
+        }
     }
     // 只在「高度表 / 可见窗口」变化时重算，不每帧重排（PLAN §4）。
     val frame by remember(listState, items) {
@@ -282,7 +289,9 @@ internal fun ChatScrollBar(
     // 让 MessageList 的锚点循环知道「现在是进度条在动」：否则 scrollToItem 被当成内容插入，
     // 非滚动帧的 Restore 会把刚跳到的位置又拽回原处（真机 S4 回弹的根因）。
     LaunchedEffect(active) { activeState?.value = active }
-    var hoveredIndex by remember { mutableStateOf(-1) }
+    val onSeekRef by rememberUpdatedState(onSeek)
+    // 手指当前指向的「距底部内容位置」：拖动预览只拿它找最近的轮首文案，不影响落点。
+    var fingerOffsetFromBottom by remember { mutableStateOf<Float?>(null) }
     var releaseJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val railWidthDp by animateFloatAsState(
@@ -291,12 +300,12 @@ internal fun ChatScrollBar(
         label = "chatScrollBarRailWidth",
     )
 
-    /** 轨道内 y（含 8dp 上留白）→ 目标段首下标（-1 = 内容为空）。 */
-    fun segmentAt(y: Float): Int {
+    /** 轨道内 y（含 8dp 上留白）→ 距底部的目标内容位置（线性映射，与段首无关）。 */
+    fun offsetAt(y: Float): Float {
         val current = frameRef
         val trackHeight = trackHeightRef
-        if (trackHeight <= 0f || current.layout.contentPx <= 0f) return -1
-        return segmentIndexForFinger(
+        if (trackHeight <= 0f) return 0f
+        return dragScrollOffset(
             current.layout,
             (y - padPx).coerceIn(0f, trackHeight),
             trackHeight,
@@ -305,62 +314,32 @@ internal fun ChatScrollBar(
     }
 
     /**
-     * 吸附到某段：让段首（该轮 user 消息）的**上边缘贴视口上沿**（PLAN S2 的验收口径）。
-     *
-     * reverseLayout 下 `scrollToItem(i)` 会把目标顶到视口**下沿**，还差一段距离 `d = h_i - V`
-     * （h_i = 目标高度、V = 视口高度；高消息 d>0、短消息 d<0，同一公式）。
-     * 距离用「滚动位置 U 的增量」表达，方向先用 1px 探针实测（`scrollBy` 的正负在 reverseLayout
-     * 下与直觉相反，且各 Compose 版本可能不同）——不猜符号，也不依赖 item.offset 的口径。
+     * 把「距底部的目标位置」滚到位（PLAN R2 §1.1）：在高度表里找到包含 [targetFromBottom] 的条目，
+     * `scrollToItem(index, offset)` 落到「该条目已有 offset px 滚出视口下沿」的位置——
+     * 即 `offsetFromBottom == target`。高度表与窗口块/刻度同源，所以落点与手指位置在同一坐标系里
+     * 线性对应；无动画、无吸附、不看段首。
      */
-    suspend fun seekToSegment(index: Int) {
-        if (index <= 0) {
-            runCatching { listState.scrollToItem(0) }
-            onSeek(0)
-            return
+    suspend fun seekToOffsetFromBottom(targetFromBottom: Float) {
+        val current = frameRef
+        val layout = current.layout
+        if (layout.contentPx <= 0f || layout.rowHeights.isEmpty()) return
+        val target = targetFromBottom.coerceIn(0f, (layout.contentPx - current.viewportPx).coerceAtLeast(0f))
+        var index = 0
+        var above = 0f
+        while (index < layout.rowHeights.lastIndex && above + layout.rowHeights[index] <= target) {
+            above += layout.rowHeights[index]
+            index++
         }
-        onSeek(index)
-        runCatching { listState.scrollToItem(index) }
-        withFrameNanos { }
-        val info = listState.layoutInfo
-        val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
-        val viewport = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
-        val d = seekDeltaPx(item.size.toFloat(), viewport)
-        if (abs(d) < 2f) return
+        val within = (target - above).coerceIn(0f, layout.rowHeights[index].coerceAtLeast(0f)).roundToInt()
+        onSeekRef(if (target <= 0f) 0 else index.coerceAtLeast(1))
+        runCatching { listState.scrollToItem(index, within) }
+    }
 
-        // U 的单调近似（比 item.offset 的符号口径可靠）：index 变大或同 index 偏移变大 = 往旧的方向。
-        fun scrolledTowardOlder(before: Pair<Int, Int>): Boolean {
-            val after = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-            return after.first > before.first || (after.first == before.first && after.second > before.second)
-        }
-        val u0 = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-        runCatching { listState.scrollBy(1f) }
-        withFrameNanos { }
-        var positiveGoesOlder = scrolledTowardOlder(u0)
-        if (listState.firstVisibleItemIndex == u0.first && listState.firstVisibleItemScrollOffset == u0.second) {
-            // +1 被钳位（已在边界）：反向探一次
-            runCatching { listState.scrollBy(-1f) }
-            withFrameNanos { }
-            positiveGoesOlder = !scrolledTowardOlder(u0)
-            runCatching { listState.scrollBy(1f) }
-        } else {
-            runCatching { listState.scrollBy(-1f) }
-        }
-        withFrameNanos { }
-        // 要让 U 增加 d（往旧的方向为正）：正向探针成立就 +d，否则 -d。
-        runCatching { listState.scrollBy(if (positiveGoesOlder) d else -d) }
-        withFrameNanos { }
-
-        // 闭环修正（最多 3 次）：上面的 d 只吃「scrollToItem 后立即测到的 item.size」，
-        // 高度表/间距的估计误差会把段首落在视口上方或下方一点。这里按**屏幕实测**残余量再滚，
-        // 与初值无关地收敛到「目标上边缘贴视口上沿」（真机 S2 的验收口径）。
-        repeat(3) {
-            val info = listState.layoutInfo
-            val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
-            val top = (info.viewportEndOffset - item.offset - item.size).toFloat()
-            val residual = top - info.viewportStartOffset
-            if (abs(residual) <= 8f) return
-            runCatching { listState.scrollBy(if (positiveGoesOlder) residual else -residual) }
-            withFrameNanos { }
+    // 手势每帧只发「最新目标」：CONFLATED 通道串行消费，拖动不会被上一条 seek 的收尾拖住。
+    val seekRequests = remember { Channel<Float>(Channel.CONFLATED) }
+    LaunchedEffect(listState) {
+        for (target in seekRequests) {
+            runCatching { seekToOffsetFromBottom(target) }
         }
     }
 
@@ -393,13 +372,11 @@ internal fun ChatScrollBar(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             releaseJob?.cancel()
                             active = true
-                            var target = segmentAt(down.position.y)
-                            if (target >= 0) {
-                                hoveredIndex = target
-                                // 手势块是 RestrictedSuspend scope：滚动交给外部的 composition scope。
-                                val snapTo = target
-                                scope.launch { runCatching { seekToSegment(snapTo) } }
-                            }
+                            var offset = offsetAt(down.position.y)
+                            fingerOffsetFromBottom = offset
+                            // 按下/拖动都走同一条线性映射（单击 = 一次按下）：手势块是 RestrictedSuspend
+                            // scope，滚动交给上面的 CONFLATED 通道串行消费。
+                            seekRequests.trySend(offset)
                             val slop = viewConfiguration.touchSlop
                             var dragging = false
                             while (true) {
@@ -411,12 +388,9 @@ internal fun ChatScrollBar(
                                 }
                                 if (!dragging && abs(change.position.y - down.position.y) > slop) dragging = true
                                 if (dragging) {
-                                    target = segmentAt(change.position.y)
-                                    if (target >= 0 && target != hoveredIndex) {
-                                        hoveredIndex = target
-                                        val snapTo = target
-                                        scope.launch { runCatching { seekToSegment(snapTo) } }
-                                    }
+                                    offset = offsetAt(change.position.y)
+                                    fingerOffsetFromBottom = offset
+                                    seekRequests.trySend(offset)
                                     change.consume()
                                 }
                             }
@@ -424,7 +398,7 @@ internal fun ChatScrollBar(
                             releaseJob = scope.launch {
                                 delay(SCROLL_BAR_ACTIVE_HOLD_MS)
                                 active = false
-                                hoveredIndex = -1
+                                fingerOffsetFromBottom = null
                             }
                         }
                     },
@@ -470,7 +444,12 @@ internal fun ChatScrollBar(
                 }
             }
         }
-        val hovered = segments.firstOrNull { it.index == hoveredIndex }
+        // 预览只做提示：取「离手指最近的轮首」的正文首行，落点仍是上面的线性映射。
+        val hovered = if (active) {
+            fingerOffsetFromBottom?.let { offset ->
+                segments.firstOrNull { it.index == nearestSegmentIndex(segments, offset) }
+            }
+        } else null
         if (active && hovered != null && contentPx > 0f && trackHeightPx > 0f) {
             val previewHeightPx = with(density) { 30.dp.toPx() }
             val y = padPx + tickRatio(hovered, contentPx) * trackHeightPx

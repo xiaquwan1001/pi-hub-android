@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -116,10 +118,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -137,6 +142,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -174,7 +180,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
@@ -921,6 +929,12 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     val inputFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var snapToBottom by remember { mutableStateOf(0) }
+    // 贴底闸门（mobile-r15 #2）：必须活在 `MessageList` **外面** —— messages 短暂为空/加载态切换会让
+    // 列表卸载重挂，闸门摆在里面就会被重置成「跟随」（R2 的 K 条）。按会话重建，跨 Activity 重建由
+    // rememberSaveable 兜住。
+    val followGate = rememberSaveable(st.currentId, saver = FollowGateSaver) { FollowGate() }
+    // 幂等：同一个会话重复进入不重置闸门状态（列表重挂不得把用户从历史里拽回底部）。
+    followGate.onEnter(st.currentId)
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchVisible by remember { mutableStateOf(false) }
     var showAddWorkspace by remember { mutableStateOf(false) }
@@ -1109,7 +1123,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         onSelectCwd = { vm.selectWorkspace(it) },
                         onRequestListing = { vm.listPathDir(it) },
                     )
-                    else -> MessageList(st, vm, snapToBottom)
+                    else -> MessageList(st, vm, snapToBottom, followGate)
                 }
                 if (st.loadingHistory && st.messages.isNotEmpty()) {
                     CircularProgressIndicator(
@@ -1902,18 +1916,50 @@ private fun Suggestion(text: String, onClick: () -> Unit) {
     }
 }
 
+/**
+ * [FollowGate] 的 `rememberSaveable` 口径：`following` / 当前会话 / 是否已首次落位。
+ * 字号、密度变更重建 Activity 时不得把用户从历史里拽回底部（mobile-r15 §1.2）。
+ */
+private val FollowGateSaver: Saver<FollowGate, Any> = listSaver(
+    save = { listOf(it.following, it.enteredSessionId ?: "", it.placedForSession) },
+    restore = { FollowGate(it[0] as Boolean, (it[1] as String).takeIf(String::isNotEmpty), it[2] as Boolean) },
+)
+
 @Composable
-private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
+private fun MessageList(
+    st: UiState,
+    vm: AppViewModel,
+    snapToBottom: Int = 0,
+    /** 贴底闸门（mobile-r15 #2）：由 MainScreen 持有，列表卸载重挂不重置（见 `FollowGate`）。 */
+    gate: FollowGate,
+) {
     androidx.compose.runtime.SideEffect { Recomp.onList() }
+    // LazyListState 本身就走 rememberSaveable（`LazyListState.Saver`）⇒ 字号/密度变更重建 Activity
+    // 不会回到默认位置，这一条已由它兜住。
     val listState = rememberLazyListState()
-    // 显式跟随闩锁（chat-scroll-r1 S5）：用户一上翻就关掉自动贴底，回到最底 / 自己发消息 / 换会话才重开。
-    // 所有自动贴底点都过 `shouldAutoSnap`，不再用「firstVisibleItemIndex <= 1」这种位置启发式。
-    val following = remember(st.currentId) { mutableStateOf(true) }
     // 进度条手势/吸附进行中（S2/S4）：这段时间里的程序滚动不是「内容插入」，锚点循环必须重设而不是 Restore，
     // 否则 scrollToItem 刚跳到的位置会被非滚动帧的 Restore 拽回原处（真机 S4 实测 53px 回弹）。
     val barActive = remember { mutableStateOf(false) }
+    // 展开补偿进行中（mobile-r15 #1）：这段时间里的滚动是程序自己发的，阅读锚点与自动贴底都要跳过
+    // （与 `barActive` 同口径的先例）。
+    val expanding = remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun currentPos() = ScrollPos(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+    /**
+     * **唯一**的贴底出口（mobile-r15 #2）：所有滚动到 `index 0` 都必须先过 [FollowGate.shouldSnap]。
+     * 自动路径还要额外满足**精确贴底**（32px 容差只留给底部按钮/进度条展示）。
+     */
+    fun requestSnapBottom(reason: SnapReason) {
+        if (!gate.shouldSnap(reason)) return
+        if (reason == SnapReason.Follow && (!currentPos().atBottom || expanding.value)) return
+        if (reason == SnapReason.ExplicitSend) gate.onExplicitSend()
+        if (reason == SnapReason.FirstPlace) gate.onPlaced()
+        scope.launch { runCatching { listState.scrollToItem(0) } }
+    }
+    // 跟随闸：只有**真实滚动帧**才改（R2 结论 2：非滚动帧开门是「被拽到底」的一半根因），
+    // 而且只认精确贴底 + 真的动了（`FollowGate.onUserScroll` 内部判定）。
     LaunchedEffect(listState, st.currentId) {
-        var prev = ScrollPos(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        var prev = currentPos()
         snapshotFlow {
             Triple(
                 listState.firstVisibleItemIndex,
@@ -1922,7 +1968,11 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
             )
         }.collect { (index, offset, scrolling) ->
             val next = ScrollPos(index, offset)
-            following.value = shouldKeepFollowing(prev, next, scrolling, following.value)
+            if (scrolling && !expanding.value) {
+                val towardsOlder = next.index > prev.index ||
+                    (next.index == prev.index && next.offsetPx > prev.offsetPx)
+                gate.onUserScroll(next, movedTowardsNew = !towardsOlder)
+            }
             prev = next
         }
     }
@@ -1948,9 +1998,9 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     //
     // 发热收敛（流式每 token 都改 text/reasoning 长度）：
     // ① 只用非动画 scrollToItem(0)，不再 animateScrollToItem——动画每帧插值都会触发滚动/布局。
-    // ② 约定「贴底」= 第 0 项且偏移 < 32px 容差（r10 F8 从 64 收紧，差半屏不再被判成贴底）；
-    //    是否**允许**自动贴底由上面的 `following` 闩锁决定（用户上翻即关闭）：
-    //    `shouldAutoSnap(following, atBottom, explicit)`，只有用户自己发送（snapToBottom）无条件回底。
+    // ② 是否**允许**自动贴底只由 `FollowGate` 裁决（mobile-r15 #2）：自动路径（本信号 / 回前台）
+    //    一律过 `requestSnapBottom(SnapReason.Follow)`，它要求 `following` **且精确贴底**（index 0 / offset 0）；
+    //    32px 容差不再参与自动贴底（只留给底部按钮 / 进度条这类展示口径）。
     // ③ 用一条 MutableStateFlow 只传递「又长长了」的信号并叠加 80ms 节流：collector 在 delay 期间
     //    新来的信号被 StateFlow 合并（conflate）成一次，滚动频率上限约 12 次/秒，而不是每个 token
     //    一次；这里用 collect 而非 collectLatest，否则连续 token 会不断取消 delay、尾部永远等不到。
@@ -1966,36 +2016,21 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
             .collect { if (reversed.isNotEmpty()) followSignal.value++ }
     }
     // 用户刚发出自己那条（r10 F7）：无论之前滚到哪，都把列表拍回底部（终端式「焦点回到底部」）。
-    // 显式意图把闩锁重新打开（PLAN §1.4）。
+    // 显式意图是唯一无条件贴底的理由，同时把跟随闸重新打开（mobile-r15 §1.2）。
     LaunchedEffect(snapToBottom) {
-        if (snapToBottom > 0 && reversed.isNotEmpty()) {
-            following.value = true
-            if (shouldAutoSnap(following.value, atBottom = true, explicit = true)) {
-                runCatching { listState.scrollToItem(0) }
-            }
-        }
+        if (snapToBottom > 0 && reversed.isNotEmpty()) requestSnapBottom(SnapReason.ExplicitSend)
     }
-    // 切换会话就回到底部（mobile-r12 F4，mobile-r14 #1）：listState 是整屏共用的一份，不主动归位就会停在
-    // 上一个会话（或上一次）滚到的 index 上 —— 用户看到的不是最新那条回答。
-    var snappedFor by remember { mutableStateOf<String?>(null) }
+    // 首次进会话内容落地：**一次性**放到底（mobile-r15 §1.2 的 firstPlace）。
+    // 旧版那套「会话 id + 缓存/最新」的 token 去重已删（它不含内容、把 atBottom 硬编码成 true，
+    // 只要条数变了就无条件拍一次）—— 那个「我认为该会话在底部」的启发式本身就是 R2 根因 D。
     LaunchedEffect(st.currentId, reversed.size) {
-        val id = st.currentId ?: return@LaunchedEffect
-        if (reversed.isEmpty()) return@LaunchedEffect
-        // 缓存页先到、最新页后到：#1 要求「首帧内容落地」才置位，所以 token 带缓存/最新两个阶段；
-        // 但第二阶段只在乎「用户没自己滚走」——否则会把正在读历史的人拽回底。
-        val token = id + if (st.historyFromCache) "|cache" else "|live"
-        if (snappedFor == token) return@LaunchedEffect
+        if (st.currentId == null || reversed.isEmpty()) return@LaunchedEffect
+        if (!gate.shouldSnap(SnapReason.FirstPlace)) return@LaunchedEffect
         // 内容刚变的那一帧布局还没跑完（空列表/旧列表上 scrollToItem 会被钳位成无效），
         // 等两帧再贴底，否则进会话仍停在上一个会话的 index（真机 #1）。
         withFrameNanos { }
         withFrameNanos { }
-        snappedFor = token
-        // S5：只有跟随闩锁还开着才贴底。这里的 atBottom 传 true 是刻意的——内容落地本身就意味着
-        // 「该会话的初始位置」（listState 是整屏共用的一份，可能还停在别的会话的 index 上），
-        // 所以唯一的判据是「用户没在这两帧里上翻」（following）。用户已在读历史 ⇒ 留在原位置。
-        if (shouldAutoSnap(following.value, atBottom = true, explicit = false)) {
-            runCatching { listState.scrollToItem(0) }
-        }
+        requestSnapBottom(SnapReason.FirstPlace)
     }
     // 离开 App 去了别处、期间 AI 又写了一轮：回来拍回底部（停在「上次读到的位置」会让人以为没新东西）。
     val msgCountRef by rememberUpdatedState(st.messages.size)
@@ -2017,12 +2052,9 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(resumeSnap) {
-        if (resumeSnap > 0 && reversed.isNotEmpty()) {
-            val atBottom = shouldFollowBottom(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
-            if (shouldAutoSnap(following.value, atBottom, explicit = false)) {
-                runCatching { listState.scrollToItem(0) }
-            }
-        }
+        // ON_RESUME 只在「后台期间条数变了」（resumeSnap 自增）时尝试贴底；是否真的允许、
+        // 以及必须精确贴底，都由 `requestSnapBottom(SnapReason.Follow)` 的闸门判定（PLAN §1.2）。
+        if (resumeSnap > 0) requestSnapBottom(SnapReason.Follow)
     }
     // 阅读焦点锚定（mobile-r12 F3）：没贴底时，下方新插入的条目/长高的过程段**不得**把读着的
     // 那段顶走。LazyColumn 只记得「第几条可见 + 偏移」，不知道「哪条消息」；所以这里拿消息 key
@@ -2042,11 +2074,12 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
             AnchorFrame(
                 itemKey = msgKey,
                 offsetPx = first?.offset ?: 0,
-                atBottom = shouldFollowBottom(
+                // 阅读锚点的贴底判据也是**精确口径**（32px 容差不得穿进来，mobile-r15 §1.2）。
+                atBottom = ScrollPos(
                     listState.firstVisibleItemIndex,
                     listState.firstVisibleItemScrollOffset,
-                ),
-                scrolling = listState.isScrollInProgress || barActive.value,
+                ).atBottom,
+                scrolling = listState.isScrollInProgress || barActive.value || expanding.value,
             )
         }.collect { frame ->
             // 会话刚切换：上一帧的锚点属于上一个会话，必须先丢弃（否则 Restore 把旧位置带回来，#1）。
@@ -2058,14 +2091,27 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                     misses = 0
                 }
                 is AnchorAction.Restore -> {
-                    val idx = resolveAnchorIndex(reversedRef, action.anchor.key)
-                    // 连试两次都放不回去（被钳位：目标偏移物理上达不到）就认当前落点，不无限重试。
-                    if (idx < 0 || misses >= 2) {
+                    // 展开补偿期间**一律不 Restore**（不只 following 时跳过）：这段位移是补偿自己发的，
+                    // Restore 会把刚补好的位置又拽回去（真机样本 A/B 的 300~1400px 跳的另一半根因）。
+                    if (expanding.value) {
+                        held = frame.itemKey?.let { ReadAnchor(it, frame.offsetPx) }
+                        misses = 0
+                    } else if (!gate.following) {
+                        // mobile-r15 §1.2 F 过闸：用户已经离开底部（在历史里）时宁可让内容漂一点，也不跳：
+                        // `first.offset` 与 `firstVisibleItemScrollOffset` 在 reverseLayout 下不同口径，
+                        // 偏差大时一次 Restore 就是「一跳到别处」（R2 不确定点 2）。
                         held = frame.itemKey?.let { ReadAnchor(it, frame.offsetPx) }
                         misses = 0
                     } else {
-                        misses++
-                        runCatching { listState.scrollToItem(idx, action.anchor.offsetPx) }
+                        val idx = resolveAnchorIndex(reversedRef, action.anchor.key)
+                        // 连试两次都放不回去（被钳位：目标偏移物理上达不到）就认当前落点，不无限重试。
+                        if (idx < 0 || misses >= 2) {
+                            held = frame.itemKey?.let { ReadAnchor(it, frame.offsetPx) }
+                            misses = 0
+                        } else {
+                            misses++
+                            runCatching { listState.scrollToItem(idx, action.anchor.offsetPx) }
+                        }
                     }
                 }
             }
@@ -2074,16 +2120,19 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     LaunchedEffect(followSignal) {
         followSignal.collect {
             delay(80)
-            val atBottom = shouldFollowBottom(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
-            val alreadyThere = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-            if (shouldAutoSnap(following.value, atBottom, explicit = false) && !alreadyThere) {
-                runCatching { listState.scrollToItem(0) }
-            }
+            requestSnapBottom(SnapReason.Follow)
         }
     }
     var pagingAnchor by remember { mutableStateOf<PagingAnchor?>(null) }
     // 换会话必须丢掉分页焦点（#1）：旧会话的「第一条可见 key」在新会话里毫无意义。
     LaunchedEffect(st.currentId) { pagingAnchor = null }
+    // 全量重拉（`loadEarlier` 的 reloadAllHistory 分支）/ 空页：`olderPagesLoaded` 不增，
+    // 旧锚点必须显式丢掉（mobile-r15 §1.2 / A5）—— 否则它会滞留到下一次分页，把用户跳到别处。
+    LaunchedEffect(st.currentId, st.loadingMoreHistory, st.olderPagesLoaded) {
+        val anchor = pagingAnchor ?: return@LaunchedEffect
+        if (st.loadingMoreHistory) return@LaunchedEffect
+        if (!pagingAnchorAppliesTo(anchor, st.currentId, st.olderPagesLoaded)) pagingAnchor = null
+    }
     // 锚点必须在**触发加载的那一帧**记录：本机/局域网响应很快时 loadingMoreHistory 的
     // true→false 可能落在同一帧，事后再读 firstVisibleItemIndex 就晚了（R2 F-06）。
     // 整屏只剩「加载更早」占位行时（小屏/超大字号）用 more-history 回落，别直接放弃。
@@ -2096,6 +2145,8 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                 index = index,
                 offsetPx = listState.firstVisibleItemScrollOffset,
                 size = reversed.size,
+                sessionId = st.currentId,
+                pagesLoaded = st.olderPagesLoaded,
             )
         }
     }
@@ -2125,13 +2176,134 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
     // 回到同一个偏移。全量重拉会重排 key，不算一页（ViewModel 只在 applyOlderPage 里加计数）。
     LaunchedEffect(st.olderPagesLoaded) {
         val anchor = pagingAnchor ?: return@LaunchedEffect
-        if (st.olderPagesLoaded == 0 || reversed.size <= anchor.size) return@LaunchedEffect
+        // 会话变了 / 全量重拉（计数没增）：旧锚点作废（mobile-r15 A5）。
+        if (!pagingAnchorAppliesTo(anchor, st.currentId, st.olderPagesLoaded)) {
+            pagingAnchor = null
+            return@LaunchedEffect
+        }
+        if (reversed.size <= anchor.size) return@LaunchedEffect
+        // 分页焦点也要过闸（mobile-r15 §1.2 G）：用户已经离开底部时宁可让内容漂一点，也不跳。
+        if (!gate.following) {
+            pagingAnchor = null
+            return@LaunchedEffect
+        }
         // key 优先：display 分组可能把新页并进已有「过程」组，条数不等于新增消息数；
         // 按 key 找不到（分组 key 变了）才用纯函数按条数推。
         val byKey = reversed.indexOfFirst { it.key == anchor.anchorKey }
         val target = if (byKey >= 0) byKey else anchorAfterPrepend(anchor.index, reversed.size - anchor.size)
         pagingAnchor = null
         if (target in reversed.indices) runCatching { listState.scrollToItem(target, anchor.offsetPx) }
+    }
+    // 展开态上提（mobile-r15 #1）：从 ProcessItem 的 `remember(group.key)` 提上来、按会话保存 ——
+    // 滚出视口再回来不会重新折叠（那就是第二次高度跳变），且三处入口（组头 / 思考正文 /
+    // 底部「收起过程」）只走同一个 [toggleGroup]。值 = 覆盖态：null（不在 map 里）= 跟默认
+    // （运行中展开、结束后折叠）。
+    val expandedGroups = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }
+    // autoExpandedOnce 语义（r14 #2）：运行中自动展开过一次就不再自动折叠，免得写到一半整段收起
+    // 把阅读位置顶飞。状态跟展开态一起上提。
+    val autoExpandedOnce: (Long) -> Unit = { key -> if (key !in expandedGroups) expandedGroups[key] = true }
+    // 组头上一次测到的窗口 y（按 ProcessGroup.key 索引）：展开补偿的 before 值。
+    val headerTopY = remember(st.currentId) { mutableStateMapOf<Long, Float>() }
+    // 过程组容器（组头 + 组体）上一次测到的高度：**期望补偿量的真源**（mobile-r15 AD3）。
+    // 实测组头位移只用来判断这次测量可不可信，不再兼任期望值（大组的真实位移会被视口比例阈值误判成坏值）。
+    val groupHeight = remember(st.currentId) { mutableStateMapOf<Long, Int>() }
+    // 上一次 toggle 的补偿协程（连点两下时让它作废：latest 生效，避免两笔补偿互相踩）。
+    val expandJob = remember(st.currentId) { mutableStateOf<Job?>(null) }
+    /**
+     * 展开/折叠 + 组头锚点补偿（mobile-r15 §1.1；AD3 修订 = 「高度增长做期望值 + 最多两笔」）。
+     *
+     * 期望值不再取「组头实测位移」，而是取**组体自身的高度增长**：toggle 前记 `h0`、等组体高度真的
+     * 变了读 `h1`，`growth = h1 - h0`（展开为正、折叠为负）。`reverseLayout` 下组头不动就是让条目
+     * 底边下移 growth，所以该补多少有独立真源；组头实测位移 `before - after` 只用来判断这次测量
+     * 可不可信（`|位移 - growth| ≤ max(4px, 2%×|growth|)`，见 `expandGrowthMatchesMeasured`）。
+     * AD2 的「|Δ| > 0.6×视口 ⇒ 坏值」已删：大组真实位移 2898px（DEV2 读数）会被它误判成坏值 ⇒ 大组
+     * 一律不补偿 = 整屏飞走。
+     *
+     * 时序（两条都是在途状态先落定再测）：
+     * 1. `isScrollInProgress` 先等它 false（snapshotFlow + 超时）—— 刚滑完就点会把在途 fling 的位移
+     *    混进「记 h0 → 读 h1」的窗口（DEV2 D-1：Δ=−367 漏补一次）；
+     * 2. toggle 后等组体高度**真的变化**（snapshotFlow + 超时）：折叠走 `fadeOut`，高度要到退场动画
+     *    结束那一帧才收起来，等两帧读到的是旧高度（growth=0 ⇒ 不补偿 ⇒ 动画结束那帧整块跳）。
+     * 3. 1px 探针定方向（`reverseLayout` 下 `scrollBy` 与直觉相反，PLAN 要求实测不猜），扣掉探针那 1px
+     *    发**主补偿**一笔；等一帧复测残差，仍同向且 >2px 就再发**第二笔**（量多少补多少，不乘增益）；
+     * 4. 第二笔让误差变大或方向反 ⇒ 回滚到 toggle 前的 scrollPos。**总笔数上限 2，绝不循环**。
+     *
+     * 补偿期间 `expanding = true`：阅读锚点循环（含 Restore）与自动贴底都跳过（同 `barActive` 先例），
+     * 进度条也跳过这段的可见高度采样。用户新触摸或再次点击组头 ⇒ `expandJob` 作废当前这一轮。
+     *
+     * **贴底不再 bail（PLAN §1.1 修订后的 (C)）**：`reverseLayout` 下可视底部是 `contentPadding.bottom`
+     * （`LazyList.kt` 的 `beforeContentPadding = if (isVertical && reverseLayout) bottomPadding`），
+     * 而 `LazyListMeasure.kt` 只钳 `firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset < 0` ——
+     * 即只禁止「内容继续上移越过末端」；贴底展开需要的补偿方向是**内容整体下移**（index 0 / offset > 0），
+     * 那是合法状态（`LazyListState.onScroll` 只在 `!canScrollForward` 时才吞掉这一笔）。所以贴底与
+     * 普通位置走的是同一条补偿，不需要（也不该用）`contentPadding` 预留空间：预留只会把内容整体
+     * 上移 R 并让任何后续 `scrollToItem(0)` 露出 R 的空白。唯一放弃场景是探针没推动（内容短于视口）。
+     */
+    fun toggleGroup(key: Long, expandedNow: Boolean) {
+        expandJob.value?.cancel()
+        var job: Job? = null
+        job = scope.launch {
+            expanding.value = true
+            val restore = currentPos()
+            suspend fun rollback() {
+                runCatching { listState.scrollToItem(restore.index, restore.offsetPx) }
+                withFrameNanos { }
+            }
+            try {
+                // 1) 列表停稳再记基线（在途 fling 会把补偿量吃掉一次）。
+                withTimeoutOrNull(EXPAND_ANCHOR_SETTLE_TIMEOUT_MS) {
+                    snapshotFlow { listState.isScrollInProgress }.first { !it }
+                }
+                val h0 = groupHeight[key]
+                val before = headerTopY[key]
+                expandedGroups[key] = !expandedNow
+                if (h0 == null || before == null) return@launch
+                // 2) 等组体高度真的变化（折叠的 fadeOut 要 300ms 才收高度）。
+                val h1 = withTimeoutOrNull(EXPAND_ANCHOR_MEASURE_TIMEOUT_MS) {
+                    snapshotFlow { groupHeight[key] }.first { it != null && it != h0 }
+                } ?: return@launch
+                val after = headerTopY[key] ?: return@launch
+                val growth = (h1 - h0).toFloat()
+                val plan = when (val p = expandCompensation(growth, expandCompensationPx(before, after))) {
+                    is ExpandCompensation.Scroll -> p.px
+                    ExpandCompensation.None -> return@launch
+                    ExpandCompensation.Rollback -> {
+                        rollback()
+                        return@launch
+                    }
+                }
+                // 3) 方向不猜：先滚 1px 看组头往哪边走，再发主补偿（总量扣掉探针那 1px）。
+                runCatching { listState.scrollBy(1f) }
+                withFrameNanos { }
+                val probed = headerTopY[key] ?: return@launch
+                when (probeCompensation(probed - after)) {
+                    ProbeOutcome.Stuck -> {
+                        rollback()
+                        return@launch
+                    }
+                    is ProbeOutcome.Usable -> Unit
+                }
+                runCatching { listState.scrollBy(compensationScrollPx(plan, probed - after)) }
+                withFrameNanos { }
+                // 4) 第二笔（最后一笔）：残差直接当滚动量，量多少补多少。
+                val remaining = expandCompensationPx(before, headerTopY[key] ?: return@launch)
+                when (val c = convergeCompensation(remaining, growth)) {
+                    ConvergeOutcome.Settled -> Unit
+                    is ConvergeOutcome.Scroll -> {
+                        runCatching { listState.scrollBy(c.px) }
+                        withFrameNanos { }
+                        val residual = expandCompensationPx(before, headerTopY[key] ?: return@launch)
+                        if (secondCompensationOutcome(c.px, residual) == SecondOutcome.Rollback) rollback()
+                    }
+                }
+                // 让这一帧在 expanding=true 下被锚点/闸门吞掉，再放开（finally 收尾）。
+                withFrameNanos { }
+            } finally {
+                // 只有当前这一轮才有资格放开闸：连点时新 job 已经接管，旧 job 的收尾不许把标志提前落下。
+                if (expandJob.value === job) expanding.value = false
+            }
+        }
+        expandJob.value = job
     }
     // 进度条叠层（chat-scroll-r1 S1）：列表不动，右侧 18dp 竖条接手势，正文不被挤占。
     Box(Modifier.fillMaxSize()) {
@@ -2156,11 +2328,14 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                                 break
                             }
                         }
+                        // 手势级意图：真动了就先关闸（位置快照在“内容还没可滚”时看不出来）。
+                        // 点击**不是**滚动意图，所以这里不再有「点一下且贴底 ⇒ 重开跟随」的分支
+                        //（R2 方案 4）——开闸只认精确贴底 + 真的滚动（`FollowGate.onUserScroll`）。
                         if (moved) {
-                            following.value = false
-                        } else if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
-                            // 只是点了一下、而且本来就在底部：保持跟随。
-                            following.value = true
+                            // 新触摸接管（mobile-r15 AD3）：正在跑的展开补偿必须立刻作废，
+                            // 不许补偿自己发的 `scrollBy` 与用户手势抢这个列表。
+                            expandJob.value?.cancel()
+                            gate.onUserScroll(currentPos(), movedTowardsNew = false)
                         }
                     }
                 },
@@ -2205,12 +2380,21 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
                         onSubmitEdit = { text -> vm.editAndResend(item.msg.entryId, text) },
                         onOpenFile = { vm.openFileSheet(it) },
                     )
-                    is DisplayItem.Process -> ProcessItem(
-                        group = item.group,
-                        draftFlow = vm.draft,
-                        onExpand = { vm.toggleExpand(it) },
-                        onOpenFile = { vm.openFileSheet(it) },
-                    )
+                    is DisplayItem.Process -> {
+                        val override = expandedGroups[item.group.key]
+                        val expandedNow = override ?: item.group.active
+                        ProcessItem(
+                            group = item.group,
+                            expandOverride = override,
+                            onToggleGroup = { key -> toggleGroup(key, expandedNow) },
+                            onAutoExpand = autoExpandedOnce,
+                            onHeaderTop = { y -> headerTopY[item.group.key] = y },
+                            onGroupHeight = { h -> groupHeight[item.group.key] = h },
+                            draftFlow = vm.draft,
+                            onExpand = { vm.toggleExpand(it) },
+                            onOpenFile = { vm.openFileSheet(it) },
+                        )
+                    }
                 }
             }
             // 懒加载：首屏只拉最近 HISTORY_PAGE 条，尾部（视觉上在顶部，因为 reverseLayout）给「加载更早」。
@@ -2249,8 +2433,10 @@ private fun MessageList(st: UiState, vm: AppViewModel, snapToBottom: Int = 0) {
             items = reversed,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxSize(),
             activeState = barActive,
-            // 拖到旧段落 ⇒ 关掉自动跟随（否则后续流式增量会把用户拽回底部）；拖到最新段则重开。
-            onSeek = { index -> following.value = index <= 0 },
+            // 展开补偿期间的高度是跳变中间帧：进度条采样等它结束那一帧再落账（mobile-r15 #1）。
+            expandingState = expanding,
+            // 拖到旧段落 / 拖到最新段都**不直接改闸**：seek 本身就是滚动，闸门由真实滚动帧
+            // （`FollowGate.onUserScroll`，开闸只认精确贴底 + 真的动了）裁决。
         )
     }
 }
@@ -2561,35 +2747,54 @@ private fun MessageItem(
  * 「过程」块（参考 paseo）：把一次折叠前的思考 + 中间工具调用/输出收进**一个**可折叠标签，
  * 正文汇报留在标签外面。默认折叠；运行中（active）默认展开，实时输出与旧体验一致；
  * 用户手动点过之后以手动为准。
+ *
+ * 展开态**不在本组件里**（mobile-r15 #1）：由 `MessageList` 按会话持有 —— 滚出视口再回来不再
+ * 重新折叠，且组头 / 思考正文 / 底部「收起过程」三处入口统一走 [onToggleGroup]。
  */
 @Composable
 private fun ProcessItem(
     group: ProcessGroup,
+    /** 展开覆盖态；`null` = 跟默认（运行中展开、结束后折叠）。autoExpandedOnce 已由调用方写入。 */
+    expandOverride: Boolean?,
+    onToggleGroup: (Long) -> Unit,
+    /** autoExpandedOnce 语义：组在运行中自动展开过一次就不再自动折叠（状态已上提）。 */
+    onAutoExpand: (Long) -> Unit,
+    /** 组头上边缘在窗口里的 y：展开补偿的合法性判据（mobile-r15 §1.1）。 */
+    onHeaderTop: (Float) -> Unit,
+    /** 整个过程组容器（组头 + 组体）的高度：展开补偿的**期望值**（mobile-r15 AD3）。 */
+    onGroupHeight: (Int) -> Unit,
     draftFlow: StateFlow<StreamDraft?>,
     onExpand: (Long) -> Unit,
     /** 工具输出里的文件路径被点击（PLAN §2.3：「toolResult 卡下方一行小 chip」）。 */
     onOpenFile: (FileRef) -> Unit = {},
 ) {
     val c = LocalPiColors.current
-    // null = 跟默认（运行中展开、结束后折叠）；非 null = 用户手动点过
-    var override by remember(group.key) { mutableStateOf<Boolean?>(null) }
     // 运行中自动展开过就**不再**在结束时自动折叠：正读着的过程（思考/工具输出）整段消失会让
     // 阅读位置突然跳到别处。之后折不折只由用户点（标题行 / 思考正文 / 底部「收起过程」三处都行）。
-    var autoExpandedOnce by remember(group.key) { mutableStateOf(group.active) }
-    LaunchedEffect(group.key, group.active) { if (group.active) autoExpandedOnce = true }
-    val expanded = override ?: (group.active || autoExpandedOnce)
-    val collapse: () -> Unit = { override = false }
+    LaunchedEffect(group.key, group.active) { if (group.active) onAutoExpand(group.key) }
+    val expanded = expandOverride ?: group.active
+    val collapse: () -> Unit = { onToggleGroup(group.key) }
     // 折叠态组头文案必须是**稳定形态**（mobile-r14 #2）：用户手动收起后，工具数变化 / 新一轮工具调用
     // 不得再改文案（旧版每来一次工具就「过程 · 思考 + N 个工具」变一行，行宽与行高都在跳）。
     // 纯函数口径见 `processHeaderLabel`。
-    val headerLabel = processHeaderLabel(group, userCollapsed = override == false)
+    val headerLabel = processHeaderLabel(group, userCollapsed = expandOverride == false)
     // 只有正在流式的那条 assistant 读草稿 flow：其余行不订阅，token 不会触发整组重组
     val liveReasoningKey = group.messages.lastOrNull { it.role == "assistant" && it.streaming }?.key
-    Column(Modifier.fillMaxWidth()) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            // 组体自身的高度增长 = 展开补偿的期望值（mobile-r15 AD3）：`reverseLayout` 下组头不动
+            // 就是让条目底边下移 growth，所以「该补多少」有独立真源，不靠被钳位污染的组头位移。
+            .onGloballyPositioned { onGroupHeight(it.size.height) },
+    ) {
         Surface(
             color = c.surfaceVariant.copy(alpha = SURFACE_TINT_ALPHA),
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().clickable { override = !expanded },
+            modifier = Modifier
+                .fillMaxWidth()
+                // 组头 y 是展开锚点的实测值（mobile-r15 #1）：不猜 scrollBy 的方向，读真实位置。
+                .onGloballyPositioned { onHeaderTop(it.positionInWindow().y) }
+                .clickable { onToggleGroup(group.key) },
         ) {
             Row(
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -2622,7 +2827,9 @@ private fun ProcessItem(
                 )
             }
         }
-        AnimatedVisibility(visible = expanded) {
+        // 高度动画 → fade（mobile-r15 §1.1）：高度瞬时变化 ⇒ 一次跳变、一次组头补偿；
+        // 逐帧补偿与 reverseLayout 的钳位冲突太多，而用户要的是「不移动」而不是「有动画」。
+        AnimatedVisibility(visible = expanded, enter = fadeIn(), exit = fadeOut()) {
             // 组体：**无底色 + 左侧 2dp 竖线 + 缩进**，与「有底色 + 圆角的组头」形成父子层差
             //（v0.11.1 之前组体只是 4dp 缩进的裸 Column，跟组头看不出层级）。
             val lineColor = c.outline
@@ -3204,7 +3411,11 @@ private data class AnchorFrame(
     val scrolling: Boolean,
 )
 
-internal fun shouldFollowBottom(firstVisibleIndex: Int, offsetPx: Int): Boolean =
+/**
+ * 32px 容差的贴底判据：**只用于底部按钮 / 进度条这类展示口径**。自动贴底（mobile-r15 #2）不再用它，
+ * 一律走 `ScrollPos.atBottom`（index 0 且 offset 0）。
+ */
+internal fun shouldFollowBottom(firstVisibleIndex: Int, offsetPx: Int): Boolean =  // 展示口径（bar/按钮）
     firstVisibleIndex == 0 && offsetPx < FOLLOW_BOTTOM_SLOP_PX
 
 /**
@@ -3218,8 +3429,26 @@ internal fun topBarStatusText(statusText: String?, streaming: Boolean): String? 
 /**
  * 「加载更早」前的可见锚点（r11 F2）：第 [index] 项的 key、它当时的滚动偏移，以及当时的条目数。
  * 新页落地后按 [key] 找回新 index，再用同一个 [offsetPx] 还原，屏幕第一行内容不变。
+ *
+ * mobile-r15 §1.2：锚点带 [sessionId]（换会话作废）与 [pagesLoaded]（当时的分页计数）——
+ * `loadEarlier` 走 `reloadAllHistory` 分支时计数不增，旧锚点必须丢。
  */
-private data class PagingAnchor(val anchorKey: Any, val index: Int, val offsetPx: Int, val size: Int)
+internal data class PagingAnchor(
+    val anchorKey: Any,
+    val index: Int,
+    val offsetPx: Int,
+    val size: Int,
+    val sessionId: String?,
+    val pagesLoaded: Int,
+)
+
+/**
+ * 旧分页焦点还能不能用（mobile-r15 A5）：会话没变**且**真的加了一页（`olderPagesLoaded` 只增）。
+ * `reloadAllHistory` 全量重拉 / 空页时计数不变 ⇒ 旧锚点作废，否则它会在下一次分页把用户跳到别处。
+ */
+internal fun pagingAnchorAppliesTo(anchor: PagingAnchor?, sessionId: String?, olderPagesLoaded: Int): Boolean =
+    anchor != null && anchor.sessionId != null && anchor.sessionId == sessionId &&
+        olderPagesLoaded > anchor.pagesLoaded
 
 /**
  * r11 F2 分页焦点：列表是 reverseLayout（第 0 项 = 最底部），更早的一页插在**索引更大**

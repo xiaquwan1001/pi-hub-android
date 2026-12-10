@@ -2,6 +2,10 @@
 # B2 客户端静态验收：底栏 chip 单行横滑 + 插件面板三段语义 + LazyList key。
 # 用法：bash .pi/plans/mobile-r3/check-ui.sh
 # 退出码：0 全过 / 1 有 FAIL / 77 有 SKIP（无 FAIL）
+#
+# 计数（脚本自身维护，改断言就同步改这里）：编号 1–36 共 48 条（mobile-r3 / r6 / r7 / r9 / r10 /
+# r12 / r13 / r14，含 7b/10b–10e/22b/22c/23b/24b/24c/25b/26b 这些后缀条）+ mobile-r15 的 37/38 两条
+# = 50 条断言，最大编号 38。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -705,6 +709,125 @@ if [ -z "$missing" ]; then
   pass "36 地址编辑/添加整行宽+折行（不再被按钮挤成需要横向滚动）"
 else
   fail "36 地址编辑缺:$missing"
+fi
+
+# ---------- #37 展开锚定（mobile-r15 #1，诊断见 .pi/plans/mobile-r15/R1-EXPAND.md） ----------
+#     口径：reverseLayout 的吸附边在列表末端 ⇒ 组体长高时组头 y 减少 Δ；所以展开态必须上提到
+#     MessageList（滚出视口不丢）、组头要实测 y（不猜 scrollBy 符号）、高度动画改 fade 后定量补偿。
+#     AD3 修订：期望补偿量取「组体自身高度增长」（独立真源），实测组头位移只做合法性判据
+#     （|位移 - growth| ≤ max(4px, 2%×|growth|)）；最多两笔（主补偿 + 残差直接补），绝不循环。
+#     **禁止**视口比例阈值（旧的 |Δ| > 0.6×视口 ⇒ 坏值会把大组误判成不能补偿）。
+#     贴底不再 bail（PLAN 21:2x 修订后的 (C)）：同一条补偿即可，**不许**再用 contentPadding/reserve 特判。
+EXPAND="$REPO/app/src/main/java/dev/pi/hub/ExpandAnchor.kt"
+EXPAND_TEST="$REPO/app/src/test/java/dev/pi/hub/ExpandAnchorTest.kt"
+PROC2=$(mktemp)
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$PR" "$PROC2"' EXIT
+awk '/private fun ProcessItem\(/,/^\/\*\*$/' "$UI" > "$PROC2"
+missing=""
+[ -f "$EXPAND" ] || missing="$missing ExpandAnchor.kt"
+grep -qF 'internal fun expandCompensationPx(' "$EXPAND" 2>/dev/null || missing="$missing expandCompensationPx"
+grep -qF 'internal fun compensationSign(' "$EXPAND" 2>/dev/null || missing="$missing compensationSign"
+grep -qF 'internal fun expandCompensation(' "$EXPAND" 2>/dev/null || missing="$missing expandCompensation（单次定量计划）"
+grep -qF 'internal fun compensationScrollPx(' "$EXPAND" 2>/dev/null || missing="$missing compensationScrollPx（扣掉探针那 1px）"
+grep -qF 'internal fun probeCompensation(' "$EXPAND" 2>/dev/null || missing="$missing probeCompensation（探针结论）"
+# AD3：期望值 = 组体高度增长；实测组头位移只做合法性判据（不再拿视口比例当坏值阈值）
+grep -qF 'internal fun expandGrowthTolerancePx(' "$EXPAND" 2>/dev/null || missing="$missing expandGrowthTolerancePx（growth 判据容差）"
+grep -qF 'internal fun expandGrowthMatchesMeasured(' "$EXPAND" 2>/dev/null || missing="$missing expandGrowthMatchesMeasured（growth 判据）"
+grep -qF 'internal fun convergeCompensation(' "$EXPAND" 2>/dev/null || missing="$missing convergeCompensation（第二笔残差）"
+grep -qF 'internal fun secondCompensationOutcome(' "$EXPAND" 2>/dev/null || missing="$missing secondCompensationOutcome（第二笔裁决）"
+grep -qF 'ExpandCompensation.Rollback' "$EXPAND" 2>/dev/null || missing="$missing ExpandCompensation.Rollback（坏值回滚）"
+# 视口比例阈值一律不许回来（|Δ| > 0.6×视口 ⇒ 大组被误判成坏值 = 不补偿）
+grep -qE 'MAX_DELTA_RATIO|0\.6f \*|viewportPx' "$EXPAND" && missing="$missing ExpandAnchor 又出现视口比例阈值"
+# 旧闭环与贴底 bail 一律不许回来
+grep -qF 'compensationStep(' "$EXPAND" && missing="$missing ExpandAnchor 仍有逐帧闭环 compensationStep"
+grep -qF 'shouldClampCompensation' "$EXPAND" && missing="$missing ExpandAnchor 仍有贴底 bail shouldClampCompensation"
+grep -qF 'shouldClampCompensation' "$UI" && missing="$missing Ui 仍有贴底 bail shouldClampCompensation"
+# 不允许再用 contentPadding / reserve 换补偿余量（PLAN 修订后的 (C) 不走预留）
+grep -qE 'expandReserve|bottomReserve|reservePx' "$UI" && missing="$missing Ui 又出现展开预留(reserve)特判"
+grep -qE 'contentPadding = .*reserve' "$UI" && missing="$missing Ui 用 contentPadding 承载展开预留"
+# 展开态上提 + 组头实测 y + 单次补偿 + 回滚
+grep -qF 'val expandedGroups = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }' "$UI" || missing="$missing Ui:展开态未上提"
+grep -qF 'onGloballyPositioned { onHeaderTop(' "$UI" || missing="$missing Ui:组头无 onGloballyPositioned"
+grep -qF 'listState.scrollBy(compensationScrollPx(' "$UI" || missing="$missing Ui:无主补偿"
+grep -qF 'convergeCompensation(remaining' "$UI" || missing="$missing Ui:无第二笔残差补偿"
+grep -qF 'secondCompensationOutcome(c.px, residual)' "$UI" || missing="$missing Ui:第二笔后未裁决回滚"
+grep -qF 'snapshotFlow { listState.isScrollInProgress }.first { !it }' "$UI" || missing="$missing Ui:未等滚动停稳再测"
+grep -qF 'snapshotFlow { groupHeight[key] }.first { it != null && it != h0 }' "$UI" || missing="$missing Ui:未等组体高度真的变化"
+grep -qF 'val groupHeight = remember(st.currentId) { mutableStateMapOf<Long, Int>() }' "$UI" || missing="$missing Ui:无组体高度表"
+grep -qF '.onGloballyPositioned { onGroupHeight(it.size.height) }' "$UI" || missing="$missing Ui:过程组容器未测高度"
+grep -qF 'runCatching { listState.scrollToItem(restore.index, restore.offsetPx) }' "$UI" || missing="$missing Ui:坏值未回滚到 toggle 前 scrollPos"
+grep -qF 'expandJob.value?.cancel()' "$UI" || missing="$missing Ui:连点/新触摸未作废上一笔补偿"
+# expanding 期间阅读锚点 Restore 必须整段跳过（不只 following）
+grep -qF 'if (expanding.value) {' "$UI" || missing="$missing Ui:expanding 期间未跳过锚点 Restore"
+# 高度动画必须已经换成 fade（同组头 y 口径下不允许逐帧高度动画）
+grep -qE 'expandVertically|shrinkVertically' "$PROC2" && missing="$missing ProcessItem 仍有高度动画"
+grep -qF 'AnimatedVisibility(visible = expanded, enter = fadeIn(), exit = fadeOut())' "$PROC2" || missing="$missing ProcessItem 未改 fade"
+# 三处入口统一走 onToggleGroup(key)：组头点击 + 底部「收起过程」，思考正文经 collapse 同一入口
+n_toggle=$(grep -cF 'onToggleGroup(group.key)' "$PROC2")
+[ "${n_toggle:-0}" -ge 2 ] || missing="$missing onToggleGroup 入口=$n_toggle<2"
+grep -qF 'onCollapse = collapse' "$PROC2" || missing="$missing 思考正文未走同一入口"
+grep -qE 'override = !expanded|override = false' "$PROC2" && missing="$missing ProcessItem 仍有本地 override 状态"
+if [ -f "$EXPAND_TEST" ]; then
+  n_exp=$(grep -c '@Test' "$EXPAND_TEST")
+  [ "${n_exp:-0}" -ge 12 ] || missing="$missing ExpandAnchorTest @Test=$n_exp<12"
+  for t in '组头被顶上去 Δ 就补 Δ' '展开与折叠对称' '容差内不动就不滚' 'growth=2898' 'growth 与实测差 200' '贴底实测样本' 'converge(remaining=50)' 'remaining=-3' 'residual 增大' '1px 探针' 'Stuck' '探针那 1px'; do
+    grep -qF "$t" "$EXPAND_TEST" || missing="$missing 单测:$t"
+  done
+else
+  missing="$missing ExpandAnchorTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#37 展开锚定（展开态上提 / 组头实测 y / fade + growth 判据 + 最多两笔定量补偿 / 贴底同一条路，单测 $n_exp 条）"
+else
+  fail "#37 展开锚定缺:$missing"
+fi
+
+# ---------- #38 自动贴底闸门（mobile-r15 #2，诊断见 .pi/plans/mobile-r15/R2-SCROLL.md） ----------
+#     口径：跟随闸门是唯一裁决者 —— following=false 时只有「用户自己发送」与「本会话首次落位」
+#     （一次性）允许贴底；32px 容差不许穿进自动贴底；MessageList 内只留 requestSnapBottom 一个出口。
+GATE="$REPO/app/src/main/java/dev/pi/hub/FollowGate.kt"
+GATE_TEST="$REPO/app/src/test/java/dev/pi/hub/FollowGateTest.kt"
+missing=""
+[ -f "$GATE" ] || missing="$missing FollowGate.kt"
+grep -qF 'internal enum class SnapReason' "$GATE" 2>/dev/null || missing="$missing SnapReason"
+for r in 'ExplicitSend' 'FirstPlace' 'Follow'; do
+  grep -qF "    $r," "$GATE" 2>/dev/null || missing="$missing SnapReason.$r"
+done
+grep -qF 'fun onUserScroll(pos: ScrollPos, movedTowardsNew: Boolean)' "$GATE" 2>/dev/null || missing="$missing onUserScroll"
+grep -qF 'fun shouldSnap(reason: SnapReason): Boolean' "$GATE" 2>/dev/null || missing="$missing shouldSnap"
+grep -qF 'fun onEnter(sessionId: String?)' "$GATE" 2>/dev/null || missing="$missing onEnter"
+grep -qF 'fun onExplicitSend()' "$GATE" 2>/dev/null || missing="$missing onExplicitSend"
+grep -qF 'val atBottom: Boolean get() = lastPos?.atBottom == true' "$GATE" 2>/dev/null || missing="$missing 精确贴底口径"
+# 单一出口：定义 1 处；调用点覆盖 发送 / 首次落位 / 回前台 / 流式跟随
+n_def=$(grep -cF 'fun requestSnapBottom(reason: SnapReason)' "$UI")
+n_call=$(grep -cF 'requestSnapBottom(SnapReason.' "$UI")
+[ "$n_def" = "1" ] || missing="$missing requestSnapBottom 定义=$n_def≠1"
+[ "${n_call:-0}" -ge 4 ] || missing="$missing requestSnapBottom 调用=$n_call<4"
+# 旧启发式一律不许回来
+grep -qF 'atBottom = true' "$UI" && missing="$missing 仍有 atBottom=true 硬编码"
+grep -qF 'snappedFor' "$UI" && missing="$missing 仍有 snappedFor 去重"
+n_auto=$(grep -cF 'shouldAutoSnap(' "$UI")
+[ "${n_auto:-0}" -eq 0 ] || missing="$missing 自动贴底仍走 shouldAutoSnap（$n_auto 处）"
+# F/G 过闸 + 分页锚点按会话/按页计数作废
+grep -qF 'if (!gate.following)' "$UI" || missing="$missing 锚点/分页未过闸"
+grep -qF 'internal fun pagingAnchorAppliesTo(' "$UI" || missing="$missing pagingAnchorAppliesTo"
+grep -qF '!pagingAnchorAppliesTo(anchor, st.currentId, st.olderPagesLoaded)' "$UI" || missing="$missing 分页锚点未带 sessionId/计数"
+# 闸门活在 MessageList 外面（卸载重挂不重置）
+grep -qF 'val followGate = rememberSaveable(st.currentId, saver = FollowGateSaver) { FollowGate() }' "$UI" \
+  || missing="$missing 闸门未提到 MainScreen"
+if [ -f "$GATE_TEST" ]; then
+  n_gate=$(grep -c '@Test' "$GATE_TEST")
+  [ "${n_gate:-0}" -ge 7 ] || missing="$missing FollowGateTest @Test=$n_gate<7"
+  for a in 'A1 ' 'A2 ' 'A3 ' 'A4 ' 'A5 '; do
+    grep -qF "fun \`$a" "$GATE_TEST" || missing="$missing 单测:$a"
+  done
+else
+  missing="$missing FollowGateTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#38 自动贴底闸门（唯一出口 requestSnapBottom / following=false 只准 explicit+一次性首次落位 / 无 atBottom 硬编码与 snappedFor，单测 $n_gate 条）"
+else
+  fail "#38 自动贴底闸门缺:$missing"
 fi
 
 rm -f "$UI_ALL"

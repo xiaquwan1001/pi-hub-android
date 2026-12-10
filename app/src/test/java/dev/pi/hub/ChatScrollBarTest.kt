@@ -65,7 +65,7 @@ class ChatScrollBarTest {
     }
 
     @Test
-    fun `nearestSegmentIndex 吸附最近的段首`() {
+    fun `nearestSegmentIndex 只给预览挑最近的轮首（不参与落点）`() {
         val segments = listOf(
             ScrollSegment(index = 1, startPxFromBottom = 100f, preview = "新"),
             ScrollSegment(index = 3, startPxFromBottom = 200f, preview = "中"),
@@ -76,25 +76,6 @@ class ChatScrollBarTest {
         assertEquals(3, nearestSegmentIndex(segments, 260f))
         assertEquals(7, nearestSegmentIndex(segments, 5_000f))
         assertEquals(-1, nearestSegmentIndex(emptyList(), 123f))
-    }
-
-    @Test
-    fun `手指 y 映射到距底部的目标位置（0=最旧，轨道底部=最新）`() {
-        assertEquals(800f, targetFromBottomPx(fingerY = 0f, railHeightPx = 100f, contentPx = 1000f, viewportPx = 200f))
-        assertEquals(-200f, targetFromBottomPx(fingerY = 100f, railHeightPx = 100f, contentPx = 1000f, viewportPx = 200f))
-        // 越界钳位：轨道外的手指按端点算。
-        assertEquals(800f, targetFromBottomPx(-40f, 100f, 1000f, 200f))
-        assertEquals(0f, targetFromBottomPx(fingerY = 50f, railHeightPx = 0f, contentPx = 1000f, viewportPx = 200f))
-    }
-
-    @Test
-    fun `segmentIndexForFinger 拖到顶吸最旧段首、拖到底吸最新段首`() {
-        val msgs = listOf(msg("user", "第一问"), msg("assistant", "答一"), msg("user", "第二问"), msg("assistant", "答二"))
-        val reversed = buildDisplayItems(msgs, streaming = false).asReversed()
-        val layout = layoutScrollSegments(reversed, reversed.associate { it.key to 100f })
-        // content 400，viewport 50：轨道顶部 → target = 350，吸 Σ<=3=400 那段（最旧）；底部 → -50，吸 200 那段（最新）。
-        assertEquals(3, segmentIndexForFinger(layout, fingerY = 0f, railHeightPx = 100f, viewportPx = 50f))
-        assertEquals(1, segmentIndexForFinger(layout, fingerY = 100f, railHeightPx = 100f, viewportPx = 50f))
     }
 
     @Test
@@ -128,19 +109,63 @@ class ChatScrollBarTest {
         assertEquals("第二行是正文", previewOf(DisplayItem.Single(multi)))
     }
 
-    // seek 补偿距离（S2 真机修复的纯函数部分）：短消息为负、超长消息为正、等高为 0。
-    @Test
-    fun `seekDeltaPx 短消息为负（往新的方向回退视口高-气泡高）`() {
-        assertEquals(200f - 1900f, seekDeltaPx(200f, 1900f), 0.001f)
+    // ---------- chat-scroll-r2：去吸附，手指位移线性映射到内容位移 ----------
+
+    private fun linearLayout(segments: List<ScrollSegment> = emptyList()): ScrollLayout {
+        val rows = List(10) { 300f }
+        return ScrollLayout(segments, rows, rows.sum())
     }
 
     @Test
-    fun `seekDeltaPx 超长消息为正（再往旧的方向推）`() {
-        assertEquals(3000f - 1900f, seekDeltaPx(3000f, 1900f), 0.001f)
+    fun `dragScrollOffset 线性映射：fingerY 等差 ⇒ 目标偏移等差（误差小于 1px）`() {
+        val layout = linearLayout()
+        val rail = 1_000f
+        val viewport = 600f
+        // p = y/rail，o = (1-p)*content - viewport；content = 3000 ⇒ 每 100px 手指 = 300px 内容。
+        val o20 = dragScrollOffset(layout, 200f, rail, viewport)
+        val o30 = dragScrollOffset(layout, 300f, rail, viewport)
+        val o40 = dragScrollOffset(layout, 400f, rail, viewport)
+        assertEquals(1_800f, o20, 0.01f)
+        assertEquals(300f, o20 - o30, 1f)
+        assertEquals(300f, o30 - o40, 1f)
+        // 窗口块 top = 1 - (o + viewport)/content 恒等于 p（线性手感的直接体现）。
+        listOf(150f, 350f, 550f, 750f).forEach { y ->
+            val top = 1f - (dragScrollOffset(layout, y, rail, viewport) + viewport) / layout.contentPx
+            assertEquals(y / rail, top, 0.001f)
+        }
     }
 
     @Test
-    fun `seekDeltaPx 与视口等高为 0`() {
-        assertEquals(0f, seekDeltaPx(1900f, 1900f), 0.001f)
+    fun `dragScrollOffset 与段集合无关：换另一组 segments 或空列表，同一 fingerY 结果不变`() {
+        val withSegments = linearLayout(
+            listOf(
+                ScrollSegment(index = 1, startPxFromBottom = 500f, preview = "甲"),
+                ScrollSegment(index = 5, startPxFromBottom = 1_800f, preview = "乙"),
+            ),
+        )
+        val otherSegments = linearLayout(
+            listOf(ScrollSegment(index = 3, startPxFromBottom = 2_400f, preview = "丙")),
+        )
+        val noSegments = linearLayout(emptyList())
+        listOf(0f, 137f, 412f, 800f, 1_000f).forEach { y ->
+            val expected = dragScrollOffset(withSegments, y, 1_000f, 600f)
+            assertEquals(expected, dragScrollOffset(otherSegments, y, 1_000f, 600f), 0.0001f)
+            assertEquals(expected, dragScrollOffset(noSegments, y, 1_000f, 600f), 0.0001f)
+        }
+    }
+
+    @Test
+    fun `dragScrollOffset 端部钳位：p≤0 到最旧、p≥1 到底、越界不抛`() {
+        val layout = linearLayout()
+        val viewport = 600f
+        val oldest = layout.contentPx - viewport // 2400 = 最旧端
+        assertEquals(oldest, dragScrollOffset(layout, -500f, 1_000f, viewport), 0.01f)
+        assertEquals(oldest, dragScrollOffset(layout, 0f, 1_000f, viewport), 0.01f)
+        assertEquals(0f, dragScrollOffset(layout, 5_000f, 1_000f, viewport), 0.01f)
+        assertEquals(0f, dragScrollOffset(layout, 1_000f, 1_000f, viewport), 0.01f)
+        // 轨道高 0 / 内容空 / 视口比内容还高：都给 0，不抛（coerceIn 的 min > max 也要挡住）。
+        assertEquals(0f, dragScrollOffset(layout, 500f, 0f, viewport), 0.01f)
+        assertEquals(0f, dragScrollOffset(ScrollLayout(emptyList(), emptyList(), 0f), 500f, 1_000f, viewport), 0.01f)
+        assertEquals(0f, dragScrollOffset(layout, 0f, 1_000f, 5_000f), 0.01f)
     }
 }

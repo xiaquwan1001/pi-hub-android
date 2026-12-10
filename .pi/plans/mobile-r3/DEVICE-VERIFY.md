@@ -1,3 +1,5 @@
+> **设备口径（2026-12-09 起）**：安卓模拟器已全部退役（AVD/system-images/emulator 包已删，`~/bin/avd` 只打退役提示 exit 3）。本文中 `emulator-5554/5556`、`a34/a35/median-ui/pihub-a35` 均为**历史记录**，不可再复现；现行唯一测试设备 = 真机 P40 Pro `MDX5T20730009849`（Android 12 / SDK 31），跨项目先用 `dev-lease`。高版本安卓用例登记在 `android-test-ledger`。
+
 # 真机验收 · B3（第三轮）
 
 - 时间：2026-12-05 12:40–13:40
@@ -740,6 +742,7 @@ tappable/caption` 全 0），`bottomNavInset()` 只会走「48dp 兜底」那一
 `pi-hub-android/app/build/outputs/apk/debug/app-debug.apk`
 交付构建 sha256 `c4a33365f70a5a2d706cd7a8082a686f3f77e16e41aa7d262c0c27a5850f278b`（18 952 240 B，
 `versionName 0.15.2` debug 包，已安装并复验抽屉/截断提示 ×/会话列表）；
+**L0 注（2026-12-09）**：#9 收口后重打包的是 `3738dbd4…`（18 951 625 B），正式包一律以 CI release 资产为准，本节 sha 仅作当时取证。
 下面这些截图取自功能等价的上一构建 `230dfd62…54`（18 952 482 B，唯一差异是删掉了一个不再被调用的
 `AppViewModel.exportCurrent()`，与本文任何一条验收无关）。hub `192.168.42.97:6768`（本机 pi-hub 工作树）。
 截图目录 `/tmp/pi-hub-ui-r14/`（`r14-NN-*.png`）。测量一律 `adb -s MDX5T20730009849 shell uiautomator dump`
