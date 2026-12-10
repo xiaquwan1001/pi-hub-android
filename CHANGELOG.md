@@ -16,6 +16,20 @@
   （预置首屏 13 条 + 更早页 13 条，断言展示层 key 两两不同且正负分区）。
 - 真机（P40 Pro）：该会话开→翻到顶→再开三轮，无 FATAL；`check-ui.sh` 0 fail。
 
+## v0.17.2 — 2026-12-09（versionCode 27）
+
+**展开锚定改成单笔定量 + 贴底所有权收敛到 FollowGate**
+
+- 展开组头不再「探针定号 + 最多 4 次 scrollBy」：量一次 Δ、滚一笔、不再修正；`|Δ| > 0.6×视口` 或探针没推动
+  组头 ⇒ 回滚到 toggle 前位置并放弃。`expanding` 期间阅读锚点与自动贴底整段跳过（进度条采样同样跳过）。
+- 删掉「贴底就放弃补偿」的 bail：贴底与屏中部走同一条单次补偿（不再留组头上移 Δ）。
+- 贴底所有权从 `MessageList` 本地闭包提到 `FollowGate`（纯类）+ `MainScreen` 持有：全列表只剩
+  `requestSnapBottom(reason)` 一个滚动出口，`atBottom = true` 硬编码与 `snappedFor/token` 去重已删。
+- 单测 **382 / 0 失败**（新增 `FollowGateTest` 8 条 + `ExpandAnchorTest` 6 条）；`check-ui.sh` 50 条断言
+  fails=0（含新增 #37/#38）。
+- **真机已知项（未修，本轮不改）**：`mobile-r15/DEVICE-VERIFY.md` 里 C（超大思考组展开后组头被顶出视口）
+  与 D-1（贴底刚滑完未静置就点组头，这一次没补偿）两条仍 FAIL，按「计数口径诚实」保留在报告里。
+
 ## v0.17.1 — 2026-12-08（versionCode 26）
 
 **进度条吸附闭环 + 手势级「不拽回底部」+ 真机验收落地**
