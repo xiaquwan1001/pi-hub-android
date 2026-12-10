@@ -65,3 +65,128 @@ internal fun resolvePrependAnchorIndex(items: List<DisplayItem>, anchorKey: Any?
     } else {
         items.indexOfFirst { it.key == anchorKey }
     }
+
+/** 尾部「加载更早」占位行的展示 key（不在 `items` 里，所以分页锚点用它当非数字回落值）。 */
+internal const val MORE_HISTORY_KEY = "more-history"
+
+/**
+ * 更早一页落地后的落点（PLAN §0.2 ⑤ 的**唯一**一次改滚动）与判据，纯函数（单测 `PagingPrependTest`）。
+ *
+ * 锚点记的是「触发加载那一帧的 `LazyListState.firstVisibleItemIndex` + `firstVisibleItemScrollOffset`」，
+ * 落地后再拿当前这两个量跟它比：还在锚点附近才纠一次，用户已经自己滑走就认他的落点。
+ * 结果里的四个数同时供 `PAGE_LAND` 审计日志用（真机取证要 resolved/target/reposition）。
+ */
+internal data class PrependLanding(
+    /** 锚点消息 key 在落地后列表里的下标（-1 = 找不到，退回按条数推下标）。 */
+    val resolved: Int,
+    /** 目标行（按消息 key 找回，或按插入条数推算）。 */
+    val target: Int,
+    /** 是否纠一次。 */
+    val reposition: Boolean,
+    /** 纠偏用的 `scrollToItem` 偏移（与 `firstVisibleItemScrollOffset` 同口径，恒 ≥ 0）。 */
+    val offsetPx: Int,
+)
+
+internal fun planPrependLanding(
+    items: List<DisplayItem>,
+    anchor: PagingAnchor,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+): PrependLanding {
+    val resolved = resolvePrependAnchorIndex(items, anchor.anchorKey)
+    val target = if (resolved >= 0) resolved else anchorAfterPrepend(anchor.index, items.size - anchor.size)
+    val reposition = target in items.indices && shouldRepositionAfterPrepend(
+        resolvedIndex = resolved,
+        currentIndex = firstVisibleItemIndex,
+        currentOffsetPx = firstVisibleItemScrollOffset,
+        anchorOffsetPx = anchor.offsetPx,
+    )
+    return PrependLanding(resolved, target, reposition, anchor.offsetPx.coerceAtLeast(0))
+}
+
+/**
+ * `history?around=<entryId>` 的一页并进已加载列表的**纯计划**（r5 §0.1 的「跳转必须能触发懒加载」，
+ * 单测 `PagingPrependTest`）。
+ *
+ * 口径与 `AppViewModel.applyOlderPage` 一致：
+ * - **已有条目的 key 一个不变**（LazyColumn 不重建它们，展开态/滚动位置都不跳）；
+ * - 新条目按 `entryId` 去重、按**页内顺序**插到对应位置，key 由 [nextKey] 现场分配（保证唯一即可，
+ *   列表顺序由返回的列表本身决定，不看 key 大小）；
+ * - 页面与已加载区**没有交集**（`placeOlder = true`，跳到很久以前的刻度）：整段前置；
+ *   `placeOlder = false`（跳到比已加载区更新的位置）则整段后置。
+ *
+ * [AroundPlan.added] = 0 表示整页都是重复内容（列表不用动）；[AroundPlan.gap] 表示这一页与已加载区
+ * 中间还缺着没加载的消息（调用方应提示，别假装连续）。
+ */
+internal data class AroundPlan(
+    val messages: List<ChatMessage>,
+    val added: Int,
+    /** 补上了比已加载区**更旧**的内容（调用方据此更新 `historyTruncated`）。 */
+    val extendsOlder: Boolean,
+    /** 与已加载区不相邻（中间缺着没加载的消息）。 */
+    val gap: Boolean,
+)
+
+internal fun planAroundMerge(
+    existing: List<ChatMessage>,
+    page: List<ChatMessage>,
+    placeOlder: Boolean,
+    nextKey: () -> Long,
+): AroundPlan {
+    if (page.isEmpty()) return AroundPlan(existing, 0, false, false)
+    if (existing.isEmpty()) {
+        val fresh = page.map { it.copy(key = nextKey()) }
+        return AroundPlan(fresh, fresh.size, extendsOlder = placeOlder, gap = false)
+    }
+    val existingIndexByEntry = HashMap<String, Int>()
+    existing.forEachIndexed { index, msg -> msg.entryId?.let { existingIndexByEntry[it] = index } }
+    val anchorCount = page.count { it.entryId?.let { id -> id in existingIndexByEntry } == true }
+    if (anchorCount == 0) {
+        // 完全不相交：按 placeOlder 整段放前面 / 后面，并如实标出「与已加载区中间缺着」。
+        val fresh = page.map { it.copy(key = nextKey()) }
+        val merged = if (placeOlder) fresh + existing else existing + fresh
+        return AroundPlan(merged, fresh.size, extendsOlder = placeOlder, gap = true)
+    }
+    val out = ArrayList<ChatMessage>(existing.size + page.size)
+    var cursor = 0
+    var added = 0
+    var buffered = ArrayList<ChatMessage>()
+    page.forEach { msg ->
+        val target = msg.entryId?.let { existingIndexByEntry[it] }
+        if (target != null && target >= cursor) {
+            // 锚点之前的条目（已加载区里没被页覆盖的那几条）先原样抄过来
+            for (j in cursor until target) out += existing[j]
+            buffered.forEach { out += it }
+            buffered = ArrayList()
+            out += existing[target]
+            cursor = target + 1
+        } else if (target == null) {
+            // 页里的新条目：按页内顺序缓冲，等下一个锚点到达时插到它**前面**
+            buffered += msg.copy(key = nextKey())
+            added++
+        }
+        // target != null 且已抄过（页序回退）：跳过，绝不重复插入
+    }
+    for (j in cursor until existing.size) out += existing[j]
+    buffered.forEach { out += it }
+    // 合并后最旧的那条换成了页里的新条目 ⇒ 这次补上了「更旧」的内容。
+    val extendsOlder = out.isNotEmpty() && existing.isNotEmpty() && out.first() !== existing.first()
+    return AroundPlan(out, added, extendsOlder, gap = false)
+}
+
+/**
+ * [AppViewModel.sessionRaw] 对应的原始历史合并：只保证**不重复 + 大方向顺序**
+ * （精确相对位置由 [planAroundMerge] 在 `messages` 那一侧决定）。[placeOlder] = 整段比已加载区更旧。
+ */
+internal fun mergeRawAround(
+    existing: List<String>,
+    page: List<String>,
+    placeOlder: Boolean,
+    idOf: (String) -> String? = ::rawEntryId,
+): List<String> {
+    if (page.isEmpty()) return existing
+    val known = existing.mapNotNull(idOf).toHashSet()
+    val fresh = page.filter { raw -> idOf(raw)?.let { it !in known } ?: true }
+    if (fresh.isEmpty()) return existing
+    return if (placeOlder) fresh + existing else existing + fresh
+}

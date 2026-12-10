@@ -5,6 +5,19 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.17.7 — 2026-12-10（versionCode 32）
+
+**进度条改「全会话检查点」（按次数均分）+ 懒加载不再抢焦点**
+
+- **刻度覆盖整个会话**：改用服务端新接口 `GET /v1/sessions/:id/marks`（整会话检查点），不再只画「已加载页」里的轮首；
+  位置按**序号**均分（`markRatio(k,n)=(k+0.5)/n`），短内容不再把触点挤在一起。窗口块由「首/末可见刻度序号」算。
+- **拖到没加载过的检查点也会跳**：目标不在已加载区 ⇒ 先 `GET /v1/sessions/:id/history?around=<entryId>&limit=` 取回邻域再滚过去
+  （`404 unknown_entry` 给提示并重拉刻度）；拖动会关跟随闸，避免被阅读锚点/流式增量拽回。
+- **上翻加载更早不再跳焦点**：阅读锚点的 Restore 只在「已知成因」帧内发（`anchorAction(following, cause)`），`following==true` 时只做 Rebase，
+  不再因为任意高度变化把首条可见消息硬拽回旧偏移。
+- **过程组 key 按轮稳定**（`processGroupKey(turnKey, 轮内序号)`）：同轮新消息落地/前置不再换 key，避免整行重建导致展开态丢失与高度突变。
+- 单测 418/418；`chat-scroll-r2 --lane android` fails=0、`check-ui.sh` fails=0。真机取证待有 hub 会话的窗口补（`logcat -s PiScrollR2` 的 `PAGE_LAND`）。
+
 ## v0.17.6 — 2026-12-10（versionCode 31）
 
 **右侧进度条区分「用户发言」与「AI 正式回答」**

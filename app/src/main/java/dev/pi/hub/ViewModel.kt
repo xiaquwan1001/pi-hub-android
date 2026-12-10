@@ -251,6 +251,13 @@ data class UiState(
      * 全量重拉（[reloadAllHistory]，key 会重排）不算一页，不参与锚点恢复。
      */
     val olderPagesLoaded: Int = 0,
+    /**
+     * 会话**全局**检查点（`GET /v1/sessions/:id/marks`，PLAN r5 §0.1）：右侧进度条刻度的唯一真源，
+     * 与客户端已加载多少页无关。空 = 老 hub / 还没拉到 ⇒ 进度条降级到已加载区刻度（轨道顶端超小点）。
+     */
+    val marks: List<ChatMark> = emptyList(),
+    /** 服务端只给了扫描窗口内的刻度（超大会话）：进度条标注「旧刻度缺失」。 */
+    val marksTruncated: Boolean = false,
     /** 导出完成、待分享的本地 HTML 路径。 */
     val shareFile: String? = null,
     val exporting: Boolean = false,
@@ -399,6 +406,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var sessionRaw = ArrayList<String>()
     /** 更早一页的 key 上界：新一页的 key 落在 `[floor-size, floor)`，已有条目的 key 不变。 */
     private var olderKeyFloor = OLDER_KEY_BASE
+    /** 正在为哪个刻度拉 `history?around=`（同一目标不重复拉，拖动会连着发很多次同一个 entryId）。 */
+    @Volatile
+    private var loadingAroundEntry: String? = null
     /**
      * 当前会话的已发附件索引：「用户正文键」→ 该条消息的附件（mobile-r13 #3/#4）。
      * 内存权威，跟 [SessionCache] 一起持久化；[applyEvent] 的 `user_message` 升级与历史重载都读它。
@@ -1318,6 +1328,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 historyTruncated = false,
                 loadingMoreHistory = false,
                 historyFromCache = false,
+                // 刻度是**全局**的（服务端 marks）：换会话必须清掉，否则会拿上一个会话的刻度去映射
+                marks = emptyList(),
+                marksTruncated = false,
                 error = null,
                 showSettings = false,
                 activeCwd = cwd ?: it.activeCwd,
@@ -1335,6 +1348,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshSessions()
         refreshThinking(session.id)
         refreshStats(session.id)
+        refreshMarks(session.id)
         refreshCommands()
         maybePruneCache()
         sessionRaw = ArrayList()
@@ -1476,6 +1490,88 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 兼容旧入口名（历史按钮曾经直呼全量重拉）。 */
     fun loadFullHistory() = loadEarlier()
+
+    /**
+     * 拉会话的**全局刻度**（`/v1/sessions/:id/marks`，PLAN r5 §1.1）：右侧进度条刻度的唯一真源。
+     * 失败（老 hub 404 / 断网）保持旧值不报错 —— 进度条会降级到已加载区刻度并在 UI 上标识。
+     */
+    fun refreshMarks(id: String) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().marks(id) }
+            }
+            if (_state.value.currentId != id) return@launch
+            result.onSuccess { page ->
+                _state.update { it.copy(marks = page.marks, marksTruncated = page.truncated) }
+            }
+        }
+    }
+
+    /**
+     * 进度条跳到了**还没加载**的刻度（PLAN r5 §0.1 的「必须能触发懒加载」）：按位置拉
+     * `history?around=<entryId>&limit=` 并把邻域并进 [UiState.messages]，落地后进度条按 entryId 补一次滚动。
+     *
+     * `404 unknown_entry` ⇒ 提示「该检查点已不存在」并重拉刻度（服务端已没有这一条，时刻表过期了）。
+     */
+    fun loadAround(entryId: String) {
+        val id = _state.value.currentId ?: return
+        if (entryId.isBlank() || loadingAroundEntry == entryId) return
+        loadingAroundEntry = entryId
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().historyAround(id, entryId, HISTORY_PAGE) }
+            }
+            if (_state.value.currentId != id) return@launch
+            loadingAroundEntry = null
+            val page = result.getOrNull()
+            if (page == null) {
+                val err = result.exceptionOrNull()
+                val code = (err as? HubHttpException)?.errorCode
+                warn(
+                    if (code == "unknown_entry") "该检查点已不存在，正在刷新刻度"
+                    else "跳到该检查点失败：${err?.message ?: "未知错误"}",
+                )
+                if (code == "unknown_entry") refreshMarks(id)
+                return@launch
+            }
+            if (page.raw.isEmpty()) return@launch
+            applyAroundPage(id, page)
+        }
+    }
+
+    /**
+     * `around` 一页并进已加载列表。口径与 [applyOlderPage] 一致：**已有条目的 key 一个不变**
+     * （LazyColumn 不重建它们，展开态/滚动位置都不跳），新条目按 entryId 去重后按页内顺序插入。
+     */
+    private fun applyAroundPage(id: String, page: HubApi.HistoryPage) {
+        val st = _state.value
+        val parsed = attachUserAttachments(parseHistoryMessages(page.raw, 1L), sentAttachments)
+        // 已加载区是「从尾部往前的连续一段」⇒ 它的全局起点可由 `total - 已加载条数` 估出来。
+        // 页面整段都落在这之前、且与已加载区没有交集 ⇒ 走「整段前置」（跳到很久以前的刻度，最常见）。
+        val loadedStart = (page.total - sessionRaw.size).coerceAtLeast(0)
+        val pageStart = page.anchorIndex ?: loadedStart
+        val pageEnd = pageStart + page.raw.size
+        val loadedIds = sessionRaw.mapNotNull(::rawEntryId).toHashSet()
+        val overlaps = page.raw.any { raw -> rawEntryId(raw)?.let { it in loadedIds } == true }
+        val placeOlder = sessionRaw.isEmpty() || (!overlaps && pageEnd < loadedStart)
+        val plan = planAroundMerge(
+            existing = st.messages,
+            page = parsed,
+            placeOlder = placeOlder,
+            nextKey = { nextKey.getAndIncrement() },
+        )
+        if (plan.added == 0) return
+        val hasMore = if (plan.extendsOlder) page.hasOlder ?: st.historyTruncated else st.historyTruncated
+        sessionRaw = ArrayList(mergeRawAround(sessionRaw, page.raw, placeOlder))
+        _state.update {
+            it.copy(
+                messages = plan.messages,
+                historyTruncated = hasMore,
+                historyFromCache = false,
+            )
+        }
+        saveCache(id, sessionRaw, hasMore, sessionRaw.size)
+    }
 
     /* --------------------------- 会话本地缓存 --------------------------- */
 
@@ -4150,11 +4246,11 @@ internal sealed interface DisplayItem {
 
 /**
  * 一段中间过程（参考 paseo）：思考 + 中间工具调用/输出整段折叠成**一个**标签。
- * `key` 取组内首条消息的 key（LazyColumn 稳定 key）；`active` = 这段还在长（流式中且是列表尾部）。
+ * `key` 见 [processGroupKey]（LazyColumn 稳定 key）；`active` = 这段还在长（流式中且是列表尾部）。
  * 只影响展示：messages 本身一条不丢，分叉/分享/选择仍按原消息走。
  */
 internal data class ProcessGroup(
-    /** LazyColumn 稳定 key：**负数命名空间**（`-首条消息 key`），与 `DisplayItem.Single` 的正数消息 key
+    /** LazyColumn 稳定 key（[processGroupKey]）：**负数命名空间**，与 `DisplayItem.Single` 的正数消息 key
      * 不可能撞车——正文非空的 assistant 会同时出现在组里（只贡献思考）和组外（正文），两边 key 都取自它。 */
     val key: Long,
     val messages: List<ChatMessage>,
@@ -4164,6 +4260,19 @@ internal data class ProcessGroup(
     /** 该组所属轮的 key（轮首条消息 key）：轮次多选/分享按轮走，不能拿组 key 去查。 */
     val turnKey: Long = 0L,
 )
+
+/**
+ * 过程组的 LazyColumn 稳定 key（PLAN r5 §0.2 / AUDIT S1'「组 key 不稳定是唯一结构性跳源」）。
+ *
+ * 组身份 = 「哪一轮 + 轮内第几段」，两者都**不随内容增减而变**：
+ * - 旧口径 `key = -pending.first().key`（组内首条消息 key）：更早一页并进当前组时首条换成更旧的那条
+ *   ⇒ key 变 ⇒ 行被销毁重建、`AnimatedVisibility` 重新展开、高度突变（「退一整轮」的根因之一）；
+ * - 「组内最新一条」同样不行：同一轮里再接一条工具/思考就又换 key（流式期间每来一条都换）。
+ *
+ * 编码：`-((turnKey shl 10) or 轮内序号)`——低价 10 bit 给轮内序号（同一轮最多 1024 段，远超实际），
+ * 高位保持轮与轮之间不相交；负数命名空间保证与消息 key 不撞。
+ */internal fun processGroupKey(turnKey: Long, ordinalInTurn: Int): Long =
+    -((turnKey shl 10) or (ordinalInTurn.toLong() and 0x3FF))
 
 /**
  * 消息列表 → 展示条目（纯函数，单测在 `ProcessGroupTest`）。
@@ -4177,6 +4286,8 @@ internal fun buildDisplayItems(messages: List<ChatMessage>, streaming: Boolean):
     val pending = ArrayList<ChatMessage>()
     val lastKey = messages.lastOrNull()?.key
     var turnKey = messages.firstOrNull()?.key ?: 0L
+    // 轮内第几段过程组（PLAN r5 §0.2 的稳定 key）：同一轮可以有多个组，光靠 turnKey 会撞 key。
+    var turnOrdinal = 0
 
     fun flush() {
         if (pending.isEmpty()) return
@@ -4189,7 +4300,7 @@ internal fun buildDisplayItems(messages: List<ChatMessage>, streaming: Boolean):
         }
         out += DisplayItem.Process(
             ProcessGroup(
-                key = -pending.first().key,
+                key = processGroupKey(turnKey, turnOrdinal),
                 messages = pending.toList(),
                 toolCount = pending.count { it.role == "tool" },
                 reasoningCount = pending.count { it.reasoning.isNotBlank() },
@@ -4197,11 +4308,17 @@ internal fun buildDisplayItems(messages: List<ChatMessage>, streaming: Boolean):
                 turnKey = turnKey,
             )
         )
+        turnOrdinal++
         pending.clear()
     }
 
     messages.forEach { msg ->
-        if (msg.role == "user") turnKey = msg.key
+        if (msg.role == "user") {
+            // 先把上一轮的过程组收尾（用**上一轮**的 turnKey），再开新轮：顺序反了组会拿到下一轮的轮 key。
+            flush()
+            turnKey = msg.key
+            turnOrdinal = 0
+        }
         when {
             // 工具调用 / 工具输出：折叠进当前「过程」组
             msg.role == "tool" || msg.role == "toolResult" -> pending += msg

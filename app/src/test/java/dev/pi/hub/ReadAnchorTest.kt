@@ -15,7 +15,11 @@ class ReadAnchorTest {
     @Test
     fun `没贴底且下方插入新条目（key 变了）⇒ 把原来那条放回去`() {
         val held = ReadAnchor(40L, 120)
-        val action = anchorAction(held, firstKey = 41L, firstOffsetPx = 120, atBottom = false, scrolling = false)
+        // r5 起 Restore 只在「成因已知」帧发（A4）：视口内原地变高 = InlineHeight，且用户没在跟随。
+        val action = anchorAction(
+            held, firstKey = 41L, firstOffsetPx = 120, atBottom = false, scrolling = false,
+            following = false, cause = AnchorCause.InlineHeight,
+        )
         assertEquals(AnchorAction.Restore(held), action)
     }
 
@@ -29,8 +33,45 @@ class ReadAnchorTest {
     @Test
     fun `同一条消息偏移漂了（下方过程段长高）⇒ 也要纠回原偏移`() {
         val held = ReadAnchor(40L, 120)
-        val action = anchorAction(held, 40L, 480, atBottom = false, scrolling = false)
+        val action = anchorAction(
+            held, 40L, 480, atBottom = false, scrolling = false,
+            following = false, cause = AnchorCause.InlineHeight,
+        )
         assertEquals(AnchorAction.Restore(held), action)
+    }
+
+    // ---------- r5 焦点守恒：Restore 只许在「已知成因 + 没在跟随」的帧发（PLAN §0.2 / AUDIT A4） ----------
+
+    @Test
+    fun `still following 时内容变高不是 Restore 的理由（贴底 !== 禁止长高）`() {
+        // 用户垂直位置没动、只是流式正文/图片把某条撑高了：`following == true` 一律只重设锚点，
+        // 不许自动改滚动（旧代码在这里 scrollToItem 把整屏挪一段，A4 违规）。
+        val held = ReadAnchor(40L, 120)
+        val action = anchorAction(
+            held, 40L, 480, atBottom = false, scrolling = false,
+            following = true, cause = AnchorCause.InlineHeight,
+        )
+        assertEquals(AnchorAction.Rebase(ReadAnchor(40L, 480)), action)
+    }
+
+    @Test
+    fun `成因不明（Unknown）或有专属通道的帧都不许自动纠偏`() {
+        val held = ReadAnchor(40L, 120)
+        listOf(AnchorCause.Unknown, AnchorCause.Streaming, AnchorCause.Expand, AnchorCause.Prepend, AnchorCause.Jump)
+            .forEach { cause ->
+                assertEquals(
+                    "cause=$cause 不该 Restore",
+                    AnchorAction.Rebase(ReadAnchor(41L, 0)),
+                    anchorAction(held, 41L, 0, atBottom = false, scrolling = false, following = false, cause = cause),
+                )
+            }
+    }
+
+    @Test
+    fun `只有 InlineHeight 是可纠成因（受力表）`() {
+        assertEquals(true, AnchorCause.InlineHeight.restorable)
+        listOf(AnchorCause.Streaming, AnchorCause.Expand, AnchorCause.Prepend, AnchorCause.Jump, AnchorCause.Unknown)
+            .forEach { assertEquals(false, it.restorable) }
     }
 
     @Test
@@ -92,5 +133,15 @@ class ReadAnchorTest {
         assertFalse(shouldSnapOnResume(12, 12))
         assertTrue(shouldSnapOnResume(12, 14))
         assertTrue(shouldSnapOnResume(14, 12))
+    }
+
+    @Test
+    fun `成因归类：专属通道优先于原地高度变化`() {
+        // 展开补偿 > 条目数变化 > 流式中 > 锚点还在（原地变高）> 认不出来
+        assertEquals(AnchorCause.Expand, anchorCauseOf(true, true, true, true))
+        assertEquals(AnchorCause.Prepend, anchorCauseOf(false, true, true, true))
+        assertEquals(AnchorCause.Streaming, anchorCauseOf(false, false, true, true))
+        assertEquals(AnchorCause.InlineHeight, anchorCauseOf(false, false, false, true))
+        assertEquals(AnchorCause.Unknown, anchorCauseOf(false, false, false, false))
     }
 }

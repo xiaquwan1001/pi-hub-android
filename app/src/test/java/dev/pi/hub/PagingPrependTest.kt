@@ -28,6 +28,7 @@ class PagingPrependTest {
         key = ++key,
         role = role,
         text = text,
+        entryId = "e$key",
         toolName = toolName,
         streaming = streaming,
     )
@@ -110,5 +111,99 @@ class PagingPrependTest {
         val items = buildDisplayItems(listOf(user), streaming = false)
         assertEquals(0, resolvePrependAnchorIndex(items, user.key))
         assertEquals(-1, resolvePrependAnchorIndex(items, "more-history"))
+    }
+
+    // ---------- r5：进度条跳到未加载刻度 ⇒ history?around 一页并进来（PLAN §0.1） ----------
+
+    @Test
+    fun `around 页与已加载区不相交且在更旧一侧 ⇒ 整段前置、已有 key 一个不变`() {
+        val u1 = msg("user", "现在这轮的提问")
+        val a1 = msg("assistant", "现在的回答")
+        val existing = listOf(u1, a1)
+        val older = listOf(msg("user", "很久以前"), msg("assistant", "很久以前的回答"))
+        var next = 1_000L
+        val plan = planAroundMerge(existing, older, placeOlder = true, nextKey = { next++ })
+        assertEquals(2, plan.added)
+        assertTrue(plan.extendsOlder)
+        assertTrue("中间缺着没加载的消息要如实标出", plan.gap)
+        // 新条目拿到 nextKey 现场分配的 key（1_000 / 1_001），已加载条目原样
+        assertEquals(listOf(1_000L, 1_001L, u1.key, a1.key), plan.messages.map { it.key })
+        // 已加载条目的 key 必须原样保留（否则 LazyColumn 重建那一行 = 焦点跳变）
+        assertEquals(listOf(u1.key, a1.key), plan.messages.takeLast(2).map { it.key })
+    }
+
+    @Test
+    fun `around 页与已加载区有交集 ⇒ 新条目按页内顺序插进中间，不重复`() {
+        val u1 = msg("user", "问")
+        val a1 = msg("assistant", "答")
+        val u2 = msg("user", "再问")
+        val a2 = msg("assistant", "再答")
+        val existing = listOf(u1, a1, u2, a2)
+        // 服务端以某条为中心返回的一页：首尾各带一条已加载区没有的消息（真机就是这样）
+        val gapUser = msg("user", "更早的提问")
+        val gapMid = msg("assistant", "中间这条没加载过")
+        val page = listOf(gapUser, u1, a1, gapMid, u2, a2)
+        var next = 2_000L
+        val plan = planAroundMerge(existing, page, placeOlder = true, nextKey = { next++ })
+        assertEquals(2, plan.added)
+        assertTrue(!plan.gap)
+        assertEquals(
+            listOf(2_000L, u1.key, a1.key, 2_001L, u2.key, a2.key),
+            plan.messages.map { it.key },
+        )
+        // 已有条目一个不重建（key 原样），新条目拿到新 key
+        assertEquals(setOf(u1.key, a1.key, u2.key, a2.key), plan.messages.map { it.key }.filter { it < 2_000L }.toSet())
+        assertEquals(2_000L, plan.messages[0].key)
+    }
+
+    @Test
+    fun `around 页整页都是重复内容 ⇒ added=0，列表不动`() {
+        val u1 = msg("user", "问")
+        val a1 = msg("assistant", "答")
+        val existing = listOf(u1, a1)
+        val plan = planAroundMerge(existing, listOf(u1, a1), placeOlder = false, nextKey = { 9_999L })
+        assertEquals(0, plan.added)
+        assertEquals(listOf(u1.key, a1.key), plan.messages.map { it.key })
+    }
+
+    @Test
+    fun `mergeRawAround 按 entryId 去重：重复的一次都不加，新的整段前置或后置`() {
+        val existing = listOf("e3", "e4")
+        // 单测里 org.json 是桩（JVM 不可用），所以显式给 idOf：线上默认值就是 `::rawEntryId`。
+        val id = { raw: String -> raw }
+        assertEquals(listOf("e1", "e2", "e3", "e4"),
+            mergeRawAround(existing, listOf("e1", "e2"), placeOlder = true, idOf = id))
+        assertEquals(existing, mergeRawAround(existing, listOf("e3", "e4"), placeOlder = true, idOf = id))
+        assertEquals(listOf("e3", "e4", "e5"),
+            mergeRawAround(existing, listOf("e5"), placeOlder = false, idOf = id))
+    }
+
+    @Test
+    fun `planPrependLanding 汇总落点：还在锚点附近才纠一次，滑走了就不拽回`() {
+        val head = (1..3).map { msg("user", "第 $it 轮") }
+        val anchorMsg = msg("assistant", "正在读的这条")
+        val before = buildDisplayItems(head + anchorMsg, streaming = false)
+        val anchor = PagingAnchor(
+            anchorKey = anchorKeyOf(before.last()),
+            index = before.lastIndex,
+            offsetPx = 120,
+            size = before.size,
+            sessionId = "s1",
+            pagesLoaded = 1,
+        )
+        val older = (1..4).map { msg("user", "更早第 $it 轮") }
+        val after = buildDisplayItems(older + head + anchorMsg, streaming = false)
+
+        // 位置没动（下标跟着新页后移 4 格）：按消息 key 找回同一条、目标下标也随之 + 4、偏移沿用锚点
+        val kept = planPrependLanding(after, anchor, firstVisibleItemIndex = 7, firstVisibleItemScrollOffset = 150)
+        assertEquals(before.lastIndex + 4, kept.resolved)
+        assertEquals(kept.resolved, kept.target)
+        assertTrue(kept.reposition)
+        assertEquals(120, kept.offsetPx)
+
+        // 用户已经自己滑走（下标差 > 1）：不纠，但把四个读数照样给出（PAGE_LAND 要它们）
+        val slid = planPrependLanding(after, anchor, firstVisibleItemIndex = 1, firstVisibleItemScrollOffset = 0)
+        assertFalse(slid.reposition)
+        assertEquals(kept.target, slid.target)
     }
 }

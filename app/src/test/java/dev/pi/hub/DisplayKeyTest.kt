@@ -50,7 +50,7 @@ class DisplayKeyTest {
         val after = buildDisplayItems(listOf(u, tail, call), streaming = true)
         assertEquals(2, after.size)
         val group = processes(after).single()
-        assertEquals(-tail.key, group.key)
+        assertEquals(processGroupKey(u.key, 0), group.key)
         assertTrue("展示项 key 变了才是这个用例的前提", after.last().key != anchorKey)
         // 旧口径在这里丢锚（列表跳一格），新口径按消息 key 回到同一个组
         assertEquals(1, resolveAnchorIndex(after, anchorKey))

@@ -2086,6 +2086,8 @@ private fun MessageList(
         var held: ReadAnchor? = null
         var anchoredId = currentIdRef
         var misses = 0
+        // 上一帧的展示条目数：用来区分「条目数变了（prepend / 新块）」与「条目数没变、只是某条变高」。
+        var lastSize = -1
         snapshotFlow {
             val info = listState.layoutInfo
             val first = info.visibleItemsInfo.firstOrNull()
@@ -2109,12 +2111,40 @@ private fun MessageList(
             // 会话刚切换：上一帧的锚点属于上一个会话，必须先丢弃（否则 Restore 把旧位置带回来，#1）。
             val sessionChanged = anchoredId != currentIdRef
             if (sessionChanged) anchoredId = currentIdRef
-            val act = anchorAction(held, frame.itemKey, frame.offsetPx, frame.atBottom, frame.scrolling, sessionChanged)
+            // 这一帧布局变化的**已知成因**（PLAN §0.2 / AUDIT A4）：只有「条目数没变、没在展开、
+            // 锚点那条不在流式」= 视口内原地变高（图片/缩略图解码完成）这一种允许 Restore；
+            // prepend / 流式 / 展开 / 显式跳转各有自己的通道，这里一律只重设锚点。
+            val sizeChanged = lastSize >= 0 && reversedRef.size != lastSize
+            lastSize = reversedRef.size
+            val anchored = held?.let { h ->
+                reversedRef.firstOrNull { anchorKeyOf(it) == h.key || it.key == h.key }
+            }
+            val anchoredStreaming = when (anchored) {
+                is DisplayItem.Single -> anchored.msg.streaming
+                // 过程组还在长（流式工具/思考）：同轮追加一条就把组撑高，那不是原地变高（S4）。
+                is DisplayItem.Process -> anchored.group.active
+                null -> false
+            }
+            val cause = anchorCauseOf(
+                expanding = expanding.value,
+                sizeChanged = sizeChanged,
+                anchoredStreaming = anchoredStreaming,
+                anchorFound = anchored != null,
+            )
+            // 展开补偿期间**整段跳过**（不只 following）：这段位移是补偿自己发的，Restore 会把刚补好
+            // 的位置又拽回去（真机样本 A/B 的 300~1400px 跳的另一半根因）。
+            if (expanding.value) {
+                held = frame.itemKey?.let { ReadAnchor(it, frame.offsetPx) }
+                misses = 0
+                return@collect
+            }
+            val act = anchorAction(held, frame.itemKey, frame.offsetPx, frame.atBottom, frame.scrolling,
+                sessionChanged, following = gate.following, cause = cause)
             if (act is AnchorAction.Restore) {
                 ScrollTrace.log(
                     "ANCHOR_RESTORE",
                     "key=${frame.itemKey} off=${frame.offsetPx} held=${held?.key}/${held?.offsetPx} " +
-                        "follow=${gate.following} exp=${expanding.value}",
+                        "cause=$cause follow=${gate.following} exp=${expanding.value}",
                 )
             }
             when (val action = act) {
@@ -2123,29 +2153,20 @@ private fun MessageList(
                     misses = 0
                 }
                 is AnchorAction.Restore -> {
-                    // 展开补偿期间**一律不 Restore**（不只 following 时跳过）：这段位移是补偿自己发的，
-                    // Restore 会把刚补好的位置又拽回去（真机样本 A/B 的 300~1400px 跳的另一半根因）。
-                    if (expanding.value) {
-                        held = frame.itemKey?.let { ReadAnchor(it, frame.offsetPx) }
-                        misses = 0
-                    } else if (!gate.following) {
-                        // mobile-r15 §1.2 F 过闸：用户已经离开底部（在历史里）时宁可让内容漂一点，也不跳：
-                        // `first.offset` 与 `firstVisibleItemScrollOffset` 在 reverseLayout 下不同口径，
-                        // 偏差大时一次 Restore 就是「一跳到别处」（R2 不确定点 2）。
+                    // 需不需要纠已经由纯函数判完：旧写法是就地 `if (!gate.following) { Restore }`，
+                    // 现在改成「用户没在跟随」+「成因已知且没有专属补偿通道」（`AnchorCause.restorable`）
+                    // 两条一起在 `anchorAction` 里裁决（纯函数 + 单测）；能走到这儿就是那一帧，
+                    // 这里只管「找不到锚点 / 钳位两次」的兜底。
+                    val idx = resolveAnchorIndex(reversedRef, action.anchor.key)
+                    // 连试两次都放不回去（被钳位：目标偏移物理上达不到）就认当前落点，不无限重试。
+                    if (idx < 0 || misses >= 2) {
                         held = frame.itemKey?.let { ReadAnchor(it, frame.offsetPx) }
                         misses = 0
                     } else {
-                        val idx = resolveAnchorIndex(reversedRef, action.anchor.key)
-                        // 连试两次都放不回去（被钳位：目标偏移物理上达不到）就认当前落点，不无限重试。
-                        if (idx < 0 || misses >= 2) {
-                            held = frame.itemKey?.let { ReadAnchor(it, frame.offsetPx) }
-                            misses = 0
-                        } else {
-                            misses++
-                            // 偏移口径必须与 `firstVisibleItemScrollOffset` 一致（见上面的 AnchorFrame）：
-                            // 负数在 reverseLayout 下等于「把它往新的方向推」，量级是整屏（真机 B3 实测 6141px）。
-                            runCatching { listState.scrollToItem(idx, action.anchor.offsetPx) }
-                        }
+                        misses++
+                        // 偏移口径必须与 `firstVisibleItemScrollOffset` 一致（见上面的 AnchorFrame）：
+                        // 负数在 reverseLayout 下等于「把它往新的方向推」，量级是整屏（真机 B3 实测 6141px）。
+                        runCatching { listState.scrollToItem(idx, action.anchor.offsetPx) }
                     }
                 }
             }
@@ -2204,9 +2225,9 @@ private fun MessageList(
             val index = listState.firstVisibleItemIndex
             val item = reversed.getOrNull(index)
             pagingAnchor = PagingAnchor(
-                // 存**消息 key**（H1）：`DisplayItem.Process` 的展示 key 是 `-组内首条消息 key`，
-                // 新页尾部并进当前组时组 key 就变了，展示 key 直接失效 ⇒ 只能退回纯下标推算。
-                anchorKey = item?.let(::anchorKeyOf) ?: "more-history",
+                // 存**消息 key**（H1）：`DisplayItem.Process` 的展示 key 是组 key，
+                // 新页尾部并进当前组时可能变，展示 key 不可靠 ⇒ 只能存消息 key。
+                anchorKey = item?.let(::anchorKeyOf) ?: MORE_HISTORY_KEY,
                 index = index,
                 offsetPx = listState.firstVisibleItemScrollOffset,
                 size = reversed.size,
@@ -2259,21 +2280,22 @@ private fun MessageList(
         if (reversed.size <= anchor.size) return@LaunchedEffect
         pagingAnchor = null
         // key 优先：display 分组可能把新页并进已有「过程」组，条数不等于新增消息数；
-        // 按 key 找不到才用纯函数按条数推（辅助行这类非数字锚点也走这条路）。
-        val resolved = resolvePrependAnchorIndex(reversed, anchor.anchorKey)
-        val target = if (resolved >= 0) resolved else anchorAfterPrepend(anchor.index, reversed.size - anchor.size)
+        // 按 key 找不到才按条数推（辅助行这类非数字锚点也走这条路）。判据链
+        // `resolvePrependAnchorIndex` → `shouldRepositionAfterPrepend(...)` 与落点一起收在
+        // `PagingPrepend.planPrependLanding`（纯函数，单测 `PagingPrependTest`）。
         val currentIndex = listState.firstVisibleItemIndex
         val currentOffset = listState.firstVisibleItemScrollOffset
-        val reposition = shouldRepositionAfterPrepend(resolved, currentIndex, currentOffset, anchor.offsetPx)
+        val landing = planPrependLanding(reversed, anchor, currentIndex, currentOffset)
         ScrollTrace.log(
             "PAGE_LAND",
             "key=${anchor.anchorKey} idx=${anchor.index} off=${anchor.offsetPx} oldSize=${anchor.size} " +
                 "size=${reversed.size} pages=${st.olderPagesLoaded} follow=${gate.following} " +
-                "first=$currentIndex/$currentOffset resolved=$resolved target=$target reposition=$reposition",
+                "first=$currentIndex/$currentOffset resolved=${landing.resolved} " +
+                "target=${landing.target} reposition=${landing.reposition}",
         )
-        if (reposition && target in reversed.indices) {
-            ScrollTrace.log("PAGE_SEEK", "target=$target off=${anchor.offsetPx}")
-            runCatching { listState.scrollToItem(target, anchor.offsetPx.coerceAtLeast(0)) }
+        if (landing.reposition) {
+            ScrollTrace.log("PAGE_SEEK", "target=${landing.target} off=${landing.offsetPx}")
+            runCatching { listState.scrollToItem(landing.target, landing.offsetPx) }
         }
     }
     // 展开态上提（mobile-r15 #1）：从 ProcessItem 的 `remember(group.key)` 提上来、按会话保存 ——
@@ -2553,12 +2575,18 @@ private fun MessageList(
         ChatScrollBar(
             listState = listState,
             items = reversed,
+            // 刻度 = 会话**全局**检查点（服务端 `/marks`，PLAN r5 §0.1）；空 = 降级到已加载区刻度。
+            marks = st.marks,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxSize(),
             activeState = barActive,
             // 展开补偿期间的高度是跳变中间帧：进度条采样等它结束那一帧再落账（mobile-r15 #1）。
             expandingState = expanding,
-            // 拖到旧段落 / 拖到最新段都**不直接改闸**：seek 本身就是滚动，闸门由真实滚动帧
-            // （`FollowGate.onUserScroll`，开闸只认精确贴底 + 真的动了）裁决。
+            // seek 是**用户主动**（手势拖到哪个刻度），必须当场关跟随闸：否则 `following` 仍是 true，
+            // 下一条流式 delta 会把他从历史里拽回底部（AUDIT A8/S9）。seek 本身以及抬手后 300ms
+            // （`SCROLL_BAR_ACTIVE_HOLD_MS`）都在 `barActive` 里，锚点循环不会拿 Restore 抢跑。
+            onSeek = { idx -> gate.onUserScroll(ScrollPos(idx, 0), movedTowardsNew = idx == 0) },
+            // 拖到**还没加载**的刻度：按位置拉 `history?around=<entryId>`（PLAN §0.1 的「必须能触发懒加载」）。
+            onLoadAround = { entryId -> vm.loadAround(entryId) },
         )
     }
 }

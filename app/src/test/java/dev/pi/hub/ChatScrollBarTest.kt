@@ -11,7 +11,8 @@ import org.junit.Test
 class ChatScrollBarTest {
 
     private var key = 0L
-    private fun msg(role: String, text: String = "") = ChatMessage(key = ++key, role = role, text = text)
+    private fun msg(role: String, text: String = "") =
+        ChatMessage(key = ++key, role = role, text = text, entryId = "e$key")
 
     @Test
     fun `segmentStarts 只认 user 消息的段首，升序=从新到旧`() {
@@ -259,5 +260,112 @@ class ChatScrollBarTest {
         assertEquals(0f, dragScrollOffset(layout, 500f, 0f, viewport), 0.01f)
         assertEquals(0f, dragScrollOffset(ScrollLayout(emptyList(), emptyList(), 0f), 500f, 1_000f, viewport), 0.01f)
         assertEquals(0f, dragScrollOffset(layout, 0f, 1_000f, 5_000f), 0.01f)
+    }
+
+    // ---------- r5 全局刻度（PLAN r5-paging-focus §0.1）：按次数均分 + 服务端 marks ----------
+
+    private fun mark(entryId: String, kind: TickKind = TickKind.USER, preview: String = "") =
+        ChatMark(entryId = entryId, kind = kind, preview = preview)
+
+    @Test
+    fun `markRatio 按序号均分：(k + 0_5) div N，端点不贴 0 和 1`() {
+        assertEquals(0.125f, markRatio(0, 4), 0.0001f)
+        assertEquals(0.375f, markRatio(1, 4), 0.0001f)
+        assertEquals(0.875f, markRatio(3, 4), 0.0001f)
+        // N = 1 落在轨道正中；没有刻度给 0（调用方本来也不画）
+        assertEquals(0.5f, markRatio(0, 1), 0.0001f)
+        assertEquals(0f, markRatio(0, 0), 0.0001f)
+        // 短内容/长内容不影响刻度：同一 N 下相邻刻度间距只跟 N 有关（用户报的「触点挤在一起」）
+        assertEquals(0.1f, markRatio(2, 10) - markRatio(1, 10), 0.0001f)
+    }
+
+    @Test
+    fun `dragMarkIndex 手指位置只决定序号：floor(p * N) 且端部钳位`() {
+        // 轨道 1000px、4 个刻度：p = y / rail，k = clamp(floor(p * 4), 0, 3)
+        assertEquals(0, dragMarkIndex(0f, 1_000f, 4))
+        assertEquals(0, dragMarkIndex(200f, 1_000f, 4))
+        assertEquals(1, dragMarkIndex(250f, 1_000f, 4))
+        assertEquals(2, dragMarkIndex(500f, 1_000f, 4))
+        assertEquals(3, dragMarkIndex(999f, 1_000f, 4))
+        // 越界钳位、不抛
+        assertEquals(0, dragMarkIndex(-500f, 1_000f, 4))
+        assertEquals(3, dragMarkIndex(5_000f, 1_000f, 4))
+        // 没有刻度 / 轨道高 0 ⇒ -1（调用方退回降级路径）
+        assertEquals(-1, dragMarkIndex(100f, 1_000f, 0))
+        assertEquals(-1, dragMarkIndex(100f, 0f, 4))
+    }
+
+    @Test
+    fun `markDisplayIndex 已加载命中单条或过程组，未加载返回 -1`() {
+        val u1 = msg("user", "一")
+        val a1 = msg("assistant", "答一")
+        val u2 = msg("user", "二")
+        key = key + 1
+        val call = ChatMessage(key = key, role = "tool", toolName = "bash", entryId = "call")
+        val items = buildDisplayItems(listOf(u1, a1, u2, call), streaming = false)
+        val reversed = items.asReversed()
+        // 逆序：[call 组, u2, a1, u1] ⇒ 0..3
+        assertEquals(3, markDisplayIndex(reversed, u1.entryId!!))
+        assertEquals(2, markDisplayIndex(reversed, a1.entryId!!))
+        // 过程组里的成员 entryId 也能解析到组那一行
+        assertEquals(0, markDisplayIndex(reversed, call.entryId!!))
+        // entryId 是唯一真源：没加载 / 空 entryId 一律 -1（不许按位置猜）
+        assertEquals(-1, markDisplayIndex(reversed, ""))
+        assertEquals(-1, markDisplayIndex(reversed, "not-loaded-entry"))
+        assertEquals(listOf(3, 2, -1), markDisplayIndices(reversed, listOf(mark(u1.entryId!!), mark(a1.entryId!!, TickKind.AI), mark("x"))))
+    }
+
+    @Test
+    fun `markWindow 窗口块由首末可见刻度序号给出（块顶 i，块底 j+1）`() {
+        // 4 条刻度全部已加载：displayIndices[k] = 该刻度在逆序列表里的下标（升序 = 从新到旧）。
+        val indices = listOf(7, 6, 5, 4)
+        // 视口里一个刻度都没有（超长单条）：块高退化到下限，位置按离视口最近的刻度推。
+        val none = markWindow(indices, firstVisibleIndex = 0, lastVisibleIndex = 3, count = 4)
+        assertEquals(0.75f, none.topRatio, 0.0001f)
+        assertEquals(SCROLL_BAR_WINDOW_MIN_RATIO, none.heightRatio, 0.0001f)
+        // 视口盖住最旧的三个刻度：top = 0 / 4，bottom = 3 / 4
+        val top = markWindow(indices, firstVisibleIndex = 5, lastVisibleIndex = 7, count = 4)
+        assertEquals(0f, top.topRatio, 0.0001f)
+        assertEquals(0.75f, top.heightRatio, 0.0001f)
+        // 视口只有一个刻度（k = 2）：top = 2 / 4，bottom = 3 / 4
+        val one = markWindow(indices, firstVisibleIndex = 5, lastVisibleIndex = 5, count = 4)
+        assertEquals(0.5f, one.topRatio, 0.0001f)
+        assertEquals(0.25f, one.heightRatio, 0.0001f)
+    }
+
+    @Test
+    fun `landingForMark 目标条目上边缘贴视口顶部`() {
+        val rows = List(10) { 100f }
+        // 一屏 300px、目标第 7 项 ⇒ 首可见 = 5、偏移 0（5/6/7 刚好盖住一屏，7 在顶部）
+        assertEquals(ScrollLanding(5, 0), landingForMark(rows, 7, 300f))
+        // 一屏 250px ⇒ 首可见 5、偏移 50（第 7 项上边缘正好在视口顶）
+        assertEquals(ScrollLanding(5, 50), landingForMark(rows, 7, 250f))
+        // 不够一屏（目标靠近最新端）⇒ 贴底，偏移 0
+        assertEquals(ScrollLanding(0, 0), landingForMark(rows, 2, 300f))
+        // 空高度表 / 视口 0：夹具直落目标，不抛
+        assertEquals(ScrollLanding(3, 0), landingForMark(emptyList(), 3, 300f))
+        assertEquals(ScrollLanding(3, 0), landingForMark(rows, 3, 0f))
+        // 越界下标钳位
+        assertEquals(ScrollLanding(0, 0), landingForMark(rows, -5, 300f))
+    }
+
+    @Test
+    fun `markSeekTarget 已加载给下标、未加载给 entryId、越界给 None`() {
+        val u1 = msg("user", "一")
+        val a1 = msg("assistant", "答一")
+        key = key + 1
+        val call = ChatMessage(key = key, role = "tool", toolName = "bash", entryId = "call")
+        val reversed = buildDisplayItems(listOf(u1, a1, call), streaming = false).asReversed()
+        val marks = listOf(
+            mark(u1.entryId!!, preview = "一"),
+            mark("call", TickKind.AI, preview = "答一"),
+            mark("unloaded-entry", preview = "还没加载"),
+        )
+        assertEquals(MarkSeek.Loaded(2), markSeekTarget(reversed, marks, 0))
+        assertEquals(MarkSeek.Loaded(0), markSeekTarget(reversed, marks, 1))
+        // 未加载的刻度必须交回调用方去拉 around（否则拖到轨道顶「点了没反应」）
+        assertEquals(MarkSeek.Unloaded("unloaded-entry"), markSeekTarget(reversed, marks, 2))
+        assertEquals(MarkSeek.None, markSeekTarget(reversed, marks, 3))
+        assertEquals(MarkSeek.None, markSeekTarget(reversed, emptyList(), 0))
     }
 }

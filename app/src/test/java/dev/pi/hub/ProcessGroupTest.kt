@@ -42,7 +42,8 @@ class ProcessGroupTest {
         val u = msg("user", "你好")
         val a = msg("assistant", "答案", reasoning = "想了想")
         val items = buildDisplayItems(listOf(u, a), streaming = false)
-        assertEquals(listOf(u.key, -a.key, a.key), items.map { it.key })
+        // 组 key 按轮稳定（r5 §0.2）：同一轮追加消息不再换 key。
+        assertEquals(listOf(u.key, processGroupKey(u.key, 0), a.key), items.map { it.key })
         val group = process(items).single()
         assertEquals(listOf(a.key), group.messages.map { it.key })
         assertEquals(1, group.reasoningCount)
@@ -64,8 +65,8 @@ class ProcessGroupTest {
         assertEquals(listOf(u.key, answer.key), singles(items).map { it.key })
 
         val group = process(items).single()
-        // 组 key = -组内首条消息 key（负数命名空间）：LazyColumn 位置稳定，且与正文消息 key 不撞车
-        assertEquals(-think.key, group.key)
+        // 组 key 按轮稳定（负数命名空间）：LazyColumn 位置稳定，且与正文消息 key 不撞车
+        assertEquals(processGroupKey(u.key, 0), group.key)
         assertEquals(listOf(think.key, call.key, result.key), group.messages.map { it.key })
         assertEquals(1, group.toolCount)
         assertEquals(1, group.reasoningCount)
@@ -83,7 +84,7 @@ class ProcessGroupTest {
         val items = buildDisplayItems(listOf(call, result, answer), streaming = false)
         val group = process(items).single()
         assertEquals(listOf(call.key, result.key), group.messages.map { it.key })
-        assertEquals(-call.key, group.key)
+        assertEquals(processGroupKey(call.key, 0), group.key)
         assertEquals(1, group.toolCount)
         assertEquals(0, group.reasoningCount)
         assertEquals("过程 · 1 个工具", processLabel(group))
@@ -212,5 +213,55 @@ class ProcessGroupTest {
     fun reasoningCollapseThresholdIsNamedConstant() {
         assertEquals(600, REASONING_COLLAPSE_CHARS)
         assertTrue(REASONING_COLLAPSED_LINES >= 2)
+    }
+
+    // ---------- r5 焦点守恒：过程组 key 按轮稳定（PLAN §0.2 / AUDIT S1'） ----------
+
+    @Test
+    fun `同轮追加消息 ⇒ 可见组 key 不变（prepend 或流式追加都不换行）`() {
+        val u = msg("user", "跑一下")
+        val call = msg("tool", toolName = "bash", toolDone = true)
+        val before = process(buildDisplayItems(listOf(u, call), streaming = true)).single()
+
+        // ① 流式追加：同一轮再接一条工具输出（组内尾部长高）
+        val result = msg("toolResult", "输出")
+        val appended = process(buildDisplayItems(listOf(u, call, result), streaming = true)).single()
+        assertEquals("同轮追加消息不该换组 key", before.key, appended.key)
+
+        // ② 更早一页并进组的前端（AUDIT S1'：旧口径 `-组内首条消息 key` 在这里换 key ⇒ 行重建+高度突变）
+        val olderCall = msg("tool", toolName = "read", toolDone = true)
+        val prepended = process(buildDisplayItems(listOf(u, olderCall, call, result), streaming = true)).single()
+        assertEquals("prepend 进组头不该换组 key", before.key, prepended.key)
+        assertEquals(processGroupKey(u.key, 0), prepended.key)
+        // 锚点仍能按组内任意一条消息解析回同一行
+        assertEquals(1, resolveAnchorIndex(buildDisplayItems(listOf(u, olderCall, call, result), false), call.key))
+        assertEquals(listOf(olderCall.key, call.key, result.key), prepended.messages.map { it.key })
+    }
+
+    @Test
+    fun `同一轮多个过程组 key 互不相撞（turnKey 之外还要轮内序号）`() {
+        val u = msg("user", "干两段活")
+        val think = msg("assistant", "", reasoning = "先想")
+        val answer = msg("assistant", "中间汇报", reasoning = "边想边说")
+        val call = msg("tool", toolName = "bash", toolDone = true)
+        val items = buildDisplayItems(listOf(u, think, answer, call), streaming = false)
+        val groups = process(items)
+        assertEquals(2, groups.size)
+        assertEquals(groups.size, groups.map { it.key }.distinct().size)
+        assertEquals(listOf(processGroupKey(u.key, 0), processGroupKey(u.key, 1)), groups.map { it.key })
+        // 所有展示项 key 也必须唯一（LazyColumn 的硬要求）
+        assertEquals(items.size, items.map { it.key }.distinct().size)
+    }
+
+    @Test
+    fun `组 key 编码：负数命名空间、轮与轮不相交、不撞消息 key`() {
+        val a = processGroupKey(7L, 0)
+        val b = processGroupKey(7L, 1)
+        val nextTurn = processGroupKey(8L, 0)
+        assertTrue(a < 0L && b < 0L && nextTurn < 0L)
+        assertTrue(a != b && b != nextTurn)
+        // 轮内序号不会溢出到下一轮（1024 = 低价 10 bit 的上界）
+        assertTrue(processGroupKey(7L, 1023) != nextTurn)
+        assertEquals(-((7L shl 10) + 1023), processGroupKey(7L, 1023))
     }
 }

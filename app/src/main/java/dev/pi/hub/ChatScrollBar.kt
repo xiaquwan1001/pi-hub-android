@@ -53,17 +53,23 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /*
- * 会话右侧进度条（chat-scroll-r1 S1–S4，chat-scroll-r2 去吸附）。口径见
- * `.pi/plans/chat-scroll-r2/PLAN.md` §1：
+ * 会话右侧进度条（chat-scroll-r1 S1–S4，chat-scroll-r2 去吸附，**r5 全局刻度**）。口径见
+ * `.pi/plans/r5-paging-focus/PLAN.md` §0.1：
  *
- * - 列表是 reverseLayout（第 0 项 = 最底部），所以「内容里的位置」一律从**底部**量；
- * - 一段 = 一轮，一轮出**两个**刻度（r4 lane T，口径见 `.pi/plans/r4-web-update/PLAN.md` §6.1）：
- *   `USER` = 该轮 user 消息上边缘，`AI` = 该轮最后一条**定稿且有正文**的回答上边缘；
- * - 点/拖是**线性映射**：手指位移按轨道比例映射到内容位移（`dragScrollOffset`），不吸附段首；
- *   刻度只作标记与预览文案提示，不参与落点；
- * - 常驻 3dp、按住 6dp；只有 18dp 竖条内起手才接管手势，正文不被挤占。
+ * - 刻度集合来自**服务端** `GET /v1/sessions/:id/marks`（[ChatMark]），与客户端已加载多少页无关；
+ * - 刻度位置**按序号均分**：`ratio_k = (k + 0.5) / N`（[markRatio]，k 从 0 = 最旧）——
+ *   不按内容像素长度。短内容/长内容的触点因此均匀分布，不再挤在一起；
+ * - 拖动只决定**序号**：`p = clamp(y / railH)`，`k = clamp(floor(p * N), 0, N - 1)`（[dragMarkIndex]），
+ *   不吸附到像素位置；
+ * - 跳转：该 `entryId` 已加载 ⇒ 直接滚过去（[ScrollLanding]）；没加载 ⇒ 交回调用方按位置拉
+ *   `history?around=`（[onLoadAround]），落地后再滚（[pendingJumpId]）；
+ * - 窗口块按「视口首/末可见刻度序号」算：`top = i / N`、`bottom = (j + 1) / N`（[markWindow]），
+ *   高度下限沿用 [SCROLL_BAR_WINDOW_MIN_RATIO]；
+ * - 服务端 marks 拿不到（老 hub / 断网）时**降级**到已加载区的 [tickMarks]：刻度按本地序号均分，
+ *   轨道顶端画一枚**超小点**作降级标识，拖动退回 r2 的线性映射（[dragScrollOffset]）。
  *
- * 几何/映射全部是纯函数（单测 `ChatScrollBarTest`），Compose 层只负责订阅布局与画图。
+ * 列表是 reverseLayout（第 0 项 = 最底部），所以「内容里的位置」一律从**底部**量。
+ * 几何/映射全是纯函数（单测 `ChatScrollBarTest`），Compose 层只负责订阅布局与画图。
  */
 
 /** 手势命中区宽度：只有这条竖条内起手才被进度条接管，其它区域照常滚动列表。 */
@@ -97,11 +103,14 @@ internal const val SCROLL_BAR_ESTIMATED_ROW_PX = 200f
 internal const val SCROLL_BAR_WINDOW_MIN_RATIO = 0.06f
 internal const val SCROLL_BAR_WINDOW_MAX_RATIO = 0.55f
 
+/** 降级标识（服务端 marks 不可用）那枚超小点的半径（dp）。 */
+internal const val SCROLL_BAR_DEGRADED_DOT_DP = 1.5f
+
 /** 抬手后轨道保持粗的时长（ms）。 */
 internal const val SCROLL_BAR_ACTIVE_HOLD_MS = 300L
 
 /** 刻度种类：`USER` = 用户发言（该轮轮首），`AI` = 该轮正式回答（轮内最后一条定稿有正文的 assistant）。 */
-internal enum class TickKind { USER, AI }
+enum class TickKind { USER, AI }
 
 /** 一个刻度：`index` 是**逆序列表下标**（升序 = 从新到旧，与 `reversed` 同序）。 */
 internal data class TickMark(
@@ -109,6 +118,18 @@ internal data class TickMark(
     val kind: TickKind,
     /** 拖动预览：该条正文首行（≤40 字；无正文用「（附件）」）。 */
     val preview: String,
+)
+
+/**
+ * 服务端全局刻度（PLAN r5 §0.1 / `GET /v1/sessions/:id/marks`）：`{entryId, kind, preview, turnIndex}`。
+ * 这是进度条刻度的**唯一真源**；`k` 升序 = 从最旧到最新，`N` = 列表长度。
+ */
+data class ChatMark(
+    val entryId: String,
+    val kind: TickKind,
+    val preview: String,
+    /** 同轮 user/ai 共享的轮序号（从 0 起）；只用于预览/排查，不参与落点。 */
+    val turnIndex: Int = 0,
 )
 
 /** 一个段：`index` 是**逆序列表下标**（升序 = 从新到旧，与 `reversed` 同序）。 */
@@ -154,8 +175,9 @@ internal fun segmentStarts(items: List<DisplayItem>): List<Int> =
  *   不标；该条还在流式（`ChatMessage.streaming`，即 `turnTails` 里「不挂操作行」的那条）时**整轮不标**
  *   ——刻度跟着文本变长没有意义，还会跳。
  *
- * `items` 是**逆序**列表（第 0 项 = 最底部/最新），所以「轮内最后一条」= 该轮区间里**下标最小**的
- * assistant（先扫到的那个）。返回按 index 升序（= 从新到旧）。
+ * r5 起这条只在**降级路径**用（服务端 `/marks` 不可用时）。`items` 是**逆序**列表（第 0 项 =
+ * 最底部/最新），所以「轮内最后一条」= 该轮区间里**下标最小**的 assistant（先扫到的那个）。
+ * 返回按 index 升序（= 从新到旧）。
  */
 internal fun tickMarks(items: List<DisplayItem>): List<TickMark> {
     val out = ArrayList<TickMark>()
@@ -186,6 +208,126 @@ internal fun tickMarks(items: List<DisplayItem>): List<TickMark> {
 }
 
 /**
+ * 刻度位置：**按序号均分**（PLAN r5 §0.1）—— `ratio_k = (k + 0.5) / N`，`k` 从 0 = 最旧。
+ * 一条刻度都没有（`count <= 0`）返回 0（调用方本来也不画刻度）。
+ */
+internal fun markRatio(index: Int, count: Int): Float =
+    if (count <= 0) 0f else (index + 0.5f) / count
+
+/**
+ * 手指 y（轨道内坐标）→ 刻度序号（PLAN r5 §0.1）：`p = clamp(y / railH)`，
+ * `k = clamp(floor(p * N), 0, N - 1)`。**`p` 只决定序号、不吸附像素**；没有刻度返回 -1。
+ */
+internal fun dragMarkIndex(fingerY: Float, railHeightPx: Float, count: Int): Int {
+    if (count <= 0 || railHeightPx <= 0f) return -1
+    val p = (fingerY / railHeightPx).coerceIn(0f, 1f)
+    return (p * count).toInt().coerceIn(0, count - 1)
+}
+
+/**
+ * 每个刻度在**逆序**展示列表里的下标（同序返回；-1 = 该刻度还没加载）。
+ * 供窗口块与跳转共用：一次 O(N·items) 的换算，只在 `items`/`marks` 变化时重算。
+ */
+internal fun markDisplayIndices(items: List<DisplayItem>, marks: List<ChatMark>): List<Int> =
+    marks.map { markDisplayIndex(items, it.entryId) }
+
+/**
+ * 刻度 [entryId] 在**逆序**展示列表里的下标：优先命中正文单条（user 轮首 / 有正文的回答都是
+ * `DisplayItem.Single`），其次组内成员（回答也可能同时出现在过程组里）；都没命中返回 -1（= 未加载）。
+ */
+internal fun markDisplayIndex(items: List<DisplayItem>, entryId: String): Int {
+    if (entryId.isBlank()) return -1
+    items.forEachIndexed { index, item ->
+        if (item is DisplayItem.Single && item.msg.entryId == entryId) return index
+    }
+    items.forEachIndexed { index, item ->
+        if (item is DisplayItem.Process && item.group.messages.any { it.entryId == entryId }) return index
+    }
+    return -1
+}
+
+/** 点到第 k 个刻度时的裁决（PLAN §0.1）：已加载给落点下标，未加载给 entryId 让调用方拉 `around`。 */
+internal sealed interface MarkSeek {
+    /** 该刻度在逆序列表里的下标（≥ 0）。 */
+    data class Loaded(val index: Int) : MarkSeek
+
+    /** 该刻度还没加载 ⇒ 调用方按 `history?around=<entryId>` 取回邻域，落地后再滚（不许「点了没反应」）。 */
+    data class Unloaded(val entryId: String) : MarkSeek
+
+    /** 序号越界（服务端刻度列表换过一轮）：什么都不做。 */
+    data object None : MarkSeek
+}
+
+/** [MarkSeek] 的纯判据（单测 `ChatScrollBarTest`）：刻度序号 → 已加载下标 / 待加载 entryId。 */
+internal fun markSeekTarget(items: List<DisplayItem>, marks: List<ChatMark>, k: Int): MarkSeek {
+    val mark = marks.getOrNull(k) ?: return MarkSeek.None
+    val index = markDisplayIndex(items, mark.entryId)
+    return if (index >= 0) MarkSeek.Loaded(index) else MarkSeek.Unloaded(mark.entryId)
+}
+
+/**
+ * 可见窗口块（PLAN r5 §0.1）：`top = i / N`、`bottom = (j + 1) / N`，i/j = 视口里**首/末可见刻度**
+ * 的序号，高度下限 [SCROLL_BAR_WINDOW_MIN_RATIO]。
+ *
+ * 视口里一个刻度都没有（超长单条 / 刻度都还在未加载区）时块高退化到下限，位置按**离视口最近的
+ * 那个刻度序号**推（`top = nearest / N`）；连一个可解析的刻度都没有就贴顶。
+ */
+internal fun markWindow(
+    displayIndices: List<Int>,
+    firstVisibleIndex: Int,
+    lastVisibleIndex: Int,
+    count: Int,
+): ScrollWindow {
+    if (count <= 0) return ScrollWindow(0f, SCROLL_BAR_WINDOW_MIN_RATIO)
+    val lo = minOf(firstVisibleIndex, lastVisibleIndex)
+    val hi = maxOf(firstVisibleIndex, lastVisibleIndex)
+    var kMin = -1
+    var kMax = -1
+    displayIndices.forEachIndexed { k, index ->
+        if (index in lo..hi) {
+            if (kMin < 0) kMin = k
+            kMax = k
+        }
+    }
+    if (kMin < 0) {
+        val nearest = displayIndices.withIndex()
+            .filter { it.value >= 0 }
+            .minByOrNull { abs(it.value - lo) }
+        val top = if (nearest == null) 0f else (nearest.index.toFloat() / count).coerceIn(0f, 1f)
+        return ScrollWindow(top, SCROLL_BAR_WINDOW_MIN_RATIO)
+    }
+    val top = (kMin.toFloat() / count).coerceIn(0f, 1f)
+    val bottom = ((kMax + 1).toFloat() / count).coerceIn(top, 1f)
+    return ScrollWindow(top, (bottom - top).coerceIn(SCROLL_BAR_WINDOW_MIN_RATIO, 1f))
+}
+
+/** 跳转落点：`scrollToItem(index, offsetPx)` 的两个入参。 */
+internal data class ScrollLanding(val index: Int, val offsetPx: Int)
+
+/**
+ * 让第 [index] 项落在视口**顶部**的落点（PLAN r5 §0.1「目标条目上边缘贴视口顶部」）。
+ *
+ * 列表是 reverseLayout（下标越大越旧、越靠屏幕上方），所以要从 [index] 往**新**的方向（下标减小）
+ * 逐条回退，直到这些条目的高度和刚好盖住一屏：第一可见项 = a、偏移 = 多出来的那截。
+ * 从 target **自己**算起（`Σ_{j=a..target} h_j - viewport`）: 落在 `off_a` 时 target 的上边缘正好贴视口顶。
+ * 回退到 0 就停（内容不够一屏 ⇒ 偏移 0 = 贴底，与「目标就是最新那条」等价）。高度取自 [rowHeights]
+ * （未测得的用中位数估，与窗口块同源），所以落点是**一次性**的，跳完不做二次纠偏。
+ */
+internal fun landingForMark(rowHeights: List<Float>, index: Int, viewportPx: Float): ScrollLanding {
+    if (rowHeights.isEmpty()) return ScrollLanding(index.coerceAtLeast(0), 0)
+    val target = index.coerceIn(0, rowHeights.lastIndex)
+    if (viewportPx <= 0f) return ScrollLanding(target, 0)
+    var sum = rowHeights[target].coerceAtLeast(0f)
+    var a = target
+    while (a > 0 && sum < viewportPx) {
+        a--
+        sum += rowHeights[a].coerceAtLeast(0f)
+    }
+    val offset = (sum - viewportPx).coerceIn(0f, rowHeights[a].coerceAtLeast(0f)).roundToInt()
+    return ScrollLanding(a, offset)
+}
+
+/**
  * 每项高度：已测得的直接抄 `heights`（key -> px），未测得的用**已测得项的中位数**估；
  * 一个都没测得（首帧）用 [SCROLL_BAR_ESTIMATED_ROW_PX]。
  */
@@ -196,7 +338,7 @@ internal fun estimatedRowHeights(items: List<DisplayItem>, heights: Map<Long, Fl
 }
 
 /**
- * 内容布局：累计高度给出每个段首距底部的像素位置（PLAN §1.2）。
+ * 内容布局：累计高度给出每个段首距底部的像素位置（PLAN §1.2，r5 起只做高度真源与降级刻度）。
  * 空内容 ⇒ `contentPx = 0`、无段首（进度条不画窗口块）。
  */
 internal fun layoutScrollSegments(items: List<DisplayItem>, heights: Map<Long, Float>): ScrollLayout {
@@ -231,7 +373,8 @@ internal fun previewOf(item: DisplayItem): String {
 }
 
 /**
- * 手指 y（轨道内坐标）→ 内容里距底部的目标位置（chat-scroll-r2 §1.1 的**线性**映射）：
+ * 手指 y（轨道内坐标）→ 内容里距底部的目标位置（chat-scroll-r2 §1.1 的**线性**映射，r5 起只用于
+ * 降级路径——服务端 marks 拿不到时）：
  * `p = clamp(fingerY / railH)`，`o = (1 - p) * maxScroll`，`maxScroll = contentPx - viewportPx`（下限 0）。
  * `p = 0` → 最旧端（`o = maxScroll`），`p = 1` → 贴底（`o = 0`）。
  *
@@ -259,7 +402,8 @@ internal fun nearestSegmentIndex(segments: List<ScrollSegment>, targetFromBottom
     segments.minByOrNull { abs(it.startPxFromBottom - targetFromBottomPx) }?.index ?: -1
 
 /**
- * 可见窗口块：`offsetFromBottomPx = Σ_{j<first} h_j + firstVisibleItemScrollOffset`，
+ * 可见窗口块（r2 口径，r5 起只用于**降级路径**：服务端 marks 不可用时没有序号可均分）：
+ * `offsetFromBottomPx = Σ_{j<first} h_j + firstVisibleItemScrollOffset`，
  * 块顶 = `1 - (offsetFromBottom + viewport) / content`，块高 = `viewport / content`（clamp 0.06..0.55）。
  */
 internal fun visibleWindow(
@@ -279,20 +423,30 @@ internal fun visibleWindow(
     return ScrollWindow(top, height)
 }
 
-/** 段首刻度在轨道上的 y 比例（0 = 顶）：段首在该项**上边缘**。 */
+/** 段首刻度在轨道上的 y 比例（0 = 顶）：段首在该项**上边缘**（r5 起只在降级路径/单测里用）。 */
 internal fun tickRatio(segment: ScrollSegment, contentPx: Float): Float =
     if (contentPx <= 0f) 0f else (1f - segment.startPxFromBottom / contentPx).coerceIn(0f, 1f)
 
+/** 一次拖动落点：有服务端刻度时按序号（[markIndex] ≥ 0）落，降级时按线性偏移（[offsetFromBottom]）。 */
+private data class SeekTarget(val markIndex: Int, val offsetFromBottom: Float)
+
+/** 拖动预览气泡：轨道比例（0 = 顶） + 文案。 */
+private data class PreviewHint(val ratio: Float, val text: String)
+
 /**
- * 会话右侧进度条叠层（S1–S4，R2 去吸附）。放在列表的 `Box` 里，`Alignment.CenterEnd` + 18dp 宽：
- * 视觉轨道细（3dp），按下变粗（6dp），拖动时左侧浮出「离手指最近的那个刻度」预览；
- * 刻度分两种（r4 lane T）：user 轮首 = 亮色长刻度，ai 回答 = 暗色短刻度；
- * 落点=手指位置的**线性映射**（无吸附、无动画），刻度只作标记/预览提示。
+ * 会话右侧进度条叠层（r1 S1–S4 / r2 去吸附 / **r5 全局刻度**）。放在列表的 `Box` 里，
+ * `Alignment.CenterEnd` + 18dp 宽：视觉轨道细（3dp），按下变粗（6dp），拖动时左侧浮出该刻度的预览；
+ * 刻度分两种（user 轮首 = 亮色长刻度，ai 回答 = 暗色短刻度），位置**按序号均分**（[markRatio]）。
  */
 @Composable
 internal fun ChatScrollBar(
     listState: LazyListState,
     items: List<DisplayItem>,
+    /**
+     * 服务端全局刻度（`/v1/sessions/:id/marks`，PLAN r5 §0.1）。空 = 降级到已加载区的 [tickMarks]
+     * （轨道顶端画一枚超小点标识）。
+     */
+    marks: List<ChatMark>,
     modifier: Modifier = Modifier,
     /** 手势/线性拖拽进行中（MessageList 据此暂停阅读锚点 Restore，不把程序滚动又拽回去）。 */
     activeState: MutableState<Boolean>? = null,
@@ -301,8 +455,13 @@ internal fun ChatScrollBar(
      * （否则进度条会把中间值当成真高度，段位与窗口块跟着偏）。补偿结束那一帧再落账。
      */
     expandingState: State<Boolean>? = null,
-    /** 本次落点在逆序列表里的下标（0 = 贴底）：>0 表示用户已离开底部（调用方据此关跟随闩锁）。 */
+    /** 本次落点在逆序列表里的下标（0 = 贴底）：>0 表示用户已离开底部（调用方据此关跟随闸）。 */
     onSeek: (Int) -> Unit = {},
+    /**
+     * 跳到**还没加载**的刻度：调用方按位置拉 `history?around=<entryId>`（PLAN §0.1「必须能触发懒加载」）。
+     * 落地后 `items` 里出现该 entryId 时本组件自动补一次滚动。
+     */
+    onLoadAround: (String) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -325,21 +484,39 @@ internal fun ChatScrollBar(
             }
         }
     }
-    // 只在「高度表 / 可见窗口」变化时重算，不每帧重排（PLAN §4）。
-    val frame by remember(listState, items) {
+    // 服务端刻度 → 每个刻度在逆序列表里的下标（-1 = 还没加载）；只在 items/marks 变化时重算。
+    val markIndices = remember(items, marks) { markDisplayIndices(items, marks) }
+    // 降级：服务端 marks 不可用 ⇒ 用已加载区的刻度（本地序号均分）+ 轨道顶端的超小点标识。
+    val degraded = marks.isEmpty()
+    val localTicks = remember(items, degraded) { if (degraded) tickMarks(items) else emptyList() }
+    val tickCount = if (degraded) localTicks.size else marks.size
+    val marksRef by rememberUpdatedState(marks)
+    val itemsRef by rememberUpdatedState(items)
+    val onSeekRef by rememberUpdatedState(onSeek)
+    val onLoadAroundRef by rememberUpdatedState(onLoadAround)
+    // 只在「高度表 / 可见窗口 / 刻度」变化时重算，不每帧重排（PLAN §4）。
+    val frame by remember(listState, items, marks) {
         derivedStateOf {
             val info = listState.layoutInfo
             val viewportPx = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
             val layout = layoutScrollSegments(items, heights)
+            val visible = info.visibleItemsInfo
+            val firstIndex = visible.firstOrNull()?.index ?: listState.firstVisibleItemIndex
+            val lastIndex = visible.lastOrNull()?.index ?: firstIndex
             ScrollBarFrame(
                 layout = layout,
                 viewportPx = viewportPx,
-                window = visibleWindow(
-                    layout,
-                    listState.firstVisibleItemIndex,
-                    listState.firstVisibleItemScrollOffset,
-                    viewportPx,
-                ),
+                // 窗口块：有服务端刻度就按「首/末可见刻度序号」算（PLAN §0.1），否则退回 r2 的像素口径。
+                window = if (degraded) {
+                    visibleWindow(
+                        layout,
+                        listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset,
+                        viewportPx,
+                    )
+                } else {
+                    markWindow(markIndices, firstIndex, lastIndex, marks.size)
+                },
             )
         }
     }
@@ -361,9 +538,8 @@ internal fun ChatScrollBar(
     }
     // 兜底：容器销毁导致 `active` 没走抬手分支时，别把「进度条在动」永远留在锚点循环里。
     DisposableEffect(activeState) { onDispose { activeState?.value = false } }
-    val onSeekRef by rememberUpdatedState(onSeek)
-    // 手指当前指向的「距底部内容位置」：拖动预览只拿它找最近的轮首文案，不影响落点。
-    var fingerOffsetFromBottom by remember { mutableStateOf<Float?>(null) }
+    // 手指当前指向的刻度（拖动预览只拿它查文案与气泡高度，不影响落点）。
+    var fingerHint by remember { mutableStateOf<PreviewHint?>(null) }
     var releaseJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val railWidthDp by animateFloatAsState(
@@ -372,24 +548,77 @@ internal fun ChatScrollBar(
         label = "chatScrollBarRailWidth",
     )
 
-    /** 轨道内 y（含 8dp 上留白）→ 距底部的目标内容位置（线性映射，与段首无关）。 */
-    fun offsetAt(y: Float): Float {
+    /**
+     * 把第 [index] 项滚到视口顶部（PLAN §0.1 的单向落点语义，跳完不纠偏），并把「用户已离开底部」
+     * 同步告诉调用方（[onSeek]）——否则 `following` 仍是 true，下一条流式 delta 会把人拽回底部。
+     */
+    suspend fun jumpToIndex(index: Int) {
         val current = frameRef
-        val trackHeight = trackHeightRef
-        if (trackHeight <= 0f) return 0f
-        return dragScrollOffset(
-            current.layout,
-            (y - padPx).coerceIn(0f, trackHeight),
-            trackHeight,
-            current.viewportPx,
-        )
+        val landing = landingForMark(current.layout.rowHeights, index, current.viewportPx)
+        // 落点即「用户已离开底部」（index 0 例外，那就是贴底）：当场关跟随闸（AUDIT A8/S9）。
+        onSeekRef(landing.index.coerceAtLeast(0))
+        runCatching { listState.scrollToItem(landing.index, landing.offsetPx) }
     }
 
     /**
-     * 把「距底部的目标位置」滚到位（PLAN R2 §1.1）：在高度表里找到包含 [targetFromBottom] 的条目，
-     * `scrollToItem(index, offset)` 落到「该条目已有 offset px 滚出视口下沿」的位置——
-     * 即 `offsetFromBottom == target`。高度表与窗口块/刻度同源，所以落点与手指位置在同一坐标系里
-     * 线性对应；无动画、无吸附、不看段首。
+     * 跳到第 [k] 个刻度（PLAN §0.1）：已加载 ⇒ 直接滚；没加载 ⇒ 交回调用方按位置拉 `around`，
+     * 落地后由 [pendingJumpId] 那条 LaunchedEffect 补一次滚动（用户点了必须有反应）。
+     */
+    var pendingJumpId by remember { mutableStateOf<String?>(null) }
+    suspend fun seekToMark(k: Int) {
+        when (val target = markSeekTarget(itemsRef, marksRef, k)) {
+            is MarkSeek.Loaded -> {
+                pendingJumpId = null
+                jumpToIndex(target.index)
+            }
+            // 没加载 ⇒ 交回调用方按位置拉 `around`；`pendingJumpId` 让落地后补一次滚动。
+            is MarkSeek.Unloaded -> {
+                pendingJumpId = target.entryId
+                onLoadAroundRef(target.entryId)
+            }
+            MarkSeek.None -> Unit
+        }
+    }
+
+    /** 轨道内 y（含 8dp 上留白）→ 落点：有服务端刻度给序号，降级给线性偏移。 */
+    fun seekTargetAt(y: Float): SeekTarget {
+        val trackHeight = trackHeightRef
+        if (trackHeight <= 0f) return SeekTarget(-1, 0f)
+        val inTrack = (y - padPx).coerceIn(0f, trackHeight)
+        val server = marksRef
+        if (server.isNotEmpty()) {
+            return SeekTarget(dragMarkIndex(inTrack, trackHeight, server.size), 0f)
+        }
+        // 降级（服务端 marks 不可用）：没有全局序号可映射，退回 r2 的线性落点。
+        val current = frameRef
+        return SeekTarget(-1, dragScrollOffset(current.layout, inTrack, trackHeight, current.viewportPx))
+    }
+
+    /**
+     * 拖动预览：气泡在轨道上的比例 + 文案。有服务端刻度就取手指所指的**序号**那条；
+     * 降级时退回 r2 口径（离手指最近的那一轮）。
+     */
+    fun previewHintAt(y: Float): PreviewHint? {
+        val trackHeight = trackHeightRef
+        if (trackHeight <= 0f) return null
+        val inTrack = (y - padPx).coerceIn(0f, trackHeight)
+        val server = marksRef
+        if (server.isNotEmpty()) {
+            val k = dragMarkIndex(inTrack, trackHeight, server.size)
+            val mark = server.getOrNull(k) ?: return null
+            return PreviewHint(markRatio(k, server.size), mark.preview)
+        }
+        val current = frameRef
+        val offset = dragScrollOffset(current.layout, inTrack, trackHeight, current.viewportPx)
+        val segment = current.layout.segments
+            .firstOrNull { it.index == nearestSegmentIndex(current.layout.segments, offset) }
+            ?: return null
+        return PreviewHint(tickRatio(segment, current.layout.contentPx), segment.preview)
+    }
+
+    /**
+     * 把「距底部的目标位置」滚到位（r2 口径，r5 起**只用于降级路径**）：在高度表里找到包含
+     * [targetFromBottom] 的条目，`scrollToItem(index, offset)` 落到「该条目已有 offset px 滚出视口下沿」。
      */
     suspend fun seekToOffsetFromBottom(targetFromBottom: Float) {
         val current = frameRef
@@ -408,11 +637,23 @@ internal fun ChatScrollBar(
     }
 
     // 手势每帧只发「最新目标」：CONFLATED 通道串行消费，拖动不会被上一条 seek 的收尾拖住。
-    val seekRequests = remember { Channel<Float>(Channel.CONFLATED) }
+    val seekRequests = remember { Channel<SeekTarget>(Channel.CONFLATED) }
     LaunchedEffect(listState) {
         for (target in seekRequests) {
-            runCatching { seekToOffsetFromBottom(target) }
+            if (target.markIndex >= 0) {
+                runCatching { seekToMark(target.markIndex) }
+            } else {
+                runCatching { seekToOffsetFromBottom(target.offsetFromBottom) }
+            }
         }
+    }
+    // around 页落地（items 变化）后补一次跳转：目标那条已经在列表里就滚过去（PLAN §0.1）。
+    LaunchedEffect(items, marks) {
+        val want = pendingJumpId ?: return@LaunchedEffect
+        val index = markDisplayIndex(items, want)
+        if (index < 0) return@LaunchedEffect
+        pendingJumpId = null
+        runCatching { jumpToIndex(index) }
     }
 
     Box(
@@ -421,12 +662,12 @@ internal fun ChatScrollBar(
         val railPx = with(density) { railWidthDp.dp.toPx() }
         val tickHeightPx = with(density) { SCROLL_BAR_TICK_HEIGHT_DP.dp.toPx() }
         val aiTickWidthPx = with(density) { SCROLL_BAR_AI_TICK_WIDTH_DP.dp.toPx() }
+        val degradedDotPx = with(density) { SCROLL_BAR_DEGRADED_DOT_DP.dp.toPx() }
         val windowMinPx = with(density) { 6.dp.toPx() }
         val trackTopPx = padPx
         val visible = frame
         val window = visible.window
         val contentPx = visible.layout.contentPx
-        val segments = visible.layout.segments
         // 手势与轨道只占右缘 18dp；预览气泡放到它**左边**（满宽可用）。
         // 旧写法把预览放在 18dp 容器里 + padding(end=18dp) ⇒ 可用宽度 0，真机 S3 实测不可见。
         Box(
@@ -434,7 +675,9 @@ internal fun ChatScrollBar(
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
                 .width(SCROLL_BAR_TOUCH_WIDTH_DP.dp)
-                .clearAndSetSemantics { contentDescription = "会话进度条" },
+                .clearAndSetSemantics {
+                    contentDescription = if (degraded) "会话进度条（仅已加载范围）" else "会话进度条"
+                },
         ) {
             Canvas(
                 Modifier
@@ -445,11 +688,11 @@ internal fun ChatScrollBar(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             releaseJob?.cancel()
                             setActive(true)
-                            var offset = offsetAt(down.position.y)
-                            fingerOffsetFromBottom = offset
-                            // 按下/拖动都走同一条线性映射（单击 = 一次按下）：手势块是 RestrictedSuspend
+                            var target = seekTargetAt(down.position.y)
+                            fingerHint = previewHintAt(down.position.y)
+                            // 按下/拖动都走同一条映射（单击 = 一次按下）：手势块是 RestrictedSuspend
                             // scope，滚动交给上面的 CONFLATED 通道串行消费。
-                            seekRequests.trySend(offset)
+                            seekRequests.trySend(target)
                             val slop = viewConfiguration.touchSlop
                             var dragging = false
                             while (true) {
@@ -461,17 +704,18 @@ internal fun ChatScrollBar(
                                 }
                                 if (!dragging && abs(change.position.y - down.position.y) > slop) dragging = true
                                 if (dragging) {
-                                    offset = offsetAt(change.position.y)
-                                    fingerOffsetFromBottom = offset
-                                    seekRequests.trySend(offset)
+                                    target = seekTargetAt(change.position.y)
+                                    fingerHint = previewHintAt(change.position.y)
+                                    seekRequests.trySend(target)
                                     change.consume()
                                 }
                             }
-                            // 抬手后轨道保持粗 300ms 再回落（PLAN §1.3）。
+                            // 抬手后轨道保持粗 300ms 再回落（PLAN §1.3）：这段也算「用户主动」，
+                            // 阅读锚点不得把刚跳到的位置拽回去。
                             releaseJob = scope.launch {
                                 delay(SCROLL_BAR_ACTIVE_HOLD_MS)
                                 setActive(false)
-                                fingerOffsetFromBottom = null
+                                fingerHint = null
                             }
                         }
                     },
@@ -487,13 +731,14 @@ internal fun ChatScrollBar(
                     size = Size(railPx, trackHeight),
                     cornerRadius = radius,
                 )
-                if (active && contentPx > 0f) {
-                    // 刻度：按下/拖动中才显示，两种一眼可分（PLAN §6.1）——
+                if (active && tickCount > 0) {
+                    // 刻度：按下/拖动中才显示，按**序号均分**（[markRatio]，PLAN §0.1）——
                     // user = 轨道宽 + 2dp 的亮色（primary），ai = 4dp 的暗色半透明（onSurfaceVariant 55%）。
                     val userTickWidth = railPx + 2.dp.toPx()
-                    segments.forEach { segment ->
-                        val y = trackTopPx + tickRatio(segment, contentPx) * trackHeight
-                        val (width, color) = when (segment.kind) {
+                    for (k in 0 until tickCount) {
+                        val y = trackTopPx + markRatio(k, tickCount) * trackHeight
+                        val kind = if (degraded) localTicks[k].kind else marks[k].kind
+                        val (width, color) = when (kind) {
                             TickKind.USER -> userTickWidth to scheme.primary
                             TickKind.AI -> aiTickWidthPx to scheme.onSurfaceVariant.copy(alpha = 0.55f)
                         }
@@ -504,8 +749,17 @@ internal fun ChatScrollBar(
                             cornerRadius = CornerRadius(tickHeightPx / 2f),
                         )
                     }
+                    if (degraded) {
+                        // 降级标识（PLAN §0.1）：服务端 marks 不可用 ⇒ 刻度只覆盖已加载范围。
+                        // 轨道顶端一枚超小点，肉眼几乎不占地方但一眼能看出是降级态。
+                        drawCircle(
+                            color = scheme.error.copy(alpha = 0.8f),
+                            radius = degradedDotPx,
+                            center = Offset(centerX, trackTopPx),
+                        )
+                    }
                 }
-                if (contentPx > 0f) {
+                if (contentPx > 0f || !degraded) {
                     val blockTop = trackTopPx + window.topRatio * trackHeight
                     val blockHeight = (window.heightRatio * trackHeight)
                         .coerceIn(windowMinPx, trackHeight)
@@ -522,15 +776,11 @@ internal fun ChatScrollBar(
                 }
             }
         }
-        // 预览只做提示：取「离手指最近的那个刻度」的正文首行（两类刻度都参与），落点仍是上面的线性映射。
-        val hovered = if (active) {
-            fingerOffsetFromBottom?.let { offset ->
-                segments.firstOrNull { it.index == nearestSegmentIndex(segments, offset) }
-            }
-        } else null
-        if (active && hovered != null && contentPx > 0f && trackHeightPx > 0f) {
+        // 预览只做提示：拖动到哪个刻度就给那条刻度的正文首行（两类刻度都参与）。
+        val hoveredPreview = if (active) fingerHint else null
+        if (hoveredPreview != null && trackHeightPx > 0f) {
             val previewHeightPx = with(density) { 30.dp.toPx() }
-            val y = padPx + tickRatio(hovered, contentPx) * trackHeightPx
+            val y = padPx + hoveredPreview.ratio * trackHeightPx
             val offsetY = (y - previewHeightPx / 2f)
                 .coerceIn(0f, (boxHeightPx - previewHeightPx).coerceAtLeast(0f))
             Box(
@@ -541,7 +791,7 @@ internal fun ChatScrollBar(
             ) {
                 Surface(shape = RoundedCornerShape(8.dp), color = scheme.surfaceVariant) {
                     Text(
-                        hovered.preview,
+                        hoveredPreview.text,
                         fontSize = 12.sp,
                         color = scheme.onSurface,
                         maxLines = 1,

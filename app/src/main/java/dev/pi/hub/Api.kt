@@ -1011,6 +1011,11 @@ class HubApi(@Volatile var cfg: HubConfig) {
         /** 服务端是否给了分页字段（老 hub 只回 `messages` ⇒ false，调用方退回全量重拉）。 */
         val pagedSupported: Boolean = false,
         val raw: List<String> = emptyList(),
+        /** `?around=` 分支独有（r5 §1.2）：该条在**全文**里的下标（0 起）；老 hub / 非 around 分支为 null。 */
+        val anchorIndex: Int? = null,
+        /** `?around=` 分支独有：本页之外还有更早 / 更新的（可能为空 = 老 hub 没给）。 */
+        val hasOlder: Boolean? = null,
+        val hasNewer: Boolean? = null,
     )
 
     /**
@@ -1038,7 +1043,68 @@ class HubApi(@Volatile var cfg: HubConfig) {
         )
     }
 
+    /**
+     * `GET /v1/sessions/:id/history?around=<entryId>&limit=N`（r5 §1.2）：以该条为中心取前后各约
+     * `limit/2` 条，用于「进度条跳到还没加载的检查点」（先取回邻域再滚过去）。
+     * `around` 不在会话里 ⇒ 服务端 404 `unknown_entry`（[HubHttpException.errorCode]，调用方提示并重拉刻度）。
+     */
+    fun historyAround(id: String, entryId: String, limit: Int = 60): HistoryPage {
+        val cursor = URLEncoder.encode(entryId, "UTF-8")
+        val obj = execute(req("/v1/sessions/$id/history?around=$cursor&limit=$limit"))
+        val arr = obj.optJSONArray("messages")
+        val raw = ArrayList<String>(arr?.length() ?: 0)
+        if (arr != null) for (i in 0 until arr.length()) {
+            val m = arr.optJSONObject(i) ?: continue
+            raw += m.toString()
+        }
+        val serverCount = arr?.length() ?: 0
+        return HistoryPage(
+            messages = parseHistoryMessages(raw, 1L),
+            serverCount = serverCount,
+            hasMore = obj.optBoolean("hasMore", false),
+            total = if (obj.has("total")) obj.optInt("total", serverCount) else serverCount,
+            nextBefore = obj.optStringOrNull("nextBefore"),
+            pagedSupported = true,
+            raw = raw,
+            anchorIndex = if (obj.has("anchorIndex")) obj.optInt("anchorIndex", -1).takeIf { it >= 0 } else null,
+            hasOlder = if (obj.has("hasOlder")) obj.optBoolean("hasOlder", false) else null,
+            hasNewer = if (obj.has("hasNewer")) obj.optBoolean("hasNewer", false) else null,
+        )
+    }
+
     fun history(id: String, limit: Int = 0): List<ChatMessage> = historyPage(id, limit).messages
+
+    /**
+     * `GET /v1/sessions/:id/marks`（r5 §1.1）：会话**全局**检查点，右侧进度条刻度的唯一真源
+     * （与已加载多少页无关）。`truncated:true` = 会话超出扫描窗口，只给了窗口内刻度。
+     */
+    fun marks(id: String): MarksPage {
+        val obj = execute(req("/v1/sessions/$id/marks"))
+        val arr = obj.optJSONArray("marks") ?: JSONArray()
+        val list = ArrayList<ChatMark>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val entryId = o.optStringOrNull("entryId") ?: continue
+            list += ChatMark(
+                entryId = entryId,
+                kind = if (o.optString("kind") == "ai") TickKind.AI else TickKind.USER,
+                preview = o.optStringOrNull("preview") ?: "",
+                turnIndex = o.optInt("turnIndex", 0),
+            )
+        }
+        return MarksPage(
+            marks = list,
+            total = if (obj.has("total")) obj.optInt("total", list.size) else list.size,
+            truncated = obj.optBoolean("truncated", false),
+        )
+    }
+
+    /** `/v1/sessions/:id/marks` 的响应：[marks] 按 `k` 升序（0 = 最旧），就是进度条要均分的 N 个刻度。 */
+    data class MarksPage(
+        val marks: List<ChatMark>,
+        val total: Int = marks.size,
+        val truncated: Boolean = false,
+    )
 
     /** 解析历史（实现在文件末尾的顶层函数里，读缓存时不需要 API 实例）。 */
     private fun parseHistoryMessages(raw: List<String>, keyStart: Long): List<ChatMessage> =
