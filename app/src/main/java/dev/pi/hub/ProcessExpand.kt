@@ -1,0 +1,38 @@
+package dev.pi.hub
+
+/**
+ * 过程组展开判据（chat-scroll-r2 B1）。
+ *
+ * 背景（用户 2026-12-10 报）：AI 持续干活期间用户手动折叠了「过程」组，后续新工具调用会不断把它
+ * 重新展开 —— 组高变化把页面/进度条抽飞。根因是折叠意图按**组 key** 记（`-组内首条消息 key`），
+ * 流式过程中新工具会让 pending 组换 key，新 key 不在覆盖表里 ⇒ 又按默认 `active = true` 自动展开。
+ *
+ * 现在的口径：折叠意图按**轮（[ProcessGroup.turnKey]）**记，同一轮内后续出现的新组 key 继承折叠；
+ * 跨轮天然重置（新轮 = 新 turnKey）。自动展开每轮最多一次，且用户已表过态时一次都不给。
+ *
+ * 纯函数、无 Android 依赖（单测 `ProcessExpandTest`）。
+ */
+
+/**
+ * 该组这一帧显示成展开还是折叠。
+ *
+ * 优先级：显式覆盖（用户点过 / 已经自动展开过一次）> 本轮已折叠 > 运行中默认展开。
+ * 显式覆盖放在最前，所以「用户手动展开」不会被折叠意图覆盖（自动展开逻辑也不会改它）。
+ */
+internal fun resolveGroupExpanded(
+    override: Boolean?,
+    turnCollapsed: Boolean,
+    active: Boolean,
+): Boolean = override ?: (!turnCollapsed && active)
+
+/**
+ * 这次 `active` 帧要不要自动展开（写入覆盖态 true）。
+ *
+ * 只有「用户对这一轮还没表过态」且「这一轮还没自动展开过」才允许 ——
+ * 跨轮由调用方按 turnKey 重置两个入参，这里不持有状态。
+ */
+internal fun shouldAutoExpand(
+    turnCollapsed: Boolean,
+    alreadyAutoExpanded: Boolean,
+    active: Boolean,
+): Boolean = active && !turnCollapsed && !alreadyAutoExpanded

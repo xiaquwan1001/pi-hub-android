@@ -174,10 +174,13 @@ internal fun previewOf(item: DisplayItem): String {
 
 /**
  * 手指 y（轨道内坐标）→ 内容里距底部的目标位置（chat-scroll-r2 §1.1 的**线性**映射）：
- * `p = clamp(fingerY / railH)`，`o = (1 - p) * contentPx - viewportPx`，钳到 `[0, contentPx - viewportPx]`。
+ * `p = clamp(fingerY / railH)`，`o = (1 - p) * maxScroll`，`maxScroll = contentPx - viewportPx`（下限 0）。
+ * `p = 0` → 最旧端（`o = maxScroll`），`p = 1` → 贴底（`o = 0`）。
+ *
+ * 用 `maxScroll` 而不是 r1 的 `(1-p)*contentPx - viewportPx`：后者会让轨道最后 `viewport/content`
+ * 那一段变成**死区**（content 2721 / viewport 655 ⇒ 底部 24% 轨道拖了不动）。
  *
  * 不读 `layout.segments`：同一 layout 下 fingerY 等差 ⇒ 目标偏移等差，换任何一组段首结果都不变。
- * 窗口块 top = `1 - (o + viewport) / content` = p，所以块跟着手指 1:1 走，没有吸附/停顿。
  */
 internal fun dragScrollOffset(
     layout: ScrollLayout,
@@ -187,9 +190,9 @@ internal fun dragScrollOffset(
 ): Float {
     val contentPx = layout.contentPx
     if (railHeightPx <= 0f || contentPx <= 0f) return 0f
-    val maxOffset = (contentPx - viewportPx).coerceAtLeast(0f)
+    val maxScroll = (contentPx - viewportPx).coerceAtLeast(0f)
     val p = (fingerY / railHeightPx).coerceIn(0f, 1f)
-    return ((1f - p) * contentPx - viewportPx).coerceIn(0f, maxOffset)
+    return ((1f - p) * maxScroll).coerceIn(0f, maxScroll)
 }
 
 /** 离目标位置最近的段首在逆序列表里的下标（**仅供拖动预览文案**，不参与落点）；无段首返回 -1。 */

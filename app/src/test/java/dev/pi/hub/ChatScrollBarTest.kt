@@ -118,21 +118,44 @@ class ChatScrollBarTest {
 
     @Test
     fun `dragScrollOffset 线性映射：fingerY 等差 ⇒ 目标偏移等差（误差小于 1px）`() {
-        val layout = linearLayout()
+        val layout = linearLayout() // content = 3000
         val rail = 1_000f
         val viewport = 600f
-        // p = y/rail，o = (1-p)*content - viewport；content = 3000 ⇒ 每 100px 手指 = 300px 内容。
+        val maxScroll = 2_400f // content - viewport
+        // p = y/rail，o = (1-p)*maxScroll ⇒ 每 100px 手指 = 240px 内容偏移。
         val o20 = dragScrollOffset(layout, 200f, rail, viewport)
         val o30 = dragScrollOffset(layout, 300f, rail, viewport)
         val o40 = dragScrollOffset(layout, 400f, rail, viewport)
-        assertEquals(1_800f, o20, 0.01f)
-        assertEquals(300f, o20 - o30, 1f)
-        assertEquals(300f, o30 - o40, 1f)
-        // 窗口块 top = 1 - (o + viewport)/content 恒等于 p（线性手感的直接体现）。
-        listOf(150f, 350f, 550f, 750f).forEach { y ->
-            val top = 1f - (dragScrollOffset(layout, y, rail, viewport) + viewport) / layout.contentPx
-            assertEquals(y / rail, top, 0.001f)
+        assertEquals(0.8f * maxScroll, o20, 0.01f)
+        assertEquals(240f, o20 - o30, 1f)
+        assertEquals(240f, o30 - o40, 1f)
+        listOf(150f, 350f, 550f, 750f).forEachIndexed { i, y ->
+            assertEquals((1f - y / rail) * maxScroll, dragScrollOffset(layout, y, rail, viewport), 0.01f)
+            if (i > 0) {
+                val prevY = listOf(150f, 350f, 550f, 750f)[i - 1]
+                val step = (y - prevY) / rail * maxScroll
+                assertEquals(
+                    step,
+                    dragScrollOffset(layout, prevY, rail, viewport) - dragScrollOffset(layout, y, rail, viewport),
+                    0.01f,
+                )
+            }
         }
+    }
+
+    @Test
+    fun `dragScrollOffset 无死区：轨道末段（视口占比）也按比例，只在端点钳位`() {
+        // r1 公式的死区样本：content 2721 / viewport 655 ⇒ 底部 655/2721 = 24% 轨道拖了不动。
+        val layout = ScrollLayout(emptyList(), List(3) { 907f }, 2_721f)
+        val rail = 1_000f
+        val viewport = 655f
+        val maxScroll = 2_721f - 655f // 2066
+        assertEquals(0.5f * maxScroll, dragScrollOffset(layout, 500f, rail, viewport), 0.01f)
+        assertEquals(0.25f * maxScroll, dragScrollOffset(layout, 750f, rail, viewport), 0.01f)
+        assertEquals(0f, dragScrollOffset(layout, 1_000f, rail, viewport), 0.01f)
+        // 死区已消：p=0.8 / 0.99 仍然有位移（旧公式在这里恒为 0）。
+        assertEquals(0.2f * maxScroll, dragScrollOffset(layout, 800f, rail, viewport), 0.01f)
+        assertTrue(dragScrollOffset(layout, 990f, rail, viewport) > 20f)
     }
 
     @Test
@@ -158,7 +181,7 @@ class ChatScrollBarTest {
     fun `dragScrollOffset 端部钳位：p≤0 到最旧、p≥1 到底、越界不抛`() {
         val layout = linearLayout()
         val viewport = 600f
-        val oldest = layout.contentPx - viewport // 2400 = 最旧端
+        val oldest = layout.contentPx - viewport // 2400 = 最旧端（maxScroll）
         assertEquals(oldest, dragScrollOffset(layout, -500f, 1_000f, viewport), 0.01f)
         assertEquals(oldest, dragScrollOffset(layout, 0f, 1_000f, viewport), 0.01f)
         assertEquals(0f, dragScrollOffset(layout, 5_000f, 1_000f, viewport), 0.01f)

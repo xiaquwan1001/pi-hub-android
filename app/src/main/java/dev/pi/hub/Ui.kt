@@ -2199,9 +2199,24 @@ private fun MessageList(
     // 底部「收起过程」）只走同一个 [toggleGroup]。值 = 覆盖态：null（不在 map 里）= 跟默认
     // （运行中展开、结束后折叠）。
     val expandedGroups = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }
-    // autoExpandedOnce 语义（r14 #2）：运行中自动展开过一次就不再自动折叠，免得写到一半整段收起
-    // 把阅读位置顶飞。状态跟展开态一起上提。
-    val autoExpandedOnce: (Long) -> Unit = { key -> if (key !in expandedGroups) expandedGroups[key] = true }
+    // 折叠意图按**轮**记（chat-scroll-r2 B1）：用户手动折叠过某一轮 ⇒ 本轮后续新工具换出来的新组 key
+    // 也继承折叠，不再被「运行中默认展开」重新拉开（抽搮根因）。跨轮天然重置（新轮 = 新 turnKey）。
+    val collapsedTurns = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }
+    // 自动展开每轮最多一次（同 B1：用户没表态时允许一次，之后新组不再自动展开）。
+    val autoExpandedTurns = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }
+    // autoExpandedOnce 语义（r14 #2 + B1）：运行中自动展开过一次就不再自动折叠，免得写到一半整段收起
+    // 把阅读位置顶飞；写入与否由 `shouldAutoExpand`（按轮记一次）裁决。
+    val autoExpandedOnce: (Long, Long) -> Unit = { turnKey, groupKey ->
+        if (shouldAutoExpand(
+                turnCollapsed = collapsedTurns[turnKey] == true,
+                alreadyAutoExpanded = autoExpandedTurns[turnKey] == true,
+                active = true,
+            )
+        ) {
+            autoExpandedTurns[turnKey] = true
+            if (groupKey !in expandedGroups) expandedGroups[groupKey] = true
+        }
+    }
     // 组头上一次测到的窗口 y（按 ProcessGroup.key 索引）：展开补偿的 before 值。
     val headerTopY = remember(st.currentId) { mutableStateMapOf<Long, Float>() }
     // 过程组容器（组头 + 组体）上一次测到的高度：**期望补偿量的真源**（mobile-r15 AD3）。
@@ -2239,7 +2254,9 @@ private fun MessageList(
      * 普通位置走的是同一条补偿，不需要（也不该用）`contentPadding` 预留空间：预留只会把内容整体
      * 上移 R 并让任何后续 `scrollToItem(0)` 露出 R 的空白。唯一放弃场景是探针没推动（内容短于视口）。
      */
-    fun toggleGroup(key: Long, expandedNow: Boolean) {
+    fun toggleGroup(turnKey: Long, key: Long, expandedNow: Boolean) {
+        // 手动折叠意图立刻记到**轮**上（不等补偿协程）：后续新组 key 继承折叠，B1 的自动展开也看它。
+        if (!expandedNow) collapsedTurns[turnKey] = true
         expandJob.value?.cancel()
         var job: Job? = null
         job = scope.launch {
@@ -2382,11 +2399,13 @@ private fun MessageList(
                     )
                     is DisplayItem.Process -> {
                         val override = expandedGroups[item.group.key]
-                        val expandedNow = override ?: item.group.active
+                        val turnCollapsed = collapsedTurns[item.group.turnKey] == true
+                        val expandedNow = resolveGroupExpanded(override, turnCollapsed, item.group.active)
                         ProcessItem(
                             group = item.group,
                             expandOverride = override,
-                            onToggleGroup = { key -> toggleGroup(key, expandedNow) },
+                            turnCollapsed = turnCollapsed,
+                            onToggleGroup = { key -> toggleGroup(item.group.turnKey, key, expandedNow) },
                             onAutoExpand = autoExpandedOnce,
                             onHeaderTop = { y -> headerTopY[item.group.key] = y },
                             onGroupHeight = { h -> groupHeight[item.group.key] = h },
@@ -2756,9 +2775,11 @@ private fun ProcessItem(
     group: ProcessGroup,
     /** 展开覆盖态；`null` = 跟默认（运行中展开、结束后折叠）。autoExpandedOnce 已由调用方写入。 */
     expandOverride: Boolean?,
+    /** 本轮是否被用户手动折叠过（chat-scroll-r2 B1：按轮记，同轮新组 key 继承折叠）。 */
+    turnCollapsed: Boolean,
     onToggleGroup: (Long) -> Unit,
-    /** autoExpandedOnce 语义：组在运行中自动展开过一次就不再自动折叠（状态已上提）。 */
-    onAutoExpand: (Long) -> Unit,
+    /** autoExpandedOnce 语义：运行中自动展开过一次就不再自动折叠（状态已上提；按轮限一次）。 */
+    onAutoExpand: (Long, Long) -> Unit,
     /** 组头上边缘在窗口里的 y：展开补偿的合法性判据（mobile-r15 §1.1）。 */
     onHeaderTop: (Float) -> Unit,
     /** 整个过程组容器（组头 + 组体）的高度：展开补偿的**期望值**（mobile-r15 AD3）。 */
@@ -2771,13 +2792,13 @@ private fun ProcessItem(
     val c = LocalPiColors.current
     // 运行中自动展开过就**不再**在结束时自动折叠：正读着的过程（思考/工具输出）整段消失会让
     // 阅读位置突然跳到别处。之后折不折只由用户点（标题行 / 思考正文 / 底部「收起过程」三处都行）。
-    LaunchedEffect(group.key, group.active) { if (group.active) onAutoExpand(group.key) }
-    val expanded = expandOverride ?: group.active
+    LaunchedEffect(group.key, group.active) { if (group.active) onAutoExpand(group.turnKey, group.key) }
+    val expanded = resolveGroupExpanded(expandOverride, turnCollapsed, group.active)
     val collapse: () -> Unit = { onToggleGroup(group.key) }
     // 折叠态组头文案必须是**稳定形态**（mobile-r14 #2）：用户手动收起后，工具数变化 / 新一轮工具调用
     // 不得再改文案（旧版每来一次工具就「过程 · 思考 + N 个工具」变一行，行宽与行高都在跳）。
-    // 纯函数口径见 `processHeaderLabel`。
-    val headerLabel = processHeaderLabel(group, userCollapsed = expandOverride == false)
+    // 纯函数口径见 `processHeaderLabel`；B1 起「本轮被手动折叠」也算用户收起（同轮新组同样给稳定文案）。
+    val headerLabel = processHeaderLabel(group, userCollapsed = turnCollapsed || expandOverride == false)
     // 只有正在流式的那条 assistant 读草稿 flow：其余行不订阅，token 不会触发整组重组
     val liveReasoningKey = group.messages.lastOrNull { it.role == "assistant" && it.streaming }?.key
     Column(

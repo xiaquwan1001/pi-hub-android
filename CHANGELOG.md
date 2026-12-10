@@ -5,6 +5,24 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.17.4 — 2026-12-10（versionCode 29）
+
+**进度条去吸附改线性拖拽（含死区修正）+ 折叠不再被新工具顶开**
+
+- **进度条落点改成线性均匀拖拽**（chat-scroll-r2 A1/A2）：删掉「吸附到最近轮首」的落点入口，
+  手指 y 归一 `p` 后直接换算内容位置 `o = (1-p) * maxScroll`（`maxScroll = content - viewport`）。
+  旧的 `(1-p)*content - viewport` 会让轨道末尾 `viewport/content` 那段成为**死区**
+  （content 2721 / viewport 655 ⇒ 底部 24% 拖了不动），这次一并消掉；`p=0` → 最旧端、`p=1` → 贴底。
+- **轮首只做刻度标记**（A3）：`segmentStarts`/`tickRatio` 仍在，按下/拖动时画 2dp 细线，不参与落点、
+  跨刻度不停顿；拖动预览气泡仍显示「离手指最近的轮首」正文首行，只作提示。
+- **折叠意图按「轮」记**（chat-scroll-r2 B1）：用户手动折叠「过程」后，本轮内新工具换出来的新组 key
+  继承折叠态，自动展开每轮最多一次 ⇒ 不再出现「折叠了又自己展开」的抽掽；
+  判据抽成纯函数 `resolveGroupExpanded` / `shouldAutoExpand`（`ProcessExpand.kt`）。
+- 门禁口径：`chat-scroll-r1/check.sh` 的贴底断言改成 `requestSnapBottom → FollowGate.shouldSnap`（mobile-r15 口径）。
+- 验收：单测 387/0；`chat-scroll-r2/check.sh --lane android --device` = 0（10 PASS）；`check-ui.sh` 0 fail。
+  真机 P40 Pro：同一 y 重复拖 3 次落点 md5 全同（0px 差）；手指 2/4/6/8px → 31/64/95/127px（偏差 ≤1.9%，
+  每 100px 屏高 ≈1580px 内容）；按住态轨道 20px≈6dp、刻度 7.85dp；B1 连拍 10 帧（16s）折叠态恒定。
+
 ## v0.17.2 — 2026-12-10（versionCode 27）
 
 **修复：往上翻加载更早一页后点进长会话闪退（LazyColumn `Key "13" was already used`）**
