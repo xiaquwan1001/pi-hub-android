@@ -152,6 +152,7 @@ fun suggestReachAddresses(existing: List<String>, candidates: List<ReachCandidat
 fun reachModeLabel(mode: String): String = when (mode) {
     "loopback" -> "本机回环"
     "lan" -> "局域网"
+    "v6" -> "IPv6 直连"
     "tailscale" -> "Tailscale"
     "funnel" -> "公网 HTTPS"
     "usb" -> "USB 转发"
@@ -189,9 +190,10 @@ internal fun reachDifficulty(mode: String): Int = when (mode) {
     "loopback" -> 0
     "usb" -> 1
     "lan" -> 2
-    "tailscale" -> 3
-    "funnel" -> 4
-    else -> 5
+    "v6" -> 3
+    "tailscale" -> 4
+    "funnel" -> 5
+    else -> 6
 }
 
 /** 一个候选的排序级别：手机实测可达 > 服务端 usable > 不可用。 */

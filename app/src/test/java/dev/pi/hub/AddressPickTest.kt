@@ -147,6 +147,7 @@ class AddressPickTest {
     @Test
     fun reachModeLabelsAreHumanReadable() {
         assertEquals("局域网", reachModeLabel("lan"))
+        assertEquals("IPv6 直连", reachModeLabel("v6"))
         assertEquals("Tailscale", reachModeLabel("tailscale"))
         assertEquals("公网 HTTPS", reachModeLabel("funnel"))
         assertEquals("USB 转发", reachModeLabel("usb"))
@@ -372,9 +373,9 @@ class AddressPickTest {
 
     @Test
     fun difficultyOrderIsLoopbackUsbLanTailscaleFunnel() {
-        val modes = listOf("funnel", "tailscale", "lan", "usb", "loopback", "weird")
+        val modes = listOf("funnel", "tailscale", "v6", "lan", "usb", "loopback", "weird")
         assertEquals(
-            listOf("loopback", "usb", "lan", "tailscale", "funnel", "weird"),
+            listOf("loopback", "usb", "lan", "v6", "tailscale", "funnel", "weird"),
             modes.sortedBy { reachDifficulty(it) },
         )
     }
