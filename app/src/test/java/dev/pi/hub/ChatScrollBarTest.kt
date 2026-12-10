@@ -30,15 +30,16 @@ class ChatScrollBarTest {
     }
 
     @Test
-    fun `layoutScrollSegments 用累计高度给出段首距底部的位置`() {
+    fun `layoutScrollSegments 用累计高度给出刻度距底部的位置（user 与回答各一个）`() {
         val msgs = listOf(msg("user", "问"), msg("assistant", "答"))
         val reversed = buildDisplayItems(msgs, streaming = false).asReversed()
         val heights = reversed.associate { it.key to 100f }
         val layout = layoutScrollSegments(reversed, heights)
         assertEquals(200f, layout.contentPx)
         assertEquals(listOf(100f, 100f), layout.rowHeights.map { it })
-        assertEquals(listOf(200f), layout.segments.map { it.startPxFromBottom })
-        assertEquals(1, layout.segments.single().index)
+        // 逆序：0 = 回答（距底 100）、1 = 轮首 user（距底 200）——r4 lane T 起一轮两个刻度。
+        assertEquals(listOf(100f, 200f), layout.segments.map { it.startPxFromBottom })
+        assertEquals(listOf(0, 1), layout.segments.map { it.index })
     }
 
     @Test
@@ -51,8 +52,10 @@ class ChatScrollBarTest {
         val layout = layoutScrollSegments(reversed, heights)
         assertEquals(listOf(100f, 300f, 300f, 300f), layout.rowHeights)
         assertEquals(1000f, layout.contentPx)
-        // 段首（user 轮首）在逆序下标 1 与 3：Σ_{j<=1}=400，Σ_{j<=3}=1000。
-        assertEquals(listOf(400f, 1000f), layout.segments.map { it.startPxFromBottom })
+        // 逆序：0 = 回答二、1 = 轮首 user（第二问）、2 = 回答一、3 = 轮首 user（第一问）
+        // ⇒ 两类刻度共四个：Σ_{j<=0..3} = 100 / 400 / 700 / 1000。
+        assertEquals(listOf(100f, 400f, 700f, 1_000f), layout.segments.map { it.startPxFromBottom })
+        assertEquals(listOf(TickKind.AI, TickKind.USER, TickKind.AI, TickKind.USER), layout.segments.map { it.kind })
     }
 
     @Test
@@ -107,6 +110,72 @@ class ChatScrollBarTest {
         assertEquals("（附件）", previewOf(DisplayItem.Single(msg("user", ""))))
         val multi = msg("user", "\n  第二行是正文  \n第三行")
         assertEquals("第二行是正文", previewOf(DisplayItem.Single(multi)))
+    }
+
+    // ---------- r4 lane T：user 发言 / ai 回答 两种刻度（PLAN r4-web-update §6.1） ----------
+
+    private fun marksOf(msgs: List<ChatMessage>): List<TickMark> =
+        tickMarks(buildDisplayItems(msgs, streaming = false).asReversed())
+
+    @Test
+    fun `tickMarks 每轮出两个刻度：user 轮首 与 ai 回答（同一轮都有）`() {
+        val msgs = listOf(msg("user", "第一问"), msg("assistant", "回答一"), msg("user", "第二问"), msg("assistant", "回答二"))
+        // 逆序：0=回答二 1=第二问 2=回答一 3=第一问（升序 = 从新到旧，别搞反）
+        val marks = marksOf(msgs)
+        assertEquals(listOf(TickKind.AI, TickKind.USER, TickKind.AI, TickKind.USER), marks.map { it.kind })
+        assertEquals(listOf(0, 1, 2, 3), marks.map { it.index })
+        // 预览用各自的正文：ai 拿回答正文，不是提问。
+        assertEquals("回答二", marks[0].preview)
+        assertEquals("第二问", marks[1].preview)
+        assertEquals("回答一", marks[2].preview)
+        assertEquals("第一问", marks[3].preview)
+    }
+
+    @Test
+    fun `tickMarks 同轮多条回答只标最后一条`() {
+        val msgs = listOf(msg("user", "问"), msg("assistant", "初稿"), msg("assistant", "终稿"))
+        // 逆序：0=终稿 1=初稿 2=问 ⇒ 只标 0 那条回答。
+        val marks = marksOf(msgs)
+        assertEquals(listOf(TickKind.AI, TickKind.USER), marks.map { it.kind })
+        assertEquals(listOf(0, 2), marks.map { it.index })
+        assertEquals("终稿", marks[0].preview)
+    }
+
+    @Test
+    fun `tickMarks 流式中的回答不标（刻度不跟着文本长）`() {
+        val streamingReply = ChatMessage(key = 4L, role = "assistant", text = "还在写", streaming = true)
+        val msgs = listOf(msg("user", "第一问"), msg("assistant", "老回答"), msg("user", "第二问"), streamingReply)
+        // 逆序：0=流式那条 1=第二问 2=老回答 3=第一问
+        val marks = marksOf(msgs)
+        assertTrue(marks.none { it.index == 0 })
+        assertEquals(listOf(1, 2, 3), marks.map { it.index })
+        assertEquals(listOf(TickKind.USER, TickKind.AI, TickKind.USER), marks.map { it.kind })
+    }
+
+    @Test
+    fun `tickMarks 空白回答不标，只有附件式空正文也不出 ai 刻度`() {
+        val msgs = listOf(msg("user", "问"), msg("assistant", ""), msg("user", "再问"), msg("tool", "输出"))
+        val marks = marksOf(msgs)
+        assertTrue(marks.none { it.kind == TickKind.AI })
+        assertEquals(listOf(TickKind.USER, TickKind.USER), marks.map { it.kind })
+    }
+
+    @Test
+    fun `layoutScrollSegments 的刻度带 kind，回答刻度位置同样算得出`() {
+        val msgs = listOf(msg("user", "问"), msg("assistant", "回答"))
+        val reversed = buildDisplayItems(msgs, streaming = false).asReversed()
+        val layout = layoutScrollSegments(reversed, reversed.associate { it.key to 100f })
+        // 逆序：0=回答（距底 100）1=问（距底 200）
+        assertEquals(listOf(100f, 200f), layout.segments.map { it.startPxFromBottom })
+        assertEquals(listOf(TickKind.AI, TickKind.USER), layout.segments.map { it.kind })
+        assertEquals("回答", layout.segments.first().preview)
+    }
+
+    @Test
+    fun `tickRatio 对 ai 回答刻度同样可用`() {
+        val ai = ScrollSegment(index = 0, startPxFromBottom = 300f, preview = "回答", kind = TickKind.AI)
+        assertEquals(0.7f, tickRatio(ai, contentPx = 1_000f), 0.0001f)
+        assertEquals(0f, tickRatio(ai, contentPx = 0f), 0.0001f)
     }
 
     // ---------- chat-scroll-r2：去吸附，手指位移线性映射到内容位移 ----------

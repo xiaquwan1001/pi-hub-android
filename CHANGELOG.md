@@ -5,6 +5,18 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.17.6 — 2026-12-10（versionCode 31）
+
+**右侧进度条区分「用户发言」与「AI 正式回答」**
+
+- 以前刻度只标每轮的 user 消息，AI 的正式回答在轨道上没有点位。现在一轮出两个刻度：
+  `user` = 该轮提问（8dp 长、主题色），`ai` = 该轮**最后一条定稿且有正文**的回答（4dp、次要色 55%），
+  判据与回答末尾操作行的宿主同源（`tickMarks()` 纯函数，同轮多条只取最后一条、空回答与流式中那条都不标）。
+- 拖动/按下时的预览气泡两类都参与：命中 `ai` 刻度时显示回答正文首行（≤40 字）。
+- 落点算法未变（`dragScrollOffset` 仍只看 content/viewport/rail，不读刻度）。
+- 单测 `ChatScrollBarTest` 19 条（新增 6 条，含同轮多回答、流式中不标、空白回答不标）；真机像素读数
+  user 26px≈8dp / ai 12px≈4dp。
+
 ## v0.17.5 — 2026-12-10（versionCode 30）
 
 **上翻“跨越/退一整轮”三个根因一起修 + 拖进度条不再被阅读锚点拽回**

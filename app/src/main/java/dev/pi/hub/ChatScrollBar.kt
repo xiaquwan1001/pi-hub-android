@@ -57,9 +57,10 @@ import kotlin.math.roundToInt
  * `.pi/plans/chat-scroll-r2/PLAN.md` §1：
  *
  * - 列表是 reverseLayout（第 0 项 = 最底部），所以「内容里的位置」一律从**底部**量；
- * - 一段 = 一轮，段首 = `DisplayItem.Single` 且 `role == "user"` 的条目；
+ * - 一段 = 一轮，一轮出**两个**刻度（r4 lane T，口径见 `.pi/plans/r4-web-update/PLAN.md` §6.1）：
+ *   `USER` = 该轮 user 消息上边缘，`AI` = 该轮最后一条**定稿且有正文**的回答上边缘；
  * - 点/拖是**线性映射**：手指位移按轨道比例映射到内容位移（`dragScrollOffset`），不吸附段首；
- *   段首只作刻度标记与预览文案提示，不参与落点；
+ *   刻度只作标记与预览文案提示，不参与落点；
  * - 常驻 3dp、按住 6dp；只有 18dp 竖条内起手才接管手势，正文不被挤占。
  *
  * 几何/映射全部是纯函数（单测 `ChatScrollBarTest`），Compose 层只负责订阅布局与画图。
@@ -77,8 +78,11 @@ internal const val SCROLL_BAR_RAIL_ACTIVE_DP = 6f
 /** 轨道上下留白（dp），避免顶到屏幕边缘。 */
 internal const val SCROLL_BAR_VERTICAL_PADDING_DP = 8f
 
-/** 段首刻度线高度（dp）；按下才画，平时不留噪点。 */
+/** 刻度线高度（dp）；按下才画，平时不留噪点。 */
 internal const val SCROLL_BAR_TICK_HEIGHT_DP = 2f
+
+/** 回答（ai）刻度线长度（dp）：比 user 刻度（轨道宽 + 2dp）短，两种一眼可分。 */
+internal const val SCROLL_BAR_AI_TICK_WIDTH_DP = 4f
 
 /** 拖动预览气泡最大宽度（dp）。 */
 internal const val SCROLL_BAR_PREVIEW_MAX_WIDTH_DP = 180f
@@ -96,13 +100,26 @@ internal const val SCROLL_BAR_WINDOW_MAX_RATIO = 0.55f
 /** 抬手后轨道保持粗的时长（ms）。 */
 internal const val SCROLL_BAR_ACTIVE_HOLD_MS = 300L
 
-/** 一个段首：`index` 是**逆序列表下标**（升序 = 从新到旧，与 `reversed` 同序）。 */
+/** 刻度种类：`USER` = 用户发言（该轮轮首），`AI` = 该轮正式回答（轮内最后一条定稿有正文的 assistant）。 */
+internal enum class TickKind { USER, AI }
+
+/** 一个刻度：`index` 是**逆序列表下标**（升序 = 从新到旧，与 `reversed` 同序）。 */
+internal data class TickMark(
+    val index: Int,
+    val kind: TickKind,
+    /** 拖动预览：该条正文首行（≤40 字；无正文用「（附件）」）。 */
+    val preview: String,
+)
+
+/** 一个段：`index` 是**逆序列表下标**（升序 = 从新到旧，与 `reversed` 同序）。 */
 internal data class ScrollSegment(
     val index: Int,
-    /** 段首项（轮首 user 消息）**上边缘**距内容底部的 px = `Σ_{j<=index} h_j`。 */
+    /** 该刻度所在项**上边缘**距内容底部的 px = `Σ_{j<=index} h_j`。 */
     val startPxFromBottom: Float,
-    /** 拖动预览：该轮 user 消息正文首行（≤40 字；无正文用「（附件）」）。 */
+    /** 拖动预览：该条正文首行（≤40 字；无正文用「（附件）」）。 */
     val preview: String,
+    /** 刻度种类（决定长度/颜色）。 */
+    val kind: TickKind = TickKind.USER,
 )
 
 /** 整份内容的布局：每行高度（下标同逆序列表）、段首列表、总高。 */
@@ -130,6 +147,45 @@ internal fun segmentStarts(items: List<DisplayItem>): List<Int> =
     }
 
 /**
+ * 每轮的两个刻度（PLAN r4-web-update §6.1，与 `TurnActions.kt#turnTails` 同口径）：
+ *
+ * - `USER`：该轮 `role == "user"` 的条目（轮首，[segmentStarts] 同一判据）；
+ * - `AI`：该轮**最后一条有正文的 assistant**。同一轮多条回答只标最后那条；正文为空的（只有思考/工具）
+ *   不标；该条还在流式（`ChatMessage.streaming`，即 `turnTails` 里「不挂操作行」的那条）时**整轮不标**
+ *   ——刻度跟着文本变长没有意义，还会跳。
+ *
+ * `items` 是**逆序**列表（第 0 项 = 最底部/最新），所以「轮内最后一条」= 该轮区间里**下标最小**的
+ * assistant（先扫到的那个）。返回按 index 升序（= 从新到旧）。
+ */
+internal fun tickMarks(items: List<DisplayItem>): List<TickMark> {
+    val out = ArrayList<TickMark>()
+    // 当前轮（还没遇到轮首 user 的那一段）里最后一条有正文的回答：先扫到的就是最新/最后那条。
+    var replyIndex = -1
+    var replyStreaming = false
+    items.forEachIndexed { index, item ->
+        if (item !is DisplayItem.Single) return@forEachIndexed
+        val msg = item.msg
+        if (replyIndex < 0 && msg.role == "assistant" && msg.text.isNotBlank()) {
+            replyIndex = index
+            replyStreaming = msg.streaming
+        }
+        if (msg.role == "user") {
+            out += TickMark(index, TickKind.USER, previewOf(item))
+            if (replyIndex >= 0 && !replyStreaming) {
+                out += TickMark(replyIndex, TickKind.AI, previewOf(items[replyIndex]))
+            }
+            replyIndex = -1
+            replyStreaming = false
+        }
+    }
+    // 最老的一段前面没有 user（会话首条就是 assistant）：与 `buildTurns` 一样自成一轮。
+    if (replyIndex >= 0 && !replyStreaming) {
+        out += TickMark(replyIndex, TickKind.AI, previewOf(items[replyIndex]))
+    }
+    return out.sortedBy { it.index }
+}
+
+/**
  * 每项高度：已测得的直接抄 `heights`（key -> px），未测得的用**已测得项的中位数**估；
  * 一个都没测得（首帧）用 [SCROLL_BAR_ESTIMATED_ROW_PX]。
  */
@@ -148,14 +204,14 @@ internal fun layoutScrollSegments(items: List<DisplayItem>, heights: Map<Long, F
     var contentPx = 0f
     rows.forEach { contentPx += it }
     if (contentPx <= 0f) return ScrollLayout(emptyList(), rows, 0f)
-    val starts = segmentStarts(items)
-    val segments = ArrayList<ScrollSegment>(starts.size)
+    val marks = tickMarks(items)
+    val segments = ArrayList<ScrollSegment>(marks.size)
     var sum = 0f
     var next = 0
     rows.forEachIndexed { index, height ->
         sum += height
-        if (next < starts.size && starts[next] == index) {
-            segments += ScrollSegment(index, sum, previewOf(items[index]))
+        if (next < marks.size && marks[next].index == index) {
+            segments += ScrollSegment(index, sum, marks[next].preview, marks[next].kind)
             next++
         }
     }
@@ -163,8 +219,9 @@ internal fun layoutScrollSegments(items: List<DisplayItem>, heights: Map<Long, F
 }
 
 /**
- * 拖动预览文案：取该段 user 消息正文的**首个非空行**，超过 [SCROLL_BAR_PREVIEW_MAX_CHARS] 截断加省略号；
- * 只有附件（正文为空）给「（附件）」。非段首条目返回空串。
+ * 拖动预览文案：取该条正文的**首个非空行**（user = 提问，ai = 回答正文），超过
+ * [SCROLL_BAR_PREVIEW_MAX_CHARS] 截断加省略号；正文为空（只有附件）给「（附件）」——
+ * ai 刻度只落在有正文的回答上（见 [tickMarks]），所以两种刻度的预览都不会空白。非 Single 条目返回空串。
  */
 internal fun previewOf(item: DisplayItem): String {
     val msg = (item as? DisplayItem.Single)?.msg ?: return ""
@@ -196,7 +253,8 @@ internal fun dragScrollOffset(
     return ((1f - p) * maxScroll).coerceIn(0f, maxScroll)
 }
 
-/** 离目标位置最近的段首在逆序列表里的下标（**仅供拖动预览文案**，不参与落点）；无段首返回 -1。 */
+/** 离目标位置最近的刻度的逆序下标（**仅供拖动预览文案**，不参与落点）；无刻度返回 -1。
+ *  user / ai 两种刻度等价参与：预览就是「离手指最近的那个点位」的正文首行。 */
 internal fun nearestSegmentIndex(segments: List<ScrollSegment>, targetFromBottomPx: Float): Int =
     segments.minByOrNull { abs(it.startPxFromBottom - targetFromBottomPx) }?.index ?: -1
 
@@ -227,8 +285,9 @@ internal fun tickRatio(segment: ScrollSegment, contentPx: Float): Float =
 
 /**
  * 会话右侧进度条叠层（S1–S4，R2 去吸附）。放在列表的 `Box` 里，`Alignment.CenterEnd` + 18dp 宽：
- * 视觉轨道细（3dp），按下变粗（6dp），拖动时左侧浮出「离手指最近的轮首」预览；
- * 落点=手指位置的**线性映射**（无吸附、无动画），轮首只作刻度标记/预览提示。
+ * 视觉轨道细（3dp），按下变粗（6dp），拖动时左侧浮出「离手指最近的那个刻度」预览；
+ * 刻度分两种（r4 lane T）：user 轮首 = 亮色长刻度，ai 回答 = 暗色短刻度；
+ * 落点=手指位置的**线性映射**（无吸附、无动画），刻度只作标记/预览提示。
  */
 @Composable
 internal fun ChatScrollBar(
@@ -361,6 +420,7 @@ internal fun ChatScrollBar(
     ) {
         val railPx = with(density) { railWidthDp.dp.toPx() }
         val tickHeightPx = with(density) { SCROLL_BAR_TICK_HEIGHT_DP.dp.toPx() }
+        val aiTickWidthPx = with(density) { SCROLL_BAR_AI_TICK_WIDTH_DP.dp.toPx() }
         val windowMinPx = with(density) { 6.dp.toPx() }
         val trackTopPx = padPx
         val visible = frame
@@ -428,14 +488,19 @@ internal fun ChatScrollBar(
                     cornerRadius = radius,
                 )
                 if (active && contentPx > 0f) {
-                    // 段首刻度：按下才显示（宽度 = 轨道宽 + 2dp）。
-                    val tickWidth = railPx + 2.dp.toPx()
+                    // 刻度：按下/拖动中才显示，两种一眼可分（PLAN §6.1）——
+                    // user = 轨道宽 + 2dp 的亮色（primary），ai = 4dp 的暗色半透明（onSurfaceVariant 55%）。
+                    val userTickWidth = railPx + 2.dp.toPx()
                     segments.forEach { segment ->
                         val y = trackTopPx + tickRatio(segment, contentPx) * trackHeight
+                        val (width, color) = when (segment.kind) {
+                            TickKind.USER -> userTickWidth to scheme.primary
+                            TickKind.AI -> aiTickWidthPx to scheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        }
                         drawRoundRect(
-                            color = scheme.onSurfaceVariant.copy(alpha = 0.45f),
-                            topLeft = Offset(centerX - tickWidth / 2f, y - tickHeightPx / 2f),
-                            size = Size(tickWidth, tickHeightPx),
+                            color = color,
+                            topLeft = Offset(centerX - width / 2f, y - tickHeightPx / 2f),
+                            size = Size(width, tickHeightPx),
                             cornerRadius = CornerRadius(tickHeightPx / 2f),
                         )
                     }
@@ -457,7 +522,7 @@ internal fun ChatScrollBar(
                 }
             }
         }
-        // 预览只做提示：取「离手指最近的轮首」的正文首行，落点仍是上面的线性映射。
+        // 预览只做提示：取「离手指最近的那个刻度」的正文首行（两类刻度都参与），落点仍是上面的线性映射。
         val hovered = if (active) {
             fingerOffsetFromBottom?.let { offset ->
                 segments.firstOrNull { it.index == nearestSegmentIndex(segments, offset) }
