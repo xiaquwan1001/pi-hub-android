@@ -119,6 +119,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -950,6 +951,21 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     // 工作区菜单「删除工作区」的二次确认目标（mobile-r14 #4）：删的是会话，不是磁盘目录。
     var workspaceDeleteTarget by remember { mutableStateOf<Workspace?>(null) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
+    // 会话头部面包屑（PLAN r6-compat §3）：`祖先 › 父 › 当前`，最多 3 段，更早的祖先折叠成 `…`。
+    // 当前会话行不在已载入列表里（刚建/刚 handoff 过来的那一瞬间）就不画。
+    val breadcrumb: List<BreadcrumbSegment> = remember(st.currentId, st.currentTitle, st.sessions) {
+        val id = st.currentId.orEmpty()
+        val current = st.sessions.firstOrNull { it.id == id }
+        if (id.isBlank() || current?.lineage == null) emptyList() else {
+            val byId = st.sessions.associateBy { it.id }
+            lineageChainOf(
+                currentId = id,
+                currentTitle = st.currentTitle.ifBlank { "Pi" },
+                lineageOf = { key -> byId[key]?.lineage },
+                titleOf = { key -> byId[key]?.title },
+            )
+        }
+    }
     val localPathSources = remember(st.recentCwds, st.workspaces, st.serverWorkspaces, st.sessions, st.activeCwd, st.cwd) { pathSources(st) }
     // 附件多选：图片一次最多挑 4 张（必须与 Attachments.kt 的 MAX_IMAGE_ATTACHMENTS 一致，
     // ActivityResult 契约只收字面量上限），文档可一次挑多个；真正的配额判定在 VM 里
@@ -992,6 +1008,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         vm.openSession(s)
                         scope.launch { drawerState.close() }
                     },
+                    onOpenSessionById = { id ->
+                        vm.openSessionById(id)
+                        scope.launch { drawerState.close() }
+                    },
                     onSessionMenu = { s, anchor -> sheetTarget = ActionSheetTarget.SessionTarget(s, anchor) },
                     onWorkspaceMenu = { ws, count, anchor ->
                         sheetTarget = ActionSheetTarget.WorkspaceTarget(ws, count, anchor)
@@ -1028,6 +1048,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 Column {
                     ChatTopBar(
                         title = st.currentTitle.ifBlank { "Pi" },
+                        // 父链面包屑（PLAN r6-compat §3）：`祖先 › 父 › 当前`，每段可点（切到那个会话）。
+                        breadcrumb = breadcrumb,
+                        onOpenSession = { id -> vm.openSessionById(id) },
                         // thinking-status-r1 T1：「思考中…/正在连接…」从底栏挪到标题下方（10sp，不新增栏高）。
                         // slow-upstream-r1：`streaming` 期间状态文字为空时兜底显示「思考中…」——
                         // 上游慢/事件还没到的那段不能再渲染成 idle（用户 2026-12-08 的第二个口径）。
@@ -1144,6 +1167,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 onOpen = { s ->
                     vm.openSession(s)
                     vm.closeExpandedWorkspace()
+                },
+                onOpenSessionById = { id ->
+                    vm.closeExpandedWorkspace()
+                    vm.openSessionById(id)
                 },
                 onSessionMenu = { s, anchor -> sheetTarget = ActionSheetTarget.SessionTarget(s, anchor) },
                 onToggleSession = { s -> vm.toggleSessionSelection(s.id) },
@@ -1382,6 +1409,13 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
 @Composable
 private fun ChatTopBar(
     title: String,
+    /**
+     * 父链面包屑（PLAN r6-compat §3）：`祖先 › 父 › 当前`，≤3 段（更早的祖先由
+     * [breadcrumbSegments] 折叠成 `…`）。空 = 这会话没父（或当前行还没载入）。
+     */
+    breadcrumb: List<BreadcrumbSegment> = emptyList(),
+    /** 点面包屑的祖先/父切到那个会话（接 [dev.pi.hub.ViewModel.openSessionById] 路径）。 */
+    onOpenSession: ((String) -> Unit)? = null,
     /** 会话内状态（思考中… / 正在连接…）：标题下方 10sp 一行，只吃剩余竖向空间，不新增栏高。 */
     statusText: String? = null,
     autoRead: Boolean,
@@ -1418,17 +1452,58 @@ private fun ChatTopBar(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
-                if (!statusText.isNullOrBlank()) {
-                    Text(
-                        statusText,
-                        modifier = Modifier.fillMaxWidth(),
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        color = c.secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
+                if (breadcrumb.size > 1 || !statusText.isNullOrBlank()) {
+                    // 副行：面包屑（每段可点）+ 状态串一行。面包屑没父链时就是原来的状态行，栏高不变。
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (breadcrumb.size > 1) {
+                            breadcrumb.forEachIndexed { index, segment ->
+                                if (index > 0) {
+                                    Text(" › ", fontSize = 10.sp, lineHeight = 12.sp, color = c.secondary, maxLines = 1)
+                                }
+                                val target = segment.id
+                                val clickable = segment.clickable && target != null && onOpenSession != null
+                                Text(
+                                    segment.label,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .then(
+                                            if (clickable) {
+                                                Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .clickable { onOpenSession?.invoke(target!!) }
+                                            } else {
+                                                Modifier
+                                            }
+                                        ),
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    color = if (clickable) c.primary else c.secondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                )
+                            }
+                            if (!statusText.isNullOrBlank()) {
+                                Text(" · ", fontSize = 10.sp, lineHeight = 12.sp, color = c.secondary, maxLines = 1)
+                            }
+                        }
+                        if (!statusText.isNullOrBlank()) {
+                            Text(
+                                statusText,
+                                modifier = Modifier.weight(1f, fill = false),
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                color = c.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        }
+                    }
                 }
             }
             IconButton(onClick = onToggleAutoRead) {
@@ -2598,6 +2673,46 @@ private fun MessageList(
 internal fun collapseKeyOf(msg: ChatMessage): String =
     msg.entryId?.trim()?.takeIf { it.isNotEmpty() } ?: msg.key.toString()
 
+/**
+ * 插件注入消息（`【pi:<source>[:<kind>]】`）的系统提示行（PLAN r6-compat §6 第 5 条）。
+ * 一行灰底只露标签名，点一下展开正文（默认收起：交接 kickoff 的整段 brief 会像用户发言一样占屏）。
+ */
+@Composable
+private fun NotifyTagRow(tag: NotifyTag, msgKey: Long) {
+    val c = LocalPiColors.current
+    var expanded by remember(msgKey) { mutableStateOf(false) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(c.surfaceVariant)
+            .clickable { expanded = !expanded }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("系统提示", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = c.secondary)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                tag.label,
+                fontSize = 10.sp,
+                color = c.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (tag.body.isNotBlank()) {
+                Spacer(Modifier.width(6.dp))
+                Text(if (expanded) "收起" else "展开", fontSize = 10.sp, color = c.secondary, maxLines = 1)
+            }
+        }
+        if (expanded && tag.body.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(tag.body, fontSize = 12.sp, lineHeight = 18.sp, color = c.onBackground)
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageItem(
@@ -2642,6 +2757,13 @@ private fun MessageItem(
     } else msg
     when (msg.role) {
         "user" -> {
+            // pi-plugins 注入的消息以 `【pi:<source>[:<kind>]】` 开头（语法冻结，PLAN r6-compat §6 第 5 条）：
+            // 它不是用户手敲的发言：渲染成可折叠的系统提示行，不按普通 user 气泡排。
+            val notifyTag = notifyTagOf(msg.text)
+            if (notifyTag != null) {
+                NotifyTagRow(tag = notifyTag, msgKey = msg.key)
+                return
+            }
             val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.8f).dp
             var menuOpen by remember(msg.key) { mutableStateOf(false) }
             val press = remember(msg.key) { PressPointTracker() }
@@ -4029,6 +4151,8 @@ private fun DrawerContent(
     onToggleSearch: () -> Unit,
     onNewChat: (String?) -> Unit,
     onOpen: (SessionItem) -> Unit,
+    /** 血缘徽标按 id 切会话（PLAN r6-compat §3）：父/子不在本组时也能跳。 */
+    onOpenSessionById: (String) -> Unit,
     onSessionMenu: (SessionItem, IntOffset) -> Unit,
     onWorkspaceMenu: (Workspace, Int, IntOffset) -> Unit,
     onToggleSession: (SessionItem) -> Unit,
@@ -4080,6 +4204,16 @@ private fun DrawerContent(
     val searching = searchQuery.isNotBlank()
     // 分档基准时刻：列表/顺序变化时重取一次就够（PLAN §1.6：nowMs 现取，档位边界跨过才会移动）。
     val nowMs = remember(st.sessions, st.sessionOrder) { System.currentTimeMillis() }
+    // 新会话 `new` 徐标 30 s 到期：没有时钟就不会重组，所以只要还有一个未过期的 id 就跑 1 s 节拍器。
+    var badgeNowMs by remember { mutableLongStateOf(nowMs) }
+    LaunchedEffect(st.recentlyAdded) {
+        while (st.recentlyAdded.values.any { System.currentTimeMillis() - it < NEW_SESSION_BADGE_MS }) {
+            badgeNowMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
+    // id → 行：血缘徽标要把父/子 id 换成标题（不在已载入列表里就退化成短 id，见 lineageChips）。
+    val sessionById = remember(st.sessions) { st.sessions.associateBy { it.id } }
     // 分档用**提交时冻结的 rank**（组内最新会话 rank 的最大值），不用实时 updatedAt：
     // 否则同一会话会在「最近 / 7 天」两档间来回跳（PLAN §1.6）。
     val tierSections = remember(groups, nowMs) {
@@ -4242,6 +4376,9 @@ private fun DrawerContent(
                                 readAtMs = st.readAt[s.id] ?: 0L,
                                 selecting = st.sessionSelection,
                                 selected = s.id in st.selectedSessionIds,
+                                lineageChips = lineageChips(s) { pid -> sessionById[pid]?.title },
+                                onOpenLineage = onOpenSessionById,
+                                isNew = st.recentlyAdded[s.id]?.let { badgeNowMs - it < NEW_SESSION_BADGE_MS } == true,
                                 onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
                                 onLongClick = { anchor -> onSessionMenu(s, anchor) },
                             )
@@ -5072,6 +5209,12 @@ private fun SessionRow(
     readAtMs: Long,
     selecting: Boolean = false,
     selected: Boolean = false,
+    /** 血缘徽标（源侧在前、目标侧在后，PLAN r6-compat §3）；空 = 这行没父也没子。 */
+    lineageChips: List<LineageChip> = emptyList(),
+    /** 点徽标跳到父/子会话（接现有 [dev.pi.hub.ViewModel.openSessionById] 路径）。 */
+    onOpenLineage: ((String) -> Unit)? = null,
+    /** `session_added` 刚插进来的行：30 s 内打 `new` 徐标。 */
+    isNew: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (IntOffset) -> Unit,
 ) {
@@ -5124,6 +5267,20 @@ private fun SessionRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (isNew) {
+                    // `new` 徐标：远端（handoff/fork）刚派生出来的行，30 s 后自己消失（NEW_SESSION_BADGE_MS）。
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "new",
+                        fontSize = 9.sp,
+                        color = c.primary,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(c.userBubble)
+                            .padding(horizontal = 4.dp),
+                    )
+                }
                 if (badge == SessionBadge.SPINNER) {
                     // 12dp 转圈：与文本基线对齐，不把行高撞大（无 track 的细环）
                     Spacer(Modifier.width(6.dp))
@@ -5134,6 +5291,16 @@ private fun SessionRow(
                 } else if (badge == SessionBadge.UNREAD) {
                     Spacer(Modifier.width(6.dp))
                     Box(Modifier.size(6.dp).clip(CircleShape).background(c.success))
+                }
+            }
+            // 血缘徽标（PLAN r6-compat §3）：`⇄ 交棒自 <父>` / `⑂ 派生自 <父>`（source:pi 加「（TUI）」），
+            // 已有子会话则补 `⇄ 交棒给 N` / `⑂ 派生出 N`。整行可点 ⇒ 直接切到那个会话。
+            if (lineageChips.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    lineageChips.forEach { chip ->
+                        LineageChipView(chip = chip, onOpen = onOpenLineage)
+                    }
                 }
             }
             // title 现在已经由 preview 派生（未命名会话显示首条发言）⇒ 没名字时不要再在副行重复一句；
@@ -5164,6 +5331,26 @@ private fun SessionRow(
             }
         }
     }
+}
+
+/** 一个血缘徽标（抽屉行里的小 tag）：有目标 id 时点它切到那个会话。 */
+@Composable
+private fun LineageChipView(chip: LineageChip, onOpen: ((String) -> Unit)?) {
+    val c = LocalPiColors.current
+    val target = chip.targetId
+    val clickable = target != null && onOpen != null
+    Text(
+        chip.text,
+        fontSize = 10.sp,
+        color = if (clickable) c.primary else c.secondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(c.surfaceVariant)
+            .then(if (clickable) Modifier.clickable { onOpen?.invoke(target!!) } else Modifier)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    )
 }
 
 /** 会话内轮次多选的顶部工具条：已选 N 轮 / 全选 / 取消 / 生成分享内容。 */
@@ -5197,6 +5384,8 @@ private fun WorkspaceSessionsOverlay(
     workspace: Workspace,
     st: UiState,
     onOpen: (SessionItem) -> Unit,
+    /** 血缘徽标按 id 切会话（工作区二级页与抽屉同口径）。 */
+    onOpenSessionById: (String) -> Unit,
     onSessionMenu: (SessionItem, IntOffset) -> Unit,
     onToggleSession: (SessionItem) -> Unit,
     onSelectAllSessions: (List<String>) -> Unit,
@@ -5220,6 +5409,8 @@ private fun WorkspaceSessionsOverlay(
     }
     // 二级页只有「关闭」一个控件，系统返回键也走关闭。
     BackHandler(enabled = true) { onClose() }
+    // id → 行：血缘徽标把父/子 id 换成标题（跨工作区的父会话也可能用到，直接用全量列表）。
+    val sessionById = remember(st.sessions) { st.sessions.associateBy { it.id } }
     Surface(color = c.background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(
@@ -5272,6 +5463,8 @@ private fun WorkspaceSessionsOverlay(
                         readAtMs = st.readAt[s.id] ?: 0L,
                         selecting = st.sessionSelection,
                         selected = s.id in st.selectedSessionIds,
+                        lineageChips = lineageChips(s) { pid -> sessionById[pid]?.title },
+                        onOpenLineage = onOpenSessionById,
                         onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
                         onLongClick = { anchor -> onSessionMenu(s, anchor) },
                     )

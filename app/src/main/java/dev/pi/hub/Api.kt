@@ -50,6 +50,11 @@ data class SessionItem(
      * 老服务端没有这个字段 ⇒ null（按 done 处理，抽屉上不显示红点）。
      */
     val lastStatus: String? = null,
+    /**
+     * 会话行上的血缘聚合（PLAN r6-compat §3.1）：父子关系 + 来源（hub/pi）+ 交接 goal/kind。
+     * 老服务端没有这个键 ⇒ null（抽屉上不画徽标、面包屑退化成只有标题）。
+     */
+    val lineage: SessionLineage? = null,
 ) {
     /**
      * 列表标题回退链 `name → preview → 新会话`（PLAN ui-r10 F2）：没命名的会话显示首条用户发言
@@ -961,22 +966,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         val out = ArrayList<SessionItem>(arr.length())
         for (i in 0 until arr.length()) {
             val s = arr.optJSONObject(i) ?: continue
-            out += SessionItem(
-                id = s.optString("id"),
-                name = s.optStringOrNull("name"),
-                preview = s.optStringOrNull("preview"),
-                cwd = normalizeCwd(s.optStringOrNull("cwd")),
-                // 旧服务端会把整份 model 对象塞进这里（客户端 optString 会拿到 JSON 文本），兜底成 provider/id
-                model = s.optJSONObject("model")?.let { m ->
-                    listOf(m.optString("provider"), m.optString("id")).filter { it.isNotBlank() }.joinToString("/")
-                        .ifBlank { null }
-                } ?: s.optStringOrNull("model"),
-                updatedAt = s.optStringOrNull("updatedAt"),
-                createdAt = s.optStringOrNull("createdAt"),
-                live = s.optBoolean("live"),
-                status = s.optStringOrNull("status"),
-                lastStatus = s.optStringOrNull("lastStatus"),
-            )
+            out += sessionRowOf(s)
         }
         // 服务端旧版本会把同一 id 吐多次（不同项目目录下同名会话文件、
         // 子代理 artifact 被当会话：id 全变成 "transcript"）——
@@ -1256,6 +1246,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         createdAt = null,
         live = true,
         status = s.optStringOrNull("status"),
+        lineage = parseLineage(s.optJSONObject("lineage")),
     )
 
     fun commands(): List<SlashCommand> {
@@ -1664,6 +1655,52 @@ fun parseUsage(obj: JSONObject?): UsageInfo? {
 
 private fun JSONObject.optStringOrNull(name: String): String? =
     if (isNull(name)) null else optString(name).takeIf { it.isNotEmpty() }
+
+/** 会话行的嵌套 `lineage` 对象 → [SessionLineage]；父/子都没有时返回 null（不占位置）。 */
+private fun parseLineage(o: JSONObject?): SessionLineage? {
+    if (o == null) return null
+    val children = ArrayList<String>()
+    o.optJSONArray("childIds")?.let { arr ->
+        for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { children += it }
+    }
+    val lineage = SessionLineage(
+        parentId = o.optStringOrNull("parentId"),
+        childIds = children,
+        relation = o.optStringOrNull("relation"),
+        source = o.optStringOrNull("source"),
+        at = o.optStringOrNull("at"),
+        depth = o.optInt("depth", 0),
+        goal = o.optStringOrNull("goal"),
+        kind = o.optStringOrNull("kind"),
+    )
+    return lineage.takeIf { !it.isEmpty }
+}
+
+/**
+ * `/v1/sessions` 与 `session_added` 广播里的一行会话（形状相同，[SessionItem.lineage] 一起解析）。
+ * 老服务端只有平铺 `parentId`/`handedOffTo`（那时候只由 `handoffs.json` 写出来 = 交接）⇒ 兜底成
+ * `relation:handoff` / `source:hub`，别让升级中的两端把已有血缘画丢。
+ */
+internal fun sessionRowOf(s: JSONObject): SessionItem = SessionItem(
+    id = s.optString("id"),
+    name = s.optStringOrNull("name"),
+    preview = s.optStringOrNull("preview"),
+    cwd = normalizeCwd(s.optStringOrNull("cwd")),
+    // 旧服务端会把整份 model 对象塞进这里（客户端 optString 会拿到 JSON 文本），兜底成 provider/id
+    model = s.optJSONObject("model")?.let { m ->
+        listOf(m.optString("provider"), m.optString("id")).filter { it.isNotBlank() }.joinToString("/")
+            .ifBlank { null }
+    } ?: s.optStringOrNull("model"),
+    updatedAt = s.optStringOrNull("updatedAt"),
+    createdAt = s.optStringOrNull("createdAt"),
+    live = s.optBoolean("live"),
+    status = s.optStringOrNull("status"),
+    lastStatus = s.optStringOrNull("lastStatus"),
+    lineage = parseLineage(s.optJSONObject("lineage"))
+        ?: s.optStringOrNull("parentId")?.let {
+            SessionLineage(parentId = it, relation = "handoff", source = "hub")
+        },
+)
 
 /**
  * `/v1/update` 里的一段版本说明：[version] 缺了就当没给（null），不编造版本号；

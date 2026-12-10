@@ -135,6 +135,11 @@ data class UiState(
      * 不再按实时 `updatedAt` 排，避免多工作区交替活跃时列表每次刷新都跳位。
      */
     val sessionOrder: SessionOrderState = SessionOrderState(),
+    /**
+     * 刚由 SSE `session_added` 插入的会话（id → 本地毫秒）：抽屉给它们打 30 s 的 `new` 徐标
+     * （PLAN r6-compat §3.2）。过期只靠时间戳判断，不额外发状态更新。
+     */
+    val recentlyAdded: Map<String, Long> = emptyMap(),
     val sessionsLoading: Boolean = false,
     /** 服务端给出的全局会话数（`/v1/sessions.total`）；旧服务端 = 当前已载入条数。 */
     val sessionsTotal: Int = 0,
@@ -1300,6 +1305,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val next = (listOf(p) + prefs.recentCwds).distinct()
         prefs.recentCwds = next
         _state.update { it.copy(recentCwds = prefs.recentCwds) }
+    }
+
+    /**
+     * 按 id 打开会话（血缘徽标 / 面包屑的跳转入口，PLAN r6-compat §3）。
+     * 优先用已载入的会话行（带 cwd/title）；父/子被翻出窗口（不在 [UiState.sessions]）时退化成
+     * 「只有 id」的占位行（标题显示「新会话」）——历史和 live 流都是按 id 拉的，不靠这些展示字段。
+     */
+    fun openSessionById(id: String?) {
+        val key = id?.trim().orEmpty()
+        if (key.isEmpty()) return
+        val known = _state.value.sessions.firstOrNull { it.id == key }
+        if (known != null) {
+            openSession(known)
+            return
+        }
+        openSession(
+            SessionItem(
+                id = key,
+                name = null,
+                preview = null,
+                cwd = null,
+                model = null,
+                updatedAt = null,
+                createdAt = null,
+                live = false,
+                status = null,
+            )
+        )
     }
 
     /** 打开一个历史会话：先拉历史，再订阅 live 流（回放段忽略）。 */
@@ -2927,11 +2960,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * SSE `session_added`（PLAN r6-compat §3.2）：新会话（create/fork/handoff）出现时其它客户端也能
+     * 当场看到。只动**列表**：插入/置顶新行 + 30 s `new` 徐标；**不切会话、不碰 messages 与滚动**。
+     * `reason:"handoff"` 额外给一条「交棒已建立：父 → 新」提示。
+     */
+    private fun onSessionAdded(e: JSONObject) {
+        val row = e.optJSONObject("session") ?: return
+        val item = sessionRowOf(row)
+        if (item.id.isBlank()) return
+        // 行里没带聚合血缘时（旧服务端/精简行）用平铺的 parentSessionId 兜底：会话头写的就是 pi 原生派生。
+        val parentId = item.lineage?.parentId ?: e.optString("parentSessionId").takeIf { it.isNotBlank() }
+        val lineage = item.lineage
+            ?: parentId?.let { SessionLineage(parentId = it, relation = "fork", source = "pi") }
+        val fresh = item.copy(lineage = lineage)
+        val reason = e.optString("reason")
+        val now = System.currentTimeMillis()
+        _state.update { st ->
+            val (next, recent) = mergeAddedSession(
+                sessions = st.sessions,
+                recent = st.recentlyAdded,
+                row = fresh,
+                nowMs = now,
+                maxRecent = RECENTLY_ADDED_MAX,
+            )
+            st.copy(
+                sessions = next,
+                // 新行要真能出现在组首：顺序表也得插进去，否则 `orderIndex` 里没它会掉到组尾。
+                sessionOrder = insertNewSessions(st.sessionOrder, orderEntries(next)),
+                sessionsTotal = if (next.size == st.sessions.size) st.sessionsTotal else st.sessionsTotal + 1,
+                recentlyAdded = recent,
+                uiNotice = if (reason == "handoff") {
+                    val parent = st.sessions.firstOrNull { it.id == lineage?.parentId }?.title
+                        ?: lineage?.parentId?.takeIf { it.isNotBlank() }?.let { shortSessionId(it) }
+                        ?: "上一会话"
+                    "交棒已建立：$parent → ${fresh.title}"
+                } else {
+                    st.uiNotice
+                },
+            )
+        }
+    }
+
     private fun applyEvent(session: SseSession, e: JSONObject) {
         val id = session.id
         // 旧连接（已被 stopSse 取消）的迟到帧整帧丢弃：它既不属于当前会话，也不该碰当前缓冲。
         if (sseSession !== session) return
         val type = e.optString("type")
+        // 新会话广播是**全局**事件（不是本会话的增量）：在「当前会话」判定之前处理，
+        // 否则它会被下面的 early-return 吃掉，抽屉里就看不到 handoff/fork 刚派生出的那一条。
+        if (type == "session_added") {
+            onSessionAdded(e)
+            return
+        }
         // 除流式增量以外的任何事件都是「屏障」：先把缓存的增量落地，保证顺序（text_end 会用全文覆盖，
         // 但也可能先来 tool_call/status 之类，不能让它跑到已收到的文本前面）。
         if (type != "text_delta" && type != "thinking_delta") flushPendingDeltas()
@@ -4041,6 +4122,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val FULL_SESSIONS_LIMIT = 1000
         /** 会话列表刷新节流：多个事件源短时间连着触发时，5 s 内只拉一次。 */
         const val SESSIONS_THROTTLE_MS = 5_000L
+        /** [UiState.recentlyAdded] 的条数上限（只用于展示，超出的最旧条目丢掉）。 */
+        const val RECENTLY_ADDED_MAX = 20
         /** `/v1/workspaces` 节流：它要全盘扫一遍会话，不能跟着 5 s 的会话刷新一起打。 */
         const val WORKSPACES_THROTTLE_MS = 60_000L
         /** 全量档下前台轮询的最小间隔（见 refreshSessions 的 quiet + full）。 */
