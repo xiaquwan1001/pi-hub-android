@@ -5,6 +5,17 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.17.2 — 2026-12-10（versionCode 27）
+
+**修复：往上翻加载更早一页后点进长会话闪退（LazyColumn `Key "13" was already used`）**
+
+- 根因：更早一页的 key 从 1 往 0 数（`0-size .. -1`），展示层过程组 key 取 `-组内首条消息 key`，
+  于是更早页里的过程组 key 变成 `1..n` 正数，直接撞上首屏消息的 key（真机 logcat：`Key "13" was already used`）。
+  现在更早页从 `OLDER_KEY_BASE = 1 shl 52` 往下排：消息 key 永远是正数、过程组 key 永远是负数，两个命名空间不重叠。
+- 单测补回归：`olderKeysLiveAboveTheFirstPageRange` / `prependingOlderPageKeepsDisplayKeysUnique`
+  （预置首屏 13 条 + 更早页 13 条，断言展示层 key 两两不同且正负分区）。
+- 真机（P40 Pro）：该会话开→翻到顶→再开三轮，无 FATAL；`check-ui.sh` 0 fail。
+
 ## v0.17.1 — 2026-12-08（versionCode 26）
 
 **进度条吸附闭环 + 手势级「不拽回底部」+ 真机验收落地**

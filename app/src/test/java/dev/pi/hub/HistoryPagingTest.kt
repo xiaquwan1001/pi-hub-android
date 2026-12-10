@@ -62,27 +62,61 @@ class HistoryPagingTest {
     // ---------- planOlderKeys ----------
 
     @Test
-    fun olderKeysStayBelowExistingKeys() {
-        val plan = planOlderKeys(3, 0L)
-        // 已有消息 key 从 1 开始 ⇒ 更早一页必须全在 0 以下，且保持顺序
-        assertTrue(plan.keys.all { it < 1L })
-        assertEquals(listOf(-3L, -2L, -1L), plan.keys)
-        assertEquals(-3L, plan.floor)
+    fun olderKeysLiveAboveTheFirstPageRange() {
+        // 首屏消息 key 是 1..n；更早一页必须另起一段正数区间（mobile-r16：
+        // 从 1 往 0 数会让过程组 key = -消息key 撞上首屏的正数 key，LazyColumn 直接闪退）
+        val plan = planOlderKeys(3, OLDER_KEY_BASE)
+        assertTrue("更早一页的 key 必须是正数", plan.keys.all { it > 0L })
+        assertTrue("更早一页的 key 必须远大于首屏 1..n", plan.keys.min() > 1_000_000L)
+        assertTrue("更早一页的 key 必须小于起点（只降不升）", plan.keys.max() < OLDER_KEY_BASE)
+        assertEquals(listOf(OLDER_KEY_BASE - 3, OLDER_KEY_BASE - 2, OLDER_KEY_BASE - 1), plan.keys)
+        assertEquals(OLDER_KEY_BASE - 3, plan.floor)
     }
 
     @Test
     fun secondOlderPageGoesBelowFirstPage() {
-        val first = planOlderKeys(3, 0L)
+        val first = planOlderKeys(3, OLDER_KEY_BASE)
         val second = planOlderKeys(4, first.floor)
         assertTrue("第二页 key 必须全部小于第一页最小值", (second.keys.maxOrNull() ?: 0L) < (first.keys.minOrNull() ?: 0L))
-        assertEquals(listOf(-7L, -6L, -5L, -4L), second.keys)
+        assertEquals(
+            listOf(OLDER_KEY_BASE - 7, OLDER_KEY_BASE - 6, OLDER_KEY_BASE - 5, OLDER_KEY_BASE - 4),
+            second.keys,
+        )
     }
 
     @Test
     fun olderKeysAreContiguousAndUnique() {
-        val plan = planOlderKeys(5, 0L)
+        val plan = planOlderKeys(5)
         assertEquals(plan.keys.size, plan.keys.distinct().size)
         assertEquals(plan.keys.sorted(), plan.keys)
+    }
+
+    /**
+     * mobile-r16 闪退回归：首屏 13 条（末尾是正文非空的 assistant）+ 更早一页 13 条（首条是工具输出）。
+     * 更早页按 `[floor-size, floor)` 重排 key 后，展示层的过程组 key（`-首条消息 key`）不许撞上
+     * 首屏任何一条的正数消息 key。
+     */
+    @Test
+    fun prependingOlderPageKeepsDisplayKeysUnique() {
+        val first = (1..13).map { k ->
+            ChatMessage(
+                key = k.toLong(),
+                role = if (k == 1) "user" else if (k == 13) "assistant" else if (k % 2 == 0) "tool" else "toolResult",
+                text = "m$k",
+            )
+        }
+        val olderRaw = (1..13).map { i -> ChatMessage(i.toLong(), if (i == 1) "tool" else "toolResult", "old$i") }
+        val plan = planOlderKeys(olderRaw.size)
+        val older = olderRaw.mapIndexed { i, m -> m.copy(key = plan.keys[i]) }
+        val items = buildDisplayItems(older + first, streaming = false)
+        val keys = items.map { it.key }
+        assertEquals("展示项 key 必须两两不同（否则 LazyColumn 抛 Key was already used）", keys.size, keys.distinct().size)
+        // 命名空间：单条 = 正数消息 key，过程组 = 负数（`-首条消息 key`），两个区间永远不交
+        val singleKeys = items.filterIsInstance<DisplayItem.Single>().map { it.key }
+        val groupKeys = items.filterIsInstance<DisplayItem.Process>().map { it.key }
+        assertTrue("消息 key 必须是正数", singleKeys.all { it > 0L })
+        assertTrue("过程组 key 必须是负数", groupKeys.all { it < 0L })
+        assertTrue("过程组 key 不能落进消息 key 里", groupKeys.none { it in singleKeys })
     }
 
     // ---------- cacheExpired ----------

@@ -398,7 +398,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private var sessionRaw = ArrayList<String>()
     /** 更早一页的 key 上界：新一页的 key 落在 `[floor-size, floor)`，已有条目的 key 不变。 */
-    private var olderKeyFloor = 0L
+    private var olderKeyFloor = OLDER_KEY_BASE
     /**
      * 当前会话的已发附件索引：「用户正文键」→ 该条消息的附件（mobile-r13 #3/#4）。
      * 内存权威，跟 [SessionCache] 一起持久化；[applyEvent] 的 `user_message` 升级与历史重载都读它。
@@ -1338,7 +1338,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshCommands()
         maybePruneCache()
         sessionRaw = ArrayList()
-        olderKeyFloor = 0L
+        olderKeyFloor = OLDER_KEY_BASE
         sentAttachments = emptyMap()
         viewModelScope.launch {
             // ① 本地缓存先上屏：打开用过的会话不再先等一轮网络（用户在设置里关掉缓存就走老路径）
@@ -1386,7 +1386,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun applyHistory(raw: List<String>, hasMore: Boolean, fromCache: Boolean) {
         sessionRaw = ArrayList(raw)
-        olderKeyFloor = 0L
+        olderKeyFloor = OLDER_KEY_BASE
         val parsed = attachUserAttachments(parseHistoryMessages(sessionRaw, 1L), sentAttachments)
         nextKey.set((parsed.maxOfOrNull { it.key } ?: 0L) + 1)
         _state.update {
@@ -1552,7 +1552,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         lastSeq = 0L
         nextKey.set(1L)
         sessionRaw = ArrayList()
-        olderKeyFloor = 0L
+        olderKeyFloor = OLDER_KEY_BASE
         _state.update {
             it.copy(
                 currentId = null, currentTitle = "", messages = emptyList(),

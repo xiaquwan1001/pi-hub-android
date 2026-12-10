@@ -35,13 +35,21 @@ internal fun mergeNewestPage(
 }
 
 /**
- * 更早一页的 key 区间：已有消息的 key 是 `1..n`（或上一次更早页留下的负数），
+ * 更早一页的 key 区间：已有消息的 key 是 `1..n`（或上一次更早页留下的更小值），
  * 新一页整体落在 `[floor-size, floor)` ⇒ 已有条目的 key 一个都不变，
  * LazyColumn 不会重建它们，展开状态与滚动位置都不跳。
+ *
+ * **命名空间硬约束**：消息 key 必须始终是正数（展示层的过程组 key 取 `-组内首条消息 key`，
+ * 靠正负号跟消息 key 分开）。更早一页的起点因此不从 1 往 0 数，而是从 [OLDER_KEY_BASE] 往下：
+ * 从 1 往 0 数的话，更早页的消息 key 会变成负数、过程组 key 跟着变成 `1..n` 的正数，
+ * 直接撞上首屏消息的 key（mobile-r16：`Key "13" was already used` 闪退）。
  */
 internal data class OlderKeyPlan(val keys: List<Long>, val floor: Long)
 
-internal fun planOlderKeys(size: Int, floor: Long): OlderKeyPlan {
+/** 更早一页 key 的起点：远大于首屏/直播的 `1..n` 与 `nextKey` 计数，且后续只减不增。 */
+internal const val OLDER_KEY_BASE = 1L shl 52
+
+internal fun planOlderKeys(size: Int, floor: Long = OLDER_KEY_BASE): OlderKeyPlan {
     val base = floor - size
     return OlderKeyPlan(List(size) { base + it }, base)
 }
