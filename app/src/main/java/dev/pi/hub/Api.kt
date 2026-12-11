@@ -338,7 +338,7 @@ data class ReachCandidate(
     val reason: String? = null,
     /** 要修的是哪一环：`listen|tailscale|adb|funnel`；旧服务端 = null。 */
     val requires: String? = null,
-    /** 可直接复制的修复命令（`pi-hub listen --host 0.0.0.0`）；null = 无需动作。 */
+    /** 可直接复制的修复命令（`pi-hub install --host 0.0.0.0`）；null = 无需动作。 */
     val action: String? = null,
     /** 候选来源：`listen|interface|public`。 */
     val source: String? = null,

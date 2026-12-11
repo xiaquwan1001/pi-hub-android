@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Visibility
@@ -85,9 +86,10 @@ import androidx.compose.ui.unit.sp
  * 五类混排，找「字号」要滑过整张地址表；而首连页（1 个地址输入）和设置页（地址表/测速/推荐）
  * 是两种完全不同的信息密度。现在 `ConnectScreen` 只管首连，本文件管设置。
  *
- * FLAG_SECURE 按子页收窄（与独立 `AboutScreen`/`TutorialScreen` 同口径：**不含凭据的页面不设**）：
- * 只有「连接与地址」（有服务器地址/IP）与「设备与配对」（有访问令牌、设备 id/name）进安全窗口；
- * 设置首页 / 显示 / 数据与缓存 / 服务器运维 / 关于与教程 不设 —— 所以这几页可以真机截图。
+ * FLAG_SECURE 按子页收窄（与独立 `AboutScreen`/`TutorialScreen` 同口径：**只有真的含凭据的页面才设**）：
+ * 只有「设备与配对」（有访问令牌、设备 id/name）进安全窗口；
+ * 连接与地址 / 设置首页 / 显示 / 数据与缓存 / 服务器运维 / 关于与教程 都不设 —— 地址只是「往哪连」，
+ * 不是凭据（用户要截屏报障/对地址，vivo 上整页黑屏只会让人以为是 bug），所以这几页可以真机截图。
  *
  * 布局契约（crossalign-r1 A1，审计 `SETTINGS-AUDIT.md` 的 5 个 P0 / 9 个 P1）：
  *  1. 页边距唯一 [SettingsDimens.PageMargin]（20dp）；滚动容器内只有骨架这一层水平 padding。
@@ -170,7 +172,7 @@ private const val PLACEHOLDER_ALPHA = 0.6f
 fun SettingsScreen(vm: AppViewModel, st: UiState, addressPrefill: String = st.addressPrefill) {
     val section = st.settingsSection
     // 只有含凭据的两页进安全窗口；离开时 clearFlags（DisposableEffect 的 key 变化即 remove）
-    SecureWindow(enabled = section == SETTINGS_SECTION_ADDRESS || section == SETTINGS_SECTION_PAIRING)
+    SecureWindow(enabled = section == SETTINGS_SECTION_PAIRING)
     // 返回键两个作用域：首页 → 回聊天页；二级页 → 回设置首页（同一时刻只有一个 enabled，不双消费）。
     BackHandler(enabled = section == null) { vm.closeSettings() }
     BackHandler(enabled = section != null) { vm.closeSettingsSection() }
@@ -623,8 +625,6 @@ private fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable
 private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: String) {
     // 「添加地址」输入框：智能推荐的默认项会**自动填进来**（§2.7），只填不落盘，用户可改。
     var newAddress by rememberSaveable { mutableStateOf("") }
-    // 「端口」输入框：本地留一份文本，合法值才往上落盘。
-    var portText by rememberSaveable(st.defaultPort) { mutableStateOf(st.defaultPort) }
     // 行内编辑中的地址（null = 没在编辑）：手滑写错 IP 的常见场景，不能逼用户删了重加。
     var editingAddress by rememberSaveable { mutableStateOf<String?>(null) }
     var editingAddressText by rememberSaveable { mutableStateOf("") }
@@ -651,9 +651,13 @@ private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: S
                 HostAddressRow(
                     address = addr,
                     active = normalizeBaseUrl(addr) == normalizeBaseUrl(effectiveUrl),
-                    latency = st.addressProbes
-                        .firstOrNull { normalizeBaseUrl(it.url) == normalizeBaseUrl(addr) }
-                        ?.let { formatLatency(it) },
+                    // 测速进行中就把「测速中」落到每一行：以前只有按钮变字，看不出到底在测哪几个。
+                    latency = when {
+                        st.probingAddresses -> "测速中…"
+                        else -> st.addressProbes
+                            .firstOrNull { normalizeBaseUrl(it.url) == normalizeBaseUrl(addr) }
+                            ?.let { formatLatency(it) }
+                    },
                     canDelete = st.hostAddresses.size > 1,
                     onSelect = { vm.selectHostAddress(addr) },
                     onEdit = {
@@ -669,26 +673,23 @@ private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: S
             label = null,
             value = newAddress,
             onChange = { newAddress = it },
-            placeholder = "添加地址（校园网 / Tailscale…）",
+            // 占位文案只写「干什么」（300dp 宽下长占位会直接被省略号吃掉）；默认端口由下面那行 HintText 说。
+            placeholder = "添加服务器地址",
             maxLines = 3,
         )
-        // 添加按钮另起一行（不再与输入框同行）：地址要能看到结尾的 host:port，
-        // 「添加」占右侧 120dp 时尾部永远在框外。
-        Row(
-            Modifier.fillMaxWidth().padding(top = SettingsDimens.GapInner),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PiTextButton(
-                text = "添加",
-                onClick = {
-                    vm.addHostAddressEntry(newAddress)
-                    newAddress = ""
-                },
-                enabled = newAddress.trim().isNotBlank(),
-            )
-        }
-        // 前缀/去重提示：预览要跟真落盘的值一致（没写端口的 http 地址会被套上「端口」框里那个）。
+        // 端口不再单占一栏（用户反馈：一行 label + 专用输入框大半是空的）：默认端口并在地址输入框下面提一句，
+        // 要别的端口直接在地址里写 `:端口`。首连页同一口径（Ui.kt 只用一句 HintText）。
+        HintText("不带端口的 http 地址会用 :${st.defaultPort}（也可在地址里直接写 :端口）")
+        // 添加按钮与页内其它按钮同一条左边缘（20dp）：以前它单独右对齐，同页两个次按钮一左一右。
+        PiTextButton(
+            text = "添加",
+            onClick = {
+                vm.addHostAddressEntry(newAddress)
+                newAddress = ""
+            },
+            enabled = newAddress.trim().isNotBlank(),
+        )
+        // 前缀/去重提示：预览要跟真落盘的值一致（没写端口的 http 地址会被套上默认端口）。
         val addPreview = withDefaultPort(newAddress, st.defaultPort)
         when {
             newAddress.isBlank() -> Unit
@@ -697,36 +698,31 @@ private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: S
             addPreview != newAddress.trim() -> HintText("将使用 $addPreview", mono = true)
         }
         Spacer(Modifier.height(SettingsDimens.GapRow))
-        // 端口与地址分开配：只影响「没写端口的 http 地址 / 用着旧默认端口的地址」，https 不动。
-        // 说明文字下沉到控件下方整行：xxlarge 下不再把 PortField 挤在同行（审计 P0-1）。
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "端口",
-                fontSize = 13.sp,
-                color = LocalPiColors.current.secondary,
-                modifier = Modifier.widthIn(min = 40.dp),
-            )
-            Spacer(Modifier.width(SettingsDimens.GapRow))
-            PortField(portText = portText, onTextChange = { portText = it }) { input ->
-                if (normalizePort(input) != null) vm.setDefaultPort(input)
-            }
-        }
-        Spacer(Modifier.height(SettingsDimens.GapInner))
-        HintText(
-            "http 地址没写端口就用它",
-            tone = if (normalizePort(portText) == null) HintTone.Danger else HintTone.Secondary,
-        )
-        Spacer(Modifier.height(SettingsDimens.GapRow))
         PiTextButton(
-            text = if (st.probingAddresses) "测速中…" else "全部测速",
+            text = if (st.probingAddresses) "测速中…" else "一键测速",
             onClick = { vm.probeAllAddresses() },
             enabled = !st.probingAddresses,
         )
+        // 测速结果汇总（用户反馈「体感只测了一个」）：把「测了几个 / 几个可达」明写出来，
+        // 每行徽标也各自显示「测速中…」/「11 ms」/「超时」，不再只能靠一个按钮字猜。
+        if (!st.probingAddresses && st.addressProbes.isNotEmpty()) {
+            val total = st.addressProbes.size
+            val reachable = st.addressProbes.filter { it.reachable }
+            val fastest = reachable.mapNotNull { it.latencyMs }.minOrNull()
+            HintText(
+                buildString {
+                    append("已测 $total 个地址：${reachable.size} 个可达")
+                    if (fastest != null) append("（最快 $fastest ms）")
+                    if (reachable.size < total) append("，${total - reachable.size} 个不可达")
+                },
+                tone = if (reachable.isEmpty()) HintTone.Danger else HintTone.Secondary,
+            )
+        }
         ToggleRow(
-            title = "自动选最快",
+            title = "自动换线选最快",
             checked = st.autoAddress,
             onCheckedChange = { vm.setAutoAddress(it) },
-            caption = if (st.autoAddress) null else "已关闭自动选最快：手动选的地址会被保留（想恢复就打开这个开关）。",
+            caption = if (st.autoAddress) null else "已关闭自动换线：手动选的地址会被保留（想恢复就打开这个开关）。",
         )
         // 「智能推荐连接地址」：地址来自服务端 /v1/reach + 手机侧实测，点名 + 推荐项自动填入上面的输入框。
         ReachSuggestionSection(
@@ -744,41 +740,21 @@ private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: S
         )
         Spacer(Modifier.height(SettingsDimens.GapSection))
         PrimaryButton(
-            text = "保存并连接",
+            text = "保存连接",
             onClick = { vm.saveConfig(st.baseUrl, st.token, st.cwd) },
             enabled = st.baseUrl.isNotBlank(),
         )
-        if (st.serverOk) {
-            Spacer(Modifier.height(SettingsDimens.GapRow))
-            HintText("已连接", tone = HintTone.Success)
-        }
+        // 以前这里还有一行绿色「已连接」：与「保存连接」语义重复（按钮已经是唯一动作），
+        // 而且它真实含义是“当前生效地址可连”—— 这件事地址行徽标/抽屉状态已经说了。
     }
 }
 
 /**
- * 端口输入框（P1-1）：设置页与首连页共用一份实现（以前两份逐字拷贝：校验、红字、110dp 宽度）。
- * 只有 [PortField] 调 [onTextChange]；合法值才由调用方落盘（非法输入红字提示、不落盘）。
- *
- * 审计 §4.1-1：`width(110.dp)` / 数字键盘 / `take(5)` 截断都是刻意行为，**不要**改成全宽。
+ * 「端口」不再是一个独立输入框（用户反馈 2026-12-11：设置页与首连页都有一栏端口，大半是空的）：
+ * 端口就是地址的一部分（`192.168.1.5:6768`）—— 地址里不写时才回落到 `prefs.defaultPort`（缺省 6768），
+ * 两页都只用一句 [HintText] 把这个默认端口说清。`AppViewModel.setDefaultPort()` 保留（旧配置迁移/外部入口），
+ * 但 UI 已不再调用它：改端口 = 在地址里写 `:端口`。
  */
-@Composable
-internal fun PortField(
-    portText: String,
-    onTextChange: (String) -> Unit,
-    onValueChange: (String) -> Unit,
-) {
-    PiTextField(
-        value = portText,
-        onValueChange = { input ->
-            val digits = input.filter { it.isDigit() }.take(5)
-            onTextChange(digits)
-            onValueChange(digits)
-        },
-        modifier = Modifier.width(110.dp),
-        mono = true,
-        keyboardType = KeyboardType.Number,
-    )
-}
 
 /**
  * 「智能推荐连接地址」（§2.7）：服务端监听状态 + 每条候选的延迟/不可用原因/修复命令 + 两个显式动作。
@@ -802,6 +778,28 @@ private fun ReachSuggestionSection(
 ) {
     val c = LocalPiColors.current
     val clipboard = LocalClipboardManager.current
+    // 「推荐是怎么算出来的」：ⓘ 点开一段说明（用户要求：别只给结论，要能解释原理）。
+    var showWhy by rememberSaveable { mutableStateOf(false) }
+    if (showWhy) {
+        AlertDialog(
+            onDismissRequest = { showWhy = false },
+            title = { Text("推荐是怎么算出来的？", fontSize = 16.sp) },
+            text = {
+                Text(
+                    buildString {
+                        appendLine("1. 服务端看着自己的网卡与监听地址，列出每条可能的接法：局域网 / 公网 IPv4 / 公网 IPv6 / Tailscale / 反代（/v1/reach）。")
+                        appendLine("2. 每条候选都写明「现在还缺哪一步」：没监听、没公网入口、需要先建 USB 转发……能修的给出可直接复制的命令。")
+                        appendLine("3. 手机对每条候选真打一次 GET /v1/health，延迟与可达性是手机侧实测，不是电脑自己猜的。")
+                        appendLine("4. 排序：手机实测可达 > 服务端可用 > 当前不可用；同一档里按难度从易到难（USB → 局域网 → 公网直连 → Tailscale → 反代）。")
+                        append("5. 推荐从不静默换线：点「填入」只改上面的输入框，点「加入并切换」才动生效地址。")
+                    },
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+            },
+            confirmButton = { PiTextButton("知道了", onClick = { showWhy = false }) },
+        )
+    }
     Spacer(Modifier.height(SettingsDimens.GapSection))
     Row(verticalAlignment = Alignment.CenterVertically) {
         PiTextButton(
@@ -809,6 +807,14 @@ private fun ReachSuggestionSection(
             onClick = onLoadReach,
             enabled = !loading,
         )
+        IconButton(onClick = { showWhy = true }, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
+            Icon(
+                Icons.Outlined.Info,
+                contentDescription = "推荐是怎么算出来的",
+                tint = c.secondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
         Spacer(Modifier.weight(1f))
         if (suggestions != null || error != null) {
             PiTextButton(text = "收起", onClick = onDismiss, secondary = true)
@@ -1394,6 +1400,11 @@ private fun AddressEditRow(
  *
  * 两个行内 IconButton 都是 48dp 点按区（审计 P0-3：以前 `size(30.dp)` 只有 29.9dp 宽、且两个同款控件
  * 一个 29.9 / 一个 48，右边缘还差 1dp）。
+ *
+ * 操作按钮下沉到第二行（2026-12-11 vivo 实测）：300dp 宽 + 系统字号 1.25 的机器上，
+ * 「16dp 状态点 + 8dp + 文本 + 8dp + 延迟徽标 + 2×48dp 按钮」把地址文本挤到 ~101dp，
+ * `https://xuqianhui.tail7a2807.ts.net` 这类长 URL 只能看到前十几个字符且被省略号吃掉尾巴。
+ * 现在地址占整行宽（至少 197dp @300dp），编辑/删除靠右对齐放第二行，点按区仍 48dp。
  */
 @Composable
 private fun HostAddressRow(
@@ -1410,41 +1421,64 @@ private fun HostAddressRow(
         onClick = onSelect,
         background = if (active) c.surfaceVariant else Color.Transparent,
     ) {
-        Icon(
-            if (active) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-            contentDescription = if (active) "当前生效地址" else "未选中",
-            tint = if (active) c.primary else c.secondary,
-            modifier = Modifier.size(16.dp),
-        )
-        Spacer(Modifier.width(SettingsDimens.GapRow))
-        // 两行：右侧还有两个图标，单行会把 `host:port` 省略掉（同一类「看不到右边界」反馈）。
-        Text(
-            address,
-            fontSize = 13.sp,
-            color = c.onBackground,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (latency != null) {
-            Spacer(Modifier.width(SettingsDimens.GapRow))
-            HintText(latency, tone = if (latency == "超时") HintTone.Danger else HintTone.Success)
-        }
-        IconButton(onClick = onEdit, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
-            Icon(
-                Icons.Outlined.Edit,
-                contentDescription = "编辑地址",
-                tint = c.secondary,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        IconButton(onClick = onDelete, enabled = canDelete, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
-            Icon(
-                Icons.Outlined.DeleteOutline,
-                contentDescription = "删除地址",
-                tint = if (canDelete) c.secondary else c.outline,
-                modifier = Modifier.size(18.dp),
-            )
+        Column(Modifier.fillMaxWidth()) {
+            // Top：地址折 3 行时延迟徽标/状态点贴首行基线，不浮到三行块的正中间（vivo 截图可见）。
+            Row(verticalAlignment = Alignment.Top) {
+                Icon(
+                    if (active) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = if (active) "当前生效地址" else "未选中",
+                    tint = if (active) c.primary else c.secondary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(SettingsDimens.GapRow))
+                Text(
+                    address,
+                    fontSize = 13.sp,
+                    color = c.onBackground,
+                    // 3 行：v6 字面量（`http://[2001:da8:...:c793]:16770` = 52 字符）在 300dp 宽下
+                    // 2 行只会断在数字中间并被省略号吃掉尾巴（vivo 真机截图为证）。
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (latency != null) {
+                    Spacer(Modifier.width(SettingsDimens.GapRow))
+                    HintText(
+                        latency,
+                        tone = when (latency) {
+                            "超时" -> HintTone.Danger
+                            "测速中…" -> HintTone.Secondary
+                            else -> HintTone.Success
+                        },
+                    )
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = SettingsDimens.GapInner),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
+                    Icon(
+                        Icons.Outlined.Edit,
+                        contentDescription = "编辑地址",
+                        tint = c.secondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    enabled = canDelete,
+                    modifier = Modifier.size(SettingsDimens.RowMinHeight),
+                ) {
+                    Icon(
+                        Icons.Outlined.DeleteOutline,
+                        contentDescription = "删除地址",
+                        tint = if (canDelete) c.secondary else c.outline,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
     }
 }

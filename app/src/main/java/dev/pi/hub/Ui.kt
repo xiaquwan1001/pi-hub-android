@@ -311,7 +311,6 @@ fun AppRoot(vm: AppViewModel) {
                     onClaimPairing = { url, code -> vm.claimPairing(url, code) },
                     onUnpair = { vm.unpairLocal() },
                     defaultPort = st.defaultPort,
-                    onSetDefaultPort = { vm.setDefaultPort(it) },
                     versionName = st.appInfo.versionName,
                     onOpenAbout = { vm.openAbout() },
                     onOpenTutorial = { vm.openTutorial() },
@@ -386,7 +385,6 @@ fun ConnectScreen(
     onClaimPairing: (String, String) -> Unit,
     onUnpair: () -> Unit,
     defaultPort: String,
-    onSetDefaultPort: (String) -> Unit,
     versionName: String,
     onOpenAbout: () -> Unit,
     onOpenTutorial: () -> Unit,
@@ -406,8 +404,6 @@ fun ConnectScreen(
     var token by rememberSaveable { mutableStateOf(initialToken) }
     // 默认工作目录不再预设个人路径（出厂为空，由用户/工作区决定）
     var cwd by rememberSaveable { mutableStateOf(initialCwd) }
-    // 「端口」输入框：本地留一份文本，合法值才往上落盘（与设置页共用 PortField）。
-    var portText by rememberSaveable(defaultPort) { mutableStateOf(defaultPort) }
 
     Column(
         Modifier
@@ -436,17 +432,14 @@ fun ConnectScreen(
 
         Field("服务器地址", url, { url = it }, placeholder = UiCopy.serverUrl)
         Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PortField(portText = portText, onTextChange = { portText = it }) { input ->
-                if (normalizePort(input) != null) onSetDefaultPort(input)
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "端口（地址里没写就用它）",
-                fontSize = 11.sp,
-                color = if (normalizePort(portText) == null) c.danger else c.secondary,
-            )
-        }
+        // 端口不再单独占一个输入框（用户反馈：地址里写 `:端口` 就够了，单独一栏大半是空的），
+        // 这里只说清「地址里不写端口时用哪个」。改端口 = 在地址里直接写 `:端口`。
+        Text(
+            "地址里不写端口就用 :$defaultPort（要别的端口直接在地址里写，如 192.168.1.5:8080）",
+            fontSize = 12.sp,
+            color = c.secondary,
+            lineHeight = 17.sp,
+        )
         Spacer(Modifier.height(12.dp))
         // 首选路径：6 位码配对（PLAN auth-simple §1.5）；主令牌退到下面的「高级 / 回退」。
         DevicePairingCard(

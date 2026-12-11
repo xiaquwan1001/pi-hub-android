@@ -148,6 +148,7 @@ class AddressPickTest {
     fun reachModeLabelsAreHumanReadable() {
         assertEquals("局域网", reachModeLabel("lan"))
         assertEquals("IPv6 直连", reachModeLabel("v6"))
+        assertEquals("IPv4 直连", reachModeLabel("v4public"))
         assertEquals("Tailscale", reachModeLabel("tailscale"))
         assertEquals("公网 HTTPS", reachModeLabel("funnel"))
         assertEquals("USB 转发", reachModeLabel("usb"))

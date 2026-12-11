@@ -153,6 +153,7 @@ fun reachModeLabel(mode: String): String = when (mode) {
     "loopback" -> "本机回环"
     "lan" -> "局域网"
     "v6" -> "IPv6 直连"
+    "v4public" -> "IPv4 直连"
     "tailscale" -> "Tailscale"
     "funnel" -> "公网 HTTPS"
     "usb" -> "USB 转发"
@@ -191,6 +192,7 @@ internal fun reachDifficulty(mode: String): Int = when (mode) {
     "usb" -> 1
     "lan" -> 2
     "v6" -> 3
+    "v4public" -> 3
     "tailscale" -> 4
     "funnel" -> 5
     else -> 6

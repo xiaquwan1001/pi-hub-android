@@ -119,7 +119,7 @@ fun TutorialScreen(
         TokenSourceCard()
         Spacer(Modifier.height(10.dp))
         Text(
-            "命令都在电脑上执行；教程页同款内容也能用电脑上的 pi-hub tutorial 打开（网页版更全，含反代与换端口细节）。",
+            "命令都在电脑上执行；更全的网页版：电脑上跑 pi-hub web --tutorial（含反代与换端口细节）。",
             fontSize = 12.sp,
             color = c.secondary,
             lineHeight = 17.sp,
@@ -158,13 +158,13 @@ private val TUTORIAL_SCENARIOS = listOf(
         title = "同一 WiFi",
         whenToUse = "手机和电脑连同一个路由器",
         host = listOf(
-            "pi-hub listen --host 0.0.0.0 --port 6768",
-            "pi-hub serve",
+            "pi-hub install --host 0.0.0.0 --port 6768   # 长期生效：写进 hub.env",
+            "pi-hub restart",
             "hostname -I   # 查电脑的局域网 IP",
-            "pi-hub pair-code",
+            "pi-hub token --pair   # 打印 6 位配对码",
         ),
-        phone = "地址填 http://<电脑局域网 IP>:6768，端口 6768。",
-        pairing = "输 6 位配对码，点「配对」。",
+        phone = "地址填 http://<电脑局域网 IP>:6768 —— 端口直接写在地址里（设置页没有单独的端口框）。",
+        pairing = "设置页「设备与配对」输 6 位配对码，点「配对」。",
         security = "明文 HTTP，同网段可被嗅探；只在自己家的网络里这样用。",
         checks = listOf(
             "电脑上 curl http://<IP>:6768/v1/health 回 401 就是通的（没带令牌）。",
@@ -180,12 +180,12 @@ private val TUTORIAL_SCENARIOS = listOf(
         title = "手机热点（没有共同 WiFi 时）",
         whenToUse = "没有共同 WiFi，用手机开热点给电脑",
         host = listOf(
-            "pi-hub listen --host 0.0.0.0 --port 6768",
-            "pi-hub serve",
+            "pi-hub install --host 0.0.0.0 --port 6768",
+            "pi-hub restart",
             "hostname -I   # 卡在手机网段的那条，通常是 192.168.x.x",
-            "pi-hub pair-code",
+            "pi-hub token --pair",
         ),
-        phone = "地址填 http://<电脑在热点网段的 IP>:6768。",
+        phone = "地址填 http://<电脑在热点网段的 IP>:6768（端口写在地址里）。",
         pairing = "输 6 位配对码；换网络后要重新填地址（令牌不用重配）。",
         security = "热点没有密码时同网段任何人可连，务必给热点设密码。",
         checks = listOf(
@@ -200,11 +200,11 @@ private val TUTORIAL_SCENARIOS = listOf(
         whenToUse = "不在同一网络，手机电脑都装了 Tailscale",
         host = listOf(
             "tailscale ip -4   # 形如 100.126.217.90",
-            "pi-hub listen --host 0.0.0.0 --port 6768",
-            "pi-hub serve",
+            "pi-hub install --host 0.0.0.0 --port 6768",
+            "pi-hub restart",
         ),
         phone = "地址填 http://100.x.y.z:6768（tailscale ip -4 的输出）。",
-        pairing = "输 6 位配对码（pi-hub pair-code）。",
+        pairing = "输 6 位配对码（电脑上 pi-hub token --pair 打印）。",
         security = "链路是 WireGuard 加密的，但 hub 自身仍是 HTTP：不要把这个端口映射到公网。",
         checks = listOf(
             "tailscale status 看两台设备是否都在线、同一个 tailnet。",
@@ -218,10 +218,10 @@ private val TUTORIAL_SCENARIOS = listOf(
         title = "USB 数据线（adb reverse）",
         whenToUse = "电脑只听回环、手机就在手边：一根线，一个端口都不用对外开",
         host = listOf(
-            "pi-hub listen --host 127.0.0.1 --port 6768",
-            "pi-hub serve",
+            "pi-hub install --host 127.0.0.1 --port 6768",
+            "pi-hub restart",
             "adb reverse tcp:6768 tcp:6768   # 手机 USB 连着时",
-            "pi-hub pair-code",
+            "pi-hub token --pair",
         ),
         phone = "地址填 http://127.0.0.1:6768（走 USB 反向转发）。",
         pairing = "输 6 位配对码；USB 断开后转发失效，重新插上要再 adb reverse。",
@@ -229,7 +229,7 @@ private val TUTORIAL_SCENARIOS = listOf(
         checks = listOf(
             "adb devices 确认设备在线；多设备时命令要带 -s <serial>。",
             "adb reverse --list 看转发是否还在。",
-            "App 报连接被拒：先在电脑上看 pi-hub serve 是否真的起来了。",
+            "App 报连接被拒：先在电脑上看 pi-hub status 是否真的在跑、端口是否对得上。",
         ),
     ),
     TutorialScenario(
@@ -238,14 +238,15 @@ private val TUTORIAL_SCENARIOS = listOf(
         title = "公网反代 / Tailscale Funnel（HTTPS）",
         whenToUse = "要在任何网络下用、或临时给别人用：必须走 https 域名",
         host = listOf(
-            "pi-hub listen --host 127.0.0.1 --port 6768",
-            "PI_HUB_TRUST_FORWARDED_FOR=1 PI_HUB_PROXY_CIDRS=127.0.0.1/32 pi-hub serve",
+            "pi-hub install --host 127.0.0.1 --port 6768",
+            "# hub.env 里加：PI_HUB_TRUST_FORWARDED_FOR=1 与 PI_HUB_PROXY_CIDRS=127.0.0.1/32",
+            "pi-hub restart",
             "tailscale serve --bg http://127.0.0.1:6768   # 只给 tailnet 内",
             "tailscale funnel --bg http://127.0.0.1:6768  # 给公网（会同时开 serve）",
-            "pi-hub pair-code   # 必须在电脑本机执行",
+            "pi-hub token --pair   # 必须在电脑本机执行",
         ),
         phone = "地址填 https://<机器名>.<tailnet>.ts.net/ 或自己的 https://<域名>/（端口就是 443，不写）。",
-        pairing = "输 6 位配对码；一次性登录码用 pi-hub web-login 在电脑上生成。",
+        pairing = "输 6 位配对码；浏览器用 pi-hub web 打印的一次性码登录。",
         security = "TLS 只在反代终止；公网暴露等于把 shell 挂出去，建议同时开 TOTP 与访问控制。",
         checks = listOf(
             "403 ip_not_allowed：来源不在 PI_HUB_ALLOW_CIDRS。",
@@ -267,9 +268,9 @@ private fun QuickStartCard(paired: Boolean) {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("三步走", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
-            StepLine("1", "电脑上起服务：pi-hub serve（本机自用也可以 pi-hub web）")
-            StepLine("2", "电脑上生成 6 位码：pi-hub pair-code")
-            StepLine("3", "手机填地址 + 输码 → 点「配对」")
+            StepLine("1", "电脑上起服务：pi-hub start（长期配置用 pi-hub install --host … --port … 再 pi-hub restart）")
+            StepLine("2", "电脑上生成 6 位码：pi-hub token --pair")
+            StepLine("3", "手机设置页 →「连接与地址」添加服务器地址（端口写在地址里）→ 一键测速 → 保存连接；配对码在「设备与配对」里输")
             Text(
                 if (paired) {
                     "本机已配对：换网络只需要改地址，设备令牌不用重新配。"
@@ -361,11 +362,11 @@ private fun TokenSourceCard() {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("令牌从哪来", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
-            TokenRow("6 位配对码（推荐）", "pi-hub pair-code", "5 分钟、一次性；手机自己生成令牌，服务端只存哈希")
-            TokenRow("一次性登录码（浏览器）", "pi-hub web-login", "8 位、2 分钟、单次；只能在电脑本机生成")
+            TokenRow("6 位配对码（推荐）", "pi-hub token --pair", "5 分钟、一次性；手机自己生成令牌，服务端只存哈希")
+            TokenRow("一次性登录码（浏览器）", "pi-hub web", "8 位、2 分钟、单次；只能在电脑本机生成")
             TokenRow("主令牌（回退 / curl）", "pi-hub token", "长期有效；配对出问题时用它，不会被锁在外面")
             Text(
-                "吊销：电脑上 pi-hub devices --revoke <id|name>；丢手机就吊销那台，再重新配对。",
+                "吊销：电脑上 pi-hub token --devices --revoke <id|name>；丢手机就吊销那台，再重新配对。",
                 fontSize = 12.sp,
                 color = c.secondary,
                 lineHeight = 17.sp,

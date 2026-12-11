@@ -864,11 +864,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> err.message ?: "配对失败"
         }
         is java.net.UnknownHostException -> "找不到这台电脑：检查地址和网络（同一 Wi-Fi / Tailscale）"
-        is java.net.ConnectException -> "连不上 pi-hub：确认电脑上 `pi-hub serve` 在跑、地址端口对"
+        is java.net.ConnectException -> "连不上 pi-hub：确认电脑上 `pi-hub status` 显示在跑、地址里的端口对得上"
         // 超时/链路中断：OkHttp 的原文（`failed to connect to /1.2.3.4 (port …) from … after 12000ms`）
         // 在手机上要占两行，也不告诉人下一步做什么——换成中文短句 + 当前地址。
         is java.net.SocketTimeoutException, is java.io.InterruptedIOException ->
-            "连不上 ${normalizeBaseUrl(prefs.baseUrl)}：请求超时（确认电脑上 `pi-hub serve` 在跑、地址端口对）"
+            "连不上 ${normalizeBaseUrl(prefs.baseUrl)}：请求超时（确认电脑上 `pi-hub status` 显示在跑、地址里的端口对得上）"
         is java.io.IOException ->
             "连不上 ${normalizeBaseUrl(prefs.baseUrl)}：${err.message?.take(60) ?: "网络错误"}"
         else -> err.message ?: "配对失败"

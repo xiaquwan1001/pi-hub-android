@@ -81,7 +81,15 @@ s12() { [ -z "$(hits "$1" 'Spacer\(Modifier\.(height|width)\([0-9]+')" ]; }
 # S13 表单行唯一：Settings.kt 不再直调 Ui.kt 的 Field(（那份 label 带 2dp 补偿），只走 PiFieldRow
 s13() { [ "$(grep -cE '(^|[^A-Za-z])Field\(' "$1" || true)" = 0 ] && [ "$(cnt "$1" 'PiFieldRow(')" -ge 3 ]; }
 
-PREDICATES="s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13"
+# S15 FLAG_SECURE 只留「设备与配对」：地址是「往哪连」不是凭据（vivo 真机：整页被当隐私内容无法截屏，
+# 报障/对地址只能靠 uiautomator；只有含 token/deviceId 的那页才进安全窗口）
+s15() {
+  local line
+  line=$(grep -F 'SecureWindow(enabled' "$1" | tr -d '\n')
+  [ -n "$line" ] && [[ "$line" == *SETTINGS_SECTION_PAIRING* ]] && [[ "$line" != *SETTINGS_SECTION_ADDRESS* ]]
+}
+
+PREDICATES="s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s15"
 DESC_s1="页边距唯一（padding(horizontal) 只 1 处 = SettingsDimens.PageMargin）"
 DESC_s2="无补偿缩进字面量（2dp/4dp/10dp、width 48/72dp、size(30.dp) 全为 0）"
 DESC_s3="输入框唯一（OutlinedTextField 只 1 处，在 PiTextField 内）"
@@ -95,6 +103,7 @@ DESC_s10="可点整行唯一（.clickable 只 1 处，PiClickableRow ≥3 处）
 DESC_s11="字号受控（fontSize ⊆ 12/13/14/16/17/22sp）"
 DESC_s12="间距受控（Spacer height/width 只走 token，无散写字面量）"
 DESC_s13="表单行唯一（不直调 Field(，PiFieldRow ≥3 处）"
+DESC_s15="FLAG_SECURE 只设「设备与配对」（地址页可真机截图）"
 
 label() { local n=$1; eval "echo \"\$DESC_$n\""; }
 
@@ -112,6 +121,7 @@ if [ "$MODE" = selftest ]; then
   mutate bad-vscroll.kt '    Column(Modifier.verticalScroll(rememberScrollState())) { }'
   mutate bad-spacer.kt '    Spacer(Modifier.height(10.dp))'
   mutate bad-field.kt '    Field("标签", "", {}, placeholder = "x")'
+  mutate bad-secure.kt '    SecureWindow(enabled = section == SETTINGS_SECTION_ADDRESS)'
 
   for p in $PREDICATES; do
     if "$p" "$tmp/good.kt"; then pass "selftest 好样本不误红（$p $(label "$p")）"; else fail "selftest 好样本误红（$p $(label "$p")）—— 先修真文件再跑 selftest"; fi
@@ -128,6 +138,7 @@ if [ "$MODE" = selftest ]; then
   expect_red "$tmp/bad-vscroll.kt" s7 "第二处 verticalScroll("
   expect_red "$tmp/bad-spacer.kt"  s12 "Spacer(Modifier.height(10.dp))"
   expect_red "$tmp/bad-field.kt"   s13 "直调 Ui.kt 的 Field("
+  expect_red "$tmp/bad-secure.kt"  s15 "地址页又被塞回 FLAG_SECURE"
   echo "[check-settings] selftest 完成（真检查与 selftest 共用谓词）fails=$FAILS"
   [ "$FAILS" -eq 0 ] && exit 0
   exit 1
@@ -151,6 +162,8 @@ if [ -z "$miss" ]; then
 else
   fail "s14 左边缘 token 缺:$miss"
 fi
+
+# s15 已并入 PREDICATES（真检查与 selftest 共用）
 
 echo "fails=$FAILS skips=$SKIPS"
 [ "$FAILS" -ne 0 ] && exit 1

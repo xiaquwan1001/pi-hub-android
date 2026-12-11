@@ -196,12 +196,17 @@ TUT="$REPO/app/src/main/java/dev/pi/hub/Tutorial.kt"
 if [ -f "$TUT" ]; then
   missing=""
   for needle in '"lan"' '"hotspot"' '"tailscale"' '"tunnel"' '"proxy"' \
-                'pi-hub pair-code' 'pi-hub web-login' 'pi-hub token' \
+                'pi-hub token --pair' 'pi-hub web' 'pi-hub token' \
                 'adb reverse tcp:6768 tcp:6768' 'PI_HUB_TRUST_FORWARDED_FOR=1' \
+                'pi-hub install --host' 'pi-hub restart' 'pi-hub status' \
                 'LocalClipboardManager' 'fun TutorialScreen('; do
     grep -qF "$needle" "$TUT" || missing="$missing $needle"
   done
-  [ -z "$missing" ] && pass "12 教程屏五场景齐全" || fail "12 教程屏缺:$missing"
+  # 教程不许再教已退役的命令（help-surface.mjs 的 HELP_FORBIDDEN 同口径：listen/serve/pair-code/web-login）
+  for dead in 'pi-hub pair-code' 'pi-hub web-login' 'pi-hub listen ' 'pi-hub serve' 'pi-hub devices --revoke'; do
+    grep -qF "$dead" "$TUT" && missing="$missing 退役命令:$dead"
+  done
+  [ -z "$missing" ] && pass "12 教程屏五场景齐全（命令与当前 CLI 一致）" || fail "12 教程屏缺:$missing"
   grep -qE '^package dev\.pi\.hub$' "$TUT" || fail "12 教程屏 package 不是 dev.pi.hub"
   if grep -qE '^import (retrofit|okhttp3\.internal|androidx\.navigation|dagger|io\.ktor)' "$TUT"; then
     fail "12 教程屏引了新依赖"
@@ -696,6 +701,8 @@ fi
 # ---------- 36 地址编辑不再靠横向滚动（真机反馈「网址在右边界无法滚动」） ----------
 # 单行 TextField 的横向滚动只跟光标走（手指横拖是选区），而编辑行又被「保存/取消」挤掉一半宽，
 # 长地址的 host:port 永远够不到 ⇒ 编辑/添加地址一律「整行宽 + 允许折行 + 按钮另起一行」。
+# 2026-12-11 追加：**端口不再是独立输入框**（设置页 + 首连页都去掉，用户反馈单独一栏大半是空的）：
+# 端口就是地址的一部分，两页只用一句 HintText 说清默认端口（地址里没写就用它）。
 missing=""
 grep -qF 'private fun AddressEditRow(' "$SETTINGS_KT" || missing="$missing Settings:AddressEditRow 缺失"
 grep -qF 'PiFieldRow(label = null, value = value, onChange = onChange, mono = true, maxLines = 3)' "$SETTINGS_KT" \
@@ -703,10 +710,14 @@ grep -qF 'PiFieldRow(label = null, value = value, onChange = onChange, mono = tr
 grep -qF 'trailing: (@Composable () -> Unit)?' "$SETTINGS_KT" && missing="$missing Settings:PiFieldRow 仍有同行 trailing 按钮"
 grep -qE '^[[:space:]]+singleLine = true,?$' "$SETTINGS_KT" && missing="$missing Settings:PiTextField 仍写死 singleLine"
 grep -qF 'maxLines = maxLines' "$SETTINGS_KT" || missing="$missing Settings:PiTextField 未透传 maxLines"
-grep -qF 'placeholder = "添加地址（校园网 / Tailscale…）",' "$SETTINGS_KT" && grep -qF 'maxLines = 3,' "$SETTINGS_KT" \
+grep -qF 'placeholder = "添加服务器地址",' "$SETTINGS_KT" && grep -qF 'maxLines = 3,' "$SETTINGS_KT" \
   || missing="$missing Settings:添加地址框未允许折行"
+grep -qF 'PortField(' "$SETTINGS_KT" && missing="$missing Settings:端口输入框回来了"
+grep -qF 'PortField(' "$UI_MAIN" && missing="$missing Ui:首连页端口输入框回来了"
+grep -qF '地址里不写端口就用 :' "$UI_MAIN" || missing="$missing Ui:首连页缺默认端口提示"
+grep -qF '不带端口的 http 地址会用 :' "$SETTINGS_KT" || missing="$missing Settings:缺默认端口提示"
 if [ -z "$missing" ]; then
-  pass "36 地址编辑/添加整行宽+折行（不再被按钮挤成需要横向滚动）"
+  pass "36 地址编辑/添加整行宽+折行（不再被按钮挤成需要横向滚动）+ 端口改为提示"
 else
   fail "36 地址编辑缺:$missing"
 fi
@@ -828,6 +839,36 @@ if [ -z "$missing" ]; then
   pass "#38 自动贴底闸门（唯一出口 requestSnapBottom / following=false 只准 explicit+一次性首次落位 / 无 atBottom 硬编码与 snappedFor，单测 $n_gate 条）"
 else
   fail "#38 自动贴底闸门缺:$missing"
+fi
+
+# ---------- #39 「全部测速」看得见测了几个（vivo 真机反馈「体感只测了一个」） ----------
+# 口径：
+#  a) 测全部地址（不是只测生效地址）：probeAllAddresses 取 hostAddresses 全表（空表才回退生效地址）；
+#  b) 进行中把「测速中…」落到每一行（以前只有按钮变字）；
+#  c) 测完给一行汇总「已测 N 个地址：X 个可达（最快 M ms），Y 个不可达」，N 与行数可核对。
+missing=""
+VIEWMODEL="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+API_KT="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+grep -qF 'val urls = _state.value.hostAddresses' "$VIEWMODEL" || missing="$missing 测速未取全表"
+grep -qF 'async {' "$API_KT" || missing="$missing probeAddresses 未并发"
+grep -qF 'urls.map { raw ->' "$API_KT" || missing="$missing probeAddresses 未遍历全部 url"
+grep -qF 'st.probingAddresses -> "测速中…"' "$SETTINGS_KT" || missing="$missing 行内无测速中态"
+# 地址页最终只留四个动作：添加服务器 / 一键测速 / 自动换线选最快 / 保存连接（2026-12-11 用户口径）
+grep -qF 'text = if (st.probingAddresses) "测速中…" else "一键测速"' "$SETTINGS_KT" || missing="$missing 测速按钮文案不是「一键测速」"
+grep -qF 'title = "自动换线选最快"' "$SETTINGS_KT" || missing="$missing 自动换线开关标题"
+grep -qF 'text = "保存连接",' "$SETTINGS_KT" || missing="$missing 主按钮不是「保存连接」"
+grep -qF 'HintText("已连接"' "$SETTINGS_KT" && missing="$missing 地址页还留着重复的「已连接」"
+# 「智能推荐连接地址」旁必须有 ⓘ 能解释原理（不是只有结论）
+grep -qF 'Icons.Outlined.Info' "$SETTINGS_KT" || missing="$missing 推荐旁无 ⓘ 图标"
+grep -qF '推荐是怎么算出来的？' "$SETTINGS_KT" || missing="$missing ⓘ 没有解释弹窗"
+grep -qF '推荐从不静默换线' "$SETTINGS_KT" || missing="$missing 解释里没写「从不静默换线」"
+grep -qF 'append("已测 $total 个地址：${reachable.size} 个可达")' "$SETTINGS_KT" || missing="$missing 缺测速汇总行"
+grep -qF 'if (reachable.size < total) append("，${total - reachable.size} 个不可达")' "$SETTINGS_KT" \
+  || missing="$missing 汇总行缺不可达计数"
+if [ -z "$missing" ]; then
+  pass "#39 测速可见性 + 地址页四个动作 + 推荐ⓘ解释"
+else
+  fail "#39 全部测速可见性缺:$missing"
 fi
 
 rm -f "$UI_ALL"
