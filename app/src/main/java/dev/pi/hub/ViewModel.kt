@@ -149,6 +149,14 @@ data class UiState(
     val currentTitle: String = "",
     val messages: List<ChatMessage> = emptyList(),
     val streaming: Boolean = false,
+    /**
+     * 服务端回显了「用户自己发的一条」（含执行中的插队 steer）：每来一条 +1。
+     *
+     * r12 U-2：界面据此把列表拍回底部。插队那条**没有乐观气泡**（要靠回显），回显追加进
+     * `messages` 时 LazyColumn 会锚住原来那条（reverseLayout 下新条目落在视口外），
+     * 用户就以为「我发的话没了」。只在用户自己发消息的路径上递增，所以无条件贴底不算越权。
+     */
+    val userEchoTick: Int = 0,
     /** 执行中发送方式（r11 契约 B）：`steer` = 立即插队（默认），`followUp` = 等这轮说完；落盘在 [Prefs]。 */
     val streamingSendMode: String = STREAMING_SEND_STEER,
     val statusText: String? = null,
@@ -1747,6 +1755,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
+            // 连续失败次数：只用来做退避与「彻底连不上」的收口，不影响正常重连。
+            var fails = 0
             while (isActive && _state.value.currentId == id) {
                 val apiNow = ensureApi()
                 session.lastFrameAt = System.currentTimeMillis()
@@ -1767,11 +1777,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         onFrame = { session.lastFrameAt = System.currentTimeMillis() },
                         onCallStarted = { call -> session.call = call },
                     )
+                    fails = 0
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // 4xx（401/404/409 锁冲突）重试无意义，直接报给用户
-                    if (e is HubHttpException && e.code in 400..499) {
+                    // r12 U-2：静默吞异常曾让「SSE 早被掐断」完全查不出来（长工具/插队窗口丢整段
+                    // 增量，界面上只表现为「我发的话没出现」）。这里一律落一条警告，退避重连。
+                    val code = (e as? HubHttpException)?.code
+                    android.util.Log.w("pi-hub-sse", "events 断开 code=$code since=$since: ${e.message}")
+                    // 只有「凭据/会话真没了」才停订；409 锁冲突之类最多是暂时的，退避重连。
+                    // （旧口径把整个 400..499 都 break ⇒ 一次 409 就永久停订，此后不再有任何增量。）
+                    if (code == 401 || code == 403 || code == 404) {
                         _state.update {
                             it.copy(error = e.message, streaming = false, statusText = null)
                         }
@@ -1785,7 +1801,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 clearUiRequests()
                 // 断开期间续租约，别让服务端 10 min 空闲回收把长任务杀掉
                 startLeaseLoop(id)
-                delay(800)
+                fails++
+                // 退避：0.8s → 1.6s → … 封顶 5s；连续 20 次（≈1 分钟）仍连不上就报一次错收口。
+                if (fails >= 20) {
+                    _state.update {
+                        it.copy(error = "事件流连续 ${fails} 次连不上，已暂停重连（切走再回来会重试）")
+                    }
+                    break
+                }
+                delay(minOf(800L * fails, 5_000L))
             }
         }
     }
@@ -3049,7 +3073,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val before = _state.value.messages
                 val merged = mergeUserEcho(before, text, nextKey.incrementAndGet(), sentAttachments)
                 if (merged === before) return
-                _state.update { it.copy(messages = merged, streaming = true) }
+                // userEchoTick：让列表无条件拍回底部（见 UiState 注释；插队那句没有乐观气泡）
+                _state.update { it.copy(messages = merged, streaming = true, userEchoTick = it.userEchoTick + 1) }
                 // 回显里带回了文档路径而本地索引没有（缓存被清/关掉）⇒ 补一份进索引，重载历史时仍在
                 val incomingKey = attachmentBodyKey(text)
                 if (incomingKey !in sentAttachments) {
@@ -4444,8 +4469,23 @@ internal fun buildDisplayItems(messages: List<ChatMessage>, streaming: Boolean):
         }
     }
     flush()
+    // r12 U-3：「正在写」占位。尾条还是 user、且这一轮还在跑（模型还没吐第一个 token）时，
+    // 界面上原本什么都没有 —— 顶栏写着「思考中…」，气泡区一片空白，看着像卡死
+    // （用户 2026-12-11 16:32 截图；同一段链路的口径分析见 R-FIRSTTURN-STREAM.md）。
+    // 补一条空 assistant（渲染成点点点）；真 assistant_start 一到就把这条替掉。
+    if (streaming && messages.lastOrNull()?.role == "user") {
+        out += DisplayItem.Single(
+            ChatMessage(key = PENDING_ASSISTANT_KEY, role = "assistant", streaming = true),
+        )
+    }
     return out
 }
+
+/**
+ * 尾条 user 的「正在写」占位条目的 key（[buildDisplayItems] 用）。
+ * 与 [processGroupKey] 的负数命名空间错开：那个是 `-((turnKey shl 10) or ordinal)`，这里取最小值，永不撞车。
+ */
+internal const val PENDING_ASSISTANT_KEY = Long.MIN_VALUE
 
 /** 过程组静态标题：`过程 · 思考 + 3 个工具`（没有思考/工具时只显示「过程」）。 */
 internal fun processLabel(group: ProcessGroup): String {

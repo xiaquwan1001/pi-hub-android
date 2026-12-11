@@ -5,7 +5,7 @@
 #
 # 计数（脚本自身维护，改断言就同步改这里）：编号 1–36 共 48 条（mobile-r3 / r6 / r7 / r9 / r10 /
 # r12 / r13 / r14，含 7b/10b–10e/22b/22c/23b/24b/24c/25b/26b 这些后缀条）+ mobile-r15 的 37/38 两条
-# = 50 条断言，最大编号 38。
+# + r12-inputbar-steer 的 40/41/42/43/44/45/46 七条（编号 #39 已属「全部测速」那条）= 57 条断言，最大编号 46。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -869,6 +869,98 @@ if [ -z "$missing" ]; then
   pass "#39 测速可见性 + 地址页四个动作 + 推荐ⓘ解释"
 else
   fail "#39 全部测速可见性缺:$missing"
+fi
+
+# ---------- #40-#42 r12 U-1：输入栏动作键竖排右侧（2026-12-11 用户截图：横排把打字区挤成竖缝） ----------
+# 口径：动作键（附件/发送方式/停止/发送）只在右侧一列里，输入框独占横向空间；顺序由纯函数钉住。
+INPUT_ACTION_TEST="$REPO/app/src/test/java/dev/pi/hub/InputActionOrderTest.kt"
+missing=""
+grep -qF 'InputActionColumn(' "$INPUTBAR_DUMP" || missing="$missing InputBar 没调用动作列"
+grep -qF 'private fun InputActionColumn(' "$UI_MAIN" || missing="$missing 缺 InputActionColumn 实现"
+# 反向：横排时代的痕迹必须消失（附件不再在输入行左侧做成 38dp IconButton，插队不再是长文案 chip）
+grep -qF 'IconButton(onClick = { attachMenu = true }' "$INPUTBAR_DUMP" && missing="$missing 附件仍在输入行横排左侧"
+grep -qF '"⇥ 插队"' "$INPUTBAR_DUMP" && missing="$missing 插队仍是横排长文案 chip"
+if [ -z "$missing" ]; then
+  pass "#40 输入栏动作键竖排右侧（附件/发送方式/停止/发送只在动作列里）"
+else
+  fail "#40 动作列缺:$missing"
+fi
+
+missing=""
+grep -qF 'internal fun inputActionOrder(streaming: Boolean): List<String>' "$UI_MAIN" || missing="$missing 缺顺序纯函数"
+grep -qF 'inputActionOrder(streaming)' "$UI_MAIN" || missing="$missing 顺序纯函数未被实际调用（死函数）"
+grep -qF 'internal fun sendModeDesc(steer: Boolean)' "$UI_MAIN" || missing="$missing 缺发送方式文案函数"
+grep -qF 'desc = sendModeDesc(steer)' "$UI_MAIN" || missing="$missing 发送方式格没挂无障碍文案"
+for d in '添加附件' '停止' '发送'; do
+  grep -qF "desc = \"$d\"" "$UI_MAIN" || missing="$missing 「$d」键不在动作列"
+done
+if [ -z "$missing" ]; then
+  pass "#41 顺序/文案纯函数 + 四个动作都挂 InputActionCell（带无障碍文案）"
+else
+  fail "#41 竖排契约缺:$missing"
+fi
+
+missing=""
+[ -f "$INPUT_ACTION_TEST" ] || missing="$missing 缺 InputActionOrderTest.kt"
+grep -qF 'inputActionOrder(streaming = false)' "$INPUT_ACTION_TEST" || missing="$missing 单测未覆盖空闲态"
+grep -qF 'inputActionOrder(streaming = true)' "$INPUT_ACTION_TEST" || missing="$missing 单测未覆盖执行态"
+grep -qF 'sendModeDesc(steer = true)' "$INPUT_ACTION_TEST" || missing="$missing 单测未覆盖文案"
+if [ -z "$missing" ]; then
+  pass "#42 竖排顺序有离线单测（InputActionOrderTest：空闲/执行/不重不漏/文案）"
+else
+  fail "#42 竖排单测缺:$missing"
+fi
+
+# ---------- #43 r12 U-3：生成中不许画「0 tokens」（usage 全零帧是常态） ----------
+missing=""
+grep -qF 'internal fun generatingLabel(usageTotal: Long?)' "$UI_MAIN" || missing="$missing 缺文案纯函数"
+grep -qF 'generatingLabel(view.usage?.totalTokens)' "$UI_MAIN" || missing="$missing 气泡没走纯函数"
+# 反向：旧写法（直接拼 usage.totalTokens）必须消失
+grep -qF '"生成中 · ${formatTokens(view.usage.totalTokens)} tokens"' "$UI_MAIN" && missing="$missing 旧的「0 tokens」直书仍在"
+grep -qF 'generatingLabel(0L)' "$REPO/app/src/test/java/dev/pi/hub/GeneratingLabelTest.kt" || missing="$missing 单测未覆盖零用量"
+if [ -z "$missing" ]; then
+  pass "#43 生成中文案去 0 tokens（纯函数 + 单测）"
+else
+  fail "#43 生成中文案缺:$missing"
+fi
+
+# ---------- #44 r12 U-2：SSE 不能被 callTimeout 定时掐断（60s 硬上界曾让整轮增量消失） ----------
+missing=""
+grep -qF 'callTimeout(0, TimeUnit.MILLISECONDS)' "$API_KT" || missing="$missing events 客户端没清 callTimeout"
+grep -qF '.readTimeout(90, TimeUnit.SECONDS)' "$API_KT" || missing="$missing events 读超时兜底被删"
+grep -qF 'android.util.Log.w("pi-hub-sse"' "$VIEWMODEL" || missing="$missing 断线没落日志（静默吞）"
+grep -qF 'if (code == 401 || code == 403 || code == 404)' "$VIEWMODEL" || missing="$missing 4xx 仍一律永久停订"
+grep -qF 'code in 400..499' "$VIEWMODEL" && missing="$missing 旧的「4xx 全部 break」仍在"
+if [ -z "$missing" ]; then
+  pass "#44 SSE 寿命与重连（callTimeout=0 / 断线留痕 / 只有 401·403·404 停订 / 退避重连）"
+else
+  fail "#44 SSE 寿命与重连缺:$missing"
+fi
+
+# ---------- #45 r12 U-2：插队回显要拍回底部（回显无乐观气泡，锚定会把它挤出视口） ----------
+missing=""
+grep -qF 'val userEchoTick: Int = 0,' "$VIEWMODEL" || missing="$missing UiState 缺 userEchoTick"
+grep -qF 'userEchoTick = it.userEchoTick + 1' "$VIEWMODEL" || missing="$missing user_message 分支没递增"
+grep -qF 'LaunchedEffect(st.userEchoTick)' "$UI_MAIN" || missing="$missing 列表没监听回显"
+grep -qF 'if (st.userEchoTick > 0 && reversed.isNotEmpty()) requestSnapBottom(SnapReason.ExplicitSend)' "$UI_MAIN" \
+  || missing="$missing 回显没走 ExplicitSend 贴底"
+if [ -z "$missing" ]; then
+  pass "#45 插队回显贴底（userEchoTick → ExplicitSend，唯一贴底出口）"
+else
+  fail "#45 插队回显贴底缺:$missing"
+fi
+
+# ---------- #46 r12 U-3：首 token 前不能是一片空白（补「正在写」占位） ----------
+missing=""
+grep -qF 'internal const val PENDING_ASSISTANT_KEY = Long.MIN_VALUE' "$VIEWMODEL" || missing="$missing 缺占位 key 常量"
+grep -qF 'if (streaming && messages.lastOrNull()?.role == "user")' "$VIEWMODEL" || missing="$missing buildDisplayItems 没补占位"
+[ -f "$REPO/app/src/test/java/dev/pi/hub/PendingAssistantTest.kt" ] || missing="$missing 缺 PendingAssistantTest.kt"
+grep -qF 'PENDING_ASSISTANT_KEY, msg.key' "$REPO/app/src/test/java/dev/pi/hub/PendingAssistantTest.kt" 2>/dev/null \
+  || missing="$missing 单测未断言占位 key"
+if [ -z "$missing" ]; then
+  pass "#46 首 token 前有「正在写」占位（纯函数 + 单测，四问：补/不补/不重复/key 不撞）"
+else
+  fail "#46 首 token 占位缺:$missing"
 fi
 
 rm -f "$UI_ALL"

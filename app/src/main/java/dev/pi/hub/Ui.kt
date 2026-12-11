@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Check
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
@@ -2116,6 +2118,12 @@ private fun MessageList(
     LaunchedEffect(snapToBottom) {
         if (snapToBottom > 0 && reversed.isNotEmpty()) requestSnapBottom(SnapReason.ExplicitSend)
     }
+    // 用户自己的消息由服务端回显回来（执行中插队 steer 没有乐观气泡）：同一条「显式意图」口径。
+    // 不加这一段的话，回显追加进列表时 LazyColumn 会锚住原条目（reverseLayout 下新气泡落在视口外），
+    // 用户只看到上一轮的「过程」卡片 —— 就是「我插的话怎么不见了」。
+    LaunchedEffect(st.userEchoTick) {
+        if (st.userEchoTick > 0 && reversed.isNotEmpty()) requestSnapBottom(SnapReason.ExplicitSend)
+    }
     // 首次进会话内容落地：**一次性**放到底（mobile-r15 §1.2 的 firstPlace）。
     // 旧版那套「会话 id + 缓存/最新」的 token 去重已删（它不含内容、把 atBottom 硬编码成 true，
     // 只要条数变了就无条件拍一次）—— 那个「我认为该会话在底部」的启发式本身就是 R2 根因 D。
@@ -2957,9 +2965,11 @@ private fun MessageItem(
                     }
                 }
             }
-            if (view.streaming && view.usage != null) {
+            // r12 U-3：生成中不再显示「0 tokens」。生成期间 provider 只在最后一个 chunk 给 usage、
+            // hub 原样透传 ⇒ 客户端会连续收到 totalTokens=0 的帧；照原样画就成了「生成中 · 0 tokens」（用户截图）。
+            if (view.streaming) {
                 Text(
-                    "生成中 · ${formatTokens(view.usage.totalTokens)} tokens",
+                    generatingLabel(view.usage?.totalTokens),
                     fontSize = 11.sp,
                     color = c.secondary,
                 )
@@ -3868,7 +3878,6 @@ private fun InputBar(
 ) {
     val c = LocalPiColors.current
     val context = LocalContext.current
-    var attachMenu by remember { mutableStateOf(false) }
     // 空态提交规则（UI-CONVENTIONS §2）：trim() 非空才可发送。
     val canSend = value.trim().isNotBlank()
     Column(
@@ -4047,17 +4056,118 @@ private fun InputBar(
             color = c.surfaceVariant,
             modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(24.dp)),
         ) {
+            // r12 U-1：动作键全部竖排到右侧一列（附件 / 发送方式 / 停止 / 发送），输入框独占剩余横向空间。
+            // 改前四个动作横着并排要吃掉 ~198dp，窄屏（300dp）上打字区被压成一条竖缝（用户 2026-12-11 截图）。
             Row(
-                Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                Box {
-                    IconButton(onClick = { attachMenu = true }, modifier = Modifier.size(38.dp)) {
+                Box(
+                    Modifier.weight(1f).padding(top = 2.dp, bottom = 2.dp, end = 4.dp),
+                    contentAlignment = Alignment.BottomStart,
+                ) {
+                    // 手搓 overlay：与发送条件同口径用 isBlank()，只输空格时提示与按钮状态一致。
+                    if (value.isBlank()) {
+                        PiPlaceholder(UiCopy.composeMessage, fontSize = 16.sp)
+                    }
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = c.onBackground),
+                        cursorBrush = SolidColor(c.primary),
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                    )
+                }
+                InputActionColumn(
+                    streaming = streaming,
+                    // 执行中发送方式（r11 契约 B）：默认「插队」= steer（本轮立即生效），点一下切「排队」
+                    // = followUp（等这轮说完）。只改发送语义，不影响发送键/停止键的可见性（F9）。
+                    steer = sendMode != STREAMING_SEND_FOLLOW_UP,
+                    canSend = canSend,
+                    onToggleSendMode = onToggleSendMode,
+                    onAddImage = onAddImage,
+                    onAddFile = onAddFile,
+                    onSend = onSend,
+                    onStop = onStop,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 气泡下方「生成中」那一行的文案（纯函数，单测 [GeneratingLabelTest]）。
+ *
+ * r12 U-3：生成期间 provider 只在最后一个 chunk 给 usage（hub 原样透传）⇒ 客户端连续收到
+ * `totalTokens = 0` 的帧。旧写法直接把这个 0 画到屏幕上（「生成中 · 0 tokens」），看着像卡死。
+ * 0/未知一律画「等待首个输出」，>0 才画真实计数。
+ */
+internal fun generatingLabel(usageTotal: Long?): String =
+    if (usageTotal != null && usageTotal > 0) "生成中 · ${formatTokens(usageTotal)} tokens"
+    else "生成中 · 等待首个输出"
+
+/* ------------------------ 输入栏右侧动作列（r12 U-1） ------------------------ */
+
+/** 动作列里的四个格子，顺序由 [inputActionOrder] 决定（单测 [InputActionOrderTest] 钉住）。 */
+internal const val INPUT_ACTION_ATTACH = "attach"
+internal const val INPUT_ACTION_SEND_MODE = "sendMode"
+internal const val INPUT_ACTION_STOP = "stop"
+internal const val INPUT_ACTION_SEND = "send"
+
+/** 一格边长：比原来的 36dp 圆键小一号，竖排四格才不至于把输入区撑太高。 */
+private val INPUT_ACTION_CELL = 32.dp
+private val INPUT_ACTION_GAP = 2.dp
+
+/**
+ * 动作列自上而下的顺序（纯函数，便于离线单测）：附件 → 发送方式 → 停止（仅执行中）→ 发送。
+ *
+ * 「纵向」是本轮用户要求：横向并排会把打字区挤扁；发送永远在最下（拇指位），
+ * 停止只在执行中出现，且与发送各自独立（r10 F9：执行中也能直接发送，不必先停）。
+ */
+internal fun inputActionOrder(streaming: Boolean): List<String> = buildList {
+    add(INPUT_ACTION_ATTACH)
+    add(INPUT_ACTION_SEND_MODE)
+    if (streaming) add(INPUT_ACTION_STOP)
+    add(INPUT_ACTION_SEND)
+}
+
+/** 发送方式键的无障碍文案（真机 uiautomator 与 check-ui 静态断言都读这一句）。 */
+internal fun sendModeDesc(steer: Boolean): String = "运行中发送方式：" + if (steer) "插队" else "排队"
+
+/**
+ * 输入栏右侧竖排动作列：附件 / 发送方式 / 停止 / 发送。
+ *
+ * 语义与改前一致（contentDescription 逐字沿用），只是从「横排 chip + 两个圆键」改成右缘一列，
+ * 让输入框拿回整条横向空间。发送方式键从长文案 chip 缩成「闪电/时钟」图标 + 9sp 小字。
+ */
+@Composable
+private fun InputActionColumn(
+    streaming: Boolean,
+    steer: Boolean,
+    canSend: Boolean,
+    onToggleSendMode: () -> Unit,
+    onAddImage: () -> Unit,
+    onAddFile: () -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    var attachMenu by remember { mutableStateOf(false) }
+    Column(
+        Modifier.semantics { contentDescription = "输入栏动作列" },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(INPUT_ACTION_GAP),
+    ) {
+        inputActionOrder(streaming).forEach { action ->
+            when (action) {
+                INPUT_ACTION_ATTACH -> Box {
+                    InputActionCell(desc = "添加附件", onClick = { attachMenu = true }) {
                         Icon(
                             Icons.Outlined.AttachFile,
-                            contentDescription = "添加附件",
+                            contentDescription = null,
                             tint = c.secondary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                     DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
@@ -4073,80 +4183,73 @@ private fun InputBar(
                         )
                     }
                 }
-                Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                    // 手搓 overlay：与发送条件同口径用 isBlank()，只输空格时提示与按钮状态一致。
-                    if (value.isBlank()) {
-                        PiPlaceholder(UiCopy.composeMessage, fontSize = 16.sp)
-                    }
-                    BasicTextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = c.onBackground),
-                        cursorBrush = SolidColor(c.primary),
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                // 执行中发送方式（r11 契约 B）：默认「⇥ 插队」= steer（本轮立即生效），点一下切「⏳ 排队」
-                // = followUp（等这轮说完）。只改发送语义，不影响发送键/停止键的可见性（F9）。
-                val steer = sendMode != STREAMING_SEND_FOLLOW_UP
-                val sendModeLabel = if (steer) "插队" else "排队"
-                Surface(
+                INPUT_ACTION_SEND_MODE -> InputActionCell(
+                    desc = sendModeDesc(steer),
                     onClick = onToggleSendMode,
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (steer) c.surfaceVariant else c.warn.copy(alpha = 0.12f),
-                    modifier = Modifier.semantics { contentDescription = "运行中发送方式：$sendModeLabel" },
+                    background = if (steer) Color.Transparent else c.warn.copy(alpha = 0.12f),
                 ) {
-                    Row(
-                        Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            if (steer) Icons.Outlined.Bolt else Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            tint = if (steer) c.secondary else c.warn,
+                            modifier = Modifier.size(16.dp),
+                        )
                         Text(
-                            if (steer) "⇥ 插队" else "⏳ 排队",
-                            fontSize = 12.sp,
-                            color = c.secondary,
+                            if (steer) "插队" else "排队",
+                            fontSize = 9.sp,
+                            color = if (steer) c.secondary else c.warn,
+                            maxLines = 1,
                         )
                     }
                 }
-                Spacer(Modifier.width(6.dp))
-                // r10 F9：发送键独立常驻（非空即可点），执行中在它右边并排再加一个停止键，
-                // 不再是一个键的互斥切换——执行中想补一句不必先按停止。
-                Box(
-                    Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (canSend) c.primary else c.outline)
-                        .clickable(enabled = canSend) { onSend() },
-                    contentAlignment = Alignment.Center,
+                INPUT_ACTION_STOP -> InputActionCell(
+                    desc = "停止",
+                    onClick = onStop,
+                    background = c.onBackground,
+                ) {
+                    Icon(
+                        Icons.Outlined.Stop,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+                else -> InputActionCell(
+                    desc = "发送",
+                    onClick = if (canSend) onSend else null,
+                    background = if (canSend) c.primary else c.outline,
                 ) {
                     Icon(
                         Icons.Outlined.ArrowUpward,
-                        contentDescription = "发送",
+                        contentDescription = null,
                         tint = if (canSend) Color.White else c.secondary,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(18.dp),
                     )
-                }
-                if (streaming) {
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(c.onBackground)
-                            .clickable { onStop() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Outlined.Stop,
-                            contentDescription = "停止",
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
                 }
             }
         }
+    }
+}
+
+/** 动作列里的一格：圆形可点区域 + 无障碍文案；[onClick] 为 null 时是不可点的灰键（发送禁用态）。 */
+@Composable
+private fun InputActionCell(
+    desc: String,
+    onClick: (() -> Unit)?,
+    background: Color = Color.Transparent,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(INPUT_ACTION_CELL)
+            .clip(CircleShape)
+            .background(background)
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .semantics { contentDescription = desc },
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 

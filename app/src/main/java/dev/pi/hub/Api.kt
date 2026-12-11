@@ -1570,7 +1570,14 @@ class HubApi(@Volatile var cfg: HubConfig) {
             .build()
         // 服务端每 15 s 会发 `: ping` + `data:{"type":"heartbeat"}`。读超时只当兜底上界
         // （真正的 75 s 判死在调用方按帧时间戳做，那里能主动 cancel 并带 since 重连）。
-        val sseClient = http.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
+        // **callTimeout 必须清零**（r12 U-2 真因）：它是**整次 call** 的硬上界，不是单次读的；
+        // 继承主客户端的 `callTimeout(60s)` ⇒ 每条 SSE 订阅满 60 s 就被 OkHttp 当成超时掐断，
+        // 长工具/插队窗口正好落在 60 s 之后，重连回放又会被 `firstConnect` 边界吃掉一段 ⇒
+        // 「插队那句和这一轮后面的回答永远不出现」。0 = 不限时长，寿命交由心跳判死 + 取消来管。
+        val sseClient = http.newBuilder()
+            .readTimeout(90, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
         val call = sseClient.newCall(request)
         onCallStarted(call)
         try {
