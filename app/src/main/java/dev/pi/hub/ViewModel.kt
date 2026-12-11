@@ -136,6 +136,13 @@ data class UiState(
      */
     val sessionOrder: SessionOrderState = SessionOrderState(),
     /**
+     * 固定会话 id（有序：顺序 = 组内置顶顺序，PLAN pin-reorder-r1 §1.1）；与 [sessionOrder] 正交，
+     * 固定项只在**所属工作区组内**提到前面。
+     */
+    val pinnedSessions: List<String> = emptyList(),
+    /** 固定工作区 canonical path（有序：顺序 = 置顶区的展示顺序）。 */
+    val pinnedWorkspaces: List<String> = emptyList(),
+    /**
      * 刚由 SSE `session_added` 插入的会话（id → 本地毫秒）：抽屉给它们打 30 s 的 `new` 徐标
      * （PLAN r6-compat §3.2）。过期只靠时间戳判断，不额外发状态更新。
      */
@@ -330,6 +337,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             cwd = prefs.cwd,
             autoRead = prefs.autoRead,
             collapsedWorkspaces = prefs.collapsedWorkspaces,
+            pinnedSessions = prefs.pinnedSessions,
+            pinnedWorkspaces = prefs.pinnedWorkspaces,
             fontScale = prefs.fontScale,
             fontScaleManual = prefs.fontScaleManual,
             themeMode = prefs.themeMode,
@@ -3748,6 +3757,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else prefs.collapsedWorkspaces + path
         prefs.collapsedWorkspaces = next
         _state.update { it.copy(collapsedWorkspaces = next) }
+    }
+
+    /**
+     * 固定 / 取消固定会话（PLAN pin-reorder-r1 P-1）：写回 Prefs 并立刻重排（[UiState.pinnedSessions]
+     * 变了抽屉就重算组内顺序）。不动当前打开的对话、不动 SSE。
+     */
+    fun togglePinSession(id: String) {
+        val next = togglePinned(_state.value.pinnedSessions, id)
+        prefs.pinnedSessions = next
+        _state.update { it.copy(pinnedSessions = next) }
+    }
+
+    /**
+     * 固定 / 取消固定工作区：写盘用 canonical path（与 [canonicalWorkspacePath] 同口径），
+     * 所以重命名/删除工作区后旧固定项只会在抽屉里变成普通项，不会报错。
+     */
+    fun togglePinWorkspace(path: String) {
+        val canonical = canonicalWorkspacePath(path, _state.value.home)
+        if (canonical.isBlank()) return
+        val next = togglePinned(_state.value.pinnedWorkspaces, canonical)
+        prefs.pinnedWorkspaces = next
+        _state.update { it.copy(pinnedWorkspaces = next) }
     }
 
     /** 切换当前会话模型（底栏模型按钮）；服务端不存就只提示，不改本地状态。 */

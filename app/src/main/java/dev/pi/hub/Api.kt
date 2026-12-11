@@ -1902,6 +1902,16 @@ class Prefs(context: Context) {
         get() = p.getString("recentCwds", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
         set(v) = p.edit().putString("recentCwds", v.distinct().take(8).joinToString("\n")).apply()
 
+    /** 固定会话 id（有序：顺序 = 抽屉里的置顶顺序，PLAN pin-reorder-r1 §1.1）。 */
+    var pinnedSessions: List<String>
+        get() = parsePinned(p.getString("pinnedSessions", "") ?: "")
+        set(v) = p.edit().putString("pinnedSessions", serializePinned(v)).apply()
+
+    /** 固定工作区 canonical path（有序；与 `canonicalWorkspacePath()` 同口径）。 */
+    var pinnedWorkspaces: List<String>
+        get() = parsePinned(p.getString("pinnedWorkspaces", "") ?: "")
+        set(v) = p.edit().putString("pinnedWorkspaces", serializePinned(v)).apply()
+
     /** 侧边栏折叠的工作区路径。 */
     var collapsedWorkspaces: Set<String>
         get() = p.getStringSet("collapsedWorkspaces", emptySet())?.toSet() ?: emptySet()

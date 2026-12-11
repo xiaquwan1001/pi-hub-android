@@ -5,7 +5,11 @@
 #
 # 计数（脚本自身维护，改断言就同步改这里）：编号 1–36 共 48 条（mobile-r3 / r6 / r7 / r9 / r10 /
 # r12 / r13 / r14，含 7b/10b–10e/22b/22c/23b/24b/24c/25b/26b 这些后缀条）+ mobile-r15 的 37/38 两条
-# + r12-inputbar-steer 的 40/41/42/43/44/45/46 七条（编号 #39 已属「全部测速」那条）= 57 条断言，最大编号 46。
+# + r12-inputbar-steer 的 40/41/42/43/44/45/46 七条（编号 #39 已属「全部测速」那条）
+# + pin-reorder-r1 的 #47/#48/#49 三条 + composer-panel-r1 的 #50/#51/#52 三条
+# = 64 条断言，最大编号 52。
+# （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
+#   条数不变；#1-#39 与 #43-#49 的谓词一字未动。）
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -45,26 +49,19 @@ else
   fail "2 InputBar 缺 horizontalScroll（chip 行无法横滑）"
 fi
 
-# 3) chip 顺序：ctx → 推理 → 模型 → 插件（按源码出现位置单调递增）
-pos=$(python3 - "$UI" <<'PY'
-import sys,re
-s=open(sys.argv[1],encoding='utf-8').read()
-start=s.find('private fun InputBar(')
-end=s.find('\n@Composable', start+10)
-body=s[start:end if end>0 else len(s)]
-needles=['ctx ','"推理 ','modelChipLabel(','Text("插件"']
-out=[]
-for n in needles:
-    i=body.find(n)
-    out.append(str(i))
-print(' '.join(out))
-PY
-)
-read -r p1 p2 p3 p4 <<<"$pos"
-if [ "$p1" -ge 0 ] && [ "$p1" -lt "$p2" ] && [ "$p2" -lt "$p3" ] && [ "$p3" -lt "$p4" ]; then
-  pass "3 chip 顺序 ctx→推理→模型→插件（$p1<$p2<$p3<$p4）"
+# 3) 常驻 chip 行（反向断言，composer-panel-r1 授权改写）：用户 2026-12-11 17:25 真机反馈把
+#    「ctx / 推理 / 模型 / 插件」整行低频 chip 收进「＋」面板、上下文 chip 不迁移 ⇒ 原「四段按源码位置
+#    单调递增」的口径被推翻，改判「四段在 InputBar 体内都不存在 + ＋ 面板接管」，编号不变。
+missing=""
+for n in 'ctx ' '"推理 ' 'modelChipLabel(' 'Text("插件"'; do
+  grep -qF "$n" "$INPUTBAR_DUMP" && missing="$missing 仍有常驻「$n」"
+done
+grep -qF 'ComposerPanel(' "$INPUTBAR_DUMP" || missing="$missing InputBar 没挂 ＋ 面板"
+grep -qF 'onTogglePanel' "$INPUTBAR_DUMP" || missing="$missing InputBar 没接面板开合"
+if [ -z "$missing" ]; then
+  pass "3 反向断言：常驻 chip 行已删（ctx/推理/模型/插件 均不在 InputBar），由 ＋ 面板接管"
 else
-  fail "3 chip 顺序不符（ctx=$p1 推理=$p2 模型=$p3 插件=$p4）"
+  fail "3 常驻 chip 行未删净:$missing"
 fi
 
 # 4) 插件面板三段语义标题（B1 契约 §3）；未实现记 SKIP 不记 PASS
@@ -871,44 +868,55 @@ else
   fail "#39 全部测速可见性缺:$missing"
 fi
 
-# ---------- #40-#42 r12 U-1：输入栏动作键竖排右侧（2026-12-11 用户截图：横排把打字区挤成竖缝） ----------
-# 口径：动作键（附件/发送方式/停止/发送）只在右侧一列里，输入框独占横向空间；顺序由纯函数钉住。
+# ---------- #40-#42 composer-panel-r1（r13 C-1/C-2）：输入栏仿 DeepSeek（常驻两格 + ＋ 扩展面板 + icon-only 模式键） ----------
+# 口径：用户 2026-12-11 17:25 真机反馈——闪电动画键的「插队/排队」小字挤不下，输入框被撑高；
+# 低频功能（附件/推理强度/模型/插件）收进「＋」面板，常驻右侧列只留高频（＋ / 发送，执行中加停止）。
+COMPOSER_PANEL="$REPO/app/src/main/java/dev/pi/hub/ComposerPanel.kt"
 INPUT_ACTION_TEST="$REPO/app/src/test/java/dev/pi/hub/InputActionOrderTest.kt"
 missing=""
 grep -qF 'InputActionColumn(' "$INPUTBAR_DUMP" || missing="$missing InputBar 没调用动作列"
 grep -qF 'private fun InputActionColumn(' "$UI_MAIN" || missing="$missing 缺 InputActionColumn 实现"
-# 反向：横排时代的痕迹必须消失（附件不再在输入行左侧做成 38dp IconButton，插队不再是长文案 chip）
-grep -qF 'IconButton(onClick = { attachMenu = true }' "$INPUTBAR_DUMP" && missing="$missing 附件仍在输入行横排左侧"
+# 反向：常驻列不许再留附件格 / 发送方式格（都进了 ＋ 面板）
+grep -qF 'desc = "添加附件"' "$UI_MAIN" && missing="$missing 附件仍常驻在动作列"
+grep -qF 'INPUT_ACTION_SEND_MODE' "$UI_MAIN" && missing="$missing 发送方式格仍常驻在动作列"
 grep -qF '"⇥ 插队"' "$INPUTBAR_DUMP" && missing="$missing 插队仍是横排长文案 chip"
 if [ -z "$missing" ]; then
-  pass "#40 输入栏动作键竖排右侧（附件/发送方式/停止/发送只在动作列里）"
+  pass "#40 常驻动作列只剩 ＋/停止/发送（附件·推理强度·模型·插件都进面板）"
 else
-  fail "#40 动作列缺:$missing"
+  fail "#40 常驻动作列缺:$missing"
 fi
 
 missing=""
 grep -qF 'internal fun inputActionOrder(streaming: Boolean): List<String>' "$UI_MAIN" || missing="$missing 缺顺序纯函数"
 grep -qF 'inputActionOrder(streaming)' "$UI_MAIN" || missing="$missing 顺序纯函数未被实际调用（死函数）"
-grep -qF 'internal fun sendModeDesc(steer: Boolean)' "$UI_MAIN" || missing="$missing 缺发送方式文案函数"
-grep -qF 'desc = sendModeDesc(steer)' "$UI_MAIN" || missing="$missing 发送方式格没挂无障碍文案"
-for d in '添加附件' '停止' '发送'; do
+grep -qF 'add(INPUT_ACTION_PLUS)' "$UI_MAIN" || missing="$missing 顺序纯函数里没有 ＋"
+grep -qF 'internal fun sendModeDesc(steer: Boolean)' "$UI_MAIN" || missing="$missing 缺发送方式无障碍文案函数"
+grep -qF 'contentDescription = sendModeDesc(steer)' "$UI_MAIN" || missing="$missing 模式键没挂无障碍文案"
+for d in '扩展面板' '停止' '发送'; do
   grep -qF "desc = \"$d\"" "$UI_MAIN" || missing="$missing 「$d」键不在动作列"
 done
+# 模式键 icon-only（中文常驻小字已删）+ 单击弹 3 s 气泡（文案来自纯函数，不复用 uiNotice 横幅）
+grep -qF 'const val MODE_HINT_MS = 3000L' "$COMPOSER_PANEL" || missing="$missing 缺 MODE_HINT_MS=3000L"
+grep -qF 'fun sendModeHint(steer: Boolean): String' "$COMPOSER_PANEL" || missing="$missing 缺 sendModeHint()"
+grep -qF 'ModeHintBubble(sendModeHint(hintSteer))' "$UI_MAIN" || missing="$missing 气泡没走 sendModeHint 纯函数"
+grep -qF 'delay(MODE_HINT_MS)' "$UI_MAIN" || missing="$missing 气泡没按 MODE_HINT_MS 定时收起"
+grep -qF '"插队" else "排队"' "$INPUTBAR_DUMP" && missing="$missing 模式键仍有中文常驻小字"
 if [ -z "$missing" ]; then
-  pass "#41 顺序/文案纯函数 + 四个动作都挂 InputActionCell（带无障碍文案）"
+  pass "#41 顺序/无障碍纯函数 + ＋·停止·发送挂 InputActionCell + 模式键 icon-only 且有 3 s 气泡纯函数"
 else
-  fail "#41 竖排契约缺:$missing"
+  fail "#41 输入栏契约缺:$missing"
 fi
 
 missing=""
 [ -f "$INPUT_ACTION_TEST" ] || missing="$missing 缺 InputActionOrderTest.kt"
 grep -qF 'inputActionOrder(streaming = false)' "$INPUT_ACTION_TEST" || missing="$missing 单测未覆盖空闲态"
 grep -qF 'inputActionOrder(streaming = true)' "$INPUT_ACTION_TEST" || missing="$missing 单测未覆盖执行态"
+grep -qF 'INPUT_ACTION_PLUS' "$INPUT_ACTION_TEST" || missing="$missing 单测未断言 ＋ 在最上"
 grep -qF 'sendModeDesc(steer = true)' "$INPUT_ACTION_TEST" || missing="$missing 单测未覆盖文案"
 if [ -z "$missing" ]; then
-  pass "#42 竖排顺序有离线单测（InputActionOrderTest：空闲/执行/不重不漏/文案）"
+  pass "#42 两格/三格顺序有离线单测（InputActionOrderTest：＋ 最上 / 发送最下 / 停止仅执行中）"
 else
-  fail "#42 竖排单测缺:$missing"
+  fail "#42 顺序单测缺:$missing"
 fi
 
 # ---------- #43 r12 U-3：生成中不许画「0 tokens」（usage 全零帧是常态） ----------
@@ -961,6 +969,109 @@ if [ -z "$missing" ]; then
   pass "#46 首 token 前有「正在写」占位（纯函数 + 单测，四问：补/不补/不重复/key 不撞）"
 else
   fail "#46 首 token 占位缺:$missing"
+fi
+
+# ---------- #47 pin-reorder-r1 P-1/P-2/P-3：固定纯函数存在且被真调用 ----------
+PINS="$REPO/app/src/main/java/dev/pi/hub/Pins.kt"
+missing=""
+[ -f "$PINS" ] || missing="$missing 缺 Pins.kt"
+grep -qF 'const val REORDER_GESTURE_ENABLED = false' "$PINS" 2>/dev/null || missing="$missing 缺 REORDER_GESTURE_ENABLED=false"
+grep -qF 'fun <T> pinnedFirst(' "$PINS" 2>/dev/null || missing="$missing 缺 pinnedFirst"
+grep -qF 'fun movePinned(' "$PINS" 2>/dev/null || missing="$missing 缺 movePinned"
+grep -qF 'fun togglePinned(' "$PINS" 2>/dev/null || missing="$missing 缺 togglePinned"
+grep -qF 'fun parsePinned(' "$PINS" 2>/dev/null || missing="$missing 缺 parsePinned"
+grep -qF 'fun serializePinned(' "$PINS" 2>/dev/null || missing="$missing 缺 serializePinned（写回 Prefs 用）"
+# 纯函数不能只躺着：UI 真要按它排、VM 真要按它写盘（否则就是死代码）。
+grep -qF 'pinnedFirst(entry.sessions, st.pinnedSessions) { it.id }' "$UI_MAIN" || missing="$missing 抽屉组内会话没按 pinnedFirst 排"
+grep -qF 'pinnedFirst(groups, st.pinnedWorkspaces) { it.workspace.path }' "$UI_MAIN" || missing="$missing 工作区没按 pinnedFirst 排"
+grep -qF 'togglePinned(_state.value.pinnedSessions, id)' "$VM" || missing="$missing togglePinSession 没走 togglePinned"
+grep -qF 'togglePinned(_state.value.pinnedWorkspaces, canonical)' "$VM" || missing="$missing togglePinWorkspace 没走 togglePinned"
+[ -f "$REPO/app/src/test/java/dev/pi/hub/PinsTest.kt" ] || missing="$missing 缺 PinsTest.kt"
+if [ -z "$missing" ]; then
+  pass "#47 固定纯函数齐（pinnedFirst/movePinned/togglePinned/parse·serialize）+ 开关 false + UI/VM 真调用"
+else
+  fail "#47 固定纯函数缺:$missing"
+fi
+
+# ---------- #48 pin-reorder-r1 §1.1：Prefs 两个有序键（JSON 数组，不进 Keystore） ----------
+API_PIN="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+missing=""
+grep -qF 'var pinnedSessions: List<String>' "$API_PIN" || missing="$missing 缺 pinnedSessions"
+grep -qF 'var pinnedWorkspaces: List<String>' "$API_PIN" || missing="$missing 缺 pinnedWorkspaces"
+grep -qF 'p.getString("pinnedSessions", "")' "$API_PIN" || missing="$missing pinnedSessions 读键名不对"
+grep -qF 'p.getString("pinnedWorkspaces", "")' "$API_PIN" || missing="$missing pinnedWorkspaces 读键名不对"
+grep -qF 'putString("pinnedSessions", serializePinned(v))' "$API_PIN" || missing="$missing pinnedSessions 写回没走 serializePinned"
+grep -qF 'putString("pinnedWorkspaces", serializePinned(v))' "$API_PIN" || missing="$missing pinnedWorkspaces 写回没走 serializePinned"
+grep -qF 'pinnedSessions = prefs.pinnedSessions' "$VM" || missing="$missing VM 初始状态没读 Prefs"
+grep -qF 'pinnedWorkspaces = prefs.pinnedWorkspaces' "$VM" || missing="$missing VM 初始状态没读 Prefs"
+if [ -z "$missing" ]; then
+  pass "#48 Prefs 两个有序键（pinnedSessions/pinnedWorkspaces，JSON 数组 + 初始化回读）"
+else
+  fail "#48 Prefs 固定键缺:$missing"
+fi
+
+# ---------- #49 pin-reorder-r1 §1.3：抽屉徽标 + 两个长按菜单项 ----------
+missing=""
+grep -qF 'import androidx.compose.material.icons.outlined.PushPin' "$UI_MAIN" || missing="$missing 没 import PushPin"
+grep -qF 'contentDescription = "已固定"' "$UI_MAIN" || missing="$missing 徽标没写「已固定」"
+grep -qF 'pinned: Boolean = false,' "$UI_MAIN" || missing="$missing 会话行/工作区头没 pinned 参数"
+grep -qF '"固定会话"' "$UI_MAIN" || missing="$missing 会话菜单没「固定会话」"
+grep -qF '"固定工作区"' "$UI_MAIN" || missing="$missing 工作区菜单没「固定工作区」"
+grep -qF '"取消固定"' "$UI_MAIN" || missing="$missing 菜单没按状态切到「取消固定」"
+grep -qF 'leadingIcon = Icons.Outlined.PushPin' "$UI_MAIN" || missing="$missing 菜单项没用 PushPin 作 leadingIcon"
+grep -qF 'onTogglePinSession: (String) -> Unit' "$UI_MAIN" || missing="$missing 抽屉没接 togglePinSession"
+grep -qF 'onTogglePinWorkspace: (String) -> Unit' "$UI_MAIN" || missing="$missing 抽屉没接 togglePinWorkspace"
+if [ -z "$missing" ]; then
+  pass "#49 抽屉固定徽标（PushPin「已固定」）+ 会话/工作区菜单「固定·取消固定」两项"
+else
+  fail "#49 固定 UI 缺:$missing"
+fi
+
+# ---------- #50 composer-panel-r1 C-2：＋ 面板五项存在且被 UI 真消费 ----------
+COMPOSER_PANEL_T="$REPO/app/src/test/java/dev/pi/hub/ComposerPanelTest.kt"
+missing=""
+[ -f "$COMPOSER_PANEL" ] || missing="$missing 缺 ComposerPanel.kt"
+grep -qF 'fun composerPanelItems(): List<String>' "$COMPOSER_PANEL" || missing="$missing 缺 composerPanelItems()"
+grep -qF '"图片", "文件", "推理强度", "模型", "插件"' "$COMPOSER_PANEL" || missing="$missing 五项/顺序不符（图片·文件·推理强度·模型·插件）"
+grep -qF 'composerPanelItems().forEach' "$UI_MAIN" || missing="$missing UI 没按纯函数顺序渲染面板（死函数）"
+grep -qF 'private fun ComposerPanel(' "$UI_MAIN" || missing="$missing 缺 ComposerPanel 实现"
+grep -qF 'onTogglePanel = { panelExpanded = !panelExpanded }' "$UI_MAIN" || missing="$missing ＋ 不是面板开合开关"
+grep -qF 'contentDescription = "扩展面板"' "$UI_MAIN" || missing="$missing 面板没挂无障碍文案"
+[ -f "$COMPOSER_PANEL_T" ] || missing="$missing 缺 ComposerPanelTest.kt"
+grep -qF 'composerPanelItems()' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言五项顺序"
+if [ -z "$missing" ]; then
+  pass "#50 ＋ 面板五项（图片/文件/推理强度/模型/插件）存在且被 UI 顺序消费（纯函数 + 单测）"
+else
+  fail "#50 ＋ 面板缺:$missing"
+fi
+
+# ---------- #51 composer-panel-r1 C-1：3 s 提示气泡常量与文案 ----------
+missing=""
+grep -qF 'const val MODE_HINT_MS = 3000L' "$COMPOSER_PANEL" || missing="$missing 缺 MODE_HINT_MS = 3000L"
+grep -qF '已切到「插队」：这句话马上加进这一轮' "$COMPOSER_PANEL" || missing="$missing 插队气泡文案不符"
+grep -qF '已切到「排队」：等这一轮说完再发' "$COMPOSER_PANEL" || missing="$missing 排队气泡文案不符"
+grep -qF 'fun sendModeHint(steer: Boolean): String' "$COMPOSER_PANEL" || missing="$missing 缺 sendModeHint()"
+grep -qF 'MODE_HINT_MS' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言气泡时长"
+grep -qF 'sendModeHint(steer = true)' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言插队文案"
+# 反向：气泡不许复用 uiNotice 横幅（那是服务端提示通道）
+grep -qF 'uiNotice' "$INPUTBAR_DUMP" && missing="$missing 气泡复用了 uiNotice 横幅通道"
+if [ -z "$missing" ]; then
+  pass "#51 模式键 3 s 气泡（MODE_HINT_MS=3000L + 两态文案纯函数 + 不复用 uiNotice）"
+else
+  fail "#51 气泡缺:$missing"
+fi
+
+# ---------- #52 composer-panel-r1 C-3：输入框上方常驻 chip 行已删 ----------
+missing=""
+grep -qF 'Text("ctx ' "$INPUTBAR_DUMP" && missing="$missing ctx chip 仍在常驻行"
+grep -qF 'Text("推理 ' "$INPUTBAR_DUMP" && missing="$missing 推理 chip 仍在常驻行"
+grep -qF 'modelChipLabel(' "$INPUTBAR_DUMP" && missing="$missing 模型 chip 仍在常驻行"
+grep -qF 'Text("插件"' "$INPUTBAR_DUMP" && missing="$missing 插件 chip 仍在常驻行"
+grep -qF 'var reasoningMenu' "$UI_MAIN" && missing="$missing reasoningMenu 常驻触发点仍在"
+if [ -z "$missing" ]; then
+  pass "#52 常驻 chip 行整行已删（ctx/推理/模型/插件 + reasoningMenu 触发点）"
+else
+  fail "#52 常驻 chip 行未删净:$missing"
 fi
 
 rm -f "$UI_ALL"

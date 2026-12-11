@@ -50,7 +50,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Build
@@ -77,6 +76,7 @@ import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Search
@@ -1022,6 +1022,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     },
                     onLoadAllSessions = { vm.loadAllSessions() },
                     onToggleCollapsed = { path -> vm.toggleWorkspaceCollapsed(path) },
+                    onTogglePinSession = { id -> vm.togglePinSession(id) },
+                    onTogglePinWorkspace = { path -> vm.togglePinWorkspace(path) },
                     onAddWorkspace = { showAddWorkspace = true },
                     onSettings = {
                         vm.openSettings()
@@ -1092,8 +1094,6 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         thinkingLevels = st.thinkingLevels,
                         attachments = st.attachments,
                         commands = st.commands,
-                        contextUsage = st.contextUsage,
-                        onOpenUsage = { vm.showUsage() },
                         onPickCommand = { name ->
                             val t = "/$name "
                             input = t
@@ -1252,6 +1252,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 SheetAction("多选（选择会话）") {
                     vm.startSessionSelection(target.item.id)
                 },
+                // pin-reorder-r1 P-1：固定项只在**所属工作区组内**置顶（不搬到别的工作区）。
+                SheetAction(
+                    if (target.item.id in st.pinnedSessions) "取消固定" else "固定会话",
+                    leadingIcon = Icons.Outlined.PushPin,
+                ) { vm.togglePinSession(target.item.id) },
             ),
             onDismiss = { sheetTarget = null },
         )
@@ -1271,6 +1276,13 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     clipboard.setText(AnnotatedString(target.item.path))
                     Toast.makeText(context, "已复制路径", Toast.LENGTH_SHORT).show()
                 },
+                // pin-reorder-r1 P-2：固定工作区排在「最近」档之前，置顶区内按 pins 顺序（可拖拽重排）。
+                SheetAction(
+                    if (canonicalWorkspacePath(target.item.path, st.home) in st.pinnedWorkspaces) "取消固定"
+                    else "固定工作区",
+                    enabled = target.item.path.isNotBlank(),
+                    leadingIcon = Icons.Outlined.PushPin,
+                ) { vm.togglePinWorkspace(target.item.path) },
                 SheetAction(
                     if (target.item.custom) "从侧边栏移除" else "隐藏此工作区",
                     enabled = target.item.path.isNotBlank(),
@@ -3863,8 +3875,6 @@ private fun InputBar(
     thinkingLevels: List<String>,
     attachments: List<PendingAttachment>,
     commands: List<SlashCommand>,
-    contextUsage: ContextUsage?,
-    onOpenUsage: () -> Unit,
     onPickCommand: (String) -> Unit,
     onSelectThinking: (String) -> Unit,
     currentModel: String?,
@@ -3880,6 +3890,17 @@ private fun InputBar(
     val context = LocalContext.current
     // 空态提交规则（UI-CONVENTIONS §2）：trim() 非空才可发送。
     val canSend = value.trim().isNotBlank()
+    // 执行中发送方式（r11 契约 B）：默认「插队」= steer（本轮立即生效），点一下切「排队」= followUp。
+    val steer = sendMode != STREAMING_SEND_FOLLOW_UP
+    // ＋ 面板由 InputBar 本地管：点 ＋ 开/合，选一项后收起（点输入框不自动收）。
+    var panelExpanded by remember { mutableStateOf(false) }
+    // 模式键气泡：切换后 [MODE_HINT_MS] 自动消失；null = 不显示。不复用服务端提示横幅（语义不同）。
+    var modeHintSteer by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(modeHintSteer) {
+        val hint = modeHintSteer ?: return@LaunchedEffect
+        delay(MODE_HINT_MS)
+        if (modeHintSteer == hint) modeHintSteer = null
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -3918,131 +3939,41 @@ private fun InputBar(
                 }
             }
         }
-        var reasoningMenu by remember { mutableStateOf(false) }
-        // 单行横滑（PLAN §4）：四个 chip 永远不换行，窄屏/特大字号下拉到末尾也能看到。
-        // 可点高度由 chip 自身的 vertical padding（7dp）+ 15sp/12sp 文字撑到 ≥40dp。
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // 上下文占用 chip：>70% 橙、>85% 红；点开复用用量弹窗（含 tokens/窗口/费用/轮数）
-            if (contextUsage != null) {
-                val pct = contextUsage.percent
-                val tint = when {
-                    pct > 85.0 -> c.danger
-                    pct > 70.0 -> c.warn
-                    else -> c.secondary
-                }
-                Surface(
-                    onClick = onOpenUsage,
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (pct > 70.0) tint.copy(alpha = 0.12f) else c.surfaceVariant,
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Outlined.QueryStats,
-                            contentDescription = null,
-                            tint = tint,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("ctx ${ctxPercentLabel(pct)}", fontSize = 12.sp, color = tint)
-                    }
-                }
-            }
-            Box {
-                val active = thinkingLevel != "off"
-                Surface(
-                    onClick = { reasoningMenu = true },
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (active) c.userBubble else c.surfaceVariant,
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Outlined.Psychology,
-                            contentDescription = null,
-                            tint = if (active) c.primary else c.secondary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "推理 ${reasoningLabel(thinkingLevel)}",
-                            fontSize = 12.sp,
-                            color = if (active) c.primary else c.secondary,
-                        )
-                        Icon(
-                            Icons.Outlined.ExpandMore,
-                            contentDescription = null,
-                            tint = if (active) c.primary else c.secondary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
-                }
-                DropdownMenu(expanded = reasoningMenu, onDismissRequest = { reasoningMenu = false }) {
-                    thinkingLevels.forEach { level ->
-                        DropdownMenuItem(
-                            text = { Text(reasoningLabel(level)) },
-                            trailingIcon = {
-                                if (level == thinkingLevel) {
-                                    Icon(Icons.Outlined.Check, contentDescription = null, tint = c.primary)
-                                }
-                            },
-                            onClick = {
-                                reasoningMenu = false
-                                onSelectThinking(level)
-                            },
-                        )
-                    }
-                }
-            }
-            // 模型 chip：显示当前模型尾部（≤18 字符），点开模型选择弹层。
-            // 图标用 Memory 区分于「推理」chip 的 Psychology（§3.2#17：两个 chip 一眼可分）。
-            Surface(
-                onClick = onOpenModelSheet,
-                shape = RoundedCornerShape(18.dp),
-                color = c.surfaceVariant,
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Outlined.Memory,
-                        contentDescription = null,
-                        tint = c.secondary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(modelChipLabel(currentModel), fontSize = 12.sp, color = c.secondary)
-                }
-            }
-            // 插件 chip：点开时先拉 /v1/extensions，再弹层展示
-            Surface(
-                onClick = onOpenExtensions,
-                shape = RoundedCornerShape(18.dp),
-                color = c.surfaceVariant,
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Outlined.Build,
-                        contentDescription = null,
-                        tint = c.secondary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("插件", fontSize = 12.sp, color = c.secondary)
-                }
-            }
+        // r13 composer-panel C-3：输入框上方的常驻 chip 行整行删除（上下文 / 推理 / 模型 / 插件），低频功能进「＋」面板；
+        // 上下文占用不迁移（用户口径：已由回合结束的统计代替），用量面板仍可从抽屉进。
+        // C-1：模式键切换后弹几秒气泡解释（时长 = MODE_HINT_MS，状态在 InputBar 顶上）。
+        modeHintSteer?.let { hintSteer ->
+            ModeHintBubble(sendModeHint(hintSteer))
+            Spacer(Modifier.height(8.dp))
+        }
+        // C-2：＋ 面板贴在输入框上方展开，五项顺序来自 composerPanelItems()（纯函数由 ComposerPanelTest 钉住）。
+        if (panelExpanded) {
+            ComposerPanel(
+                thinkingLevel = thinkingLevel,
+                thinkingLevels = thinkingLevels,
+                currentModel = currentModel,
+                onAddImage = {
+                    panelExpanded = false
+                    onAddImage()
+                },
+                onAddFile = {
+                    panelExpanded = false
+                    onAddFile()
+                },
+                onSelectThinking = { level ->
+                    panelExpanded = false
+                    onSelectThinking(level)
+                },
+                onOpenModelSheet = {
+                    panelExpanded = false
+                    onOpenModelSheet()
+                },
+                onOpenExtensions = {
+                    panelExpanded = false
+                    onOpenExtensions()
+                },
+            )
+            Spacer(Modifier.height(8.dp))
         }
         val slashQuery = slashQueryOf(value)
         // 只列可执行的命令（builtin 里 supported=false 的不占候选位），与网页 slashCandidates 同口径
@@ -4056,38 +3987,59 @@ private fun InputBar(
             color = c.surfaceVariant,
             modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(24.dp)),
         ) {
-            // r12 U-1：动作键全部竖排到右侧一列（附件 / 发送方式 / 停止 / 发送），输入框独占剩余横向空间。
-            // 改前四个动作横着并排要吃掉 ~198dp，窄屏（300dp）上打字区被压成一条竖缝（用户 2026-12-11 截图）。
+            // r12 U-1 + r13 C-2：右侧列只留高频两格（＋ / 发送，执行中其上加停止），
+            // 输入框独占剩余横向空间；附件 / 推理 / 模型 / 插件都收进 ＋ 面板。
+            // 行内上下留白 4dp：32dp 格的空闲态 2 格 = 66+8 = 74dp（≤76），执行中 3 格 = 100+8 = 108dp（≤110）。
             Row(
-                Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                Box(
-                    Modifier.weight(1f).padding(top = 2.dp, bottom = 2.dp, end = 4.dp),
-                    contentAlignment = Alignment.BottomStart,
-                ) {
-                    // 手搓 overlay：与发送条件同口径用 isBlank()，只输空格时提示与按钮状态一致。
-                    if (value.isBlank()) {
-                        PiPlaceholder(UiCopy.composeMessage, fontSize = 16.sp)
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
+                    // C-1 模式键：icon-only 内嵌输入框左下，与文本同一行（不占额外行高）。
+                    // 中文常驻小字已删；无障碍文案继续走 sendModeDesc()（真机 uiautomator 与 check-ui 都认这句）。
+                    Box(
+                        Modifier
+                            .heightIn(min = 40.dp)
+                            .width(40.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                val nextSteer = !steer
+                                onToggleSendMode()
+                                modeHintSteer = nextSteer
+                            }
+                            .semantics { contentDescription = sendModeDesc(steer) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (steer) Icons.Outlined.Bolt else Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            tint = if (steer) c.secondary else c.warn,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
-                    BasicTextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = c.onBackground),
-                        cursorBrush = SolidColor(c.primary),
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                    )
+                    Box(
+                        Modifier.weight(1f).padding(start = 2.dp, top = 2.dp, bottom = 2.dp, end = 4.dp),
+                        contentAlignment = Alignment.BottomStart,
+                    ) {
+                        // 手搓 overlay：与发送条件同口径用 isBlank()，只输空格时提示与按钮状态一致。
+                        if (value.isBlank()) {
+                            PiPlaceholder(UiCopy.composeMessage, fontSize = 16.sp)
+                        }
+                        BasicTextField(
+                            value = value,
+                            onValueChange = onValueChange,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = c.onBackground),
+                            cursorBrush = SolidColor(c.primary),
+                            maxLines = 6,
+                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                        )
+                    }
                 }
                 InputActionColumn(
                     streaming = streaming,
-                    // 执行中发送方式（r11 契约 B）：默认「插队」= steer（本轮立即生效），点一下切「排队」
-                    // = followUp（等这轮说完）。只改发送语义，不影响发送键/停止键的可见性（F9）。
-                    steer = sendMode != STREAMING_SEND_FOLLOW_UP,
+                    panelExpanded = panelExpanded,
                     canSend = canSend,
-                    onToggleSendMode = onToggleSendMode,
-                    onAddImage = onAddImage,
-                    onAddFile = onAddFile,
+                    onTogglePanel = { panelExpanded = !panelExpanded },
                     onSend = onSend,
                     onStop = onStop,
                 )
@@ -4107,53 +4059,46 @@ internal fun generatingLabel(usageTotal: Long?): String =
     if (usageTotal != null && usageTotal > 0) "生成中 · ${formatTokens(usageTotal)} tokens"
     else "生成中 · 等待首个输出"
 
-/* ------------------------ 输入栏右侧动作列（r12 U-1） ------------------------ */
+/* ------------------------ 输入栏右侧动作列（r12 U-1 / r13 C-2） ------------------------ */
 
-/** 动作列里的四个格子，顺序由 [inputActionOrder] 决定（单测 [InputActionOrderTest] 钉住）。 */
-internal const val INPUT_ACTION_ATTACH = "attach"
-internal const val INPUT_ACTION_SEND_MODE = "sendMode"
+/** 动作列里的格子，顺序由 [inputActionOrder] 决定（单测 [InputActionOrderTest] 钉住）。 */
+internal const val INPUT_ACTION_PLUS = "plus"
 internal const val INPUT_ACTION_STOP = "stop"
 internal const val INPUT_ACTION_SEND = "send"
 
-/** 一格边长：比原来的 36dp 圆键小一号，竖排四格才不至于把输入区撑太高。 */
+/** 一格边长：比原来的 36dp 圆键小一号，竖排三格才不至于把输入区撑太高。 */
 private val INPUT_ACTION_CELL = 32.dp
 private val INPUT_ACTION_GAP = 2.dp
 
 /**
- * 动作列自上而下的顺序（纯函数，便于离线单测）：附件 → 发送方式 → 停止（仅执行中）→ 发送。
+ * 动作列自上而下的顺序（纯函数，便于离线单测）：＋ → 停止（仅执行中）→ 发送。
  *
- * 「纵向」是本轮用户要求：横向并排会把打字区挤扁；发送永远在最下（拇指位），
- * 停止只在执行中出现，且与发送各自独立（r10 F9：执行中也能直接发送，不必先停）。
+ * 用户 2026-12-11（仿 DeepSeek 手机端）：常驻只留高频两格，附件 / 推理强度 / 模型 / 插件都进 ＋ 面板
+ * （顺序见 `composerPanelItems()`）。发送永远在最下（拇指位）；停止只在执行中出现，且与发送各自独立
+ * （r10 F9：执行中也能直接发送，不必先停）。
  */
 internal fun inputActionOrder(streaming: Boolean): List<String> = buildList {
-    add(INPUT_ACTION_ATTACH)
-    add(INPUT_ACTION_SEND_MODE)
+    add(INPUT_ACTION_PLUS)
     if (streaming) add(INPUT_ACTION_STOP)
     add(INPUT_ACTION_SEND)
 }
 
-/** 发送方式键的无障碍文案（真机 uiautomator 与 check-ui 静态断言都读这一句）。 */
-internal fun sendModeDesc(steer: Boolean): String = "运行中发送方式：" + if (steer) "插队" else "排队"
-
 /**
- * 输入栏右侧竖排动作列：附件 / 发送方式 / 停止 / 发送。
+ * 输入栏右侧竖排动作列：＋（开合扩展面板）/ 停止（仅执行中）/ 发送。
  *
- * 语义与改前一致（contentDescription 逐字沿用），只是从「横排 chip + 两个圆键」改成右缘一列，
- * 让输入框拿回整条横向空间。发送方式键从长文案 chip 缩成「闪电/时钟」图标 + 9sp 小字。
+ * 发送与停止的语义沿用改前口径（contentDescription 逐字沿用）；＋ 换掉原来的「附件」格——
+ * 附件、推理强度、模型、插件一起进面板（C-2），常驻列只剩高频动作。
  */
 @Composable
 private fun InputActionColumn(
     streaming: Boolean,
-    steer: Boolean,
+    panelExpanded: Boolean,
     canSend: Boolean,
-    onToggleSendMode: () -> Unit,
-    onAddImage: () -> Unit,
-    onAddFile: () -> Unit,
+    onTogglePanel: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    var attachMenu by remember { mutableStateOf(false) }
     Column(
         Modifier.semantics { contentDescription = "输入栏动作列" },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -4161,47 +4106,17 @@ private fun InputActionColumn(
     ) {
         inputActionOrder(streaming).forEach { action ->
             when (action) {
-                INPUT_ACTION_ATTACH -> Box {
-                    InputActionCell(desc = "添加附件", onClick = { attachMenu = true }) {
-                        Icon(
-                            Icons.Outlined.AttachFile,
-                            contentDescription = null,
-                            tint = c.secondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("图片") },
-                            leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
-                            onClick = { attachMenu = false; onAddImage() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("文件") },
-                            leadingIcon = { Icon(Icons.Outlined.NoteAdd, contentDescription = null) },
-                            onClick = { attachMenu = false; onAddFile() },
-                        )
-                    }
-                }
-                INPUT_ACTION_SEND_MODE -> InputActionCell(
-                    desc = sendModeDesc(steer),
-                    onClick = onToggleSendMode,
-                    background = if (steer) Color.Transparent else c.warn.copy(alpha = 0.12f),
+                INPUT_ACTION_PLUS -> InputActionCell(
+                    desc = "扩展面板",
+                    onClick = onTogglePanel,
+                    background = if (panelExpanded) c.primary.copy(alpha = 0.12f) else Color.Transparent,
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            if (steer) Icons.Outlined.Bolt else Icons.Outlined.Schedule,
-                            contentDescription = null,
-                            tint = if (steer) c.secondary else c.warn,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            if (steer) "插队" else "排队",
-                            fontSize = 9.sp,
-                            color = if (steer) c.secondary else c.warn,
-                            maxLines = 1,
-                        )
-                    }
+                    Icon(
+                        if (panelExpanded) Icons.Outlined.Close else Icons.Outlined.Add,
+                        contentDescription = null,
+                        tint = if (panelExpanded) c.primary else c.secondary,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
                 INPUT_ACTION_STOP -> InputActionCell(
                     desc = "停止",
@@ -4253,6 +4168,158 @@ private fun InputActionCell(
     }
 }
 
+/** 发送方式键的无障碍文案（真机 uiautomator 与 check-ui 静态断言都读这一句）。 */
+internal fun sendModeDesc(steer: Boolean): String = "运行中发送方式：" + if (steer) "插队" else "排队"
+
+/* --------------------- 输入栏「＋」扩展面板与模式键气泡（r13 C-1/C-2） --------------------- */
+
+/** 面板一行的高度（C-2：每行 40dp，够一指点中）。 */
+private val COMPOSER_PANEL_ROW = 40.dp
+
+/**
+ * 输入框上方展开的「＋」面板：五项顺序逐字来自 [composerPanelItems]，点一项执行原动作后收起（由调用方收）。
+ *
+ * 附件两项走系统选择器；推理强度是面板内单行 chips（[thinkingLevels] + [reasoningLabel]，与旧 chip 同表）；
+ * 模型 / 插件沿用既有弹层入口（C-2：低频功能不再常驻）。
+ */
+@Composable
+private fun ComposerPanel(
+    thinkingLevel: String,
+    thinkingLevels: List<String>,
+    currentModel: String?,
+    onAddImage: () -> Unit,
+    onAddFile: () -> Unit,
+    onSelectThinking: (String) -> Unit,
+    onOpenModelSheet: () -> Unit,
+    onOpenExtensions: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(c.surfaceVariant)
+            .padding(vertical = 4.dp)
+            .semantics { contentDescription = "扩展面板" },
+    ) {
+        composerPanelItems().forEach { item ->
+            when (item) {
+                "图片" -> ComposerPanelRow(Icons.Outlined.Image, item, onClick = onAddImage)
+                "文件" -> ComposerPanelRow(Icons.Outlined.NoteAdd, item, onClick = onAddFile)
+                "推理强度" -> ComposerPanelReasoningRow(thinkingLevel, thinkingLevels, onSelectThinking)
+                "模型" -> ComposerPanelRow(
+                    icon = Icons.Outlined.Memory,
+                    label = item,
+                    // 空态（新会话还没选/还没拿到模型）不画重复的「模型」：右侧只在真有名字时给尾部
+                    trailing = currentModel?.takeIf { it.isNotBlank() }?.let { modelChipLabel(it) },
+                    onClick = onOpenModelSheet,
+                )
+                else -> ComposerPanelRow(Icons.Outlined.Build, item, onClick = onOpenExtensions)
+            }
+        }
+    }
+}
+
+/** 面板里的一行：40dp 行高 + Icon + Text（[trailing] 是右侧次要信息，如当前模型）。 */
+@Composable
+private fun ComposerPanelRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    trailing: String? = null,
+    onClick: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = COMPOSER_PANEL_ROW)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = c.secondary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(label, fontSize = 14.sp, color = c.onBackground)
+        if (trailing != null) {
+            Spacer(Modifier.weight(1f))
+            Text(
+                trailing,
+                fontSize = 12.sp,
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 「推理强度」行：同一行里放单行横滑 chips，点一个即选中该档（面板随后收起）。 */
+@Composable
+private fun ComposerPanelReasoningRow(
+    thinkingLevel: String,
+    thinkingLevels: List<String>,
+    onSelectThinking: (String) -> Unit,
+) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = COMPOSER_PANEL_ROW)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Outlined.Psychology,
+            contentDescription = null,
+            tint = c.secondary,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text("推理强度", fontSize = 14.sp, color = c.onBackground)
+        Spacer(Modifier.width(10.dp))
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            thinkingLevels.forEach { level ->
+                val active = level == thinkingLevel
+                Surface(
+                    onClick = { onSelectThinking(level) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (active) c.userBubble else c.surface,
+                ) {
+                    Text(
+                        reasoningLabel(level),
+                        fontSize = 12.sp,
+                        color = if (active) c.primary else c.secondary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 模式键切换后的气泡（C-1）：文案来自 [sendModeHint]，停留 [MODE_HINT_MS] 后由 InputBar 的 LaunchedEffect 收起。
+ * 不复用 uiNotice 横幅——那是服务端提示通道，语义不同。
+ */
+@Composable
+private fun ModeHintBubble(text: String) {
+    val c = LocalPiColors.current
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        Surface(shape = RoundedCornerShape(14.dp), color = c.onBackground) {
+            Text(
+                text,
+                fontSize = 12.sp,
+                color = c.surface,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
+    }
+}
+
 /* ------------------------------- Drawer ------------------------------- */
 
 /**
@@ -4290,6 +4357,10 @@ private fun DrawerContent(
     onExpandWorkspace: (Workspace) -> Unit,
     onLoadAllSessions: () -> Unit,
     onToggleCollapsed: (String) -> Unit,
+    /** 固定 / 取消固定会话（PLAN pin-reorder-r1 P-1；菜单在 MainScreen 的上下文菜单里）。 */
+    onTogglePinSession: (String) -> Unit,
+    /** 固定 / 取消固定工作区（传原始 path，VM 统一成 canonical）。 */
+    onTogglePinWorkspace: (String) -> Unit,
     onAddWorkspace: () -> Unit,
     onSettings: () -> Unit,
     onFiles: () -> Unit,
@@ -4298,6 +4369,19 @@ private fun DrawerContent(
     val c = LocalPiColors.current
     val groups = remember(st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder) {
         buildWorkspaceGroups(st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder)
+    }
+    // 固定工作区（PLAN pin-reorder-r1 P-2）：分档前先按 pins 顺序摘出来，置顶区不分档、排在「最近」之前。
+    // 组内会话置顶在 workspaceGroup 里做（P-1：只在**所属组内**提，不跨组搬）。
+    val orderedGroups = remember(groups, st.pinnedWorkspaces) {
+        pinnedFirst(groups, st.pinnedWorkspaces) { it.workspace.path }
+    }
+    val pinnedGroups = remember(orderedGroups, st.pinnedWorkspaces) {
+        val pinSet = st.pinnedWorkspaces.toSet()
+        orderedGroups.filter { it.workspace.path.isNotBlank() && it.workspace.path in pinSet }
+    }
+    val unpinnedGroups = remember(groups, st.pinnedWorkspaces) {
+        val pinSet = st.pinnedWorkspaces.toSet()
+        groups.filterNot { it.workspace.path in pinSet }
     }
     // 搜索命中的工作区（名称/路径，PLAN workspace-search-r1 §2.2）：单独一组置顶，
     // 这样「只在工作区名里出现的词」也能搜到，不依赖它恰好有会话标题匹配。
@@ -4343,8 +4427,8 @@ private fun DrawerContent(
     val sessionById = remember(st.sessions) { st.sessions.associateBy { it.id } }
     // 分档用**提交时冻结的 rank**（组内最新会话 rank 的最大值），不用实时 updatedAt：
     // 否则同一会话会在「最近 / 7 天」两档间来回跳（PLAN §1.6）。
-    val tierSections = remember(groups, nowMs) {
-        groups.groupBy { workspaceTier(it.rankMs, nowMs) }
+    val tierSections = remember(unpinnedGroups, nowMs) {
+        unpinnedGroups.groupBy { workspaceTier(it.rankMs, nowMs) }
     }
     // 会话列表滚动状态必须留在 DrawerContent，头部逐级收起只读它，避免整块重组丢掉滚动位置。
     val listState = rememberLazyListState()
@@ -4474,7 +4558,8 @@ private fun DrawerContent(
                 // 一个工作区 = 头部一行 + 它的会话（折叠/预览条数与会话行本身的交互都不变）。
                 fun LazyListScope.workspaceGroup(entry: WorkspaceGroup) {
                     val ws = entry.workspace
-                    val sessions = entry.sessions
+                    // P-1：固定会话按 pins 顺序在**本组内**提到前面（其余保持稳定顺序）。
+                    val sessions = pinnedFirst(entry.sessions, st.pinnedSessions) { it.id }
                     val active = ws.path == st.activeCwd && ws.path.isNotBlank()
                     // mobile-r14 #9：搜索态下命中工作区的组整体不画（见下方 hitPaths），这里只走
                     // 「未命中工作区」的原有折叠状态；平时怎么折还是怎么折。
@@ -4488,6 +4573,7 @@ private fun DrawerContent(
                             workspace = ws,
                             active = active,
                             sessions = sessions,
+                            pinned = ws.path in st.pinnedWorkspaces,
                             collapsed = collapsed,
                             onToggleCollapsed = { onToggleCollapsed(ws.path) },
                             onNewChat = { onNewChat(ws.path) },
@@ -4500,6 +4586,7 @@ private fun DrawerContent(
                             SessionRow(
                                 session = s,
                                 active = s.id == st.currentId,
+                                pinned = s.id in st.pinnedSessions,
                                 readAtMs = st.readAt[s.id] ?: 0L,
                                 selecting = st.sessionSelection,
                                 selected = s.id in st.selectedSessionIds,
@@ -4534,10 +4621,12 @@ private fun DrawerContent(
                     // 命中工作区的会话组不再单独画一行（否则同一工作区会出现「顶部结果 + 组头」两遍，
                     // 用户 #9 的重复观感）：命中项点进去就是该工作区的会话二级页，等于默认折进工作区。
                     val hitPaths = workspaceMatches.mapTo(HashSet()) { it.path }
-                    groups.forEach { entry ->
+                    orderedGroups.forEach { entry ->
                         if (entry.workspace.path !in hitPaths) workspaceGroup(entry)
                     }
                 } else {
+                    // 置顶工作区不分档：固定的老工作区也要排在「最近」之前（P-2）。
+                    pinnedGroups.forEach { workspaceGroup(it) }
                     tierSections[WorkspaceTier.RECENT].orEmpty().forEach { workspaceGroup(it) }
                     listOf(
                         WorkspaceTier.DORMANT_7D to "7 天未使用",
@@ -4848,6 +4937,8 @@ private fun WorkspaceHeader(
     workspace: Workspace,
     active: Boolean,
     sessions: List<SessionItem>,
+    /** 固定工作区：行尾加 📌（PLAN pin-reorder-r1 P-2）。 */
+    pinned: Boolean = false,
     collapsed: Boolean,
     onToggleCollapsed: () -> Unit,
     onNewChat: () -> Unit,
@@ -4919,6 +5010,15 @@ private fun WorkspaceHeader(
         // 锚点用它自己的右下角（没有触点可锚）。
         IconButton(onClick = { onOpenMenu(press.tail()) }, modifier = Modifier.size(30.dp)) {
             Icon(Icons.Outlined.MoreVert, contentDescription = "工作区选项（共 $count 个会话）", tint = c.secondary, modifier = Modifier.size(17.dp))
+        }
+        if (pinned) {
+            // 固定工作区的行尾徽标（与 ⋮ 同高的小片：13dp，c.primary）。
+            Icon(
+                Icons.Outlined.PushPin,
+                contentDescription = "已固定",
+                tint = c.primary,
+                modifier = Modifier.padding(start = 2.dp).size(13.dp),
+            )
         }
     }
 }
@@ -5332,6 +5432,8 @@ internal fun statusBadge(
 private fun SessionRow(
     session: SessionItem,
     active: Boolean,
+    /** 固定会话：行尾加 📌（PLAN pin-reorder-r1 P-1）。 */
+    pinned: Boolean = false,
     // drawer-jank-r1 H6：每行只拿一个稳定 Long（而不是整张 readAt Map）⇒ 参数可跳过，父级重组时行不再真重建。
     readAtMs: Long,
     selecting: Boolean = false,
@@ -5458,6 +5560,15 @@ private fun SessionRow(
                     }
                 }
             }
+        }
+        if (pinned) {
+            // 固定会话的行尾徽标（小而轻：12dp，c.primary；不抢标题/时间的眼）。
+            Icon(
+                Icons.Outlined.PushPin,
+                contentDescription = "已固定",
+                tint = c.primary,
+                modifier = Modifier.padding(start = 6.dp).size(12.dp),
+            )
         }
     }
 }
@@ -6004,6 +6115,8 @@ private sealed interface ActionSheetTarget {
 private data class SheetAction(
     val label: String,
     val enabled: Boolean = true,
+    /** 可选的行首图标（目前只有「固定/取消固定」用 📌）；null = 只有文案（旧项的排版一字不变）。 */
+    val leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     val onClick: () -> Unit,
 )
 
@@ -6108,20 +6221,37 @@ private fun ActionSheet(
                     HorizontalDivider(color = c.outline)
                 }
                 actions.forEach { action ->
-                    Text(
-                        action.label,
-                        fontSize = 14.sp,
-                        color = if (action.enabled) c.onBackground else c.secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = action.enabled) {
-                                action.onClick()
-                                onDismiss()
-                            }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                    )
+                    val rowModifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = action.enabled) {
+                            action.onClick()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                    val tint = if (action.enabled) c.onBackground else c.secondary
+                    val icon = action.leadingIcon
+                    if (icon == null) {
+                        Text(
+                            action.label,
+                            fontSize = 14.sp,
+                            color = tint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = rowModifier,
+                        )
+                    } else {
+                        Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
+                            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                action.label,
+                                fontSize = 14.sp,
+                                color = tint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
