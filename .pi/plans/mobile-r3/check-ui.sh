@@ -5,9 +5,8 @@
 #
 # 计数（脚本自身维护，改断言就同步改这里）：编号 1–36 共 48 条（mobile-r3 / r6 / r7 / r9 / r10 /
 # r12 / r13 / r14，含 7b/10b–10e/22b/22c/23b/24b/24c/25b/26b 这些后缀条）+ mobile-r15 的 37/38 两条
-# + r12-inputbar-steer 的 40/41/42/43/44/45/46 七条（编号 #39 已属「全部测速」那条）
-# + pin-reorder-r1 的 #47/#48/#49 三条 + composer-panel-r1 的 #50/#51/#52 三条
-# = 64 条断言，最大编号 52。
+# + r12-inputbar-steer 的 40/41/42/43/44/45/46 七条（编号 #39 已属「全部测速」那条）+ pin-reorder-r1 的 47/48/49
+# + composer-panel-r1 的 50/51/52 + scrollbar-r1 的 #53 = 65 条断言，最大编号 53。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；#1-#39 与 #43-#49 的谓词一字未动。）
 set -uo pipefail
@@ -1072,6 +1071,22 @@ if [ -z "$missing" ]; then
   pass "#52 常驻 chip 行整行已删（ctx/推理/模型/插件 + reasoningMenu 触发点）"
 else
   fail "#52 常驻 chip 行未删净:$missing"
+fi
+
+# ---------- #53 scrollbar-r1：滑块长度只由检查点个数决定（位置无关，负相关） ----------
+SB="$REPO/app/src/main/java/dev/pi/hub/ChatScrollBar.kt"
+SB_TEST="$REPO/app/src/test/java/dev/pi/hub/ChatScrollBarTest.kt"
+missing=""
+grep -qF 'internal fun windowHeightFor(count: Int): Float' "$SB" || missing="$missing 缺长度纯函数"
+grep -qF 'internal const val SCROLL_BAR_VIEWPORT_TICKS' "$SB" || missing="$missing 缺一屏刻度常量"
+grep -qF 'heightRatio = barHeight' "$SB" || missing="$missing 帧里长度没走统一值（可能还在用可见跨度）"
+grep -qF 'val bottom = ((kMax + 1).toFloat() / count)' "$SB" && missing="$missing 旧的「首末可见刻度跨度」算高度仍在"
+grep -qF 'windowHeightFor(4)' "$SB_TEST" || missing="$missing 单测未覆盖窗口高度恒定"
+grep -qF 'windowHeightFor 与检查点个数负相关' "$SB_TEST" || missing="$missing 单测未覆盖负相关"
+if [ -z "$missing" ]; then
+  pass "#53 滑块长度只由检查点个数决定（windowHeightFor + 帧统一取值 + 负相关/位置无关单测）"
+else
+  fail "#53 滑块长度缺:$missing"
 fi
 
 rm -f "$UI_ALL"

@@ -103,6 +103,20 @@ internal const val SCROLL_BAR_ESTIMATED_ROW_PX = 200f
 internal const val SCROLL_BAR_WINDOW_MIN_RATIO = 0.06f
 internal const val SCROLL_BAR_WINDOW_MAX_RATIO = 0.55f
 
+/** 滑块长度按「一屏大致能装几个检查点」折算：长度 = 本值 / 检查点个数（再夹到 MIN..MAX）。 */
+internal const val SCROLL_BAR_VIEWPORT_TICKS = 6f
+
+/**
+ * 滑块长度（scrollbar-r1）：**只由「这一轮有几个检查点」决定**，与滚动位置无关 ⇒ 拖动/滚动全程长度不变。
+ *
+ * 旧口径按「视口里首/末可见刻度的跨度」算（`(kMax-kMin+1)/N`），每跨过一枚刻度就跳 `1/N`；
+ * 切会话时 `N` 又从「本地刻度数」换成「服务端 marks 数」，于是长度来回伸缩（用户 2026-12-11 反馈）。
+ * 检查点越多，滑块越短（负相关）；上下限与旧常量一致。
+ */
+internal fun windowHeightFor(count: Int): Float =
+    if (count <= 0) SCROLL_BAR_WINDOW_MIN_RATIO
+    else (SCROLL_BAR_VIEWPORT_TICKS / count).coerceIn(SCROLL_BAR_WINDOW_MIN_RATIO, SCROLL_BAR_WINDOW_MAX_RATIO)
+
 /** 降级标识（服务端 marks 不可用）那枚超小点的半径（dp）。 */
 internal const val SCROLL_BAR_DEGRADED_DOT_DP = 1.5f
 
@@ -266,11 +280,11 @@ internal fun markSeekTarget(items: List<DisplayItem>, marks: List<ChatMark>, k: 
 }
 
 /**
- * 可见窗口块（PLAN r5 §0.1）：`top = i / N`、`bottom = (j + 1) / N`，i/j = 视口里**首/末可见刻度**
- * 的序号，高度下限 [SCROLL_BAR_WINDOW_MIN_RATIO]。
+ * 滑动块位置（PLAN r5 §0.1）：`top = i / N`，i = 视口里**首个可见刻度**的序号（一块刻度都没看到时
+ * 按离视口最近的那个推）。
  *
- * 视口里一个刻度都没有（超长单条 / 刻度都还在未加载区）时块高退化到下限，位置按**离视口最近的
- * 那个刻度序号**推（`top = nearest / N`）；连一个可解析的刻度都没有就贴顶。
+ * **高度不再参与**（scrollbar-r1）：块高一律走 [windowHeightFor]，只由检查点个数决定，
+ * 这样拖动时长短恒定（旧实现 `bottom = (j+1)/N` 让每跨一枚刻度就跳一档，用户可见的「长度伸缩」）。
  */
 internal fun markWindow(
     displayIndices: List<Int>,
@@ -282,23 +296,18 @@ internal fun markWindow(
     val lo = minOf(firstVisibleIndex, lastVisibleIndex)
     val hi = maxOf(firstVisibleIndex, lastVisibleIndex)
     var kMin = -1
-    var kMax = -1
     displayIndices.forEachIndexed { k, index ->
-        if (index in lo..hi) {
-            if (kMin < 0) kMin = k
-            kMax = k
-        }
+        if (kMin < 0 && index in lo..hi) kMin = k
     }
     if (kMin < 0) {
         val nearest = displayIndices.withIndex()
             .filter { it.value >= 0 }
             .minByOrNull { abs(it.value - lo) }
         val top = if (nearest == null) 0f else (nearest.index.toFloat() / count).coerceIn(0f, 1f)
-        return ScrollWindow(top, SCROLL_BAR_WINDOW_MIN_RATIO)
+        return ScrollWindow(top, windowHeightFor(count))
     }
     val top = (kMin.toFloat() / count).coerceIn(0f, 1f)
-    val bottom = ((kMax + 1).toFloat() / count).coerceIn(top, 1f)
-    return ScrollWindow(top, (bottom - top).coerceIn(SCROLL_BAR_WINDOW_MIN_RATIO, 1f))
+    return ScrollWindow(top, windowHeightFor(count))
 }
 
 /** 跳转落点：`scrollToItem(index, offsetPx)` 的两个入参。 */
@@ -494,6 +503,9 @@ internal fun ChatScrollBar(
     val itemsRef by rememberUpdatedState(items)
     val onSeekRef by rememberUpdatedState(onSeek)
     val onLoadAroundRef by rememberUpdatedState(onLoadAround)
+    // 滑块长度：只由检查点个数决定（scrollbar-r1）。两套路径共用同一个值 ⇒ 切会话时不再「公式互切」。
+    // marks 还没回来时用本地刻度数顶上；两者都按同一夹取区间，长度差别最多一次收敛。
+    val barHeight = windowHeightFor(tickCount)
     // 只在「高度表 / 可见窗口 / 刻度」变化时重算，不每帧重排（PLAN §4）。
     val frame by remember(listState, items, marks) {
         derivedStateOf {
@@ -507,16 +519,20 @@ internal fun ChatScrollBar(
                 layout = layout,
                 viewportPx = viewportPx,
                 // 窗口块：有服务端刻度就按「首/末可见刻度序号」算（PLAN §0.1），否则退回 r2 的像素口径。
-                window = if (degraded) {
-                    visibleWindow(
-                        layout,
-                        listState.firstVisibleItemIndex,
-                        listState.firstVisibleItemScrollOffset,
-                        viewportPx,
-                    )
-                } else {
-                    markWindow(markIndices, firstIndex, lastIndex, marks.size)
-                },
+                window = ScrollWindow(
+                    topRatio = if (degraded) {
+                        visibleWindow(
+                            layout,
+                            listState.firstVisibleItemIndex,
+                            listState.firstVisibleItemScrollOffset,
+                            viewportPx,
+                        ).topRatio
+                    } else {
+                        markWindow(markIndices, firstIndex, lastIndex, marks.size).topRatio
+                    },
+                    // 高度与位置无关：拖动/滚动过程中恒定（用户口径：长短不变、与检查点数负相关）
+                    heightRatio = barHeight,
+                ),
             )
         }
     }

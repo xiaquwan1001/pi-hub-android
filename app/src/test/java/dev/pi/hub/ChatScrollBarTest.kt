@@ -316,21 +316,62 @@ class ChatScrollBarTest {
     }
 
     @Test
-    fun `markWindow 窗口块由首末可见刻度序号给出（块顶 i，块底 j+1）`() {
+    fun `markWindow 只出位置：块顶按首个可见刻度序号，高度恒定`() {
         // 4 条刻度全部已加载：displayIndices[k] = 该刻度在逆序列表里的下标（升序 = 从新到旧）。
         val indices = listOf(7, 6, 5, 4)
-        // 视口里一个刻度都没有（超长单条）：块高退化到下限，位置按离视口最近的刻度推。
+        // 视口里一个刻度都没有（超长单条）：位置按离视口最近的刻度推。
         val none = markWindow(indices, firstVisibleIndex = 0, lastVisibleIndex = 3, count = 4)
         assertEquals(0.75f, none.topRatio, 0.0001f)
-        assertEquals(SCROLL_BAR_WINDOW_MIN_RATIO, none.heightRatio, 0.0001f)
-        // 视口盖住最旧的三个刻度：top = 0 / 4，bottom = 3 / 4
+        // 视口盖住最旧的三个刻度：top = 0 / 4
         val top = markWindow(indices, firstVisibleIndex = 5, lastVisibleIndex = 7, count = 4)
         assertEquals(0f, top.topRatio, 0.0001f)
-        assertEquals(0.75f, top.heightRatio, 0.0001f)
-        // 视口只有一个刻度（k = 2）：top = 2 / 4，bottom = 3 / 4
+        // 视口只有一个刻度（k = 2）：top = 2 / 4
         val one = markWindow(indices, firstVisibleIndex = 5, lastVisibleIndex = 5, count = 4)
         assertEquals(0.5f, one.topRatio, 0.0001f)
-        assertEquals(0.25f, one.heightRatio, 0.0001f)
+        // scrollbar-r1：三种位置下高度必须一模一样（旧实现分别是 0.06 / 0.75 / 0.25 ⇒ 每跨一枚刻度就跳）
+        assertEquals(windowHeightFor(4), none.heightRatio, 0.0001f)
+        assertEquals(windowHeightFor(4), top.heightRatio, 0.0001f)
+        assertEquals(windowHeightFor(4), one.heightRatio, 0.0001f)
+    }
+
+    // ---------- scrollbar-r1：滑块长度只由检查点个数决定 ----------
+
+    @Test
+    fun `windowHeightFor 与检查点个数负相关`() {
+        val few = windowHeightFor(8)
+        val mid = windowHeightFor(30)
+        val many = windowHeightFor(400)
+        assertTrue("$few > $mid", few > mid)
+        assertTrue("$mid > $many", mid > many)
+        // 上下限：极少刻度夹到上限、极多刻度夹到下限
+        assertEquals(SCROLL_BAR_WINDOW_MAX_RATIO, few, 0.0001f)
+        assertEquals(SCROLL_BAR_WINDOW_MIN_RATIO, many, 0.0001f)
+        // 0 / 负值不崩，退化到下限
+        assertEquals(SCROLL_BAR_WINDOW_MIN_RATIO, windowHeightFor(0), 0.0001f)
+        assertEquals(SCROLL_BAR_WINDOW_MIN_RATIO, windowHeightFor(-3), 0.0001f)
+    }
+
+    @Test
+    fun `windowHeightFor 单调不增且落在钳位区间内`() {
+        var prev = 1f
+        for (n in 1..600) {
+            val h = windowHeightFor(n)
+            assertTrue("n=$n h=$h 应 <= 上一档 $prev", h <= prev + 1e-6f)
+            assertTrue("n=$n h=$h 低于下限", h >= SCROLL_BAR_WINDOW_MIN_RATIO - 1e-6f)
+            assertTrue("n=$n h=$h 高于上限", h <= SCROLL_BAR_WINDOW_MAX_RATIO + 1e-6f)
+            prev = h
+        }
+    }
+
+    @Test
+    fun `同一会话内任意滚动位置长度不变（跨刻度不跳档）`() {
+        val count = 12
+        val indices = (0 until count).map { 11 - it }
+        val heights = (0 until count).map { k ->
+            markWindow(indices, firstVisibleIndex = k, lastVisibleIndex = k, count = count).heightRatio
+        }
+        assertEquals(1, heights.distinct().size)
+        assertEquals(windowHeightFor(count), heights.first(), 0.0001f)
     }
 
     @Test
