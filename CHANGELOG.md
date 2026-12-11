@@ -5,6 +5,17 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.18.0 — 2026-12-11（versionCode 35）
+
+**运行中发送默认「插队」（steer），可显式切「排队」**
+
+- 输入栏新增发送模式切换（`⇥ 插队` / `⏳ 排队`，`content-desc="运行中发送方式：插队"`），默认插队。
+  agent 正在跑时发送不再一律排队到本轮结束：默认走 `steer`（本轮立即生效），切到「排队」才 `followUp`。
+- 持久化 `Settings.streamingSendMode`（`"steer"|"followUp"`，缺省 `steer`）；`Api.kt` 的 send 路径按模式带
+  `streamingBehavior`，idle 时不带。服务端零改动（两个入口本来就有）。
+- 真机取证（MDX5T20730009849）：插队 ⇒ SSE `user_message` 落在本轮内（assistant 仍在生成）；
+  排队 ⇒ 落到本轮 `turn_end` 之后。`check-ui.sh` fails=0，`assembleDebug` 成功。
+
 ## v0.17.9 — 2026-12-10（versionCode 34）
 
 **修 vivo 真机取证抓到的两个血缘 UI 缺陷（D1/D2）**

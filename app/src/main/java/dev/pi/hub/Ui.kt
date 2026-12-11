@@ -1091,6 +1091,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                             vm.setDraft(draftKey, it)
                         },
                         streaming = st.streaming,
+                        sendMode = st.streamingSendMode,
+                        onToggleSendMode = { vm.toggleStreamingSendMode() },
                         thinkingLevel = st.thinkingLevel,
                         thinkingLevels = st.thinkingLevels,
                         attachments = st.attachments,
@@ -3852,6 +3854,8 @@ private fun InputBar(
     focusRequester: FocusRequester,
     onValueChange: (String) -> Unit,
     streaming: Boolean,
+    sendMode: String,
+    onToggleSendMode: () -> Unit,
     thinkingLevel: String,
     thinkingLevels: List<String>,
     attachments: List<PendingAttachment>,
@@ -4089,6 +4093,28 @@ private fun InputBar(
                         maxLines = 6,
                         modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                     )
+                }
+                Spacer(Modifier.width(6.dp))
+                // 执行中发送方式（r11 契约 B）：默认「⇥ 插队」= steer（本轮立即生效），点一下切「⏳ 排队」
+                // = followUp（等这轮说完）。只改发送语义，不影响发送键/停止键的可见性（F9）。
+                val steer = sendMode != STREAMING_SEND_FOLLOW_UP
+                val sendModeLabel = if (steer) "插队" else "排队"
+                Surface(
+                    onClick = onToggleSendMode,
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (steer) c.surfaceVariant else c.warn.copy(alpha = 0.12f),
+                    modifier = Modifier.semantics { contentDescription = "运行中发送方式：$sendModeLabel" },
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (steer) "⇥ 插队" else "⏳ 排队",
+                            fontSize = 12.sp,
+                            color = c.secondary,
+                        )
+                    }
                 }
                 Spacer(Modifier.width(6.dp))
                 // r10 F9：发送键独立常驻（非空即可点），执行中在它右边并排再加一个停止键，

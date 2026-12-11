@@ -146,7 +146,7 @@ internal data class SettingsCategory(val id: String, val title: String, val subt
 internal val SETTINGS_CATEGORIES: List<SettingsCategory> = listOf(
     SettingsCategory(SETTINGS_SECTION_ADDRESS, "连接与地址", "地址表 / 端口 / 测速 / 智能推荐"),
     SettingsCategory(SETTINGS_SECTION_PAIRING, "设备与配对", "6 位码配对 / 访问令牌 / 默认工作目录"),
-    SettingsCategory(SETTINGS_SECTION_DISPLAY, "显示", "深浅色主题 / 字号"),
+    SettingsCategory(SETTINGS_SECTION_DISPLAY, "显示", "深浅色主题 / 字号 / 运行中发送方式"),
     SettingsCategory(SETTINGS_SECTION_DATA, "数据与缓存", "本地缓存与清理 / 已隐藏的工作区"),
     SettingsCategory(SETTINGS_SECTION_ADMIN, "服务器运维", "重启 / 更新 / 重载后恢复中断会话"),
     SettingsCategory(SETTINGS_SECTION_ABOUT, "关于与教程", "本版更新内容 / 使用教程 / 项目地址"),
@@ -1009,6 +1009,23 @@ private fun DisplaySettingsPage(vm: AppViewModel, st: UiState) {
             fontScale = st.fontScale,
             onSetFontScale = { vm.setFontScale(it) },
             onSetFontScaleFollow = { vm.setFontScaleFollow(it) },
+        )
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        SectionLabel("运行中发送")
+        ChipRow {
+            listOf(
+                STREAMING_SEND_STEER to "⇥ 插队",
+                STREAMING_SEND_FOLLOW_UP to "⏳ 排队",
+            ).forEach { (mode, label) ->
+                FilterChip(
+                    selected = st.streamingSendMode == mode,
+                    onClick = { vm.setStreamingSendMode(mode) },
+                    label = { Text(label, fontSize = 13.sp) },
+                )
+            }
+        }
+        HintText(
+            "插队（默认）= 一句话马上加进这一轮；排队 = 等这轮说完再发。输入框左边的切换键是同一个开关。",
         )
     }
 }

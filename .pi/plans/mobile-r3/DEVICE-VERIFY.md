@@ -892,3 +892,39 @@ tappable/caption` 全 0），`bottomNavInset()` 只会走「48dp 兜底」那一
 - 复原：`reverse --remove tcp:6768/tcp:6796`；输入法还原 `com.sohu.inputmethod.sogou/.SogouIME`
   （取证时临时切到 KDE Connect IME 才能 `input text` 输入 ASCII 查询词）；删 `/sdcard/u.xml`。
 - 租约 `dev-lease release pi-hub-android:lineage-d2 --serial 10AF5J0FHQ0039G`，`dev-lease status` 复查该机无 holder。
+
+---
+
+## R11 — 运行中发送方式（插队 steer / 排队 followUp）真机
+
+- 设备：`MDX5T20730009849`（ELS-AN00，无锁屏密码，`KEYCODE_WAKEUP` + 上滑即可）；租约 `pi-hub-suite:r11-verify`。
+- APK：`app-debug.apk`（09:53 构建）`sha256=8828dbbe65743ee4c833efe1f658a78dacb84f177c816c3ff756994702fa4550`，
+  `versionCode=34 / versionName=0.17.9`（装前是 30 / 0.17.5，`dumpsys package dev.pi.hub` 复核）。
+- 已配对：`shared_prefs/pi-hub.xml` 里 `deviceToken` 有值、`baseUrl=http://192.168.42.97:6768`、`deviceName=ELS-AN00` ⇒ 直接 UI 测，未降级 curl。
+- 截图（`/tmp/pi-hub-ui-r11/`）：`r11-01` 启动（更新说明弹窗）、`r11-02` 默认「⇥ 插队」、`r11-09` 插队横幅、`r11-13` 切回插队、
+  `r11-14` 切「⏳ 排队」、`r11-17` 排队横幅、`r11-19` 复原默认、`r11-21` BANANA 答复。dump：`r11-02.xml`、`r11-13-mode-steer.xml`、`r11-14-mode-queue.xml`。
+
+### 1. 控件存在（uiautomator）
+
+| 状态 | `content-desc` | bounds（键盘收起 / 展开） | 内层 `text` bounds |
+|---|---|---|---|
+| 默认 | `运行中发送方式：插队` | `[811,2454][1001,2486]` / `[811,1543][1001,1663]` | `text="⇥ 插队"` `[838,2474][974,2486]` |
+| 切换后 | `运行中发送方式：排队` | — / `[801,1543][1001,1663]` | `text="⏳ 排队"` `[828,1563][974,1643]` |
+
+（点击区域由 Compose 上层接管，dump 里该 View 节点 `clickable=false`；点 bounds 区域实测能切换，见 `r11-13`/`r11-14`。）
+
+### 2. 插队 vs 排队语义（同一会话、同一长回合对照）
+
+- 会话 `r11-steer-v`（cwd `/tmp/r11-boot-probe`，模型 ustc-dsf），首轮 `sleep 15 + date` ×3，总时长约 55s。
+- **插队（默认）**：运行中（`status=thinking`）10:02:20.300 发 `Steer probe: the single word is BANANA.`；
+  SSE `user_message` **10:02:21.487** 就到，assistant **10:02:24** 已回 `Recorded: **BANANA**.`，而同一 run 到 10:02:52 才 `idle`
+  ⇒ 消息进的是**本轮**的后续 turn，不是 settled 之后。UI 横幅 `已插队，本轮立即生效`（`r11-09`）。
+- **排队**：切 `⏳ 排队` 后，10:05:31.284 发 `Queue probe: the single word is CHERRY.`；`user_message` 直到 **10:05:38.628**
+  才出现，紧跟在 10:05:38.618 的 run 末尾 `turn_end` 之后（status 已 idle）⇒ 确实等这一轮说完。UI 横幅 `已排队，等这一轮说完再发`（`r11-17`）。
+- 复原：chip 切回 `⇥ 插队`（`r11-19`），`Settings.streamingSendMode` 落盘默认 `steer`。
+
+### 3. 收尾
+
+- 关掉 B-2 会话与 B-1 probe 会话（`DELETE /v1/sessions/:id` / `?delete=1`）；App 先切「开启新对话」，否则打开着的会话会被自动 resume。
+  `rm -rf /tmp/r11-boot-probe` 已做；`dev-lease release pi-hub-suite:r11-verify`。
+- 遗留：App 对「当前打开」的会话会 keep-live，清理顺序有讲究；另外 boot-brief 真注入要求项目目录有 `.pi/boot/INBOX.md` 或 `pointers`。

@@ -1106,8 +1106,9 @@ class HubApi(@Volatile var cfg: HubConfig) {
     }
 
     /**
-     * @param streamingBehavior 执行中发送必须显式声明 `followUp`（服务端只认 steer/followUp，
-     *   不传会被 pi 以 409 prompt_rejected 拒掉）；空闲发送传 null。
+     * @param streamingBehavior 执行中发送必须显式声明发送方式（服务端只认 steer/followUp，
+     *   不传会被 pi 以 409 prompt_rejected 拒掉）：默认 `steer`（插队），用户切「排队」才 `followUp`。
+     *   空闲发送传 null。
      */
     fun prompt(
         id: String,
@@ -1818,6 +1819,17 @@ const val THEME_MODE_SYSTEM = "system"
 const val THEME_MODE_LIGHT = "light"
 const val THEME_MODE_DARK = "dark"
 
+/**
+ * 执行中发送方式（r11-boot-steer 契约 B）：`steer` = 立即插队（默认，pi TUI 原生语义），
+ * `followUp` = 等这一轮说完再发（旧行为，留作显式切换）。服务端 `readStreamingBehavior` 只认这两个值。
+ */
+const val STREAMING_SEND_STEER = "steer"
+const val STREAMING_SEND_FOLLOW_UP = "followUp"
+
+/** 坏值/缺省一律按 `steer`（插队）：多端默认语义一致，配置损坏不该悄悄退回排队。 */
+internal fun normalizeStreamingSendMode(value: String?): String =
+    if (value == STREAMING_SEND_FOLLOW_UP) STREAMING_SEND_FOLLOW_UP else STREAMING_SEND_STEER
+
 class Prefs(context: Context) {
     private val p: SharedPreferences = context.getSharedPreferences("pi-hub", Context.MODE_PRIVATE)
     /** 令牌类敏感值走 Keystore 加密（同一份 prefs 文件，键名不变）。 */
@@ -1990,6 +2002,11 @@ class Prefs(context: Context) {
     var cacheRetentionDays: Int
         get() = p.getInt("pihub_cache_retention_days", DEFAULT_CACHE_RETENTION_DAYS)
         set(v) = p.edit().putInt("pihub_cache_retention_days", v).apply()
+
+    /** 执行中发送方式（r11 契约 B）：默认 `steer`（插队），显式切「排队」才 `followUp`；跨启动保持。 */
+    var streamingSendMode: String
+        get() = normalizeStreamingSendMode(p.getString("streamingSendMode", STREAMING_SEND_STEER))
+        set(v) = p.edit().putString("streamingSendMode", normalizeStreamingSendMode(v)).apply()
 
     private companion object {
         const val DEFAULT_CACHE_RETENTION_DAYS = 7

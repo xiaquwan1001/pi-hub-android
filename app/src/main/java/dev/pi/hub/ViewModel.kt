@@ -149,6 +149,8 @@ data class UiState(
     val currentTitle: String = "",
     val messages: List<ChatMessage> = emptyList(),
     val streaming: Boolean = false,
+    /** 执行中发送方式（r11 契约 B）：`steer` = 立即插队（默认），`followUp` = 等这轮说完；落盘在 [Prefs]。 */
+    val streamingSendMode: String = STREAMING_SEND_STEER,
     val statusText: String? = null,
     val error: String? = null,
     val loadingHistory: Boolean = false,
@@ -323,6 +325,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             fontScale = prefs.fontScale,
             fontScaleManual = prefs.fontScaleManual,
             themeMode = prefs.themeMode,
+            streamingSendMode = prefs.streamingSendMode,
             // 未配置（无令牌）时列表保持空：Prefs.baseUrl 的出厂默认 127.0.0.1 不该冒充一个地址。
             hostAddresses = if (prefs.hasConfig()) addHostAddress(prefs.hostAddresses, prefs.baseUrl) else prefs.hostAddresses,
             defaultPort = prefs.defaultPort,
@@ -918,6 +921,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         prefs.themeMode = normalized
         _state.update { it.copy(themeMode = normalized) }
+    }
+
+    /** 执行中发送方式（r11 契约 B）：`steer` = 插队（默认）/ `followUp` = 排队；落盘后输入栏 chip 立即跟着变。 */
+    fun setStreamingSendMode(mode: String) {
+        val normalized = normalizeStreamingSendMode(mode)
+        prefs.streamingSendMode = normalized
+        _state.update { it.copy(streamingSendMode = normalized) }
+    }
+
+    /** 输入栏 chip 的一键切换（插队 ⇄ 排队）：与设置页的 chips 走同一个入口。 */
+    fun toggleStreamingSendMode() {
+        setStreamingSendMode(
+            if (_state.value.streamingSendMode == STREAMING_SEND_FOLLOW_UP) STREAMING_SEND_STEER else STREAMING_SEND_FOLLOW_UP,
+        )
     }
 
     /** 关掉版本变化的一次性提示（§2.7 P1-6）。 */
@@ -1985,8 +2002,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
         }
-        // 执行中发送（r10 F9）：不再被 streaming 挡住，改成服务端排队的 follow-up。
-        // 当前流、消息列表、会话 id 一律不动——只在 SSE 里等 pi 说完再接这条。
+        // 执行中发送（r10 F9 + r11 契约 B）：不被 streaming 挡住，按发送模式接进这一轮
+        // （默认插队 steer，显式「排队」才 follow-up）。当前流、消息列表、会话 id 一律不动。
         if (st0.streaming) {
             val id = st0.currentId
             if (id != null) enqueuePrompt(id, body, atts)
@@ -2296,13 +2313,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 执行中发送（r10 F9）：POST /v1/sessions/:id/prompt，服务端把这句排进 follow-up 队列
-     * （响应 disposition=queued）。**不**动 streaming/消息列表/会话，也不重建 SSE——
-     * 排队的那条等 pi 说完这轮，由服务端的 user_message 事件带回界面。
+     * 执行中发送（r10 F9 + r11 契约 B）：POST /v1/sessions/:id/prompt，带上用户选的发送方式
+     * （默认 `steer` = 插队，立即生效；显式「排队」= `followUp`，等这轮说完）。两种都不动
+     * streaming/消息列表/会话，也不重建 SSE——这句话由服务端的事件流带回界面。
      */
     private fun enqueuePrompt(id: String, body: String, atts: List<PendingAttachment>) {
         // 附件先摘下来随排队消息一起上传（与空闲发送同口径：先清输入区，失败走错误提示）。
         _state.update { it.copy(attachments = emptyList(), error = null) }
+        val sendMode = _state.value.streamingSendMode
         viewModelScope.launch {
             try {
                 val apiNow = ensureApi()
@@ -2312,27 +2330,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 applyHubPaths(body, atts, composed.docPaths)
                 persistSentAttachments(id)
                 withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
-                    // 执行中发送：必须带 streamingBehavior=followUp，不然 pi 直接 409 prompt_rejected。
+                    // 执行中发送：必须带 streamingBehavior（服务端只认 steer/followUp，不传 409 prompt_rejected）。
                     withContext(Dispatchers.IO) {
-                        apiNow.prompt(id, composed.text, composed.images, streamingBehavior = "followUp")
+                        apiNow.prompt(id, composed.text, composed.images, streamingBehavior = sendMode)
                     }
                 } ?: run {
-                    // 排队失败不能把用户刚打的字吞掉：回填到该会话草稿（输入框由 Ui 的 draftRestore 接）。
+                    // 发送失败不能把用户刚打的字吞掉：回填到该会话草稿（输入框由 Ui 的 draftRestore 接）。
                     _state.update {
                         it.copy(
                             draftRestore = body,
-                            error = "排队发送超时（${PROMPT_TIMEOUT_MS / 60_000} 分钟无响应），请检查服务端",
+                            error = "发送超时（${PROMPT_TIMEOUT_MS / 60_000} 分钟无响应），请检查服务端",
                         )
                     }
                     return@launch
                 }
-                _state.update { it.copy(uiNotice = "已排队，等这一轮说完再发", serverOk = true) }
+                _state.update {
+                    it.copy(
+                        uiNotice = if (sendMode == STREAMING_SEND_FOLLOW_UP) "已排队，等这一轮说完再发" else "已插队，本轮立即生效",
+                        serverOk = true,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // 只上错误横幅 + 回填文字：往正在流的列表里插 error 气泡会打断当前回合的呈现，
                 // 但用户刚打的字也不能吞（F9 复核补强）。
-                _state.update { it.copy(draftRestore = body, error = e.message ?: "排队发送失败") }
+                _state.update { it.copy(draftRestore = body, error = e.message ?: "执行中发送失败") }
             }
         }
     }
