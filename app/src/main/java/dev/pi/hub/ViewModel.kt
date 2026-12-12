@@ -146,6 +146,11 @@ data class UiState(
     /** 固定工作区 canonical path（有序：顺序 = 置顶区的展示顺序）。 */
     val pinnedWorkspaces: List<String> = emptyList(),
     /**
+     * 抽屉工作区排序档（ui-r18 T3）：最近活跃 / 客户端交互 / 工作区体积。
+     * 持久化在 prefs `drawerSortMode`；解析回落口径见 [workspaceSortModeOf]。
+     */
+    val workspaceSortMode: WorkspaceSortMode = WorkspaceSortMode.INTERACTION,
+    /**
      * 刚由 SSE `session_added` 插入的会话（id → 本地毫秒）：抽屉给它们打 30 s 的 `new` 徐标
      * （PLAN r6-compat §3.2）。过期只靠时间戳判断，不额外发状态更新。
      */
@@ -407,6 +412,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             collapsedWorkspaces = prefs.collapsedWorkspaces,
             pinnedSessions = prefs.pinnedSessions,
             pinnedWorkspaces = prefs.pinnedWorkspaces,
+            workspaceSortMode = workspaceSortModeOf(prefs.drawerSortMode),
             fontScale = prefs.fontScale,
             fontScaleManual = prefs.fontScaleManual,
             themeMode = prefs.themeMode,
@@ -4787,6 +4793,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val next = togglePinned(_state.value.pinnedWorkspaces, canonical)
         prefs.pinnedWorkspaces = next
         _state.update { it.copy(pinnedWorkspaces = next) }
+    }
+
+    /**
+     * 抽屉工作区排序三档循环切换（ui-r18 T3）：最近活跃 → 客户端交互 → 工作区体积 → 最近活跃。
+     * 唯一真源是 prefs，先写盘再回状态（重启 App 保留用户选择）。
+     */
+    fun cycleWorkspaceSortMode() {
+        val next = nextWorkspaceSortMode(_state.value.workspaceSortMode)
+        prefs.drawerSortMode = next.id
+        _state.update { it.copy(workspaceSortMode = next) }
     }
 
     /**

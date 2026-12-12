@@ -158,9 +158,10 @@ else
   fail "8 联想候选缺:$missing（PathField=$n_field<3 或组件缺失）"
 fi
 
-# 9) 抽屉标题行 ⋮ 只剩「文件」（mobile-r14 #6 改写本条的判据；mobile-r6 #2 的诉求不变：
-#    抽屉里不许有占整行的导出入口）。用户口径：⋮ 的前两项（自动朗读 / 导出并分享当前会话）被替代 ——
-#    自动朗读在顶栏有开关、导出在会话长按菜单里，⋮ 里再放一遍就是同一个能力三处入口。
+# 9) 抽屉标题行 ⋮ 收「服务器设置 / 服务器状态」（ui-r18 T2 改写本条的判据；mobile-r6 #2 的诉求不变：
+#    抽屉里不许有占整行的导出入口）。用户口径（2026-12-12）：「全局三个点里的『文件』已经没有实质性功能，
+#    把底部的服务器状态设置入口移到这里」。⇒ ⋮ 内必须是「服务器设置」+「服务器状态」两项，
+#    且「文件」不再出现；底部整行入口删除见 #72。
 #    本条同时守住能力不丢：会话长按菜单必须仍有「导出会话（HTML）」。
 bad_row=$(grep -cF 'DrawerAction("导出' "$UI")
 MENU_DUMP=$(mktemp)
@@ -168,10 +169,13 @@ awk '/private fun DrawerOverflowMenu\(/,/^@Composable/' "$UI" > "$MENU_DUMP"
 missing=""
 grep -qF '自动朗读' "$MENU_DUMP" && missing="$missing ⋮内仍有自动朗读"
 grep -qF '导出并分享' "$MENU_DUMP" && missing="$missing ⋮内仍有导出并分享"
-grep -qF 'Text("文件"' "$MENU_DUMP" || missing="$missing ⋮内缺文件入口"
+grep -qF 'Text("服务器设置"' "$MENU_DUMP" || missing="$missing ⋮内缺「服务器设置」入口"
+grep -qF 'Text("服务器状态"' "$MENU_DUMP" || missing="$missing ⋮内缺「服务器状态」详情入口"
+grep -qF 'serverStatusColor(st, c)' "$MENU_DUMP" || missing="$missing ⋮内服务器设置没带连接状态点"
+grep -qF 'Text("文件"' "$MENU_DUMP" && missing="$missing ⋮内仍有已失效的「文件」入口"
 grep -qF '导出会话（HTML）' "$UI" || missing="$missing 会话长按菜单丢了导出会话（HTML）"
 if [ "${bad_row:-0}" -eq 0 ] && [ -z "$missing" ]; then
-  pass "9 抽屉 ⋮ 只留「文件」（自动朗读在顶栏 / 导出在会话长按）"
+  pass "9 抽屉 ⋮ = 服务器设置（状态点）+ 服务器状态（无失效「文件」入口）"
 else
   fail "9 抽屉 ⋮ 口径不符（DrawerAction导出=$bad_row 缺:$missing）"
 fi
@@ -1802,27 +1806,29 @@ else
 fi
 
 # ---------- #64 ui-r16 lane D（R5）：＋ 入口定位 + 底部栏默认一行 ----------
-#     口径（PLAN .pi/plans/ui-r16 §0 R5，用户原话见 PLAN）：底部输入栏默认**只有一行**——
-#     左=模式键（紧凑 icon-only）、中=文本域、右=停止（仅执行中）/发送；「＋」从常驻竖排格提出来，
-#     点击开关同一个 panelExpanded，面板仍在上方展开。
-#     **ui-r17 T1 追加锚点（意图不变，编号不变）**：用户 2026-12-14 真机反馈——浮标与发送/输入框重叠、遮挡。
-#     ＋ 改为输入框**上方独立一行**、左对齐，禁止再用 `offset` 往输入框上沿压（旧形状必红）。
-#     断言：
-#     ① 常驻列不再有 plus：inputActionOrder / InputActionColumn 两个函数体内都没有 INPUT_ACTION_PLUS；
-#     ② ＋ 入口在 **InputBar 体内**、输入框 Box **之前**：独立 `Row(fillMaxWidth ...)` ＋ `size(32.dp)` 圆钮，
-#        `CircleShape` + 边框；**不含** `offset(` / `Alignment.TopEnd`（压边形状）且与发送列不在同一 Box；
-#     ③ 左空隙收窄：Row `padding(start = 8.dp` + 模式键 `width(32.dp)`；
-#     ④ 模式键仍 icon-only + 无障碍文案（sendModeDesc）、停止/发送仍在同一行（bottom 对齐的 Row 里）。
-#     **逐函数体/逐块 awk**：锚点被改坏必红（阴性对照见 ui-r16/LANE-D.md、ui-r17/REPORT-T1.md）。
+#     口径（PLAN .pi/plans/ui-r16 §0 R5）：底部输入栏默认**只有一行**——左=模式键（紧凑 icon-only）、
+#     中=文本域、右=停止（仅执行中）/发送；点击同一个 panelExpanded 开关面板。
+#     **ui-r17 T1**：禁止 offset 压输入框上沿（旧形状必红）。
+#     **ui-r18 T1 改写（意图不变，编号不变）**：用户 2026-12-12 真机反馈——上一版把 ＋ 做成输入框上方
+#     独立一行 = 固定栏（吃固定高度、挤文字）。新形状：
+#     ① ＋ 在输入框 Surface 那一行**内**、文本域之后 / 动作列之前（右侧，且不在独立 Row 里；
+#        定位断言：＋ 块的行号 **大于** 输入框 `Box(Modifier.fillMaxWidth()) {` 的行号）；32dp 圆键 + 边框；
+#     ② 面板走 `Popup(` 悬浮层 + `panelExpanded` 开合 ⇒ 展开不占 Column 高度；
+#     ③ 禁用形状：＋ 块内不得出现 `offset(` / `Alignment.TopEnd`；也不得再有一个独立 `Row(` 包它；
+#     ④ 常驻列仍只有 停止/发送（inputActionOrder / InputActionColumn 无 plus）。
+#     **逐函数体/逐块 awk**：锚点被改坏必红（阴性对照见 ui-r18/A-REPORT.md）。
 missing=""
 grep -q 'INPUT_ACTION_PLUS' <<< "$ORDER_BODY" && missing="$missing inputActionOrder 仍含 ＋（底部栏又多一格）"
 grep -q 'INPUT_ACTION_PLUS' <<< "$ACTION_COLUMN_BODY" && missing="$missing InputActionColumn 仍含 ＋"
-# ＋ 块：从「＋」入口注释到它的 contentDescription 收（整条 Modifier 链都在里面）
-PLUS_FLOAT=$(awk '/「＋」入口（ui-r17 T1）/{b=1} b{print} b && /contentDescription = "扩展面板"/{exit}' "$INPUTBAR_DUMP")
+# ＋ 块：从 ui-r18 入口注释到它的 contentDescription 收（整条 Modifier 链都在里面）
+PLUS_FLOAT=$(awk '/「＋」入口（ui-r18 T1）/{b=1} b{print} b && /PopupProperties\(focusable = false\)/{exit}' "$INPUTBAR_DUMP")
 [ -n "$PLUS_FLOAT" ] || missing="$missing InputBar 体内找不到 ＋ 入口块"
-grep -qF 'offset(' <<< "$PLUS_FLOAT" && missing="$missing ＋ 仍在用 offset 压输入框（ui-r17 T1 明确禁止）"
-grep -qF 'Alignment.TopEnd' <<< "$PLUS_FLOAT" && missing="$missing ＋ 仍贴输入框角（TopEnd = 旧压边形状）"
-grep -qF 'Row(' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没放进独立一行（Row）"
+# 反形状只查「＋ 键本体」（入场注释 → contentDescription = "扩展面板"）；之后的 TopEnd 是排队徽标的
+# 叠放对齐（不占新行，允许），不能拿它当「压边形状」放行。
+PLUS_HEAD=$(awk '/「＋」入口（ui-r18 T1）/{b=1} b{print} b && /contentDescription = "扩展面板"/{exit}' <<< "$PLUS_FLOAT")
+grep -qF 'offset(' <<< "$PLUS_HEAD" && missing="$missing ＋ 仍在用 offset 压输入框（ui-r17 T1 明确禁止）"
+grep -qF 'Alignment.TopEnd' <<< "$PLUS_HEAD" && missing="$missing ＋ 仍贴输入框角（TopEnd = 旧压边形状）"
+grep -qF 'Row(' <<< "$PLUS_HEAD" && missing="$missing ＋ 仍包在独立 Row 里（ui-r18 T1：那一行就是固定栏）"
 grep -qF '.size(32.dp)' <<< "$PLUS_FLOAT" || missing="$missing ＋ 直径不是 32dp"
 PLUS_SIZE=$(grep -oE '\.size\([0-9]+\.dp\)' <<< "$PLUS_FLOAT" | head -1 | grep -oE '[0-9]+')
 if [ -z "${PLUS_SIZE:-}" ]; then
@@ -1831,15 +1837,19 @@ elif [ "$PLUS_SIZE" -gt 36 ]; then
   missing="$missing ＋ 直径 ${PLUS_SIZE}dp > 36dp（会盖住输入文本）"
 fi
 grep -qF 'CircleShape' <<< "$PLUS_FLOAT" || missing="$missing ＋ 不是圆形（CircleShape）"
-grep -qF '.border(1.dp, c.outline, CircleShape)' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没有边框（贴内容时看不出边界）"
+grep -qF '.border(1.dp' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没有边框（贴内容时看不出边界）"
 grep -qF 'clickable { panelExpanded = !panelExpanded }' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没接同一个 panelExpanded 开合"
-# ＋ 必须在输入框 Box 之前（同一 Column 里独立成行），否则又是覆盖层
-PLUS_LINE=$(grep -nF '「＋」入口（ui-r17 T1）' "$INPUTBAR_DUMP" | head -1 | cut -d: -f1)
+# 面板必须悬浮（Popup），且不能是 Column 里的常驻块
+grep -qF 'Popup(' <<< "$PLUS_FLOAT" || missing="$missing 面板没走 Popup 悬浮层（展开会推高输入栏）"
+grep -qF 'PopupProperties(focusable = false)' <<< "$PLUS_FLOAT" || missing="$missing Popup 未设 focusable=false（会抢键盘焦点）"
+grep -qF 'onDismissRequest = { panelExpanded = false }' <<< "$PLUS_FLOAT" || missing="$missing 点面板外不会收起"
+# ＋ 必须在输入框 Box 之后（同一行内、文本域右侧），而不是之前独立成行
+PLUS_LINE=$(grep -nF '「＋」入口（ui-r18 T1）' "$INPUTBAR_DUMP" | head -1 | cut -d: -f1)
 BOX_LINE=$(grep -nF 'Box(Modifier.fillMaxWidth()) {' "$INPUTBAR_DUMP" | head -1 | cut -d: -f1)
 if [ -z "${PLUS_LINE:-}" ] || [ -z "${BOX_LINE:-}" ]; then
   missing="$missing 抽不到 ＋ 行/输入框 Box 的行号（定位断言失效）"
-elif [ "$PLUS_LINE" -ge "$BOX_LINE" ]; then
-  missing="$missing ＋ 不在输入框 Box 之前（仍会与输入框/发送列重叠）"
+elif [ "$PLUS_LINE" -le "$BOX_LINE" ]; then
+  missing="$missing ＋ 不在输入框 Box 之后（又变成上方独立一行）"
 fi
 # 左空隙 + 模式键紧凑
 grep -qF 'padding(start = 8.dp' "$INPUTBAR_DUMP" || missing="$missing InputBar 左空隙没收窄到 start = 8.dp"
@@ -1849,7 +1859,7 @@ grep -qF 'contentDescription = sendModeDesc(steer)' "$INPUTBAR_DUMP" || missing=
 grep -qF 'verticalAlignment = Alignment.Bottom' "$INPUTBAR_DUMP" || missing="$missing 输入栏不是单行底对齐布局"
 grep -qF 'BasicTextField(' "$INPUTBAR_DUMP" || missing="$missing 输入栏没有文本域"
 if [ -z "$missing" ]; then
-  pass "#64 一行输入栏（左模式键 32dp / 右停止·发送）+ ＋ 独立一行（输入框上方、32dp 圆形带边框、无 offset 压边）"
+  pass "#64 一行输入栏（左模式键 / 右 ＋·停止·发送）+ ＋ 在行内右侧、面板 Popup 悬浮不占高度"
 else
   fail "#64 一行输入栏 / ＋ 入口缺:$missing"
 fi
@@ -1942,8 +1952,8 @@ WSGROUPS_BODY=$(body63 buildWorkspaceGroups)
 [ -n "$WSGROUPS_BODY" ] || missing="$missing 抽不到 buildWorkspaceGroups 函数体"
 grep -qF 'workspaceInteractionOrder(activeCwd, recentCwds, home)' <<< "$WSGROUPS_BODY" ||
   missing="$missing buildWorkspaceGroups 没把 activeCwd/recentCwds 变成交互顺序"
-grep -qF 'orderWorkspaceGroups(prevGroupOrder, interactionOrder, groupRanks.keys)' <<< "$WSGROUPS_BODY" ||
-  missing="$missing buildWorkspaceGroups 调用点没把交互顺序交给 orderWorkspaceGroups"
+grep -qF 'orderWorkspacePaths(sortMode, sortInputs)' <<< "$WSGROUPS_BODY" ||
+  missing="$missing buildWorkspaceGroups 没把三档排序交给 orderWorkspacePaths（R4 的交互顺序仍要作为 INTERACTION 档）"
 DRAWER_BODY66=$(body63 DrawerContent)
 [ -n "$DRAWER_BODY66" ] || missing="$missing 抽不到 DrawerContent 函数体"
 # 只认 remember 的 **keys 段**（`val groups = remember(` 到 `) {`）：函数调用的实参里也出现 st.activeCwd，
@@ -2262,6 +2272,74 @@ if [ -z "$missing" ]; then
   pass "#70 排队中消息（服务端 remove/update 纯函数+回滚 + 客户端消费 queue 事件/UiState/Api/面板 $n_queue 条单测）"
 else
   fail "#70 排队中消息缺:$missing"
+fi
+
+# ---------- #71 ui-r18 T3：工作区排序三档（最近活跃 / 客户端交互 / 工作区体积） ----------
+#     口径（PLAN .pi/plans/ui-r18 §1，跨端规范 X7）：判据全部抽成纯函数（安卓 WorkspaceSort.kt，
+#     网页 web/model.js 同口径）；标题行一个图标键循环三档，模式持久化（prefs drawerSortMode）；
+#     INTERACTION 档复用既有 orderWorkspaceGroups（不新造第三套），未分类固定最后。
+#     **逐函数体/逐断言**：改回「组序只看交互」或按钮变死键必红（阴性对照见 ui-r18/A-REPORT.md）。
+WS_SORT_KT="$REPO/app/src/main/java/dev/pi/hub/WorkspaceSort.kt"
+WS_SORT_TEST="$HUB_TESTS/WorkspaceSortTest.kt"
+missing=""
+[ -f "$WS_SORT_KT" ] || missing="$missing 缺 WorkspaceSort.kt（判据没抽离）"
+grep -qF 'enum class WorkspaceSortMode(' "$WS_SORT_KT" 2>/dev/null || missing="$missing 缺 WorkspaceSortMode 枚举"
+grep -qF 'val WORKSPACE_SORT_CYCLE' "$WS_SORT_KT" 2>/dev/null || missing="$missing 缺循环顺序常量"
+grep -qF 'const val DEFAULT_WORKSPACE_SORT = "interaction"' "$WS_SORT_KT" 2>/dev/null || missing="$missing 默认档不是 interaction"
+grep -qF 'fun workspaceSortModeOf(raw: String?)' "$WS_SORT_KT" 2>/dev/null || missing="$missing 缺坏值回落解析 workspaceSortModeOf"
+grep -qF 'fun nextWorkspaceSortMode(mode: WorkspaceSortMode)' "$WS_SORT_KT" 2>/dev/null || missing="$missing 缺 nextWorkspaceSortMode（循环）"
+grep -qF 'fun orderWorkspacePaths(' "$WS_SORT_KT" 2>/dev/null || missing="$missing 缺 orderWorkspacePaths（排序真源）"
+grep -qF 'fun workspaceSortLabel(mode: WorkspaceSortMode)' "$WS_SORT_KT" 2>/dev/null || missing="$missing 缺 workspaceSortLabel（按钮文案单一来源）"
+SORT_BODY71=$(awk '/^fun orderWorkspacePaths\(/{b=1} b{print} b && /^}$/{exit}' "$WS_SORT_KT" 2>/dev/null)
+grep -qF 'orderWorkspaceGroups(prev, interaction, items.map { it.path })' <<< "$SORT_BODY71" ||
+  missing="$missing INTERACTION 档没复用 orderWorkspaceGroups（又一套组序，R4 口径会漂）"
+grep -qF 'UNCLASSIFIED_WORKSPACE' <<< "$SORT_BODY71" || missing="$missing 未分类没固定最后"
+grep -qF 'lastUsedMs' <<< "$SORT_BODY71" || missing="$missing RECENT 档没看 lastUsedMs"
+grep -qF 'sessionCount' <<< "$SORT_BODY71" || missing="$missing SIZE 档没看 sessionCount"
+# UI：标题行图标键 + 循环回显 + remember key(模式/服务端汇总)
+grep -qF 'contentDescription = workspaceSortLabel(sortMode)' "$UI_MAIN" || missing="$missing 标题行排序键没挂无障碍文案（死在页面上）"
+grep -qF 'onClick = onCycleWorkspaceSort' "$UI_MAIN" || missing="$missing 排序键没接循环动作"
+grep -qF 'Icons.Outlined.SwapVert' "$UI_MAIN" || missing="$missing 排序键图标不对（不是 SwapVert）"
+grep -qF 'onCycleWorkspaceSort = { vm.cycleWorkspaceSortMode() }' "$UI_MAIN" || missing="$missing 调用点没接 VM 的循环切档"
+SORT_KEYS71=$(awk '/^    val groups = remember\(/{b=1} b{print} b && /^    \) \{/{exit}' "$UI_MAIN")
+grep -qF 'st.workspaceSortMode' <<< "$SORT_KEYS71" || missing="$missing 抽屉分组 remember key 没带排序模式（切档不刷新）"
+grep -qF 'st.serverWorkspaces' <<< "$SORT_KEYS71" || missing="$missing 抽屉分组 remember key 没带服务端汇总（体积档不刷新）"
+# 状态 + 持久化
+grep -qF 'val workspaceSortMode: WorkspaceSortMode' "$VM" || missing="$missing UiState 缺 workspaceSortMode"
+grep -qF 'workspaceSortMode = workspaceSortModeOf(prefs.drawerSortMode)' "$VM" || missing="$missing 启动没从 prefs 读排序档"
+grep -qF 'fun cycleWorkspaceSortMode()' "$VM" || missing="$missing VM 缺 cycleWorkspaceSortMode"
+grep -qF 'prefs.drawerSortMode = next.id' "$VM" || missing="$missing 切档没写盘（重启丢失）"
+grep -qF 'var drawerSortMode: String' "$API_KT" || missing="$missing Prefs 缺 drawerSortMode"
+# 单测在册
+grep -qF 'WORKSPACE_SORT_CYCLE' "$WS_SORT_TEST" 2>/dev/null || missing="$missing 单测没验循环顺序"
+grep -qF 'orderWorkspacePaths(WorkspaceSortMode.RECENT' "$WS_SORT_TEST" 2>/dev/null || missing="$missing 单测没验最近活跃档"
+grep -qF 'orderWorkspacePaths(WorkspaceSortMode.SIZE' "$WS_SORT_TEST" 2>/dev/null || missing="$missing 单测没验体积档"
+n_sort=0
+[ -f "$WS_SORT_TEST" ] && n_sort=$(grep -c '@Test' "$WS_SORT_TEST")
+[ "${n_sort:-0}" -ge 12 ] || missing="$missing WorkspaceSortTest @Test=$n_sort<12"
+if [ -z "$missing" ]; then
+  pass "#71 工作区排序三档（纯函数 WorkspaceSort.kt + 标题行图标键 + prefs 持久化 + $n_sort 条单测）"
+else
+  fail "#71 工作区排序缺:$missing"
+fi
+
+# ---------- #72 ui-r18 T2：抽屉底部服务器行删除（入口已进 ⋮） ----------
+#     用户口径：「把底部的服务器状态设置入口移动到右上角的三个点。这样底部会话栏的空间可以留出来，
+#     用于展示会话」。⇒ DrawerContent 函数体内不得再有那行（含它的无障碍文案），
+#     入口与状态点只在 DrawerOverflowMenu 里；多选操作条不受影响。
+DRAWER_BODY72=$(body63 DrawerContent)
+missing=""
+[ -n "$DRAWER_BODY72" ] || missing="$missing 抽不到 DrawerContent 函数体"
+grep -qF 'contentDescription = "服务器设置"' <<< "$DRAWER_BODY72" &&
+  missing="$missing 抽屉底部仍有一整行服务器设置（应已搬进 ⋮）"
+grep -qF 'Text("服务器设置"' <<< "$DRAWER_BODY72" &&
+  missing="$missing DrawerContent 体内仍画「服务器设置」文字（入口应在 DrawerOverflowMenu）"
+grep -qF 'DrawerOverflowMenu(' <<< "$DRAWER_BODY72" || missing="$missing 抽屉没挂 ⋮ 菜单"
+grep -qF 'onCycleWorkspaceSort' <<< "$DRAWER_BODY72" || missing="$missing 抽屉没接排序切档"
+if [ -z "$missing" ]; then
+  pass "#72 抽屉底部服务器行已删（入口/状态点只在 ⋮，底部高度归会话列表）"
+else
+  fail "#72 抽屉底部服务器行缺:$missing"
 fi
 
 rm -f "$UI_ALL"

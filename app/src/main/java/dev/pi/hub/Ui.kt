@@ -71,6 +71,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Memory
@@ -87,6 +88,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.VolumeOff
@@ -1036,10 +1038,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         vm.openSettings()
                         scope.launch { drawerState.close() }
                     },
-                    onFiles = {
-                        vm.openFileBrowser()
-                        scope.launch { drawerState.close() }
-                    },
+                    onCycleWorkspaceSort = { vm.cycleWorkspaceSortMode() },
                     // drawer-jank-r1 H4：已经为 null 时不再写父级 state（每次滚动起手避免整块 MainScreen 重组）。
                     onListScroll = { if (sheetTarget != null) sheetTarget = null },
                 )
@@ -3969,8 +3968,9 @@ private fun InputBar(
             ModeHintBubble(sendModeHint(hintSteer))
             Spacer(Modifier.height(8.dp))
         }
-        // C-2：＋ 面板贴在输入框上方展开，五项顺序来自 composerPanelItems()（纯函数由 ComposerPanelTest 钉住）。
-        if (panelExpanded) {
+        // 面板本体见输入行右侧 ＋ 键处的 Popup（ui-r18 T1）：不再占 Column 高度、不挤文字。
+        // 顺序来自 composerPanelItems()（纯函数由 ComposerPanelTest 钉住）。
+        val plusPanel: @Composable (Modifier) -> Unit = { panelModifier ->
             ComposerPanel(
                 thinkingLevel = thinkingLevel,
                 thinkingLevels = thinkingLevels,
@@ -4002,8 +4002,8 @@ private fun InputBar(
                 queued = queued,
                 onQueueRemove = onQueueRemove,
                 onQueueEdit = onQueueEdit,
+                modifier = panelModifier,
             )
-            Spacer(Modifier.height(8.dp))
         }
         val slashQuery = slashQueryOf(value)
         // 只列可执行的命令（builtin 里 supported=false 的不占候选位），与网页 slashCandidates 同口径
@@ -4012,38 +4012,8 @@ private fun InputBar(
             CommandSuggestions(candidates, onPick = onPickCommand)
             Spacer(Modifier.height(8.dp))
         }
-        // 「＋」入口（ui-r17 T1）：用户真机反馈——悬浮的功能栏与发送重叠、遮挡。＋ 不再压在输入框上沿，改成
-        // 输入框**上方独立一行**、左对齐；面板仍从这一行向上展开。输入框本体彻底无覆盖层，
-        // ＋ 与右侧停止/发送列、与输入框边框三者两两不相交（真机 dump 验 bounds）。
-        Row(
-            Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(32.dp)
-                    .shadow(2.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(if (panelExpanded) c.primary.copy(alpha = 0.12f) else c.surfaceVariant)
-                    .border(1.dp, c.outline, CircleShape)
-                    .clickable { panelExpanded = !panelExpanded }
-                    .semantics { contentDescription = "扩展面板" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (panelExpanded) Icons.Outlined.Close else Icons.Outlined.Add,
-                    contentDescription = null,
-                    tint = if (panelExpanded) c.primary else c.secondary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            // 有排队就点个数（用户一眼知道还有几条没发出去；面板里能撤回/编辑）。
-            queueBadgeText(queued.size)?.let { badge ->
-                Spacer(Modifier.width(8.dp))
-                Text(badge, fontSize = 11.sp, color = c.secondary)
-            }
-        }
-        // ui-r16 R5 的输入栏本体：默认只有一行——左=模式键、中=文本域、右=停止（仅执行中）/发送。
+        // ui-r18 T1：＋ 回到输入框行内右侧（文本域与发送列之间），面板走 Popup 悬浮层——展开不推高输入栏。
+        // ui-r16 R5 的输入栏本体：默认只有一行——左=模式键、中=文本域、右=＋ / 停止（仅执行中）/发送。
         Box(Modifier.fillMaxWidth()) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -4097,6 +4067,56 @@ private fun InputBar(
                                 maxLines = 6,
                                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                             )
+                        }
+                    }
+                    // 「＋」入口（ui-r18 T1）：输入框行内右侧 32dp 圆键（不额外占行），面板 Popup 悬浮其上。
+                    // 排队条数叠在它右上角（排队徽标不再单独占一行）。
+                    Box(Modifier.padding(end = 4.dp), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(if (panelExpanded) c.primary.copy(alpha = 0.12f) else Color.Transparent)
+                                .border(1.dp, if (panelExpanded) c.primary else c.outline, CircleShape)
+                                .clickable { panelExpanded = !panelExpanded }
+                                .semantics { contentDescription = "扩展面板" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (panelExpanded) Icons.Outlined.Close else Icons.Outlined.Add,
+                                contentDescription = null,
+                                tint = if (panelExpanded) c.primary else c.secondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        // 有排队就点个数（用户一眼知道还有几条没发出去；面板里能撤回/编辑）。
+                        queueBadgeText(queued.size)?.let { badge ->
+                            Text(
+                                badge,
+                                fontSize = 9.sp,
+                                color = c.warn,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp),
+                            )
+                        }
+                        // 面板 = Popup 悬浮层：相对 ＋ 键向上浮起，不参与 Column 布局（展开不推高输入栏）。
+                        if (panelExpanded) {
+                            val density = LocalDensity.current
+                            val abovePx = with(density) { (40.dp + 8.dp).roundToPx() }
+                            Popup(
+                                alignment = Alignment.BottomEnd,
+                                offset = IntOffset(0, -abovePx),
+                                onDismissRequest = { panelExpanded = false },
+                                properties = PopupProperties(focusable = false),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .widthIn(max = 340.dp)
+                                        .heightIn(max = 380.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                ) {
+                                    plusPanel(Modifier.fillMaxWidth())
+                                }
+                            }
                         }
                     }
                     InputActionColumn(
@@ -4250,15 +4270,17 @@ private fun ComposerPanel(
     queued: List<QueuedMessage>,
     onQueueRemove: (String, Int) -> Unit,
     onQueueEdit: (String, Int, String) -> Unit,
+    /** 外层（ui-r18：Popup 悬浮层）给的限宽/滚动修饰符；面板不再自己撑满整屏宽。 */
+    modifier: Modifier = Modifier,
 ) {
     val c = LocalPiColors.current
     // 「排队」内联展开态（点标题行展开/收起；无消息时行仍可见，点开显示空态文案）。
     var queueExpanded by remember { mutableStateOf(false) }
     Column(
-        Modifier
-            .fillMaxWidth()
+        modifier
             .clip(RoundedCornerShape(18.dp))
             .background(c.surfaceVariant)
+            .border(1.dp, c.outline, RoundedCornerShape(18.dp))
             .padding(vertical = 4.dp)
             .semantics { contentDescription = "扩展面板" },
     ) {
@@ -4488,15 +4510,19 @@ private fun DrawerContent(
     onTogglePinWorkspace: (String) -> Unit,
     onAddWorkspace: () -> Unit,
     onSettings: () -> Unit,
-    onFiles: () -> Unit,
+    /** 排序三档循环（ui-r18 T3）：标题行图标键 → VM 写 prefs 后回流。 */
+    onCycleWorkspaceSort: () -> Unit,
     onListScroll: () -> Unit,
 ) {
     val c = LocalPiColors.current
+    val sortMode = st.workspaceSortMode
     val groups = remember(
-        st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder, st.activeCwd, st.recentCwds,
+        st.sessions, st.workspaces, st.serverWorkspaces, searchQuery, st.home, st.sessionOrder,
+        st.activeCwd, st.recentCwds, st.workspaceSortMode,
     ) {
         buildWorkspaceGroups(
-            st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder, st.activeCwd, st.recentCwds,
+            st.sessions, st.workspaces, st.serverWorkspaces, searchQuery, st.home, st.sessionOrder,
+            st.activeCwd, st.recentCwds, st.workspaceSortMode,
         )
     }
     // ui-r16 R2：每个工作区只给**最新那一条**已完成会话绿点（不追溯）。整张列表算一次，按 id 交给行。
@@ -4667,9 +4693,12 @@ private fun DrawerContent(
             Text("Pi", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
             if (!st.sessionSelection) {
                 Spacer(Modifier.weight(1f))
-                // 抽屉级操作收在三个点里（mobile-r14 #6：只留「文件」）：自动朗读在顶栏，
-                // 导出在会话长按菜单，不再两处重复。
-                DrawerOverflowMenu(onFiles = onFiles)
+                // 抽屉级操作收在三个点里（ui-r18：「服务器设置」从底部整行搬到这里，底部让给会话列表）。
+                DrawerOverflowMenu(
+                    st = st,
+                    onSettings = onSettings,
+                    onServerStatus = { showServerStatus = true },
+                )
             }
         }
         if (st.sessionSelection) {
@@ -4707,12 +4736,33 @@ private fun DrawerContent(
             }
         }
         HorizontalDivider(Modifier.padding(top = 4.dp), color = c.outline)
-        Text(
-            if (searchQuery.isBlank()) "工作区" else "搜索结果",
-            fontSize = 11.sp,
-            color = c.secondary,
-            modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
-        )
+        Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (searchQuery.isBlank()) "工作区" else "搜索结果",
+                fontSize = 11.sp,
+                color = c.secondary,
+            )
+            Spacer(Modifier.weight(1f))
+            // 排序三档（ui-r18 T3）：只在非搜索态出现（搜索按相关度，不写回模式）。
+            if (searchQuery.isBlank()) {
+                Text(sortMode.label, fontSize = 11.sp, color = c.secondary)
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                    onClick = onCycleWorkspaceSort,
+                    modifier = Modifier.size(32.dp).semantics { contentDescription = workspaceSortLabel(sortMode) },
+                ) {
+                    Icon(
+                        Icons.Outlined.SwapVert,
+                        contentDescription = null,
+                        tint = c.secondary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            }
+        }
 
         if (groups.isEmpty() && workspaceMatches.isEmpty()) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -4862,54 +4912,15 @@ private fun DrawerContent(
                 }
             }
         }
-        HorizontalDivider(color = c.outline)
+        // ui-r18 T2：底部整行「服务器设置」删除（底部空间全给会话列表）；入口搬到标题行 ⋮。
+        // 多选态的操作条不在此列（仍保留）。
         if (st.sessionSelection) {
+            HorizontalDivider(color = c.outline)
             SelectionActionBar(
                 onShare = onShareSessions,
                 onDelete = onDeleteSessions,
                 onCancel = onCancelSelection,
             )
-        } else {
-            // 分隔线只要一条：上面的 HorizontalDivider 已经隔开列表与状态行。
-            // 连接状态三色点：绿=已连接且不在检查；黄=检查中/无错但未连上（重连窗口）；红=未连上且有错误。
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable { onSettings() }
-                    .padding(start = 8.dp, end = 20.dp, top = 14.dp, bottom = 14.dp)
-                    .semantics { contentDescription = "服务器设置" },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // 状态点自己的点击：弹状态详情，不进设置页（内层 clickable 消费事件）。
-                Box(
-                    Modifier
-                        .size(24.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { showServerStatus = true }
-                        .semantics { contentDescription = "服务器状态" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(statusColor))
-                }
-                Spacer(Modifier.width(4.dp))
-                Icon(Icons.Outlined.Settings, contentDescription = null, tint = c.secondary, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("服务器设置", fontSize = 13.sp, color = c.secondary)
-                Spacer(Modifier.width(8.dp))
-                // 固定 140dp 上限在特大字下会与左边标签重叠：改成吃剩余宽度、尾部省略
-                Text(
-                    st.baseUrl.removePrefix("http://").removePrefix("https://"),
-                    fontSize = 11.sp,
-                    color = c.secondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                    modifier = Modifier.weight(1f),
-                )
-            }
         }
     }
     if (showServerStatus) {
@@ -4967,14 +4978,18 @@ private fun DrawerAction(label: String, icon: androidx.compose.ui.graphics.vecto
 }
 
 /**
- * 抽屉标题行右侧的 ⋮：只剩「文件」一项（mobile-r14 #6）。
- *
- * 用户口径：「自动朗读」本来就在顶栏有开关，「导出并分享当前会话」在会话长按菜单里有，
- * ⋮ 里再放一遍就是同一个能力三处入口 —— 而且它占的是抽屉最贵的位置。现在只保留
- * 会话工作目录 + 上传目录的文件浏览入口；以后加同类项直接往这里塞，别再往会话列表下面加整行。
+ * 抽屉标题行右侧的 ⋮（ui-r18 T2）：用户口径——「全局三个点里的『文件』已经没有实质性功能，
+ * 把底部的服务器状态设置入口移到这里」。两项：
+ *   1. 服务器设置（leading = 连接状态三色点，尾部 = 主机地址）：点一下进设置页；
+ *   2. 服务器状态：弹现有的状态详情（颜色含义 / token / 最近错误）。
+ *「文件」入口已移除（文件浏览实现保留，但不再有抽屉入口）；附件 / 插件仍从输入栏 ＋ 面板进。
  */
 @Composable
-private fun DrawerOverflowMenu(onFiles: () -> Unit) {
+private fun DrawerOverflowMenu(
+    st: UiState,
+    onSettings: () -> Unit,
+    onServerStatus: () -> Unit,
+) {
     val c = LocalPiColors.current
     var menu by remember { mutableStateOf(false) }
     Box {
@@ -4987,13 +5002,41 @@ private fun DrawerOverflowMenu(onFiles: () -> Unit) {
             )
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            // file-download-r1：当前会话的工作目录 + 上传目录的文件浏览入口
             DropdownMenuItem(
-                text = { Text("文件", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(17.dp)) },
+                text = {
+                    Column {
+                        Text("服务器设置", fontSize = 13.sp)
+                        Text(
+                            st.baseUrl.removePrefix("http://").removePrefix("https://"),
+                            fontSize = 10.sp,
+                            color = c.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                leadingIcon = {
+                    // 连接状态三色点：绿=已连接且不在检查；黄=检查中/未连上但无错；红=未连上且有错。
+                    Box(
+                        Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(serverStatusColor(st, c)),
+                    )
+                },
                 onClick = {
                     menu = false
-                    onFiles()
+                    onSettings()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("服务器状态", fontSize = 13.sp) },
+                leadingIcon = {
+                    Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(17.dp))
+                },
+                onClick = {
+                    menu = false
+                    onServerStatus()
                 },
             )
         }
@@ -5294,11 +5337,13 @@ internal data class WorkspaceGroup(
 private fun buildWorkspaceGroups(
     sessions: List<SessionItem>,
     workspaces: List<Workspace>,
+    serverWorkspaces: List<ServerWorkspace> = emptyList(),
     query: String,
     home: String?,
     sessionOrder: SessionOrderState,
     activeCwd: String,
     recentCwds: List<String>,
+    sortMode: WorkspaceSortMode = WorkspaceSortMode.INTERACTION,
 ): List<WorkspaceGroup> {
     val q = query.trim().lowercase()
     val searching = q.isNotEmpty()
@@ -5349,8 +5394,29 @@ private fun buildWorkspaceGroups(
     }
     val prevGroupOrder = sessionOrder.ids.mapNotNull { cwdOf[it] }.distinct()
     // ui-r16 R4：组间顺序只看用户交互（activeCwd → recentCwds），rank/迟滞不再参与。
+    // ui-r18 T3：三档由纯函数 orderWorkspacePaths 决定（PLAN §1；与网页 model.js 同口径）。
     val interactionOrder = workspaceInteractionOrder(activeCwd, recentCwds, home)
-    val orderedPaths = orderWorkspaceGroups(prevGroupOrder, interactionOrder, groupRanks.keys)
+    val interactionIndex = HashMap<String, Int>(interactionOrder.size)
+    interactionOrder.forEachIndexed { i, path -> if (path !in interactionIndex) interactionIndex[path] = i }
+    // 会话数口径（SIZE 档）：服务端 `sessions` 优先，拿不到用本地行数；绝不 `sessions + live` 求和。
+    val serverCount = HashMap<String, Int>()
+    serverWorkspaces.forEach { ws ->
+        val canonical = canonicalWorkspacePath(ws.path, home).ifBlank { ws.path }
+        if (ws.sessions > (serverCount[canonical] ?: 0)) serverCount[canonical] = ws.sessions
+    }
+    val prevIndex = HashMap<String, Int>(prevGroupOrder.size)
+    prevGroupOrder.forEachIndexed { i, path -> if (path !in prevIndex) prevIndex[path] = i }
+    val sortInputs = groupRanks.keys.map { path ->
+        val localCount = buckets[path].orEmpty().size
+        WorkspaceSortInput(
+            path = path,
+            lastUsedMs = groupRanks.getValue(path),
+            sessionCount = maxOf(serverCount[path] ?: 0, localCount),
+            interactionIndex = interactionIndex[path],
+            previousIndex = prevIndex[path] ?: Int.MAX_VALUE,
+        )
+    }
+    val orderedPaths = orderWorkspacePaths(sortMode, sortInputs)
     val groups = ArrayList<WorkspaceGroup>(orderedPaths.size)
     orderedPaths.forEach { path ->
         if (path == UNCLASSIFIED_WORKSPACE) return@forEach

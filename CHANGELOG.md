@@ -5,6 +5,24 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.27.0 — 2026-12-12（versionCode 50）
+
+**ui-r18：＋ 回到输入框右侧且面板悬浮 / 抽屉 ⋮ 收服务器设置 / 工作区排序三档**
+
+- **T1 ＋ 不再占一条固定栏**：用户真机反馈上一版把「扩展面板」做成输入框上方独立一行 = 白吃高度、挤文字。
+  现在 32dp 圆形 ＋ 键回到输入框行内**右侧**（文本域与停止/发送列之间，不新增行高），面板改走
+  `Popup(alignment = BottomEnd, focusable = false)` 悬浮层（限宽 340dp / 限高 380dp + 滚动）——
+  展开不推高输入栏、不压输入文本；排队条数叠在 ＋ 右上角（不再单独一行）。
+- **T2 抽屉 ⋮ = 服务器设置**：底部整行「服务器设置 + 连接状态点 + 地址」删除（高度还给会话列表），
+  ⋮ 里两项：「服务器设置」（状态点 leading + baseUrl 小字）与「服务器状态」（复用既有详情弹窗）；
+  ⋮ 里原来那项「文件」按用户口径移除（文件浏览实现保留、暂无入口）。
+- **T3 工作区排序三档**：新纯函数 `WorkspaceSort.kt`（`WorkspaceSortMode` 三档：最近活跃 / 客户端交互 /
+  工作区体积；`orderWorkspacePaths`；坏值回落 `interaction`）+ 「工作区」标题行右侧 32dp `SwapVert` 图标键
+  （`contentDescription = 排序：<当前档>`，旁边 11sp 显示当前档）。模式持久化在 prefs `drawerSortMode`；
+  INTERACTION 档复用既有 `orderWorkspaceGroups`，未分类固定最后。与网页 `web/model.js` 同口径（跨端 X7）。
+- **测试**：`WorkspaceSortTest` 13 条；`check-ui.sh` 重写 #9/#64、新增 #71/#72（714 处断言，最大编号 72）；
+  单测 662 / 0 失败、assembleDebug 绿。
+
 ## v0.26.0 — 2026-12-12（versionCode 49）
 
 **ui-r17 用户四条真机反馈（输入栏重叠 / 用量入口 / 抽屉锚点 / 排队消息撤回编辑）**

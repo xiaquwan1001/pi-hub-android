@@ -2338,6 +2338,14 @@ class Prefs(context: Context) {
         get() = p.getStringSet("collapsedWorkspaces", emptySet())?.toSet() ?: emptySet()
         set(v) = p.edit().putStringSet("collapsedWorkspaces", v.toSet()).apply()
 
+    /**
+     * 抽屉工作区排序档（ui-r18 T3）：`recent` / `interaction` / `size`，坏值/缺失回落默认 interaction
+     * （解析与回落口径只走 `workspaceSortModeOf`，不在各处重复）。
+     */
+    var drawerSortMode: String
+        get() = workspaceSortModeOf(p.getString("drawerSortMode", null)).id
+        set(v) = p.edit().putString("drawerSortMode", workspaceSortModeOf(v).id).apply()
+
     /** 输入框草稿（按会话 / 工作区隔离，见 [draftKeyOf]）：key → 正文。 */
     var drafts: Map<String, String>
         get() = decodeDrafts(p.getString("drafts", "") ?: "")
