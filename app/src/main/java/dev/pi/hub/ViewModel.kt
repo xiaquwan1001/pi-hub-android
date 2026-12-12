@@ -566,6 +566,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         models = runCatching { a.models() }.getOrDefault(emptyList()),
                         thinking = runCatching { a.thinking(null) }.getOrNull(),
                         serverVersion = health.optString("version").takeIf { it.isNotBlank() },
+                        protocolVersion = a.protocolVersion(health),
                         // 新服务端：抽屉/新建候选靠它把「手机没打开过但主机上活跃」的工作区带进来。
                         // 旧服务端 404 已在 HubApi.workspaces() 里退化成空表，失败也只静默降级。
                         serverWorkspaces = runCatching { a.workspaces() }.getOrDefault(emptyList()),
@@ -590,6 +591,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         appInfo = it.appInfo.copy(serverVersion = data.serverVersion),
                     )
                 }
+                if (data.protocolVersion > ProtocolGenerated.VERSION) {
+                    _state.update {
+                        it.copy(
+                            warnBanner = "服务端协议版本 ${data.protocolVersion} 比本机（${ProtocolGenerated.VERSION}）新：升级 App 后再用新能力",
+                            warnLevel = BannerLevel.WARN,
+                        )
+                    }
+                }
                 refreshCommands()
                 rememberCwds(data.sessions)
                 seedReadAtIfEmpty(data.sessions)
@@ -609,31 +618,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveConfig(baseUrl: String, token: String, cwd: String) {
+    fun saveConfig(baseUrl: String, token: String) {
         // 端口与地址分开配（用户反馈）：地址里没写端口就套上用「端口」框里那个
         val url = withDefaultPort(normalizeBaseUrl(baseUrl), prefs.defaultPort)
-        // 默认 cwd：`~` 先在客户端展开，再按「必须是绝对路径」校验（与手输对话框同口径）。
-        // 非绝对路径不落盘（保留上一次有效值），免得客户端以为配好了、服务端建会话才报错。
-        val resolvedCwd = resolveHomePath(cwd, _state.value.home).trim()
-        val normalizedCwd = when {
-            resolvedCwd.isEmpty() -> ""
-            resolvedCwd.startsWith("/") -> normalizeCwd(resolvedCwd)
-            else -> prefs.cwd
-        }
         if (prefs.hosts.isEmpty()) {
             // 首次连接（或删光主机后重连）：把这次输入落成第一台 default 主机，多主机列表才有内容。
-            val host = HostProfile(DEFAULT_HOST_ID, labelFromUrl(url), url, normalizedCwd)
+            // 工作目录归主机（PLAN decouple-r3 G9）：首连页不收集，首建档案先为空，之后在主机详情里填。
+            val host = HostProfile(DEFAULT_HOST_ID, labelFromUrl(url), url, cwd = "")
             prefs.hosts = listOf(host)
             prefs.activeHost = host.id
             // 激活主机变了 ⇒ 世代号自增：在途配对 claim / 列表回填必须作废（R3 复核 P2）。
             hostEpoch += 1
             prefs.token = token.trim()
-            prefs.cwd = normalizedCwd
             // 首连页/配对阶段写在 legacy 键上的设备令牌搬进 deviceToken.<id>（幂等）。
             prefs.adoptLegacyDeviceToken(host.id)
         } else {
             prefs.token = token.trim()
-            prefs.cwd = normalizedCwd
         }
         // 刚建出主机时把「启动时没有主机、只能留在 legacy 键里的地址表」搬给它（P2-d，幂等）。
         prefs.migrateLegacyHostAddressesIfNeeded()
@@ -2855,8 +2855,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         // 新会话必须有工作目录：不再静默回退到个人默认路径，空就给明确提示。
+        // 目录归每台主机（PLAN decouple-r3 G9）：提示指向主机详情与抽屉工作区，不再指向「设置里的默认工作目录」。
         if (st0.currentId == null && st0.activeCwd.ifBlank { prefs.cwd }.isBlank()) {
-            _state.update { it.copy(error = "还没有工作目录：先在设置里填默认工作目录，或从抽屉选一个工作区") }
+            _state.update { it.copy(error = "还没有工作目录：先在「设置 → 连接与配对 → 主机详情」里给这台主机填一个，或从抽屉选一个工作区") }
             return
         }
         // 附件元数据留在客户端（mobile-r13 #3）：乐观气泡直接带上去，气泡里画缩略图/chip，
@@ -5097,6 +5098,11 @@ private data class ConnectData(
     val thinking: ThinkingInfo?,
     /** `/v1/health` 的 `version`（「关于」段显示服务端版本）；旧服务端可能没有。 */
     val serverVersion: String? = null,
+    /**
+     * `/v1/health` 的 `protocolVersion`（契约 `negotiation.field`；旧服务端缺字段 = 本机版本）。
+     * 高于本机 [ProtocolGenerated.VERSION] ⇒ 对面契约比 App 新，给一条可操作的升级提示。
+     */
+    val protocolVersion: Int = ProtocolGenerated.VERSION,
     /** `/v1/workspaces` 的聚合结果（旧服务端 404 ⇒ 空表，UI 退化为只靠本地线索）。 */
     val serverWorkspaces: List<ServerWorkspace> = emptyList(),
 )

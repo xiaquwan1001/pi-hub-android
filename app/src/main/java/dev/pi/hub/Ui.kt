@@ -295,17 +295,16 @@ fun AppRoot(vm: AppViewModel) {
                     onSetUpdateInterval = { vm.setUpdateInterval(it) },
                     onOpenUrl = { openUrl(context, it) },
                 )
-                // 首连页只管第一次连（1 个地址 + 配对 + 令牌 + 目录）
+                // 首连页只管第一次连（1 个地址 + 配对 + 令牌）；工作目录归每台主机（设置 → 连接与配对 → 主机详情）
                 !st.configured -> ConnectScreen(
                     initialUrl = st.baseUrl,
                     initialToken = st.token,
-                    initialCwd = st.cwd,
                     checking = st.checking,
                     error = st.error,
                     fontScale = st.fontScale,
                     onSetFontScale = { vm.setFontScale(it) },
                     onSetFontScaleFollow = { vm.setFontScaleFollow(it) },
-                    onConnect = { u, t, c -> vm.saveConfig(u, t, c) },
+                    onConnect = { u, t -> vm.saveConfig(u, t) },
                     pairingState = st.pairingState,
                     deviceId = st.deviceId,
                     deviceName = st.deviceName,
@@ -316,7 +315,6 @@ fun AppRoot(vm: AppViewModel) {
                     versionName = st.appInfo.versionName,
                     onOpenAbout = { vm.openAbout() },
                     onOpenTutorial = { vm.openTutorial() },
-                    home = st.home,
                 )
                 // 设置：首页五类 + 五个二级页（Settings.kt，r13 把地址/配对并成「连接与配对」）；
                 // 本屏含 token ⇒ SettingsScreen 自己设 FLAG_SECURE
@@ -374,13 +372,12 @@ internal fun android.content.Context.findActivity(): android.app.Activity? {
 fun ConnectScreen(
     initialUrl: String,
     initialToken: String,
-    initialCwd: String,
     checking: Boolean,
     error: String?,
     fontScale: String,
     onSetFontScale: (String) -> Unit,
     onSetFontScaleFollow: (Boolean) -> Unit,
-    onConnect: (String, String, String) -> Unit,
+    onConnect: (String, String) -> Unit,
     pairingState: PairingState,
     deviceId: String,
     deviceName: String,
@@ -391,8 +388,6 @@ fun ConnectScreen(
     versionName: String,
     onOpenAbout: () -> Unit,
     onOpenTutorial: () -> Unit,
-    /** 主机 home：默认 cwd 的 `~` 展开与绝对路径校验用。 */
-    home: String? = null,
 ) {
     val c = LocalPiColors.current
     // 这一屏含 token / 服务器地址：截图、录屏、最近任务缩略图都不该带出去（A2-P0-4）。
@@ -405,8 +400,6 @@ fun ConnectScreen(
     // 首连页是「App 的入口」：不拦返回键，保持系统默认（设置页那套在 SettingsScreen 里）。
     var url by rememberSaveable { mutableStateOf(initialUrl.ifBlank { "http://127.0.0.1:6768" }) }
     var token by rememberSaveable { mutableStateOf(initialToken) }
-    // 默认工作目录不再预设个人路径（出厂为空，由用户/工作区决定）
-    var cwd by rememberSaveable { mutableStateOf(initialCwd) }
 
     Column(
         Modifier
@@ -464,7 +457,13 @@ fun ConnectScreen(
             modifier = Modifier.padding(start = 2.dp),
         )
         Spacer(Modifier.height(12.dp))
-        Field("默认工作目录", cwd, { cwd = it }, placeholder = UiCopy.cwd)
+        // 工作目录按主机配：首连页不再有全局目录输入框（PLAN decouple-r3 G9）。
+        Text(
+            "工作目录在「设置 → 连接与配对 → 主机详情」里按主机配，也可以连上后直接从抽屉选一个工作区。",
+            fontSize = 12.sp,
+            color = c.secondary,
+            lineHeight = 17.sp,
+        )
         Spacer(Modifier.height(16.dp))
         FontScaleSection(
             fontScale = fontScale,
@@ -474,12 +473,10 @@ fun ConnectScreen(
         Spacer(Modifier.height(20.dp))
 
         Button(
-            onClick = { onConnect(url, token, cwd) },
+            onClick = { onConnect(url, token) },
             // 已配对设备不靠主令牌也能连：token 空但设备令牌在就行（PLAN §4）。
             enabled = !checking && url.trim().isNotBlank() &&
-                (token.trim().isNotBlank() || pairingState == PairingState.Paired) &&
-                // 默认 cwd 可留空；填了就必须是绝对路径（`~` 先展开，与手输对话框同口径）
-                (cwd.isBlank() || resolveHomePath(cwd, home).trim().startsWith("/")),
+                (token.trim().isNotBlank() || pairingState == PairingState.Paired),
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = c.primary),

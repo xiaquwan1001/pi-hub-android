@@ -22,7 +22,10 @@
 #   行内测速中为 detail.probing、主按钮「保存连接」拆成添加 / 使用最快地址）与 #55（合并页四段顺序 → 三层：
 #   设置首页四分类 → 主机列表 → 主机详情六段）按实装改写，意图不变）+ host-settings-r1 lane F 的 #60
 #   （会话缓存按主机：目录不再扁平 / SessionCache(context, hostId) / historyCache 每取用都按激活主机 /
-#   cacheHostDirName + planLegacyCacheMigration 纯函数 / 数据与缓存页标「当前主机」）= 72 条断言，最大编号 60。
+#   （会话缓存按主机：目录不再扁平 / SessionCache(context, hostId) / historyCache 每取用都按激活主机 /
+#   cacheHostDirName + planLegacyCacheMigration 纯函数 / 数据与缓存页标「当前主机」）+ decouple-r3 的 #61
+#   （首连页去掉全局「默认工作目录」：ConnectScreen 函数体无它、无 cwd 输入、onConnect 两参；
+#   saveConfig 两参 + 首建主机 cwd 空 + 无 prefs.cwd 写点；主机详情仍有「默认工作目录」）= 73 条断言，最大编号 61。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；#1-#39 与 #43-#49 的谓词一字未动。）
 set -uo pipefail
@@ -643,7 +646,7 @@ else
 fi
 
 # ---------- 32 工作区语义（F-1/F-4/F-6） ----------
-#     口径：cwd 先归一化再分组；隐藏有恢复入口；设置页默认 cwd 展开 ~ 且校验绝对路径。
+#     口径：cwd 先归一化再分组；隐藏有恢复入口；主机详情页默认 cwd 展开 ~ 且校验绝对路径。
 missing=""
 WP="$REPO/app/src/main/java/dev/pi/hub/WorkspacePaths.kt"
 WPT="$REPO/app/src/test/java/dev/pi/hub/WorkspacePathsTest.kt"
@@ -654,8 +657,8 @@ grep -qF 'fun unhideWorkspace(path: String)' "$VM" || missing="$missing ViewMode
 grep -qF 'val hiddenWorkspaces: List<String> = emptyList()' "$VM" || missing="$missing UiState:hiddenWorkspaces"
 grep -qF 'onUnhideWorkspace(path)' "$UI" || missing="$missing Ui:取消隐藏入口"
 grep -qF '已隐藏的工作区' "$UI" || missing="$missing Ui:已隐藏工作区块"
-grep -qF 'resolveHomePath(cwd, _state.value.home).trim()' "$VM" || missing="$missing saveConfig:未展开 ~"
-grep -qF 'cwd.isBlank() || resolveHomePath(cwd, home).trim().startsWith("/")' "$UI" || missing="$missing 设置页:未校验绝对路径"
+grep -qF 'resolveHomePath(cwd, _state.value.home).trim()' "$VM" || missing="$missing 主机详情:未展开 ~"
+grep -qF 'cwdText.isBlank() || resolveHomePath(cwdText, home).trim().startsWith("/")' "$UI" || missing="$missing 主机详情:未校验绝对路径"
 for t in '尾斜杠与重复斜杠合并' '点与点点按 POSIX 折叠' '幂等'; do
   grep -qF "$t" "$WPT" || missing="$missing 单测:$t"
 done
@@ -1574,6 +1577,45 @@ if [ -z "$missing" ]; then
   pass "#60 会话缓存按主机（目录带 hostId + historyCache 按激活主机 + legacy 迁移 + 数据与缓存页标当前主机）"
 else
   fail "#60 会话缓存按主机缺:$missing"
+fi
+
+# ---------- #61 decouple-r3 lane A：首连页去掉全局「默认工作目录」（G9） ----------
+#     口径（PLAN .pi/plans/decouple-r3 §1 G9 / §2.4）：路径只存在于每台主机档案。
+#     ① ConnectScreen 函数体（awk 到顶层 `}`）无「默认工作目录」、无 cwd 输入（占位符/状态/Field/校验），
+#        有指向主机详情的说明，且 onConnect 只收 (url, token)（形参与调用点各查一次）；
+#     ② ViewModel.saveConfig 两参定义、首建主机 cwd 为空、体内无 prefs.cwd 写点，空目录提示指向主机详情；
+#     ③ 主机详情页（Settings.kt HostSettingsPage）仍有「默认工作目录」（防误删）。
+#     阴性对照：加回 Field("默认工作目录", …) / 把 saveConfig 改回三参 / 删掉 Settings.kt 的 label 行，各自必红。
+missing=""
+CONNECT_BODY=$(awk '/^fun ConnectScreen\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+[ -n "$CONNECT_BODY" ] || missing="$missing 抽不到 ConnectScreen 函数体"
+grep -qF '默认工作目录' <<< "$CONNECT_BODY" && missing="$missing 首连页还有「默认工作目录」输入框"
+grep -qE 'UiCopy\.cwd' <<< "$CONNECT_BODY" && missing="$missing 首连页还在用 cwd 占位符"
+grep -qF 'var cwd by rememberSaveable' <<< "$CONNECT_BODY" && missing="$missing 首连页还留着 cwd 输入状态"
+grep -qE 'Field\([^)]*cwd' <<< "$CONNECT_BODY" && missing="$missing 首连页还有 cwd 输入 Field"
+grep -qF 'resolveHomePath(' <<< "$CONNECT_BODY" && missing="$missing 首连页还在校验 cwd 绝对路径"
+grep -qF '主机详情' <<< "$CONNECT_BODY" || missing="$missing 首连页没说明目录在主机详情里配"
+grep -qF 'onConnect: (String, String) -> Unit' <<< "$CONNECT_BODY" || missing="$missing onConnect 不是两参"
+grep -qF 'onConnect: (String, String, String)' <<< "$CONNECT_BODY" && missing="$missing onConnect 仍是三参"
+grep -qF 'vm.saveConfig(u, t)' "$UI_MAIN" || missing="$missing 首连页调用点不是 saveConfig(u, t)"
+grep -qF 'vm.saveConfig(u, t, c)' "$UI_MAIN" && missing="$missing 首连页调用点仍是三参"
+grep -qF 'fun saveConfig(baseUrl: String, token: String) {' "$VM" || missing="$missing saveConfig 不是两参定义"
+grep -qF 'fun saveConfig(baseUrl: String, token: String, cwd' "$VM" && missing="$missing saveConfig 还有三参定义"
+SAVE_BODY=$(vm_fn_body saveConfig)
+[ -n "$SAVE_BODY" ] || missing="$missing 抽不到 saveConfig 函数体"
+grep -qF 'HostProfile(DEFAULT_HOST_ID, labelFromUrl(url), url, cwd = "")' <<< "$SAVE_BODY" ||
+  missing="$missing 首建主机的 cwd 不是空（首连页不该再收集目录）"
+code=$(grep -vE '^[[:space:]]*//' <<< "$SAVE_BODY")
+grep -qF 'prefs.cwd =' <<< "$code" && missing="$missing saveConfig 还在写全局 prefs.cwd"
+grep -qF '还没有工作目录：先在「设置 → 连接与配对 → 主机详情」里给这台主机填一个' "$VM" ||
+  missing="$missing 空目录提示没指向主机详情/抽屉工作区"
+SETTINGS_HOST_BODY=$(awk '/^private fun HostSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
+[ -n "$SETTINGS_HOST_BODY" ] || missing="$missing 抽不到 HostSettingsPage 函数体"
+grep -qF 'label = "默认工作目录"' <<< "$SETTINGS_HOST_BODY" || missing="$missing 主机详情没有「默认工作目录」（路径该归主机）"
+if [ -z "$missing" ]; then
+  pass "#61 首连页去全局目录（ConnectScreen 无 cwd 输入 + onConnect 两参 + saveConfig 两参/首建空目录 + 主机详情仍是唯一入口）"
+else
+  fail "#61 首连页去全局目录缺:$missing"
 fi
 
 rm -f "$UI_ALL"
