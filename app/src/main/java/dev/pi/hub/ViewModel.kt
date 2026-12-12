@@ -610,7 +610,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         checking = false,
                         serverOk = false,
-                        error = authHint ?: if (silent) null else (err.message ?: "连接失败"),
+                        // 指纹不匹配是安全事件：silent（自动重连）也必须显形，否则用户只看到「一直连不上」。
+                        error = authHint
+                            ?: (err as? HubTlsPinException)?.message
+                            ?: if (silent) null else (err.message ?: "连接失败"),
                         baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
                     )
                 }
@@ -1155,7 +1158,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         token = token,
                     )
                 }
-                completePairing(claim.deviceId, token, claim.deviceName ?: prefs.deviceName, url, epoch, targetHostId)
+                completePairing(
+                    claim.deviceId, token, claim.deviceName ?: prefs.deviceName, url, epoch, targetHostId,
+                    claim.tlsFingerprint,
+                )
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Exception) {
@@ -1168,6 +1174,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 配对成功之后才落生效地址（§2.7 P0-5）：配对用的地址收进地址表并**真正**连上去
      * （[applyEffectiveAddress] 会重建 api + 重订阅 SSE，不会再出现「地址变了但 api 还是旧的」）。
+     *
+     * [tlsFingerprint] 与 [completePairingFor] 同口径（PLAN tls-pinning-r1 §2）：首连页配对也要把
+     * 指纹落盘（否则第一次从连接页配上的主机永远不 pin），同样只在 [switchedAway] 守卫之后写。
      */
     private suspend fun completePairing(
         deviceId: String,
@@ -1176,6 +1185,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         baseUrl: String,
         epoch: Int,
         targetHostId: String,
+        tlsFingerprint: String? = null,
     ) {
         // 配对是异步的（claim 请求 + 用户可能在等的时候点了另一台「使用」）：世代或目标主机变了就
         // 整份丢弃 —— 否则 A 的地址与配对令牌会被写进 B 的档案（P1-1b，持久且不可撤销）。
@@ -1219,6 +1229,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.deviceToken = deviceToken
         prefs.deviceName = deviceName
         prefs.pairedAt = System.currentTimeMillis()
+        // 指纹跟着凭据一起落（PLAN tls-pinning-r1 §2）：首连页配对同样要 pin，空 = 明文主机不 pin。
+        // 已在 [switchedAway] 守卫之后：在途期间切了主机的那份配对在上面就整份丢弃了。
+        tlsFingerprint?.trim()?.takeIf { it.isNotEmpty() }?.let { prefs.setTlsFingerprint(prefs.activeHost, it) }
         prefs.hostAddresses = addHostAddress(prefs.hostAddresses, baseUrl)
         _state.update {
             it.copy(
@@ -1273,6 +1286,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 在手机上要占两行，也不告诉人下一步做什么——换成中文短句 + 当前地址。
         is java.net.SocketTimeoutException, is java.io.InterruptedIOException ->
             "连不上 ${normalizeBaseUrl(prefs.baseUrl)}：请求超时（确认电脑上 `pi-hub status` 显示在跑、地址里的端口对得上）"
+        // TLS 指纹不符（PLAN tls-pinning-r1 §2）：安全事件，原样透出，绝不进下面的「连不上」截断分支。
+        is HubTlsPinException -> err.message ?: "证书指纹不匹配"
         is java.io.IOException ->
             "连不上 ${normalizeBaseUrl(prefs.baseUrl)}：${err.message?.take(60) ?: "网络错误"}"
         else -> err.message ?: "配对失败"
@@ -1549,7 +1564,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         token = token,
                     )
                 }
-                completePairingFor(hostId, claim.deviceId, token, claim.deviceName ?: prefs.hostDeviceNameOf(hostId), url, epoch)
+                completePairingFor(
+                    hostId, claim.deviceId, token, claim.deviceName ?: prefs.hostDeviceNameOf(hostId), url, epoch,
+                    claim.tlsFingerprint,
+                )
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Exception) {
@@ -1561,6 +1579,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 按主机的配对落盘（串台防线与 [completePairing] 同口径）：写盘前比对世代号与目标主机
      * 是否还在名单里，不等就整份丢弃 —— 绝不让 A 的配对令牌落进 B。
+     *
+     * [tlsFingerprint] = claim 响应里的证书指纹（PLAN tls-pinning-r1 §2），明文主机为 null。写入
+     * **必须**在同一道世代守卫之后：在途期间切了主机就不能把 A 的指纹落给 B。用户主动重新配对
+     * 拿到不同指纹时直接覆盖（那是用户自己换了证书/换了机器，允许更新）。
      */
     private fun completePairingFor(
         hostId: String,
@@ -1569,6 +1591,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         deviceName: String,
         baseUrl: String,
         epoch: Int,
+        tlsFingerprint: String? = null,
     ) {
         if (epoch != hostEpoch || prefs.hosts.none { it.id == hostId }) {
             _state.update {
@@ -1581,6 +1604,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         prefs.saveHostPairing(hostId, deviceId, deviceToken, deviceName, System.currentTimeMillis())
+        tlsFingerprint?.trim()?.takeIf { it.isNotEmpty() }?.let { prefs.setTlsFingerprint(hostId, it) }
         val url = withDefaultPort(normalizeBaseUrl(baseUrl), prefs.defaultPort)
         if (url.isNotBlank()) {
             prefs.setHostAddressesOf(hostId, addHostAddress(prefs.hostAddressesOf(hostId), url))

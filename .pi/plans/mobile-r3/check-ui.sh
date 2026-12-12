@@ -25,7 +25,9 @@
 #   （会话缓存按主机：目录不再扁平 / SessionCache(context, hostId) / historyCache 每取用都按激活主机 /
 #   cacheHostDirName + planLegacyCacheMigration 纯函数 / 数据与缓存页标「当前主机」）+ decouple-r3 的 #61
 #   （首连页去掉全局「默认工作目录」：ConnectScreen 函数体无它、无 cwd 输入、onConnect 两参；
-#   saveConfig 两参 + 首建主机 cwd 空 + 无 prefs.cwd 写点；主机详情仍有「默认工作目录」）= 73 条断言，最大编号 61。
+#   saveConfig 两参 + 首建主机 cwd 空 + 无 prefs.cwd 写点；主机详情仍有「默认工作目录」）+ tls-pinning-r1 lane B 的 #62
+#   （TLS 指纹 pinning：HubApi 装配 CertificatePinner + configFor 带 tlsFingerprint + 两条配对路径都在世代守卫后落盘
+#   + 「证书指纹不匹配」可见报错）= 74 条断言，最大编号 62。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；#1-#39 与 #43-#49 的谓词一字未动。）
 set -uo pipefail
@@ -1616,6 +1618,72 @@ if [ -z "$missing" ]; then
   pass "#61 首连页去全局目录（ConnectScreen 无 cwd 输入 + onConnect 两参 + saveConfig 两参/首建空目录 + 主机详情仍是唯一入口）"
 else
   fail "#61 首连页去全局目录缺:$missing"
+fi
+
+# ---------- #62 tls-pinning-r1 lane B：TLS 指纹 pinning 接进 OkHttp + 配对落盘 ----------
+#     口径（PLAN .pi/plans/tls-pinning-r1 §0/§2）：
+#     ① https 且该主机存了指纹 ⇒ 吐 OkHttp CertificatePinner 钉死；没指纹/http 主机一个不挂（零回归）
+#        —— 装配发生在 HubApi 类体，`pinsFor(` 在它调的 `tlsPinSpecFor(` 体内（**两个 seam 都查**，
+#        删掉任何一边都红）；
+#     ② 指纹只从配对通道来：configFor 把它放给 HubConfig，claim 响应的 tlsFingerprint 配对成功后落盘，
+#        且**必须在世代守卫（epoch != hostEpoch）之后**（用行号比）；
+#     ③ 证书不符 ⇒ 「证书指纹不匹配」可读报错，不得吞成「连接失败」。
+#     **逐函数体 awk**（不用全文件 grep）：函数体写错/删锚点才必红（六组阴性对照见 lane B 报告）。
+TLSPIN_KT="$REPO/app/src/main/java/dev/pi/hub/TlsPin.kt"
+API_KT62="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+VM62="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+# body62 <文件> <函数名>：`fun <名>(` 到函数体收尾的 `}`（顶层函数 `^}` 与类方法 `^    }` 都收，
+# 与 #58/#59 同口径；tlsPinSpecFor 是顶层函数，configFor/completePairingFor 是类方法）。
+body62() {
+  awk -v n="$2" '$0 ~ "^(    )?(private |internal |public )?(suspend |inline )?fun " n "\\(" {b=1} b{print} b && (/^}$/ || /^    }$/){exit}' "$1"
+}
+missing=""
+[ -f "$TLSPIN_KT" ] || missing="$missing 缺 TlsPin.kt"
+if [ -f "$TLSPIN_KT" ]; then
+  grep -qF 'fun toPin(' "$TLSPIN_KT" || missing="$missing TlsPin 缺纯函数 toPin(（指纹归一没了）"
+  grep -qF 'fun pinsFor(' "$TLSPIN_KT" || missing="$missing TlsPin 缺纯函数 pinsFor(（该不该 pin 的判据没了）"
+fi
+# a) 主 client 装配（逐 seam）：HubApi 类体有 CertificatePinner 且走 tlsPinSpecFor；后者体内调 TlsPin.pinsFor
+HUBAPI_BODY=$(awk '/^class HubApi\(/{b=1} b{print} b && /^}$/{exit}' "$API_KT62")
+[ -n "$HUBAPI_BODY" ] || missing="$missing 抽不到 HubApi 类体"
+grep -qF 'CertificatePinner' <<< "$HUBAPI_BODY" || missing="$missing HubApi 类体没挂 CertificatePinner（指纹不参与握手校验）"
+grep -qF 'tlsPinSpecFor(' <<< "$HUBAPI_BODY" || missing="$missing HubApi 类体没走 tlsPinSpecFor(（pin 列表没接线）"
+PIN_BODY=$(body62 "$API_KT62" tlsPinSpecFor)
+[ -n "$PIN_BODY" ] || missing="$missing 抽不到 tlsPinSpecFor 函数体"
+grep -qF 'pinsFor(' <<< "$PIN_BODY" || missing="$missing tlsPinSpecFor 体内没调 TlsPin.pinsFor("
+# b) 指纹随 HubConfig 走（configFor 逐一主机给）：函数体里必须有 `tlsFingerprint =`
+CFG_BODY=$(body62 "$API_KT62" configFor)
+[ -n "$CFG_BODY" ] || missing="$missing 抽不到 configFor 函数体"
+grep -qF 'tlsFingerprint = tlsFingerprint(host.id)' <<< "$CFG_BODY" \
+  || missing="$missing configFor 没把该主机的 tlsFingerprint 填进 HubConfig（永远不 pin）"
+# c) 配对落盘必须在世代守卫之后（行号比，不接受「函数里有就算过」）
+CPF_BODY=$(body62 "$VM62" completePairingFor)
+[ -n "$CPF_BODY" ] || missing="$missing 抽不到 completePairingFor 函数体"
+grep -qF 'setTlsFingerprint(' <<< "$CPF_BODY" || missing="$missing completePairingFor 没落盘指纹（配对拿到的指纹丢了）"
+GUARD_LN=$(grep -nF 'epoch != hostEpoch' <<< "$CPF_BODY" | head -1 | cut -d: -f1)
+WRITE_LN=$(grep -nF 'setTlsFingerprint(' <<< "$CPF_BODY" | head -1 | cut -d: -f1)
+[ -n "$GUARD_LN" ] || missing="$missing completePairingFor 没有世代守卫（在途配对会串台）"
+if [ -n "$GUARD_LN" ] && [ -n "$WRITE_LN" ] && [ "$WRITE_LN" -le "$GUARD_LN" ]; then
+  missing="$missing 指纹写盘在世代守卫之前（guard@$GUARD_LN write@$WRITE_LN：切了主机仍会把 A 的指纹落给 B）"
+fi
+# c2) 首连页配对（claimPairing → completePairing）同样要落盘，且同样在 switchedAway 守卫之后：
+#     这条路径是 Ui.kt `onClaimPairing` 真在用的，不写则第一次装 App 从连接页配上的主机永远不 pin。
+CP_BODY=$(body62 "$VM62" completePairing)
+[ -n "$CP_BODY" ] || missing="$missing 抽不到 completePairing 函数体"
+grep -qF 'setTlsFingerprint(' <<< "$CP_BODY" || missing="$missing completePairing（首连页配对）没落盘指纹"
+SW_LN=$(grep -nF 'if (switchedAway) {' <<< "$CP_BODY" | head -1 | cut -d: -f1)
+CPW_LN=$(grep -nF 'setTlsFingerprint(' <<< "$CP_BODY" | head -1 | cut -d: -f1)
+[ -n "$SW_LN" ] || missing="$missing completePairing 没有 switchedAway 世代守卫（在途配对会串台）"
+if [ -n "$SW_LN" ] && [ -n "$CPW_LN" ] && [ "$CPW_LN" -le "$SW_LN" ]; then
+  missing="$missing 首连页指纹写盘在 switchedAway 守卫之前（guard@$SW_LN write@$CPW_LN）"
+fi
+# d) 可见报错：pinning 失败的文案必须在**异常 message 里**（注释提一句不算数）；
+#    legacy 分支的 `tlsFingerprint = ""` 同理不能给上面的锚点充当替身。
+grep -qF '"证书指纹不匹配：' "$API_KT62" || missing="$missing Api.kt 缺「证书指纹不匹配」报错文案（HubTlsPinException 的 message）"
+if [ -z "$missing" ]; then
+  pass "#62 TLS 指纹 pinning（HubApi 装 CertificatePinner + configFor 带指纹 + 配对写盘在世代守卫之后 + 「证书指纹不匹配」报错）"
+else
+  fail "#62 TLS 指纹 pinning 缺:$missing"
 fi
 
 rm -f "$UI_ALL"

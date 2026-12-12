@@ -33,6 +33,11 @@ data class HubConfig(
     val cwd: String,
     val deviceId: String = "",
     val deviceToken: String = "",
+    /**
+     * 该主机的 TLS 证书指纹（PLAN tls-pinning-r1 §2）：配对响应里的 `AB:CD:…` 原样存，空 = 不 pin
+     * （http 主机 / 公网反代的域名证书）。转换与「要不要 pin」都只走 [TlsPin]，见 [tlsPinSpecFor]。
+     */
+    val tlsFingerprint: String = "",
 )
 
 data class SessionItem(
@@ -270,8 +275,15 @@ data class ExtensionsInfo(
 
 data class ClientIntegrationPoint(val id: String, val name: String, val source: String)
 
-/** `POST /v1/pair/claim` 的返回（PLAN auth-simple §1.2）：服务端只存 token 的 sha256，不回显 token。 */
-data class PairClaimResult(val deviceId: String, val deviceName: String?)
+/**
+ * `POST /v1/pair/claim` 的返回（PLAN auth-simple §1.2）：服务端只存 token 的 sha256，不回显 token。
+ * [tlsFingerprint] = 该主机的证书指纹（PLAN tls-pinning-r1 §2），**仅 TLS 开启时**才有，明文主机是 null。
+ */
+data class PairClaimResult(
+    val deviceId: String,
+    val deviceName: String?,
+    val tlsFingerprint: String? = null,
+)
 
 /** `GET /v1/devices` 的一行（主令牌才能看； revoked 后签名一律 401）。 */
 data class HubDevice(
@@ -484,6 +496,18 @@ class HubHttpException(
 ) : IOException(message)
 
 /**
+ * TLS 指纹 pinning 失败（PLAN tls-pinning-r1 §2）：证书与配对时记下的指纹不符。
+ *
+ * 单独一个 [IOException] 子类是为了**可见报错**：证书不符是安全事件，必须原样透出（[message] 自带
+ * 「证书指纹不匹配」+ 电脑端核对办法），不许被调用方的「连接失败」兜底吞掉。
+ */
+class HubTlsPinException(val host: String, cause: Throwable) : IOException(
+    "证书指纹不匹配：$host 的证书与配对时记录的不一致。可能是中间人，请核对电脑端 `pi-hub token --pair` / " +
+        "/v1/pair/status 显示的指纹",
+    cause,
+)
+
+/**
  * 地址探测的专用客户端：不参与正常请求的重试/长超时口径。
  * 真机教训（V1 实测）：复用共享连接池会捡到 adb reverse / NAT 侧已经半死的 keep-alive 连接，
  * 同一地址连测 4 次有 2 次误报「超时」。探测是廉价请求 ⇒ 池关闭 + 允许一次重连重试。
@@ -508,6 +532,27 @@ private fun probeClient(connect: Long, read: Long, call: Long): OkHttpClient =
 /** 选探测客户端：https 走宽超时档（见 [plainProbeClient] 的注释）。 */
 private fun probeClientFor(url: String): OkHttpClient =
     if (url.startsWith("https://", ignoreCase = true)) httpsProbeClient else plainProbeClient
+
+/**
+ * 主客户端该挂的 pin（PLAN tls-pinning-r1 §2）：`主机名 to pin 列表`；`null` = 什么都不挂。
+ *
+ * 三种不挂：http 主机（自签只在 TLS 下有意义）、该主机没存指纹、指纹解析不出来 —— 它们全部走
+ * 系统信任链，与改动前行为一致（零回归）。地址解析不出主机名时也不挂（宁可不 pin 也不能
+ * 拿空串去匹配）。纯函数：不碰 OkHttp，单测见 `TlsPinWiringTest`。
+ */
+internal fun tlsPinSpecFor(cfg: HubConfig): Pair<String, List<String>>? {
+    val pins = TlsPin.pinsFor(cfg.baseUrl, listOf(cfg.tlsFingerprint))
+    if (pins.isEmpty()) return null
+    val host = runCatching { java.net.URL(cfg.baseUrl).host }.getOrNull()
+    if (host.isNullOrBlank()) return null
+    return host to pins
+}
+
+/** pinning 失败的统一出口：把 OkHttp 的 `SSLPeerUnverifiedException` 折成可见的 [HubTlsPinException]。 */
+private fun tlsPinError(url: String, cause: Throwable): HubTlsPinException {
+    val host = runCatching { java.net.URL(url).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: url
+    return HubTlsPinException(host, cause)
+}
 
 /**
  * 多地址测速（PLAN ui-r10 F1）：对每个地址并发 `GET {url}/v1/health`，记录毫秒数或判不可达。
@@ -564,6 +609,15 @@ class HubApi(@Volatile var cfg: HubConfig) {
         .readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        // 该主机存了指纹且是 https ⇒ 钉死证书（PLAN tls-pinning-r1 §2）。没指纹/http 一台不挂，
+        // 于是 httpPrompt / httpDownload / SSE 的 `http.newBuilder()` 全部自动继承同一份 pin 装配。
+        .apply {
+            tlsPinSpecFor(cfg)?.let { (host, pins) ->
+                certificatePinner(
+                    okhttp3.CertificatePinner.Builder().apply { pins.forEach { add(host, it) } }.build(),
+                )
+            }
+        }
         .build()
 
     /** `prompt` 专用：服务端会一直等到这轮跑完（最长 5 min），主客户端的 60 s 不够。 */
@@ -594,14 +648,18 @@ class HubApi(@Volatile var cfg: HubConfig) {
         return b.build()
     }
 
-    private fun execute(request: Request, client: OkHttpClient = http): JSONObject {
-        client.newCall(request).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            val obj = runCatching { JSONObject(text) }.getOrNull()
-            if (!resp.isSuccessful) throw httpError(resp.code, text)
-            return obj ?: JSONObject()
+    private fun execute(request: Request, client: OkHttpClient = http): JSONObject =
+        try {
+            client.newCall(request).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                val obj = runCatching { JSONObject(text) }.getOrNull()
+                if (!resp.isSuccessful) throw httpError(resp.code, text)
+                obj ?: JSONObject()
+            }
+        } catch (err: javax.net.ssl.SSLPeerUnverifiedException) {
+            // 证书不符是安全事件：必须原样透出（[HubTlsPinException] 的 message 自带核对办法）。
+            throw tlsPinError(cfg.baseUrl, err)
         }
-    }
 
     fun health(): JSONObject = execute(req("/v1/health"))
 
@@ -830,7 +888,12 @@ class HubApi(@Volatile var cfg: HubConfig) {
         val obj = execute(req("/v1/pair/claim", "POST", body))
         val deviceId = obj.optString("deviceId")
         if (deviceId.isBlank()) throw IOException("配对成功但服务端没回 deviceId，请重试")
-        return PairClaimResult(deviceId = deviceId, deviceName = obj.optStringOrNull("deviceName"))
+        return PairClaimResult(
+            deviceId = deviceId,
+            deviceName = obj.optStringOrNull("deviceName"),
+            // TLS 开启时才有（PLAN tls-pinning-r1 §2）：落盘后该主机就走 CertificatePinner。
+            tlsFingerprint = obj.optStringOrNull("tlsFingerprint"),
+        )
     }
 
     /** `GET /v1/devices`（要主令牌）：已配对设备列表， revoked=true 表示已吐。 */
@@ -1624,6 +1687,9 @@ class HubApi(@Volatile var cfg: HubConfig) {
                     }
                 }
             }
+        } catch (err: javax.net.ssl.SSLPeerUnverifiedException) {
+            // SSE 有自己的 Call（要清 callTimeout）走不到 execute()：同样的 pin 失败口径在这里补上。
+            throw tlsPinError(cfg.baseUrl, err)
         } finally {
             // 正常断开也要走：把阻塞中的 Call 一并 cancel，socket/IO 线程不会留在后台（A2-P0-1）。
             call.cancel()
@@ -2043,7 +2109,20 @@ class Prefs(context: Context) {
         secrets.write(PrefsKeys.scoped("deviceToken", hostId), deviceToken.trim())
     }
 
-    /** 解除配对：只清这一台的三键 + 设备令牌（主令牌保留：那是「高级/回退」手工填的）。 */
+    /**
+     * 该主机的 TLS 证书指纹（PLAN tls-pinning-r1 §2）：键 `tlsFingerprint.<id>`，服务端 `AB:CD:…` 原样存，
+     * 空 = 该主机不 pin（没走 TLS / 公网反代）。指纹是公开值，不加密。
+     */
+    fun tlsFingerprint(hostId: String): String =
+        p.getString(PrefsKeys.scoped("tlsFingerprint", hostId), "") ?: ""
+
+    /** 写该主机的 TLS 指纹（配对成功时由调用方给；非配对路径不改，见 PLAN §2「指纹变更」）。 */
+    fun setTlsFingerprint(hostId: String, raw: String) {
+        if (hostId.isBlank()) return
+        p.edit().putString(PrefsKeys.scoped("tlsFingerprint", hostId), raw.trim()).apply()
+    }
+
+    /** 解除配对：只清这一台的三键 + TLS 指纹 + 设备令牌（主令牌保留：那是「高级/回退」手工填的）。 */
     fun clearHostPairing(hostId: String) {
         if (hostId.isBlank()) return
         clearHostIdentity(hostId)
@@ -2321,6 +2400,7 @@ class Prefs(context: Context) {
                 cwd = host.cwd.trim(),
                 deviceId = hostDeviceIdOf(host.id).trim(),
                 deviceToken = device,
+                tlsFingerprint = tlsFingerprint(host.id),
             )
         }
         // legacy 无主机分支（首次连接页）：一台主机都没有 ⇒ 五项都还是单主机时代的全局键。
@@ -2331,6 +2411,9 @@ class Prefs(context: Context) {
             cwd = cwd.trim(),
             deviceId = deviceId.trim(),
             deviceToken = legacyDevice,
+            // legacy 分支只在「一台主机都没有」时走到 ⇒ 没有主机身份就没有指纹键，不 pin。
+            // 有主机时 `config()` 走的是上面那支（`configFor(activeHost.id)`），指纹在那里填。
+            tlsFingerprint = "",
         )
     }
 
@@ -2370,14 +2453,16 @@ class Prefs(context: Context) {
     }
 
     /**
-     * 清一台主机的身份三键（R13-1）；键形与 [identityKey] 一致（`<base>.<hostId>`）。
+     * 清一台主机的身份三键（R13-1）与 TLS 指纹（tls-pinning-r1）；键形与 [identityKey] 一致（`<base>.<hostId>`）。
      * 只动这台主机的 scoped 键：legacy `<base>` 不删（回退旧 APK 仍可用）。
+     * 解除配对与删主机都走这里，所以指纹跟着配对凭据一起消失（不会再钉一台已忘记的主机）。
      */
     fun clearHostIdentity(id: String) {
         p.edit()
             .remove("deviceId.${id}")
             .remove("deviceName.${id}")
             .remove("pairedAt.${id}")
+            .remove(PrefsKeys.scoped("tlsFingerprint", id))
             .apply()
     }
 
