@@ -1,0 +1,1316 @@
+{
+  "protocolVersion": 1,
+  "sha256": "a061d690a6a8af6e4e7ac2522da5fc323395ed9619e806992e4477353c1e3017",
+  "fixtures": [
+    {
+      "path": "connection/comment-ping.json",
+      "frame": "comment",
+      "event": "",
+      "data": null,
+      "why": "每 15 s 一帧的 `: ping` 注释帧：浏览器 EventSource 不交付注释，安卓按行自解；data 帧心跳（type=heartbeat）与它并存"
+    },
+    {
+      "path": "connection/gap.json",
+      "frame": "gap",
+      "data": {
+        "type": "gap",
+        "epoch": "abc-1",
+        "since": 1500,
+        "oldestSeq": 1801,
+        "latestSeq": 2400,
+        "ts": 1765533600000
+      },
+      "why": "since 落在环形缓冲已滚掉的区间（或超前已发 seq）时的缺口帧：先 gap 再 live，客户端须把游标置为 latestSeq 并全量重拉历史"
+    },
+    {
+      "path": "connection/live.json",
+      "frame": "live",
+      "data": {
+        "type": "live",
+        "since": 2400,
+        "ts": 1765533600000,
+        "epoch": "abc-1"
+      },
+      "why": "连接建立/重连后的权威边界帧：无 id: 行、不占 seq；之前都是回放，epoch 变则客户端游标归零"
+    },
+    {
+      "path": "errors/admin_requires_token.json",
+      "http": 403,
+      "body": {
+        "error": "admin 面只收主令牌或设备令牌",
+        "code": "admin_requires_token"
+      }
+    },
+    {
+      "path": "errors/already_approved.json",
+      "http": 409,
+      "body": {
+        "error": "该配对请求已经批准过了",
+        "code": "already_approved"
+      }
+    },
+    {
+      "path": "errors/already_denied.json",
+      "http": 409,
+      "body": {
+        "error": "该配对请求已经拒绝过了",
+        "code": "already_denied"
+      }
+    },
+    {
+      "path": "errors/ambiguous_device.json",
+      "http": 409,
+      "body": {
+        "error": "设备令牌匹配到多台设备，请先解绑",
+        "code": "ambiguous_device"
+      }
+    },
+    {
+      "path": "errors/attached_read_only.json",
+      "http": 403,
+      "body": {
+        "error": "attach 模式的会话只读",
+        "code": "attached_read_only"
+      }
+    },
+    {
+      "path": "errors/bad_signature.json",
+      "http": 401,
+      "body": {
+        "error": "设备签名校验失败",
+        "code": "bad_signature"
+      }
+    },
+    {
+      "path": "errors/bad_totp.json",
+      "http": 401,
+      "body": {
+        "error": "动态码缺失或错误",
+        "code": "bad_totp"
+      }
+    },
+    {
+      "path": "errors/boot_config_invalid.json",
+      "http": null,
+      "body": {
+        "error": "开机预约配置不可解析",
+        "code": "boot_config_invalid"
+      }
+    },
+    {
+      "path": "errors/brief_too_large.json",
+      "http": 400,
+      "body": {
+        "error": "交接 brief 太长",
+        "code": "brief_too_large"
+      }
+    },
+    {
+      "path": "errors/brief_too_short.json",
+      "http": 400,
+      "body": {
+        "error": "交接 brief 太短",
+        "code": "brief_too_short"
+      }
+    },
+    {
+      "path": "errors/busy.json",
+      "http": 409,
+      "body": {
+        "error": "会话正忙，稍后再试",
+        "code": "busy"
+      }
+    },
+    {
+      "path": "errors/code_exhausted.json",
+      "http": 503,
+      "body": {
+        "error": "一次性登录码已用完，稍后再签",
+        "code": "code_exhausted"
+      }
+    },
+    {
+      "path": "errors/code_expired.json",
+      "http": 410,
+      "body": {
+        "error": "一次性码已过期",
+        "code": "code_expired"
+      }
+    },
+    {
+      "path": "errors/code_locked.json",
+      "http": 429,
+      "body": {
+        "error": "尝试过于频繁，请稍后再试",
+        "code": "code_locked"
+      }
+    },
+    {
+      "path": "errors/code_used.json",
+      "http": 410,
+      "body": {
+        "error": "一次性码已经用过",
+        "code": "code_used"
+      }
+    },
+    {
+      "path": "errors/compact_unavailable.json",
+      "http": 409,
+      "body": {
+        "error": "该会话当前不支持压缩",
+        "code": "compact_unavailable"
+      }
+    },
+    {
+      "path": "errors/csrf.json",
+      "http": 403,
+      "body": {
+        "error": "缺少 x-pi-csrf 或与 cookie 不匹配",
+        "code": "csrf"
+      }
+    },
+    {
+      "path": "errors/cwd_missing.json",
+      "http": 400,
+      "body": {
+        "error": "交接的工作目录不存在或未给",
+        "code": "cwd_missing"
+      }
+    },
+    {
+      "path": "errors/device_revoked.json",
+      "http": 401,
+      "body": {
+        "error": "设备已被吊销",
+        "code": "device_revoked"
+      }
+    },
+    {
+      "path": "errors/devices_file_corrupt.json",
+      "http": 500,
+      "body": {
+        "error": "设备表损坏，无法读取",
+        "code": "devices_file_corrupt"
+      }
+    },
+    {
+      "path": "errors/empty_message.json",
+      "http": 400,
+      "body": {
+        "error": "消息内容为空",
+        "code": "empty_message"
+      }
+    },
+    {
+      "path": "errors/file_not_found.json",
+      "http": 404,
+      "body": {
+        "error": "文件不存在",
+        "code": "file_not_found"
+      }
+    },
+    {
+      "path": "errors/follow_up_rejected.json",
+      "http": 409,
+      "body": {
+        "error": "跟进消息被拒（会话已关闭或正忙）",
+        "code": "follow_up_rejected"
+      }
+    },
+    {
+      "path": "errors/from_not_found.json",
+      "http": 404,
+      "body": {
+        "error": "来源会话不存在",
+        "code": "from_not_found"
+      }
+    },
+    {
+      "path": "errors/invalid_before.json",
+      "http": 400,
+      "body": {
+        "error": "before 游标不合法",
+        "code": "invalid_before"
+      }
+    },
+    {
+      "path": "errors/invalid_code.json",
+      "http": 400,
+      "body": {
+        "error": "一次性码不合法",
+        "code": "invalid_code"
+      }
+    },
+    {
+      "path": "errors/invalid_command_args.json",
+      "http": 400,
+      "body": {
+        "error": "命令参数不合法",
+        "code": "invalid_command_args"
+      }
+    },
+    {
+      "path": "errors/invalid_command_text.json",
+      "http": 400,
+      "body": {
+        "error": "命令文本不合法",
+        "code": "invalid_command_text"
+      }
+    },
+    {
+      "path": "errors/invalid_confirm.json",
+      "http": 400,
+      "body": {
+        "error": "确认参数不合法",
+        "code": "invalid_confirm"
+      }
+    },
+    {
+      "path": "errors/invalid_device.json",
+      "http": 400,
+      "body": {
+        "error": "设备参数不合法",
+        "code": "invalid_device"
+      }
+    },
+    {
+      "path": "errors/invalid_dir.json",
+      "http": 400,
+      "body": {
+        "error": "目录参数不合法",
+        "code": "invalid_dir"
+      }
+    },
+    {
+      "path": "errors/invalid_limit.json",
+      "http": 400,
+      "body": {
+        "error": "limit 不在允许范围",
+        "code": "invalid_limit"
+      }
+    },
+    {
+      "path": "errors/invalid_max_live.json",
+      "http": 400,
+      "body": {
+        "error": "maxLive 不在允许范围",
+        "code": "invalid_max_live"
+      }
+    },
+    {
+      "path": "errors/invalid_mode.json",
+      "http": 400,
+      "body": {
+        "error": "mode 取值不合法",
+        "code": "invalid_mode"
+      }
+    },
+    {
+      "path": "errors/invalid_name.json",
+      "http": 400,
+      "body": {
+        "error": "名字不合法",
+        "code": "invalid_name"
+      }
+    },
+    {
+      "path": "errors/invalid_pair_id.json",
+      "http": 400,
+      "body": {
+        "error": "配对请求 id 不合法",
+        "code": "invalid_pair_id"
+      }
+    },
+    {
+      "path": "errors/invalid_platform.json",
+      "http": 400,
+      "body": {
+        "error": "platform 取值不合法",
+        "code": "invalid_platform"
+      }
+    },
+    {
+      "path": "errors/invalid_public_key.json",
+      "http": 400,
+      "body": {
+        "error": "公钥不合法",
+        "code": "invalid_public_key"
+      }
+    },
+    {
+      "path": "errors/invalid_root.json",
+      "http": 400,
+      "body": {
+        "error": "root 参数不合法",
+        "code": "invalid_root"
+      }
+    },
+    {
+      "path": "errors/invalid_session.json",
+      "http": 400,
+      "body": {
+        "error": "会话 id 不合法",
+        "code": "invalid_session"
+      }
+    },
+    {
+      "path": "errors/invalid_session_id.json",
+      "http": 400,
+      "body": {
+        "error": "会话 id 不合法",
+        "code": "invalid_session_id"
+      }
+    },
+    {
+      "path": "errors/invalid_session_ttl.json",
+      "http": 400,
+      "body": {
+        "error": "会话 TTL 不在允许范围",
+        "code": "invalid_session_ttl"
+      }
+    },
+    {
+      "path": "errors/invalid_setting.json",
+      "http": 400,
+      "body": {
+        "error": "设置项不合法",
+        "code": "invalid_setting"
+      }
+    },
+    {
+      "path": "errors/invalid_settings.json",
+      "http": 400,
+      "body": {
+        "error": "设置体不合法",
+        "code": "invalid_settings"
+      }
+    },
+    {
+      "path": "errors/invalid_streaming_behavior.json",
+      "http": 400,
+      "body": {
+        "error": "streamingBehavior 取值不合法",
+        "code": "invalid_streaming_behavior"
+      }
+    },
+    {
+      "path": "errors/invalid_token.json",
+      "http": 401,
+      "body": {
+        "error": "令牌不正确",
+        "code": "invalid_token"
+      }
+    },
+    {
+      "path": "errors/ip_not_allowed.json",
+      "http": 403,
+      "body": {
+        "error": "来源 IP 不在允许列表",
+        "code": "ip_not_allowed"
+      }
+    },
+    {
+      "path": "errors/local_only.json",
+      "http": 403,
+      "body": {
+        "error": "该接口只接受本机请求",
+        "code": "local_only"
+      }
+    },
+    {
+      "path": "errors/native_command_not_implemented.json",
+      "http": 500,
+      "body": {
+        "error": "原生命令尚未实现",
+        "code": "native_command_not_implemented"
+      }
+    },
+    {
+      "path": "errors/no_route.json",
+      "http": 404,
+      "body": {
+        "error": "没有这条路由",
+        "code": "no_route"
+      }
+    },
+    {
+      "path": "errors/not_a_dir.json",
+      "http": 404,
+      "body": {
+        "error": "该路径不是目录",
+        "code": "not_a_dir"
+      }
+    },
+    {
+      "path": "errors/not_a_file.json",
+      "http": 404,
+      "body": {
+        "error": "该路径不是文件",
+        "code": "not_a_file"
+      }
+    },
+    {
+      "path": "errors/not_live.json",
+      "http": 404,
+      "body": {
+        "error": "实时会话不存在或已退出",
+        "code": "not_live"
+      }
+    },
+    {
+      "path": "errors/nothing_to_export.json",
+      "http": 409,
+      "body": {
+        "error": "该会话没有可导出的内容",
+        "code": "nothing_to_export"
+      }
+    },
+    {
+      "path": "errors/old_busy.json",
+      "http": 409,
+      "body": {
+        "error": "会话已关闭",
+        "code": "old_busy"
+      }
+    },
+    {
+      "path": "errors/pair_code_exhausted.json",
+      "http": 503,
+      "body": {
+        "error": "配对码池已耗尽",
+        "code": "pair_code_exhausted"
+      }
+    },
+    {
+      "path": "errors/pair_expired.json",
+      "http": 410,
+      "body": {
+        "error": "配对请求已过期",
+        "code": "pair_expired"
+      }
+    },
+    {
+      "path": "errors/pair_queue_full.json",
+      "http": 429,
+      "body": {
+        "error": "配对队列已满",
+        "code": "pair_queue_full"
+      }
+    },
+    {
+      "path": "errors/pair_token_expired.json",
+      "http": 410,
+      "body": {
+        "error": "配对令牌已过期",
+        "code": "pair_token_expired"
+      }
+    },
+    {
+      "path": "errors/path_not_allowed.json",
+      "http": 403,
+      "body": {
+        "error": "路径不在允许范围",
+        "code": "path_not_allowed"
+      }
+    },
+    {
+      "path": "errors/pi_stdin_closed.json",
+      "http": 500,
+      "body": {
+        "error": "pi 的标准输入已关闭",
+        "code": "pi_stdin_closed"
+      }
+    },
+    {
+      "path": "errors/primary_token_required.json",
+      "http": 403,
+      "body": {
+        "error": "该接口需要主令牌",
+        "code": "primary_token_required"
+      }
+    },
+    {
+      "path": "errors/prompt_rejected.json",
+      "http": 409,
+      "body": {
+        "error": "prompt 被拒（会话已关闭或正忙）",
+        "code": "prompt_rejected"
+      }
+    },
+    {
+      "path": "errors/rate_limited.json",
+      "http": 429,
+      "body": {
+        "error": "请求过于频繁",
+        "code": "rate_limited"
+      }
+    },
+    {
+      "path": "errors/replay.json",
+      "http": 401,
+      "body": {
+        "error": "请求重放（签名已被用过）",
+        "code": "replay"
+      }
+    },
+    {
+      "path": "errors/same_session.json",
+      "http": 409,
+      "body": {
+        "error": "来源与会话相同",
+        "code": "same_session"
+      }
+    },
+    {
+      "path": "errors/self_update_disabled.json",
+      "http": 403,
+      "body": {
+        "error": "本机未开启自更新",
+        "code": "self_update_disabled"
+      }
+    },
+    {
+      "path": "errors/session_closed.json",
+      "http": 409,
+      "body": {
+        "error": "会话已关闭",
+        "code": "session_closed"
+      }
+    },
+    {
+      "path": "errors/session_files_disabled.json",
+      "http": 403,
+      "body": {
+        "error": "该会话未开启文件能力",
+        "code": "session_files_disabled"
+      }
+    },
+    {
+      "path": "errors/session_files_require_token.json",
+      "http": 403,
+      "body": {
+        "error": "文件能力需要会话令牌",
+        "code": "session_files_require_token"
+      }
+    },
+    {
+      "path": "errors/session_locked.json",
+      "http": 409,
+      "body": {
+        "error": "会话已被锁定",
+        "code": "session_locked"
+      }
+    },
+    {
+      "path": "errors/session_not_found.json",
+      "http": 404,
+      "body": {
+        "error": "会话不存在",
+        "code": "session_not_found"
+      }
+    },
+    {
+      "path": "errors/session_required.json",
+      "http": 400,
+      "body": {
+        "error": "缺少会话 id",
+        "code": "session_required"
+      }
+    },
+    {
+      "path": "errors/session_token_forbidden.json",
+      "http": 403,
+      "body": {
+        "error": "会话令牌越权",
+        "code": "session_token_forbidden"
+      }
+    },
+    {
+      "path": "errors/spawn_failed.json",
+      "http": 500,
+      "body": {
+        "error": "拉起 pi 失败",
+        "code": "spawn_failed"
+      }
+    },
+    {
+      "path": "errors/stale_cursor.json",
+      "http": 409,
+      "body": {
+        "error": "游标已过期",
+        "code": "stale_cursor"
+      }
+    },
+    {
+      "path": "errors/stale_history_cursor.json",
+      "http": 409,
+      "body": {
+        "error": "历史游标已过期",
+        "code": "stale_history_cursor"
+      }
+    },
+    {
+      "path": "errors/stale_timestamp.json",
+      "http": 401,
+      "body": {
+        "error": "请求时间戳超出允许窗口",
+        "code": "stale_timestamp"
+      }
+    },
+    {
+      "path": "errors/too_many_attempts.json",
+      "http": 429,
+      "body": {
+        "error": "尝试次数过多",
+        "code": "too_many_attempts"
+      }
+    },
+    {
+      "path": "errors/too_many_codes.json",
+      "http": 429,
+      "body": {
+        "error": "一次性码申请次数过多",
+        "code": "too_many_codes"
+      }
+    },
+    {
+      "path": "errors/too_many_live.json",
+      "http": 429,
+      "body": {
+        "error": "同时存活的会话已达上限",
+        "code": "too_many_live"
+      }
+    },
+    {
+      "path": "errors/unauthorized.json",
+      "http": 401,
+      "body": {
+        "error": "未认证",
+        "code": "unauthorized"
+      }
+    },
+    {
+      "path": "errors/unknown_anchor.json",
+      "http": null,
+      "body": {
+        "error": "找不到锚点条目",
+        "code": "unknown_anchor"
+      }
+    },
+    {
+      "path": "errors/unknown_device.json",
+      "http": 404,
+      "body": {
+        "error": "设备不存在",
+        "code": "unknown_device"
+      }
+    },
+    {
+      "path": "errors/unknown_entry.json",
+      "http": 404,
+      "body": {
+        "error": "条目不存在",
+        "code": "unknown_entry"
+      }
+    },
+    {
+      "path": "errors/unknown_native_command.json",
+      "http": 400,
+      "body": {
+        "error": "原生命令未知",
+        "code": "unknown_native_command"
+      }
+    },
+    {
+      "path": "errors/unknown_pair.json",
+      "http": 404,
+      "body": {
+        "error": "配对请求不存在",
+        "code": "unknown_pair"
+      }
+    },
+    {
+      "path": "errors/unknown_pair_code.json",
+      "http": 404,
+      "body": {
+        "error": "配对码不存在",
+        "code": "unknown_pair_code"
+      }
+    },
+    {
+      "path": "errors/unknown_restart_id.json",
+      "http": 404,
+      "body": {
+        "error": "重启任务不存在",
+        "code": "unknown_restart_id"
+      }
+    },
+    {
+      "path": "errors/unknown_session.json",
+      "http": 404,
+      "body": {
+        "error": "会话不存在",
+        "code": "unknown_session"
+      }
+    },
+    {
+      "path": "errors/unknown_ui_request.json",
+      "http": 409,
+      "body": {
+        "error": "UI 请求不存在或已超时",
+        "code": "unknown_ui_request"
+      }
+    },
+    {
+      "path": "errors/unknown_update_id.json",
+      "http": 404,
+      "body": {
+        "error": "更新任务不存在",
+        "code": "unknown_update_id"
+      }
+    },
+    {
+      "path": "errors/unsupported_native_command.json",
+      "http": 400,
+      "body": {
+        "error": "该平台不支持这条原生命令",
+        "code": "unsupported_native_command"
+      }
+    },
+    {
+      "path": "errors/web_disabled.json",
+      "http": 404,
+      "body": {
+        "error": "网页端已关闭",
+        "code": "web_disabled"
+      }
+    },
+    {
+      "path": "sse/assistant_message.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "assistant_message",
+        "text": "契约已经抽出来了。",
+        "thinking": "先确认 events[] 有没有漏",
+        "ts": "2026-12-12T10:00:00.000Z",
+        "stopReason": "stop",
+        "usage": {
+          "input": 1200,
+          "output": 340,
+          "cacheRead": 800,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 2340,
+          "cost": {
+            "total": 0.0021
+          }
+        },
+        "model": "deepseek-chat",
+        "provider": "deepseek",
+        "durationMs": 3120,
+        "turnIndex": 1,
+        "messageIndex": 2,
+        "blockIndex": null
+      }
+    },
+    {
+      "path": "sse/assistant_start.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "assistant_start",
+        "ts": "2026-12-12T10:00:00.000Z",
+        "turnIndex": 1,
+        "messageIndex": 2,
+        "blockIndex": null
+      }
+    },
+    {
+      "path": "sse/closed.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "closed",
+        "reason": "process exited（code=0）"
+      }
+    },
+    {
+      "path": "sse/compaction_end.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "compaction_end",
+        "aborted": false,
+        "tokensBefore": 180000,
+        "estimatedTokensAfter": 42000,
+        "firstKeptEntryId": "entry_0100",
+        "willRetry": false,
+        "errorMessage": null
+      }
+    },
+    {
+      "path": "sse/entry_appended.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "entry_appended",
+        "entry": {
+          "type": "custom",
+          "id": "entry_0201",
+          "customType": "pi-note",
+          "data": {
+            "text": "扩展记的一条"
+          }
+        }
+      }
+    },
+    {
+      "path": "sse/error.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "error",
+        "message": "stdout buffer overflow, dropped"
+      }
+    },
+    {
+      "path": "sse/extension_error.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "extension_error",
+        "extensionPath": "/home/u/.pi/agent/extensions/demo.ts",
+        "event": "tool_call",
+        "error": "TypeError: cannot read properties of undefined"
+      }
+    },
+    {
+      "path": "sse/forked.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "forked",
+        "from": "sess_p",
+        "session": {
+          "id": "sess_01h",
+          "cwd": "/home/u/work",
+          "name": "协议解耦",
+          "firstUserText": "把协议抽成契约",
+          "model": "deepseek-chat",
+          "status": "idle",
+          "ready": true,
+          "isStreaming": false,
+          "isCompacting": false,
+          "sessionFile": "/home/u/.pi/agent/sessions/sess_01h.jsonl",
+          "pid": 4242,
+          "startedAt": "2026-12-12T10:00:00.000Z",
+          "lastActivity": "2026-12-12T10:00:00.000Z",
+          "mode": "attached",
+          "ownerPid": 4242
+        }
+      }
+    },
+    {
+      "path": "sse/gap.json",
+      "frame": "gap",
+      "event": "",
+      "data": {
+        "type": "gap",
+        "epoch": "abc-1",
+        "since": 1500,
+        "oldestSeq": 1801,
+        "latestSeq": 2400,
+        "ts": 1765533600000
+      }
+    },
+    {
+      "path": "sse/heartbeat.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "heartbeat",
+        "ts": 1765533600000
+      }
+    },
+    {
+      "path": "sse/live.json",
+      "frame": "live",
+      "event": "",
+      "data": {
+        "type": "live",
+        "since": 2400,
+        "ts": 1765533600000,
+        "epoch": "abc-1"
+      }
+    },
+    {
+      "path": "sse/queue.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "queue",
+        "steering": [
+          "先别改测试"
+        ],
+        "followUp": [
+          "跑一遍门"
+        ]
+      }
+    },
+    {
+      "path": "sse/ready.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "ready",
+        "session": {
+          "id": "sess_01h",
+          "cwd": "/home/u/work",
+          "name": "协议解耦",
+          "firstUserText": "把协议抽成契约",
+          "model": "deepseek-chat",
+          "status": "idle",
+          "ready": true,
+          "isStreaming": false,
+          "isCompacting": false,
+          "sessionFile": "/home/u/.pi/agent/sessions/sess_01h.jsonl",
+          "pid": 4242,
+          "startedAt": "2026-12-12T10:00:00.000Z",
+          "lastActivity": "2026-12-12T10:00:00.000Z",
+          "mode": "attached",
+          "ownerPid": 4242
+        }
+      }
+    },
+    {
+      "path": "sse/retry.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "retry",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "delayMs": 2000,
+        "error": "429 rate limited"
+      }
+    },
+    {
+      "path": "sse/retry_end.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "retry_end",
+        "success": true,
+        "error": null
+      }
+    },
+    {
+      "path": "sse/session_added.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "session_added",
+        "session": {
+          "id": "sess_01h",
+          "cwd": "/home/u/work",
+          "name": "协议解耦",
+          "firstUserText": "把协议抽成契约",
+          "model": "deepseek-chat",
+          "status": "idle",
+          "ready": true,
+          "isStreaming": false,
+          "isCompacting": false,
+          "sessionFile": "/home/u/.pi/agent/sessions/sess_01h.jsonl",
+          "pid": 4242,
+          "startedAt": "2026-12-12T10:00:00.000Z",
+          "lastActivity": "2026-12-12T10:00:00.000Z",
+          "mode": "attached",
+          "ownerPid": 4242,
+          "lineage": {
+            "parentId": "sess_p",
+            "childIds": [],
+            "relation": "fork",
+            "source": "hub",
+            "at": "2026-12-12T10:00:00.000Z",
+            "depth": 1,
+            "kind": null,
+            "goal": null
+          }
+        },
+        "lineage": {
+          "parentId": "sess_p",
+          "childIds": [],
+          "relation": "fork",
+          "source": "hub",
+          "at": "2026-12-12T10:00:00.000Z",
+          "depth": 1,
+          "kind": null,
+          "goal": null
+        },
+        "parentSessionId": "sess_p",
+        "reason": "fork"
+      }
+    },
+    {
+      "path": "sse/session_renamed.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "session_renamed",
+        "name": "协议解耦（改名）"
+      }
+    },
+    {
+      "path": "sse/settled.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "settled",
+        "aborted": false,
+        "status": "idle"
+      }
+    },
+    {
+      "path": "sse/status.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "status",
+        "status": "running"
+      }
+    },
+    {
+      "path": "sse/summarization_retry.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "summarization_retry",
+        "phase": "scheduled",
+        "attempt": 1,
+        "maxAttempts": 2,
+        "delayMs": 4000,
+        "error": "overloaded",
+        "source": "compaction",
+        "reason": "auto"
+      }
+    },
+    {
+      "path": "sse/text_delta.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "text_delta",
+        "index": 0,
+        "delta": "契约",
+        "turnIndex": 1,
+        "messageIndex": 2,
+        "blockIndex": 0
+      }
+    },
+    {
+      "path": "sse/text_end.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "text_end",
+        "index": 0,
+        "text": "契约已经抽出来了。",
+        "turnIndex": 1,
+        "messageIndex": 2,
+        "blockIndex": 0
+      }
+    },
+    {
+      "path": "sse/thinking_delta.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "thinking_delta",
+        "index": 1,
+        "delta": "先确认",
+        "turnIndex": 1,
+        "messageIndex": 2,
+        "blockIndex": 1
+      }
+    },
+    {
+      "path": "sse/thinking_end.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "thinking_end",
+        "index": 1,
+        "text": "先确认 events[] 有没有漏",
+        "turnIndex": 1,
+        "messageIndex": 2,
+        "blockIndex": 1
+      }
+    },
+    {
+      "path": "sse/thinking_level.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "thinking_level",
+        "level": "high"
+      }
+    },
+    {
+      "path": "sse/tool_call.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "tool_call",
+        "id": "call_1",
+        "name": "read",
+        "args": {
+          "path": "protocol/endpoints.json"
+        },
+        "turnIndex": 1,
+        "messageIndex": 2,
+        "blockIndex": 2
+      }
+    },
+    {
+      "path": "sse/tool_end.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "tool_end",
+        "id": "call_1",
+        "name": "read",
+        "args": {
+          "path": "protocol/endpoints.json"
+        },
+        "isError": false,
+        "durationMs": 12,
+        "preview": "{\n  \"protocolVersion\": 1,",
+        "turnIndex": 1,
+        "messageIndex": 2,
+        "blockIndex": 2
+      }
+    },
+    {
+      "path": "sse/tool_progress.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "tool_progress",
+        "id": "call_1",
+        "name": "bash",
+        "args": {
+          "command": "node protocol/test.mjs"
+        },
+        "preview": "PASS 真契约 validate() ok",
+        "turnIndex": 1,
+        "messageIndex": 2,
+        "blockIndex": 2
+      }
+    },
+    {
+      "path": "sse/tool_start.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "tool_start",
+        "id": "call_1",
+        "name": "read",
+        "args": {
+          "path": "protocol/endpoints.json"
+        },
+        "turnIndex": 1,
+        "messageIndex": 2,
+        "blockIndex": 2
+      }
+    },
+    {
+      "path": "sse/turn_end.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "turn_end",
+        "usage": {
+          "input": 1200,
+          "output": 340,
+          "cacheRead": 800,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 2340,
+          "cost": {
+            "total": 0.0021
+          }
+        },
+        "durationMs": 3120
+      }
+    },
+    {
+      "path": "sse/ui_notify.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "ui_notify",
+        "uiId": "ui_1",
+        "method": "notify",
+        "title": "门禁",
+        "message": "protocol/test.mjs 全绿",
+        "level": "info",
+        "notifyType": "info",
+        "statusKey": null,
+        "statusText": null,
+        "widgetKey": null,
+        "widgetLines": null,
+        "widgetPlacement": null,
+        "text": null
+      }
+    },
+    {
+      "path": "sse/ui_request.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "ui_request",
+        "uiId": "ui_2",
+        "method": "confirm",
+        "title": "允许执行？",
+        "message": "node scripts/gen-protocol.mjs --write",
+        "options": [
+          "允许",
+          "拒绝"
+        ],
+        "placeholder": null,
+        "prefill": null,
+        "timeout": 60000
+      }
+    },
+    {
+      "path": "sse/usage.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "usage",
+        "usage": {
+          "input": 1200,
+          "output": 340,
+          "cacheRead": 800,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 2340,
+          "cost": {
+            "total": 0.0021
+          }
+        }
+      }
+    },
+    {
+      "path": "sse/user_message.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "user_message",
+        "text": "把协议抽成契约",
+        "ts": "2026-12-12T10:00:00.000Z"
+      }
+    }
+  ]
+}

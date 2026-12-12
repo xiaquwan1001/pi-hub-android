@@ -606,6 +606,14 @@ class HubApi(@Volatile var cfg: HubConfig) {
     fun health(): JSONObject = execute(req("/v1/health"))
 
     /**
+     * `/v1/health` 的协议版本（契约 `negotiation.field = protocolVersion`，`compatible = [1]`）。
+     *
+     * 旧服务端没有这个字段 ⇒ 按本机版本算（只增字段不算破坏，见 docs/PROTOCOL.md「版本与弃用策略」）。
+     */
+    fun protocolVersion(health: JSONObject): Int =
+        health.optInt("protocolVersion", ProtocolGenerated.VERSION)
+
+    /**
      * `GET /v1/update`（见 [UpdateInfo]）。非 2xx / 断网一律抛 IOException（[HubHttpException] 也是
      * IOException 子类），由调用方降级成「无法检查」，绝不 crash。
      */
@@ -1682,8 +1690,9 @@ internal class SseStreamParser(firstConnect: Boolean) {
         val raw = data.toString()
         data.setLength(0)
         when (sseFrameType(raw)) {
-            "gap" -> return SseStreamFrame.Gap(raw) // 边界前也要交付
-            "live" -> {
+            // 帧类型名来自契约生成物（decouple-r3 A2）：改名从这里红，不在客户端静默失配。
+            ProtocolGenerated.GAP_FRAME -> return SseStreamFrame.Gap(raw) // 边界前也要交付
+            ProtocolGenerated.BOUNDARY_FRAME -> {
                 boundarySeen = true
                 return SseStreamFrame.Live
             }
