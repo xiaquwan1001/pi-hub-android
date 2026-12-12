@@ -192,8 +192,15 @@ class TlsTrustTest {
         assertTrue(matchesPin(listOf(body), pin))
         assertTrue(matchesPin(listOf(" sha256/$body "), pin))
         // base64 正文区分大小写：翻一个字母就不是同一张证书
-        val swapped = if (body[0].isUpperCase()) body.replaceFirstChar { it.lowercaseChar() }
-        else body.replaceFirstChar { it.uppercaseChar() }
+        // 不能拿「首字符」当反例：sha256 摘要的 base64 首字符可能是数字（约 16% 概率），
+        // 大小写翻转对数字是空操作 ⇒ 随机密钥会让这条断言偶发假红（CI 2026-12-12 实测：
+        // 662 tests / 1 failed，正是这一行）。取第一个字母位做反例，结果确定。
+        val letterAt = body.indexOfFirst { it.isLetter() }
+        assertTrue("base64 正文里应当有字母（否则构造不出大小写反例）", letterAt >= 0)
+        val swapped = body.substring(0, letterAt) +
+            (if (body[letterAt].isUpperCase()) body[letterAt].lowercaseChar() else body[letterAt].uppercaseChar()) +
+            body.substring(letterAt + 1)
+        assertFalse("翻大小写后的正文必须与原文不同", swapped == body)
         assertFalse(matchesPin(listOf("sha256/$swapped"), pin))
     }
 

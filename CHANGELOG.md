@@ -5,6 +5,15 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.27.1 — 2026-12-12（versionCode 51）
+
+**修复 CI 偶发假红：`TlsTrustTest` 用 base64 首字符做大小写反例**
+
+- sha256 摘要的 base64 首字符可能是数字（约 16% 概率），`replaceFirstChar` 对数字是空操作
+  ⇒ v0.27.0 的 tag CI 实测 `662 tests / 1 failed`（本机 15 连跑全绿，是随机密钥导致的偶发）。
+- 改为取**第一个字母位**翻大小写，并断言 `swapped != body`，反例确定；不再偶发。
+- 应用代码无改动（同 v0.27.0 的 ui-r18 内容）。
+
 ## v0.27.0 — 2026-12-12（versionCode 50）
 
 **ui-r18：＋ 回到输入框右侧且面板悬浮 / 抽屉 ⋮ 收服务器设置 / 工作区排序三档**
