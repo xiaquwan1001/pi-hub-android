@@ -5,6 +5,21 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.24.0 — 2026-12-12（versionCode 45）
+
+**首连页不再收集全局「默认工作目录」；协议常量/夹具从生成物取**
+
+- **路径归主机（用户口径）**：首连页（`ConnectScreen`）删掉「默认工作目录」输入与其校验，`onConnect`/`saveConfig`
+  改成两参；首次连接建出的主机 `cwd = ""`，目录只在「设置 → 连接与配对 → 主机详情」里按主机配置；空目录提示
+  改成指向主机详情或抽屉工作区。`prefs.cwd` 全局写点清零（只保留激活主机镜像与 legacy 迁移读取）。
+  `check-ui.sh` 新增 **#61**（逐函数体断言，9 条）。
+- **协议消费**：`Api.kt` 的 SSE 边界帧/缺口帧判别改用 `ProtocolGenerated.BOUNDARY_FRAME` / `GAP_FRAME`；
+  `/v1/health.protocolVersion` 经 `HubApi.protocolVersion()` 读入，服务端协议高于本机时给一条升级提示横幅。
+- **夹具单测**：`FixtureProtocolTest`（纯 JVM，自带最小 JSON 解析器避开 android.jar 的 org.json 桩）读
+  `app/src/test/resources/protocol-fixtures.json`（生成快照）：34 条事件 `type` / 94 条错误码 `code` 必须落在生成常量集合里，
+  连接样本喂真 `SseStreamParser` 验 `Live` / `Gap` / 注释帧不结算。
+- 单测 **569 / 0 失败**；`check-ui.sh` 73 条 0 失败；`assembleDebug` 通过。
+
 ## v0.23.0 — 2026-12-12（versionCode 44）
 
 **设置页以「主机」为单位重组：服务器运维并入主机详情，配对/令牌/目录/缓存都按主机**
