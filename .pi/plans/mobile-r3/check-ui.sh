@@ -10,7 +10,10 @@
 #   #54 分支/顺序敏感断言 + setModel 有会话成功分支清盘；#55 selectHost 真行为 + 地址表按主机 +
 #   各函数体内世代校验（refreshSessions 成功/失败两条、fetchAllSessions、refreshModels、openSession）+
 #   F4 配对建档顺序 + P1-1b 配对世代校验 + HostsTest 真断言并发比；每条都做过「注入坏值必红」自证）
-#   = 67 条断言，最大编号 55。
+#   = 67 条断言，最大编号 55）+ r13-fixups 的 #56（设备身份三键按主机：PrefsKeys 纯函数 + setter 只落
+#   `<base>.<hostId>` + 只读回落 legacy（仅单主机，hostCount 参与）+ 删主机只清本机三键 + PrefsKeyTest）
+#   与 #57（主令牌走 SecretStore：
+#   token/token.<hostId> 无明文 prefs 读写 + 迁移经 SecretStore.read 的 enc:v1 分支）= 69 条断言，最大编号 57。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；#1-#39 与 #43-#49 的谓词一字未动。）
 set -uo pipefail
@@ -1274,6 +1277,92 @@ if [ -z "$missing" ]; then
   pass "#55 设置合并 + 多主机（connection 路由 + Hosts 纯函数/单测 + selectHost 真行为 + 地址表按主机 + 世代号）"
 else
   fail "#55 设置合并/多主机缺:$missing"
+fi
+
+# ---------- #56 r13-fixups R13-1：设备身份三键按主机 ----------
+#     口径：键名生成是纯函数（PrefsKeys.scoped / shouldReadLegacy，有离线单测）；有主机读写 `<base>.<hostId>`，
+#     没有主机读写 legacy `<base>`；`<base>.<hostId>` 为空时**只读**回落 legacy（旧安装升级配对卡不空），
+#     但回落**只在单主机时生效**（多主机时 legacy 值属于旧单主机时代那台 ⇒ 读到新主机卡片上就是串台，R13-1 复核 P1）；
+#     写入只落 scoped 键（setter 不再写裸键）；删主机只清它自己的三键，**legacy 键不删**（回退旧 APK 仍可用）。
+API="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+KEYGEN="$REPO/app/src/main/java/dev/pi/hub/PrefsKeys.kt"
+KEYGEN_TEST="$REPO/app/src/test/java/dev/pi/hub/PrefsKeyTest.kt"
+missing=""
+grep -qF 'object PrefsKeys' "$KEYGEN" 2>/dev/null || missing="$missing PrefsKeys.kt"
+grep -qF 'fun scoped(base: String, hostId: String?)' "$KEYGEN" 2>/dev/null || missing="$missing 键名生成 scoped(base, hostId)"
+# 回落判定签名必须带 hostCount（三参单行，便于离线测「两台以上不回落」）
+grep -qF 'fun shouldReadLegacy(hostId: String?, scopedValueIsEmpty: Boolean, hostCount: Int)' "$KEYGEN" 2>/dev/null ||
+  missing="$missing 只读回落判定纯函数 shouldReadLegacy(hostId, scopedValueIsEmpty, hostCount)"
+grep -qF 'scopedValueIsEmpty && hostCount <= 1' "$KEYGEN" || missing="$missing 回落判定没把 hostCount≤1 算进去（多主机串台）"
+# 三个 setter 都必须走 identityKey（= PrefsKeys.scoped）而不是写裸键（逐键断言，写错一个就跑红）
+grep -qF 'putString(identityKey("deviceId"), v)' "$API" || missing="$missing deviceId setter 没走 identityKey"
+grep -qF 'putString(identityKey("deviceName"), v)' "$API" || missing="$missing deviceName setter 没走 identityKey"
+grep -qF 'putLong(identityKey("pairedAt"), v)' "$API" || missing="$missing pairedAt setter 没走 identityKey"
+n_naked=$(grep -cE 'putString\("(deviceId|deviceName|pairedAt)"' "$API")
+[ "${n_naked:-0}" -eq 0 ] || missing="$missing 仍在写裸身份键（$n_naked 处 ⇒ 多主机串台）"
+# 主机维度键名模板三处都在（`deviceId.<hostId>` 形状真出现过，不是只有 helper）
+for k in deviceId deviceName pairedAt; do
+  grep -qF "\"$k.\${id}\"" "$API" || missing="$missing 缺主机维度键 $k.<hostId>"
+done
+# 只读回落真的接在 getter 上（String 与 Long 两条读路径），且传入的是「当前主机台数」不是恒定量
+[ "$(grep -cF 'PrefsKeys.shouldReadLegacy(' "$API")" -ge 2 ] ||
+  missing="$missing getter 没走只读回落（$(grep -cF 'PrefsKeys.shouldReadLegacy(' "$API")<2）"
+grep -qF 'PrefsKeys.shouldReadLegacy(hostId, scoped.isEmpty(), hostCount)' "$API" ||
+  missing="$missing identityString 没把 hostCount 传给回落判定"
+grep -qF 'PrefsKeys.shouldReadLegacy(hostId, scoped == 0L, hostCount)' "$API" ||
+  missing="$missing identityLong 没把 hostCount 传给回落判定"
+HOST_SCOPE=$(awk '/private fun hostScope\(\)/{b=1} b{print} b && /^    }$/{exit}' "$API")
+[ -n "$HOST_SCOPE" ] || missing="$missing 抽不到 hostScope（一次读 hosts 拿 id+台数）"
+grep -qF 'list.size' <<< "$HOST_SCOPE" || missing="$missing hostScope 没从 hosts.size 取台数"
+n_legacy_del=$(grep -cE 'remove\("(deviceId|deviceName|pairedAt)"\)' "$API")
+[ "${n_legacy_del:-0}" -eq 0 ] || missing="$missing 删了 legacy 身份键（$n_legacy_del 处，旧 APK 回退会丢展示）"
+grep -qF 'clearHostIdentity(id)' "$API" || missing="$missing 删主机没清它自己的身份三键"
+# 解除配对仍按主机落空值（三键都清，不是只清 deviceToken）
+grep -qF 'prefs.deviceId = ""' "$VM" || missing="$missing 解除配对没清 deviceId"
+grep -qF 'prefs.pairedAt = 0L' "$VM" || missing="$missing 解除配对没清 pairedAt"
+if [ -f "$KEYGEN_TEST" ]; then
+  n_keygen=$(grep -c '@Test' "$KEYGEN_TEST")
+  [ "${n_keygen:-0}" -ge 6 ] || missing="$missing PrefsKeyTest @Test=$n_keygen<6"
+  n_keygen_asserts=$(grep -oE 'assert(Equals|True|False|Null|NotNull|NotEquals)\(' "$KEYGEN_TEST" | wc -l | tr -d ' ')
+  [ "${n_keygen_asserts:-0}" -ge $((2 * ${n_keygen:-0})) ] ||
+    missing="$missing PrefsKeyTest 真断言=$n_keygen_asserts<2×@Test($((2 * ${n_keygen:-0})))"
+  grep -qF 'PrefsKeys.scoped(' "$KEYGEN_TEST" || missing="$missing 单测没测 scoped"
+  grep -qF 'PrefsKeys.shouldReadLegacy(' "$KEYGEN_TEST" || missing="$missing 单测没测只读回落"
+  grep -qF 'hostCount = 1)' "$KEYGEN_TEST" || missing="$missing 单测没测单主机回落（hostCount=1）"
+  grep -qF 'hostCount = 2)' "$KEYGEN_TEST" || missing="$missing 单测没测多主机不回落（hostCount=2）"
+else
+  missing="$missing PrefsKeyTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#56 设备身份按主机（PrefsKeys 纯函数 + setter 只落 scoped 键 + 只读回落 legacy（hostCount≤1）+ 删主机只清本机三键 + 单测）"
+else
+  fail "#56 设备身份按主机缺:$missing"
+fi
+
+# ---------- #57 r13-fixups R13-2：主令牌进 SecretStore ----------
+#     口径：`token` / `token.<hostId>` 的 getter/setter 一律 secrets.read/write（键名不变，只是值变密文）；
+#     Api.kt 里不再有明文的 putString/getString("token…；旧明文迁移不写新代码 —— SecretStore.read 的
+#     「非 enc:v1: 前缀 ⇒ 当明文并立刻改写密文」分支仍在（升级路径）。
+SECRETS="$REPO/app/src/main/java/dev/pi/hub/SecretStore.kt"
+missing=""
+TOKEN_PROP=$(awk '/^    var token: String/{b=1} b{print} b && /^$/{exit}' "$API")
+[ -n "$TOKEN_PROP" ] || missing="$missing 抽不到 token 属性"
+grep -qF 'PrefsKeys.scoped("token"' <<< "$TOKEN_PROP" || missing="$missing token 键名没按主机（token.<hostId>）"
+grep -qF 'secrets.read(' <<< "$TOKEN_PROP" || missing="$missing token getter 没走 SecretStore.read"
+grep -qF 'secrets.write(' <<< "$TOKEN_PROP" || missing="$missing token setter 没走 SecretStore.write"
+n_plain_tok=$(grep -cE '(putString|getString)\("token' "$API")
+[ "${n_plain_tok:-0}" -eq 0 ] || missing="$missing Api.kt 仍有明文 prefs 读写 token（${n_plain_tok} 处）"
+grep -qF 'fun hostToken(id: String): String = secrets.read("token.$id")' "$API" ||
+  missing="$missing hostToken 没走 SecretStore"
+grep -qF 'secrets.write("token.${host.id}", plan.token)' "$API" ||
+  missing="$missing legacy 令牌迁移落盘没走 SecretStore"
+# 迁移路径不写新代码：SecretStore.read 的明文分支必须还在（读一次就改写密文）
+grep -qF 'if (!raw.startsWith(PREFIX))' "$SECRETS" || missing="$missing SecretStore 明文迁移分支不见了"
+grep -qF 'write(key, plain)' "$SECRETS" || missing="$missing SecretStore 明文分支没改写密文"
+if [ -z "$missing" ]; then
+  pass "#57 主令牌走 SecretStore（token/token.<hostId> + 无明文 prefs 读写 + 明文迁移经 read 的 enc:v1 分支）"
+else
+  fail "#57 主令牌进 SecretStore 缺:$missing"
 fi
 
 rm -f "$UI_ALL"

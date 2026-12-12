@@ -5,6 +5,23 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.22.0 — 2026-12-12（versionCode 42）
+
+**配对身份与凭据按主机存；不再串台；android 仓有了仓根单入口门**
+
+- **设备身份按主机**（`r13-fixups` R13-1，`Api.kt` + 新 `PrefsKeys.kt`）：`deviceId`/`deviceName`/`pairedAt`
+  从全局键改成 `X.<hostId>`，形与 `token.<id>`/`deviceToken.<id>` 一致；写入只落本机键，
+  legacy 键**只读回落**且**只在单主机时生效**（多主机下回落会把上一台的 `pairedAt` 显示到未配对主机的
+  配对卡上）；删/换主机只清该主机三键，legacy 键保留（回退旧版仍可用）。键名生成为纯函数 + `PrefsKeyTest`。
+- **主令牌进 SecretStore**（R13-2）：`token`/`token.<id>` 的值改由 Keystore 加密（键名不变），
+  `Api.kt` 不再有明文 prefs 读写；旧安装直存明文由 `SecretStore.read` 的既有「非 `enc:v1:` ⇒ 当明文并改写密文」
+  分支自动迁移；解不开就视为需重新输入，不崩不覆盖。
+- **仓根单入口**（R13-4b）：新增 `scripts/gate.sh`（`--fast`/`--all`，0/1/77 三态）：
+  `--fast` 聚合 `check-ui.sh` + `mobile-r13/gate.sh`；`--all` 再加 `:app:testDebugUnitTest :app:assembleDebug`，
+  缺 `JAVA_HOME`/`ANDROID_HOME` 时该步记 SKIP 且整体退 **77**（灰不是绿）。不自己 take slots，由调用方 `slots run` 包。
+- `check-ui.sh` 67 → **69** 条（#56 身份按主机含 `hostCount ≤ 1` 回落门槛；#57 主令牌走 SecretStore），
+  每条都做过「注入坏值必红」；单测 **539 / 0 失败**（`PrefsKeyTest` 9 条）。
+
 ## v0.21.0 — 2026-12-12（versionCode 41）
 
 **SSE 连接层对齐契约：gap 帧 + data `live` 权威边界 + 统一退避**

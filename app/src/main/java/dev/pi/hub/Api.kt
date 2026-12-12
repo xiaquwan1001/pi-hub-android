@@ -1976,15 +1976,49 @@ class Prefs(context: Context) {
         set(v) = p.edit().putString(ACTIVE_HOST_KEY, v).apply()
 
     /** 生效主机：`activeHost` 指向的主机，id 失效时退到列表第一台（配置不至于整份变空）。 */
-    fun activeHostProfile(): HostProfile? {
+    fun activeHostProfile(): HostProfile? = activeHostOf(hosts)
+
+    /** 名单里挑生效主机（单一拼写：[activeHostProfile] 与 [hostScope] 共用）。 */
+    private fun activeHostOf(list: List<HostProfile>): HostProfile? =
+        list.firstOrNull { it.id == activeHost } ?: list.firstOrNull()
+
+    /**
+     * 一次读 hosts 拿两样东西：激活主机 id + 主机台数。
+     * 身份键的 legacy 回落要靠台数判定（只有一台才允许回落），分开取会把同一份 JSON 解两遍。
+     */
+    private fun hostScope(): Pair<String?, Int> {
         val list = hosts
-        if (list.isEmpty()) return null
-        return list.firstOrNull { it.id == activeHost } ?: list.first()
+        return activeHostOf(list)?.id to list.size
     }
 
-    /** 访问令牌按主机分开存（r13 C4）：`token.<id>`；设备令牌同样 `deviceToken.<id>`（SecretStore）。 */
-    fun hostToken(id: String): String = p.getString("token.$id", "") ?: ""
+    /**
+     * 访问令牌按主机分开存（r13 C4）：`token.<id>`；设备令牌同样 `deviceToken.<id>`（SecretStore）。
+     * r13-fixups R13-2 起主令牌也走 SecretStore（同一份 prefs 文件、键名不变，值一律 `enc:v1:` 密文）。
+     */
+    fun hostToken(id: String): String = secrets.read("token.$id")
     fun hostDeviceToken(id: String): String = secrets.read("deviceToken.$id")
+
+    /** 激活主机 id（没有主机时 null）；身份三键与主令牌都用它做键名后缀。 */
+    private fun activeHostIdOrNull(): String? = activeHostProfile()?.id
+
+    /** 身份键名：有主机 ⇒ `<base>.<hostId>`，没有主机 ⇒ legacy `<base>`（见 [PrefsKeys.scoped]）。 */
+    private fun identityKey(base: String): String = PrefsKeys.scoped(base, activeHostIdOrNull())
+
+    /** 读身份键：本主机的键为空**且只有一台主机**时**只读**回落 legacy 键（永不写回，legacy 值留给旧 APK）。 */
+    private fun identityString(base: String): String {
+        val (hostId, hostCount) = hostScope()
+        val scoped = p.getString(PrefsKeys.scoped(base, hostId), "") ?: ""
+        if (!PrefsKeys.shouldReadLegacy(hostId, scoped.isEmpty(), hostCount)) return scoped
+        return p.getString(base, "") ?: ""
+    }
+
+    /** 同 [identityString]，Long 版：0 视为「该主机没这个值」⇒ 单主机时回落 legacy。 */
+    private fun identityLong(base: String): Long {
+        val (hostId, hostCount) = hostScope()
+        val scoped = p.getLong(PrefsKeys.scoped(base, hostId), 0L)
+        if (!PrefsKeys.shouldReadLegacy(hostId, scoped == 0L, hostCount)) return scoped
+        return p.getLong(base, 0L)
+    }
 
     /**
      * 生效地址：有主机时就是激活主机的地址（多主机后这里不再是唯一的真源）；一台都没有时退回
@@ -2000,19 +2034,22 @@ class Prefs(context: Context) {
             hosts = hosts.map { if (it.id == host.id) it.copy(baseUrl = v) else it }
         }
 
-    /** 主令牌（高级/回退）：有主机时读 `token.<id>`；没有主机时读 legacy `token`。 */
+    /**
+     * 主令牌（高级/回退）：键 `token` / `token.<id>` 与 r13 C4 同形，值走 [SecretStore]（R13-2）。
+     * 旧版本直存的明文由 `SecretStore.read` 的「非 `enc:v1:` 前缀 ⇒ 当明文并立刻改写密文」分支迁移
+     * （`SecretStore.kt:40-46`）；解不开（Keystore 被清）⇒ 空串 ⇒ 视为要重新输入，不崩也不覆盖。
+     */
     var token: String
-        get() = activeHostProfile()?.let { hostToken(it.id) } ?: (p.getString("token", "") ?: "")
-        set(v) {
-            val host = activeHostProfile()
-            if (host == null) p.edit().putString("token", v).apply()
-            else p.edit().putString("token.${host.id}", v).apply()
-        }
+        get() = secrets.read(PrefsKeys.scoped("token", activeHostIdOrNull()))
+        set(v) = secrets.write(PrefsKeys.scoped("token", activeHostIdOrNull()), v)
 
-    /** 服务端配对时分配的设备 id（只用于界面展示与吊销对照，不再当请求头发送）。 */
+    /**
+     * 服务端配对时分配的设备 id（只用于界面展示与吊销对照，不再当请求头发送）。
+     * r13-fixups R13-1 起按主机：有主机读写 `deviceId.<hostId>`，没有主机读写 legacy `deviceId`。
+     */
     var deviceId: String
-        get() = p.getString("deviceId", "") ?: ""
-        set(v) = p.edit().putString("deviceId", v).apply()
+        get() = identityString("deviceId")
+        set(v) = p.edit().putString(identityKey("deviceId"), v).apply()
 
     /**
      * 设备令牌：配对时本机生成、Keystore 加密后存 prefs（PLAN auth-simple §1.6，明文不落盘）。
@@ -2026,16 +2063,15 @@ class Prefs(context: Context) {
             else secrets.write("deviceToken.${host.id}", v.trim())
         }
 
-    /** 配对时上报给服务端的设备名（展示用；默认机型）。 */
+    /** 配对时上报给服务端的设备名（展示用；默认机型）；键同 [deviceId] 按主机。 */
     var deviceName: String
-        get() = p.getString("deviceName", "")?.ifBlank { Build.MODEL ?: "Android" }
-            ?: (Build.MODEL ?: "Android")
-        set(v) = p.edit().putString("deviceName", v).apply()
+        get() = identityString("deviceName").ifBlank { Build.MODEL ?: "Android" }
+        set(v) = p.edit().putString(identityKey("deviceName"), v).apply()
 
-    /** 配对完成时刻（epoch millis；0 = 未配对）。 */
+    /** 配对完成时刻（epoch millis；0 = 该主机未配对）；键同 [deviceId] 按主机。 */
     var pairedAt: Long
-        get() = p.getLong("pairedAt", 0L)
-        set(v) = p.edit().putLong("pairedAt", v).apply()
+        get() = identityLong("pairedAt")
+        set(v) = p.edit().putLong(identityKey("pairedAt"), v).apply()
 
     /**
      * 默认工作目录：不再预设个人路径（出厂值是空，由用户/工作区选择决定）。
@@ -2202,15 +2238,28 @@ class Prefs(context: Context) {
     /** 有服务器地址 + 任一令牌（设备令牌或主令牌）就能连；一台主机都没有 = 首次连接页。 */
     fun hasConfig(): Boolean {
         val host = activeHostProfile() ?: return (p.getString("baseUrl", DEFAULT_BASE_URL) ?: "").isNotBlank() &&
-            ((p.getString("token", "") ?: "").isNotBlank() || secrets.read(SecretStore.DEFAULT_KEY).isNotBlank())
+            (token.isNotBlank() || secrets.read(SecretStore.DEFAULT_KEY).isNotBlank())
         return host.baseUrl.isNotBlank() &&
             (hostToken(host.id).isNotBlank() || hostDeviceToken(host.id).isNotBlank())
     }
 
-    /** 删主机时顺手清掉它的两把凭据（设备令牌在 Keystore 里）与它自己的地址表。 */
+    /** 删主机时顺手清掉它的两把凭据（都在 SecretStore 里）、身份三键与它自己的地址表。 */
     fun clearHostSecrets(id: String) {
         p.edit().remove("token.$id").remove(ADDRESSES_KEY_PREFIX + id).apply()
         secrets.write("deviceToken.$id", "")
+        clearHostIdentity(id)
+    }
+
+    /**
+     * 清一台主机的身份三键（R13-1）；键形与 [identityKey] 一致（`<base>.<hostId>`）。
+     * 只动这台主机的 scoped 键：legacy `<base>` 不删（回退旧 APK 仍可用）。
+     */
+    fun clearHostIdentity(id: String) {
+        p.edit()
+            .remove("deviceId.${id}")
+            .remove("deviceName.${id}")
+            .remove("pairedAt.${id}")
+            .apply()
     }
 
     /** 删到 0 台主机时清掉 legacy 镜像，`hasConfig()` 立刻回落成「首次连接页」。 */
@@ -2243,7 +2292,7 @@ class Prefs(context: Context) {
             hosts = hosts,
             legacyBaseUrl = p.getString("baseUrl", "") ?: "",
             legacyCwd = p.getString("cwd", "") ?: "",
-            legacyToken = p.getString("token", "") ?: "",
+            legacyToken = runCatching { secrets.read("token") }.getOrDefault(""),
             legacyDeviceToken = runCatching { secrets.read(SecretStore.DEFAULT_KEY) }.getOrDefault(""),
             defaultPort = defaultPort,
         ) ?: return
@@ -2251,7 +2300,7 @@ class Prefs(context: Context) {
         val moved = runCatching {
             hosts = listOf(host)
             activeHost = host.id
-            if (plan.token.isNotBlank()) p.edit().putString("token.${host.id}", plan.token).apply()
+            if (plan.token.isNotBlank()) secrets.write("token.${host.id}", plan.token)
             if (plan.deviceToken.isNotBlank()) secrets.write("deviceToken.${host.id}", plan.deviceToken)
             val tokenOk = plan.token.isBlank() || hostToken(host.id) == plan.token
             val deviceOk = plan.deviceToken.isBlank() || hostDeviceToken(host.id) == plan.deviceToken
