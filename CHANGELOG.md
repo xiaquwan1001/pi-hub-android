@@ -5,6 +5,27 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.25.0 — 2026-12-12（versionCode 46）
+
+**自签 HTTPS 指纹 pinning + 用户口述六条交互修正**
+
+- **TLS pinning（remote-access-r1 T1-App）**：`TlsPin` 纯函数把 `AB:CD:…` / 64 hex / `sha256/<b64>` 归一成 OkHttp pin；
+  `HubConfig.tlsFingerprint` 按主机存，`HubApi` 主 client 挂 `CertificatePinner`（http / 无指纹主机不 pin，零回归；
+  prompt/download/SSE 由 `newBuilder()` 继承）；两条配对路径都在世代守卫之后落盘指纹；证书不符抛
+  `HubTlsPinException`「证书指纹不匹配…可能是中间人」，不被通用「连接失败」吞掉。
+- **抽屉徽标（用户 R1/R2）**：`lastStatus=="running"` ⇒ 转圈且**先于**红点（干活中不再被上一轮的 error 画成失败）；
+  绿点只给「每个工作区最新那一条已完成会话」，更旧的不追溯；已读判定明确只在客户端（本地 readAt）。
+- **设置收口（R3）**：第一层「添加主机」去掉默认工作目录输入（目录归主机详情）；`FLAG_SECURE` 收窄到
+  仅主机详情层，选主机列表页可真机截屏。
+- **输入栏（R5）**：底部默认一行 —— 左 32dp 模式键、右停止/发送；＋ 提为输入框上沿浮标（32dp 圆形带边框），
+  扩展面板仍在上方展开。
+- **附件按会话（R6）**：`attachmentsByKey` 为真源、键与草稿同源（`draftKeyOf`），切会话互不串、删会话清理；
+  `editAndResend` 不再摘出放回。
+- **排序（R4）**：组内只按活跃时间（删掉「当前会话置顶」，保留 streaming 上浮 + 90 s 迟滞）；
+  组间按用户交互（activeCwd → recentCwds → 其余），固定工作区仍置顶。
+- 门：单测 **604 / 0 失败**；`check-ui.sh` 77 条 0 失败（#62–#66 新增，每条都做过改坏必红的阴性对照）；
+  `bash .pi/plans/ui-r16/gate.sh --lane all` = PASS、`--selftest` 6 类坏样本必红。
+
 ## v0.24.0 — 2026-12-12（versionCode 45）
 
 **首连页不再收集全局「默认工作目录」；协议常量/夹具从生成物取**
