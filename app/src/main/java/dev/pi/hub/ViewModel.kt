@@ -1598,8 +1598,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val list = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().workspaces() }.getOrNull()
             } ?: return@launch
-            // 旧主机的服务端工作区不能写进新主机（P2-c）。
-            if (epoch != hostEpoch) return@launch
+            // 旧主机的服务端工作区不能写进新主机（P2-c），且早退也要把抽屉的 sessionsLoading 归位
+            // （H-2 / P2-a）：本函数由 refreshSessions 的 force 分支发出，属于同一轮抽屉刷新。
+            if (epoch != hostEpoch) {
+                _state.update { it.copy(sessionsLoading = false) }
+                return@launch
+            }
             _state.update {
                 it.copy(
                     serverWorkspaces = list,
@@ -1718,6 +1722,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 打开一个历史会话：先拉历史，再订阅 live 流（回放段忽略）。 */
     fun openSession(session: SessionItem) {
+        // 世代号进函数时记（与 fetchAllSessions 同口径，H-1）：历史回填是一段异步写 messages，
+        // 切走主机后旧主机的历史/缓存一律丢弃，不许「先刷一半旧的再换新的」。
+        val epoch = hostEpoch
         stopSpeaking()
         val cwd = session.cwd?.takeIf { it.isNotBlank() }
         if (cwd != null) {
@@ -1768,14 +1775,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         sessionRaw = ArrayList()
         olderKeyFloor = OLDER_KEY_BASE
         sentAttachments = emptyMap()
-        val epoch = hostEpoch
         viewModelScope.launch {
             // ① 本地缓存先上屏：打开用过的会话不再先等一轮网络（用户在设置里关掉缓存就走老路径）
             if (_state.value.cacheEnabled) {
                 val cached = withContext(Dispatchers.IO) {
                     runCatching { historyCache.load(session.id) }.getOrNull()
                 }
-                if (epoch != hostEpoch || _state.value.currentId != session.id) return@launch
+                // 世代不等 ⇒ 整轮丢弃，且必须先把 loadingHistory 归位（H-2：早退跳过复位就会永远转圈）。
+                if (epoch != hostEpoch) {
+                    _state.update { it.copy(loadingHistory = false) }
+                    return@launch
+                }
+                if (_state.value.currentId != session.id) return@launch
                 if (cached != null) {
                     // 附件索引先落地：下面的历史（缓存或网络）都要按它把附件贴回 user 气泡
                     sentAttachments = cached.attachments
@@ -1789,7 +1800,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().historyPage(session.id, limit = HISTORY_PAGE) }
             }
-            if (epoch != hostEpoch || _state.value.currentId != session.id) return@launch
+            if (epoch != hostEpoch) {
+                _state.update { it.copy(loadingHistory = false) }
+                return@launch
+            }
+            if (_state.value.currentId != session.id) return@launch
             result.onSuccess { page ->
                 val merged = if (sessionRaw.isEmpty()) page.raw else mergeNewestPage(sessionRaw, page.raw)
                 // 合并后比最新一页更长 ⇒ 本地还握着更早的消息，可以继续往上翻

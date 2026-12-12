@@ -13,7 +13,10 @@
 #   = 67 条断言，最大编号 55）+ r13-fixups 的 #56（设备身份三键按主机：PrefsKeys 纯函数 + setter 只落
 #   `<base>.<hostId>` + 只读回落 legacy（仅单主机，hostCount 参与）+ 删主机只清本机三键 + PrefsKeyTest）
 #   与 #57（主令牌走 SecretStore：
-#   token/token.<hostId> 无明文 prefs 读写 + 迁移经 SecretStore.read 的 enc:v1 分支）= 69 条断言，最大编号 57。
+#   token/token.<hostId> 无明文 prefs 读写 + 迁移经 SecretStore.read 的 enc:v1 分支）+ r14-hardening 的 #58
+#   （切主机时序：fetchAllSessions / refreshServerWorkspaces / openSession 三个函数体内有 `epoch != hostEpoch` 早退，
+#   前两个与 selectHost 复位 sessionsLoading，deleteHost 清 prefs.activeCwd；**逐函数体 awk** 不许可全文件
+#   grep，删任一处必红（规则 30 三组阴性对照见 r14-hardening/LANE-A.md））= 70 条断言，最大编号 58。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；#1-#39 与 #43-#49 的谓词一字未动。）
 set -uo pipefail
@@ -1363,6 +1366,44 @@ if [ -z "$missing" ]; then
   pass "#57 主令牌走 SecretStore（token/token.<hostId> + 无明文 prefs 读写 + 明文迁移经 read 的 enc:v1 分支）"
 else
   fail "#57 主令牌进 SecretStore 缺:$missing"
+fi
+
+# ---------- #58 r14-hardening H-1/H-2：(切主机时序) ----------
+#      口径：**逐函数体**断言（从 `fun <名>(` 声明行 awk 到顶层 `}`），不许可全文件 grep ——
+#      r13-tidy P2-e 的「写错也绿」就是全文件满足出来的。四组必满足项：
+#      ① fetchAllSessions / refreshServerWorkspaces / openSession 三个函数体内都有 `epoch != hostEpoch` 早退（世代校验）；
+#      ② 前两个函数体内同时有 `sessionsLoading = false`（世代早退前必须先复位 loading，否则抽屉永远转圈）；
+#      ③ selectHost 函数体内有 `sessionsLoading = false`（切主机即复位：新主机没令牌时 refreshSessions 直接早退）；
+#      ④ deleteHost 函数体内有 `prefs.activeCwd = ""`（删光主机不留旧路径）。
+VM="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+vm_fn_body() {
+  awk -v n="$1" '$0 ~ "^    (private |internal |public )?(suspend |inline )*fun " n "\\(" {b=1} b{print} b && /^    }$/{exit}' "$VM"
+}
+missing=""
+for fn in fetchAllSessions refreshServerWorkspaces openSession selectHost deleteHost; do
+  body=$(vm_fn_body "$fn")
+  [ -n "$body" ] || missing="$missing 抽不到 $fn 函数体"
+done
+for fn in fetchAllSessions refreshServerWorkspaces openSession; do
+  body=$(vm_fn_body "$fn")
+  [ -z "$body" ] && continue
+  grep -qF '!= hostEpoch' <<< "$body" || missing="$missing $fn 函数体内没有 epoch != hostEpoch 早退校验（旧主机响应会覆写新主机）"
+done
+for fn in fetchAllSessions refreshServerWorkspaces; do
+  body=$(vm_fn_body "$fn")
+  [ -z "$body" ] && continue
+  grep -q 'sessionsLoading = false' <<< "$body" || missing="$missing $fn 世代早退没复位 sessionsLoading（抽屉永远转圈）"
+done
+body=$(vm_fn_body selectHost)
+[ -n "$body" ] && ! grep -q 'sessionsLoading = false' <<< "$body" && \
+  missing="$missing selectHost 没复位 sessionsLoading（新主机无令牌时 refreshSessions 直接早退）"
+body=$(vm_fn_body deleteHost)
+[ -n "$body" ] && ! grep -qF 'prefs.activeCwd = ""' <<< "$body" && \
+  missing="$missing deleteHost 函数体内没清 prefs.activeCwd（删最后一台会复活旧路径）"
+if [ -z "$missing" ]; then
+  pass "#58 切主机时序（fetchAllSessions/refreshServerWorkspaces/openSession 逐函数体校 epoch != hostEpoch + 早退复位 sessionsLoading + selectHost 复位 + deleteHost 清 activeCwd）"
+else
+  fail "#58 切主机时序缺:$missing"
 fi
 
 rm -f "$UI_ALL"

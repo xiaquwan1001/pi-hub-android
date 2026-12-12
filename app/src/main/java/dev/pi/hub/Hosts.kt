@@ -127,37 +127,68 @@ internal fun decodeHosts(raw: String?): List<HostProfile> {
         when (text[i]) {
             ' ', ',', '\n', '\r', '\t' -> i++
             ']' -> return out
-            '{' -> {
-                val obj = readJsonObject(text, i)
-                if (obj == null) {
-                    // 坏对象：跳到下一个 `}` 继续。本文件写出来的形状是扁平对象（不嵌套），
-                    // 所以 `}` 就是它的结束；连结束括号都没有 ⇒ 后面全是残片，收工。
-                    val resume = text.indexOf('}', i + 1)
-                    if (resume < 0) return out
-                    i = resume + 1
-                    continue
-                }
-                i = obj.end
-                val id = obj.values["id"]?.takeIf { it.isNotBlank() }
-                val baseUrl = obj.values["baseUrl"]?.takeIf { it.isNotBlank() }
-                if (id == null || baseUrl == null || !seen.add(id)) continue
-                out += HostProfile(
-                    id = id,
-                    label = obj.values["label"].orEmpty(),
-                    baseUrl = baseUrl,
-                    cwd = obj.values["cwd"].orEmpty(),
-                )
-            }
             else -> {
-                // 数组里出现非对象残片：跳过它（到下一个分隔符），别把整份好数据赔进去。
-                val comma = text.indexOf(',', i)
-                val close = text.indexOf(']', i)
-                if (close < 0) return out
-                i = if (comma in 0 until close) comma + 1 else close + 1
+                // 逐元素：好元素收下；坏元素（缺 `{`、缺 `}`、非对象、缺 id/baseUrl）只丢它自己，
+                // 数组里别的好主机照留 —— 整份丢弃会让 token.<id>/deviceToken.<id> 变孤儿。
+                val element = runCatching { readHostElement(text, i) }.getOrNull()
+                val resume = if (element != null) element.end else resumeAfterBadElement(text, i)
+                if (resume == null) return out
+                i = resume
+                if (element != null && seen.add(element.profile.id)) out += element.profile
             }
         }
     }
     return out
+}
+
+/** 一个已解好的数组元素 + 它在原文里的结束位置。 */
+private class HostElement(val profile: HostProfile, val end: Int)
+
+/**
+ * 解数组里的一个元素；缺 `{`/缺 `}`/缺 id/baseUrl 一律抛异常，由 [decodeHosts] 的 `runCatching`
+ * 只丢掉这一个元素（调用方决定怎么续读）。
+ */
+private fun readHostElement(text: String, start: Int): HostElement {
+    require(start < text.length && text[start] == '{') { "元素不是对象" }
+    val obj = readJsonObject(text, start) ?: throw IllegalArgumentException("对象不完整")
+    val id = obj.values["id"]?.takeIf { it.isNotBlank() }
+        ?: throw IllegalArgumentException("缺 id")
+    val baseUrl = obj.values["baseUrl"]?.takeIf { it.isNotBlank() }
+        ?: throw IllegalArgumentException("缺 baseUrl")
+    return HostElement(
+        profile = HostProfile(
+            id = id,
+            label = obj.values["label"].orEmpty(),
+            baseUrl = baseUrl,
+            cwd = obj.values["cwd"].orEmpty(),
+        ),
+        end = obj.end,
+    )
+}
+
+/**
+ * 坏元素之后从哪里续读：
+ * - 对象（`{` 起头）缺 `}` 时会把后面的元素一起卷进扫描，所以先找下一个「以 `,` 分隔的对象起点」
+ *   接着读（"},{" 里的第二个 `{`），后面完好的主机就不会被前一条残片吞掉；
+ *   连对象起点都没有 ⇒ 退回到下一个 `}` 之后。
+ * - 其他残片：跳到下一个 `,`/`]`；连 `]` 都找不到 ⇒ null = 后面全是残片，收工。
+ */
+private fun resumeAfterBadElement(text: String, start: Int): Int? {
+    if (text[start] == '{') {
+        var j = start + 1
+        while (true) {
+            val next = text.indexOf('{', j)
+            if (next < 0) break
+            if (text.substring(start, next).trimEnd().endsWith(",")) return next
+            j = next + 1
+        }
+        val close = text.indexOf('}', start + 1)
+        if (close >= 0) return close + 1
+    }
+    val comma = text.indexOf(',', start)
+    val close = text.indexOf(']', start)
+    if (close < 0) return null
+    return if (comma in 0 until close) comma + 1 else close + 1
 }
 
 /** 一台主机的地址表（`addresses.<hostId>`）→ 与 [decodeHosts] 同一套 JSON 口径的字符串数组。 */
@@ -192,6 +223,16 @@ internal fun decodeAddresses(raw: String?): List<String> {
 }
 
 /**
+ * legacy 全局地址表原文 → 地址列表：r13 起写的是 JSON 数组，之前是换行分隔，两种都认。
+ * 坏元素由 [decodeAddresses] 逐元素丢掉；压根解不出东西 ⇒ 空表（调用方据此保留 legacy）。
+ */
+internal fun decodeLegacyAddresses(raw: String?): List<String> {
+    val text = raw?.trimStart().orEmpty()
+    if (text.startsWith("[")) return decodeAddresses(text)
+    return text.split("\n").map { it.trim() }.filter { it.isNotBlank() }
+}
+
+/**
  * legacy 全局地址表（`hostAddresses`，换行分隔）→ 激活主机自己那份的**一次性**迁移决策：
  * 返回（目标主机 id, 地址表）；null = 不动（已有 `addresses.<id>` / legacy 为空 / 还没有主机）。
  * 幂等：迁移成功后 legacy 键被删，第二次进来 legacy 为空 ⇒ null。
@@ -208,6 +249,17 @@ internal fun planLegacyAddressMigration(
     if (addresses.isEmpty()) return null
     return activeHostId to addresses
 }
+
+/**
+ * [Prefs.migrateLegacyHostAddressesIfNeeded] 的唯一决策入口（纯函数，[Prefs] 直接调它）：
+ * 解析原始 prefs 串 + 判定是否该搬一起做，保证「解不出地址 ⇒ 保留 legacy 不迁移」。
+ */
+internal fun planLegacyAddressMigrationFromRaw(
+    anyPerHostAddresses: Boolean,
+    activeHostId: String,
+    legacyRaw: String?,
+): Pair<String, List<String>>? =
+    planLegacyAddressMigration(anyPerHostAddresses, activeHostId, decodeLegacyAddresses(legacyRaw))
 
 /**
  * 配对结果写盘前「目标主机还是不是当初那台」的判定（P1-1b + 终验 P2）：

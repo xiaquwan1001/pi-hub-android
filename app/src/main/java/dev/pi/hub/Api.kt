@@ -1968,7 +1968,14 @@ class Prefs(context: Context) {
     /** 主机档案（r13 C4）：prefs 键 `hosts` 是一份 JSON 数组（见 [encodeHosts] / [decodeHosts]）。 */
     var hosts: List<HostProfile>
         get() = decodeHosts(p.getString(HOSTS_KEY, ""))
-        set(v) = p.edit().putString(HOSTS_KEY, encodeHosts(v)).apply()
+        set(v) {
+            p.edit().putString(HOSTS_KEY, encodeHosts(v)).apply()
+            // 建主机/改档案也是写入路径（r14 H-4，r13 复核 P2-d）：启动时还没有主机的那次迁移只能保留
+            // legacy 地址键，后来才由首连页/配对建出主机时没人再搬 ⇒ 老表成孤儿。这里补一次幂等迁移
+            // （成功才删 legacy，失败下次写入再试；`[]` = 删到 0 台，没什么可搬。）
+            // 包 runCatching：搬迁出错不能把刚写进去的主机档案连带弄丢（legacy 键还在，下次再试）。
+            if (v.isNotEmpty()) runCatching { migrateLegacyHostAddressesIfNeeded() }
+        }
 
     /** 当前激活主机的 id；空串 = 一台都没有（首次连接页）。 */
     var activeHost: String
@@ -2185,12 +2192,8 @@ class Prefs(context: Context) {
             p.edit().putString(ADDRESSES_KEY_PREFIX + host.id, encodeAddresses(normalized)).apply()
         }
 
-    /** legacy 全局表在 r13 前是换行分隔，之后（首连页）写的是 JSON 数组：两种都认。 */
-    private fun readLegacyAddresses(): List<String> {
-        val raw = p.getString(LEGACY_ADDRESSES_KEY, "") ?: ""
-        if (raw.trimStart().startsWith("[")) return decodeAddresses(raw)
-        return raw.split("\n").filter { it.isNotBlank() }
-    }
+    /** legacy 全局表在 r13 前是换行分隔，之后（首连页）写的是 JSON 数组：两种都认（[decodeLegacyAddresses]）。 */
+    private fun readLegacyAddresses(): List<String> = decodeLegacyAddresses(p.getString(LEGACY_ADDRESSES_KEY, ""))
 
     /** 自动选最快地址（F1）：默认开；关掉后只在当前地址不可达时回退。 */
     var autoAddress: Boolean
@@ -2318,15 +2321,15 @@ class Prefs(context: Context) {
      * legacy 全局地址表 → 激活主机的 `addresses.<id>`（一次性且幂等，决策在
      * [planLegacyAddressMigration]）。写成功才删 legacy 键；还没有主机就保留它等首连。
      *
-     * 除 `init` 外，[AppViewModel.saveConfig] / [AppViewModel.completePairing] 在「刚建出第一台主机」
-     * 后也要调一次：那种情况下启动时还没有主机、迁移只能保留 legacy 键（P2-d，幂等所以重复调无副作用）。
+     * 除 `init` 外，`hosts` 的写入路径（建主机/改档案）在末尾也调一次：那种情况下启动时还没有主机、
+     * 迁移只能保留 legacy 键；迁移成功才删 legacy、失败下次再试，幂等所以重复调无副作用（r14 H-4）。
      */
     fun migrateLegacyHostAddressesIfNeeded() {
         val hasPerHost = p.all.keys.any { it.startsWith(ADDRESSES_KEY_PREFIX) }
-        val plan = planLegacyAddressMigration(
+        val plan = planLegacyAddressMigrationFromRaw(
             anyPerHostAddresses = hasPerHost,
             activeHostId = activeHostProfile()?.id.orEmpty(),
-            legacyAddresses = readLegacyAddresses(),
+            legacyRaw = p.getString(LEGACY_ADDRESSES_KEY, ""),
         ) ?: return
         p.edit()
             .putString(ADDRESSES_KEY_PREFIX + plan.first, encodeAddresses(plan.second))

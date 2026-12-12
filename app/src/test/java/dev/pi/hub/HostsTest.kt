@@ -55,7 +55,8 @@ class HostsTest {
     }
 
     @Test
-    fun `decodeHosts 遇坏数据整份丢弃成空表`() {
+    fun `decodeHosts 非数组或无可用元素时回空表`() {
+        // 只有「压根不是数组」或「数组里连一个可用元素都没有」才回空表；逐元素容忍后不再整表丢弃
         assertEquals(emptyList<HostProfile>(), decodeHosts(""))
         assertEquals(emptyList<HostProfile>(), decodeHosts(null))
         assertEquals(emptyList<HostProfile>(), decodeHosts("not json"))
@@ -211,6 +212,54 @@ class HostsTest {
     fun `序列化保留 unicode 名称`() {
         val hosts = listOf(host("u", "主机·東京 🚀", "http://u:1", "/home/用户/项目"))
         assertEquals(hosts, decodeHosts(encodeHosts(hosts)))
+    }
+
+    // ---------- H-5：坏数据逐元素容忍，不再整表丢弃（r14 lane B） ----------
+
+    @Test
+    fun `H5 缺右方括号时三台主机全部留下`() {
+        val raw = "[{\"id\":\"a\",\"baseUrl\":\"http://a:1\"}," +
+            "{\"id\":\"b\",\"baseUrl\":\"http://b:1\"}," +
+            "{\"id\":\"c\",\"baseUrl\":\"http://c:1\"}"
+        assertEquals(
+            listOf(host("a", "", "http://a:1"), host("b", "", "http://b:1"), host("c", "", "http://c:1")),
+            decodeHosts(raw),
+        )
+    }
+
+    @Test
+    fun `H5 中间元素缺左花括号只丢该元素`() {
+        val raw = "[{\"id\":\"a\",\"baseUrl\":\"http://a:1\"}," +
+            "\"id\":\"bad\",\"baseUrl\":\"http://bad:1\"}," +
+            "{\"id\":\"c\",\"baseUrl\":\"http://c:1\"}]"
+        assertEquals(listOf(host("a", "", "http://a:1"), host("c", "", "http://c:1")), decodeHosts(raw))
+    }
+
+    @Test
+    fun `H5 中间元素缺右花括号只丢该元素`() {
+        val raw = "[{\"id\":\"a\",\"baseUrl\":\"http://a:1\"}," +
+            "{\"id\":\"b\",\"baseUrl\":\"http://b:1\"," +
+            "{\"id\":\"c\",\"baseUrl\":\"http://c:1\"}]"
+        // b 的 `}` 丢了：只丢 b，a 与 c 照收（c 的 `}`/`]` 都完好）
+        assertEquals(listOf(host("a", "", "http://a:1"), host("c", "", "http://c:1")), decodeHosts(raw))
+    }
+
+    @Test
+    fun `H5 重复 id 保留先出现的且不影响其他元素`() {
+        val raw = "[{\"id\":\"a\",\"label\":\"first\",\"baseUrl\":\"http://a1\"}," +
+            "{\"id\":\"b\",\"baseUrl\":\"http://b1\"}," +
+            "{\"id\":\"a\",\"label\":\"second\",\"baseUrl\":\"http://a2\"}," +
+            "{\"id\":\"c\",\"baseUrl\":\"http://c1\"}]"
+        assertEquals(
+            listOf(host("a", "first", "http://a1"), host("b", "", "http://b1"), host("c", "", "http://c1")),
+            decodeHosts(raw),
+        )
+    }
+
+    @Test
+    fun `H5 非数组元素（数字-空对象）混在好元素中间不丢整表`() {
+        val raw = "[1, {\"id\":\"a\",\"baseUrl\":\"http://a:1\"}, {}, {\"id\":\"c\",\"baseUrl\":\"http://c:1\"}]"
+        assertEquals(listOf(host("a", "", "http://a:1"), host("c", "", "http://c:1")), decodeHosts(raw))
     }
 
     // ---------- 每主机的地址表（r13 复核 P1-1） ----------

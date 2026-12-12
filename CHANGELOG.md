@@ -5,6 +5,22 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.22.1 — 2026-12-12（versionCode 43）
+
+**切主机时序不再串台/卡转圈；坏主机档案不再整表丢失**
+
+- **切主机时序（H-1/H-2）**：`openSession` 进函数即记 `hostEpoch`，历史回填的两处异步写入前先校世代，
+  不等就**先复位 `loadingHistory` 再丢弃**（旧实现早退跳过复位 ⇒ 永远转圈）；`refreshServerWorkspaces`
+  的世代早退同样先复位 `sessionsLoading`。`check-ui` 新增 **#58**（逐函数体断言：3 处 `hostEpoch`、
+  2 处 `sessionsLoading` 复位、`selectHost` 复位、`deleteHost` 清 `activeCwd`）。
+- **坏主机档案不再整表丢弃（H-5）**：`decodeHosts` 改为逐元素容忍（缺 `{`/缺 `}`/非对象/缺 id·baseUrl
+  只丢该元素，其余主机保留），避免「一份坏数据 ⇒ 主机列表清空 + `token.<id>`/`deviceToken.<id>` 变孤儿」；
+  重复 id 仍保留先出现的。
+- **legacy 地址表孤儿（H-4）**：`migrateLegacyHostAddressesIfNeeded` 除 `init` 外，在 `hosts` 写入路径
+  （首连页/配对建出第一台主机）末尾也幂等执行一次；迁移成功才删 legacy、失败下次再试。
+  决策抽成纯函数 `planLegacyAddressMigrationFromRaw` + 新 `PrefsMigrationTest`。
+- 单测 **550 / 0 失败**（`HostsTest` 35→40、`PrefsMigrationTest` 6）；`check-ui` **70** 条。
+
 ## v0.22.0 — 2026-12-12（versionCode 42）
 
 **配对身份与凭据按主机存；不再串台；android 仓有了仓根单入口门**
