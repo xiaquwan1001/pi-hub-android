@@ -5,6 +5,18 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.21.0 — 2026-12-12（versionCode 41）
+
+**SSE 连接层对齐契约：gap 帧 + data `live` 权威边界 + 统一退避**
+
+- **`gap` 帧**（`decouple-r2` C-CONN）：服务端回放窗口已滚掉客户端游标时收到 `{"type":"gap",…}`，
+  可能在边界之前；`Api.events` 新增 `onGap` 回调，不受 `boundarySeen` 过滤。收到后把游标置为
+  `latestSeq` 并复用 `reloadAllHistory` 全量重拉该会话（不新增端点）。
+- **边界**：data `{"type":"live"}` 是权威边界；`: live` 注释帧保留为 legacy 兼容（不再只认注释）。
+- **SSE 行解析**抽成纯类 `SseStreamParser`（无 OkHttp/org.json），边界/分帧/`id:` 归属可单测。
+- **重连退避**统一为 `2s ×2 封顶 10s`（`live` 后归零），`401/403/404` 停止重连；连续 20 次收口提示不变。
+- 新增 `StreamProtocolTest.kt` 11 条纯 JVM 用例（gap 顺序 / 边界两态 / 退避序列 / 判停）。
+
 ## v0.20.0 — 2026-12-12（versionCode 40）
 
 **设置六类合成五类「连接与配对」+ 多主机档案 + 没会话也能选模型（r13）**
