@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -138,6 +139,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -3984,68 +3986,94 @@ private fun InputBar(
             CommandSuggestions(candidates, onPick = onPickCommand)
             Spacer(Modifier.height(8.dp))
         }
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = c.surfaceVariant,
-            modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(24.dp)),
-        ) {
-            // r12 U-1 + r13 C-2：右侧列只留高频两格（＋ / 发送，执行中其上加停止），
-            // 输入框独占剩余横向空间；附件 / 推理 / 模型 / 插件都收进 ＋ 面板。
-            // 行内上下留白 4dp：32dp 格的空闲态 2 格 = 66+8 = 74dp（≤76），执行中 3 格 = 100+8 = 108dp（≤110）。
-            Row(
-                Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.Bottom,
+        // ui-r16 R5（用户口径）：底部输入栏默认只有一行——左=模式键、中=文本域、右=停止（仅执行中）/发送。
+        // 「＋」不再是常驻竖排格，改成压在输入框上沿右上角的浮标（下方 Box 的 TopEnd 子项），面板仍在输入框上方展开。
+        Box(Modifier.fillMaxWidth()) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = c.surfaceVariant,
+                modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(24.dp)),
             ) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
-                    // C-1 模式键：icon-only 内嵌输入框左下，与文本同一行（不占额外行高）。
-                    // 中文常驻小字已删；无障碍文案继续走 sendModeDesc()（真机 uiautomator 与 check-ui 都认这句）。
-                    Box(
-                        Modifier
-                            .heightIn(min = 40.dp)
-                            .width(40.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                val nextSteer = !steer
-                                onToggleSendMode()
-                                modeHintSteer = nextSteer
-                            }
-                            .semantics { contentDescription = sendModeDesc(steer) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            if (steer) Icons.Outlined.Bolt else Icons.Outlined.Schedule,
-                            contentDescription = null,
-                            tint = if (steer) c.secondary else c.warn,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    Box(
-                        Modifier.weight(1f).padding(start = 2.dp, top = 2.dp, bottom = 2.dp, end = 4.dp),
-                        contentAlignment = Alignment.BottomStart,
-                    ) {
-                        // 手搓 overlay：与发送条件同口径用 isBlank()，只输空格时提示与按钮状态一致。
-                        if (value.isBlank()) {
-                            PiPlaceholder(UiCopy.composeMessage, fontSize = 16.sp)
+                // r12 U-1 + r13 C-2：右侧列只留高频两格（+ 发送，执行中其上加停止），
+                // 输入框独占剩余横向空间；附件 / 推理 / 模型 / 插件都收进 ＋ 面板。
+                // 行内上下留白 4dp：32dp 格的空闲态 1 格 = 32+8 = 40dp，执行中 2 格 = 66+8 = 74dp。
+                // 左空隙收窄（start 8dp / 模式键 32dp，ui-r16 R5：原来 12dp + 40dp 白占了左侧）。
+                Row(
+                    Modifier.padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
+                        // C-1 模式键：icon-only 内嵌输入框左下，与文本同一行（不占额外行高）。
+                        // 中文常驻小字已删；无障碍文案继续走 sendModeDesc()（真机 uiautomator 与 check-ui 都认这句）。
+                        Box(
+                            Modifier
+                                .heightIn(min = 40.dp)
+                                .width(32.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    val nextSteer = !steer
+                                    onToggleSendMode()
+                                    modeHintSteer = nextSteer
+                                }
+                                .semantics { contentDescription = sendModeDesc(steer) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (steer) Icons.Outlined.Bolt else Icons.Outlined.Schedule,
+                                contentDescription = null,
+                                tint = if (steer) c.secondary else c.warn,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
-                        BasicTextField(
-                            value = value,
-                            onValueChange = onValueChange,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = c.onBackground),
-                            cursorBrush = SolidColor(c.primary),
-                            maxLines = 6,
-                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                        )
+                        Box(
+                            Modifier.weight(1f).padding(start = 2.dp, top = 2.dp, bottom = 2.dp, end = 4.dp),
+                            contentAlignment = Alignment.BottomStart,
+                        ) {
+                            // 手搓 overlay：与发送条件同口径用 isBlank()，只输空格时提示与按钮状态一致。
+                            if (value.isBlank()) {
+                                PiPlaceholder(UiCopy.composeMessage, fontSize = 16.sp)
+                            }
+                            BasicTextField(
+                                value = value,
+                                onValueChange = onValueChange,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = c.onBackground),
+                                cursorBrush = SolidColor(c.primary),
+                                maxLines = 6,
+                                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                            )
+                        }
                     }
+                    InputActionColumn(
+                        streaming = streaming,
+                        canSend = canSend,
+                        onSend = onSend,
+                        onStop = onStop,
+                    )
                 }
-                InputActionColumn(
-                    streaming = streaming,
-                    panelExpanded = panelExpanded,
-                    canSend = canSend,
-                    onTogglePanel = { panelExpanded = !panelExpanded },
-                    onSend = onSend,
-                    onStop = onStop,
-                )
             }
+        // 「＋」浮标（ui-r16 R5）：32dp 圆钮压在输入框上沿右上角（右收 6dp、上移 14dp），不遮文本；
+        // 点它开关同一个 panelExpanded，面板仍在上方展开。contentDescription 仍是「扩展面板」
+        // （无障碍与真机 uiautomator 都认这句）。
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = (-6).dp, y = (-14).dp)
+                .size(32.dp)
+                .shadow(2.dp, CircleShape)
+                .clip(CircleShape)
+                .background(if (panelExpanded) c.primary.copy(alpha = 0.12f) else c.surfaceVariant)
+                .border(1.dp, c.outline, CircleShape)
+                .clickable { panelExpanded = !panelExpanded }
+                .semantics { contentDescription = "扩展面板" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (panelExpanded) Icons.Outlined.Close else Icons.Outlined.Add,
+                contentDescription = null,
+                tint = if (panelExpanded) c.primary else c.secondary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         }
     }
 }
@@ -4063,40 +4091,43 @@ internal fun generatingLabel(usageTotal: Long?): String =
 
 /* ------------------------ 输入栏右侧动作列（r12 U-1 / r13 C-2） ------------------------ */
 
-/** 动作列里的格子，顺序由 [inputActionOrder] 决定（单测 [InputActionOrderTest] 钉住）。 */
-internal const val INPUT_ACTION_PLUS = "plus"
+/** 动作列里的格子，顺序由 [inputActionOrder] 决定（单测 [InputActionOrderTest] 钉住）。
+ *
+ * ui-r16 R5 之后「＋」不再是动作列的一格（改成输入框上沿的浮标），这里只剩 
+ * [INPUT_ACTION_STOP] / [INPUT_ACTION_SEND] 两种。
+ */
 internal const val INPUT_ACTION_STOP = "stop"
 internal const val INPUT_ACTION_SEND = "send"
 
-/** 一格边长：比原来的 36dp 圆键小一号，竖排三格才不至于把输入区撑太高。 */
+/** 一格边长：竖排两格（执行中）也不至于把输入区撑太高；「＋」浮标复用同一尺寸。 */
 private val INPUT_ACTION_CELL = 32.dp
 private val INPUT_ACTION_GAP = 2.dp
 
 /**
- * 动作列自上而下的顺序（纯函数，便于离线单测）：＋ → 停止（仅执行中）→ 发送。
+ * 动作列自上而下的顺序（纯函数，便于离线单测）：停止（仅执行中）→ 发送。
  *
- * 用户 2026-12-11（仿 DeepSeek 手机端）：常驻只留高频两格，附件 / 推理强度 / 模型 / 插件都进 ＋ 面板
+ * 用户 2026-12-11（仿 DeepSeek 手机端）：常驻只留高频格，附件 / 推理强度 / 模型 / 插件都进 ＋ 面板
  * （顺序见 `composerPanelItems()`）。发送永远在最下（拇指位）；停止只在执行中出现，且与发送各自独立
  * （r10 F9：执行中也能直接发送，不必先停）。
+ *
+ * 用户 2026-12-13（ui-r16 R5）：底部栏只留一行，左侧只有模式键、右侧只有发送（执行中加停止）；
+ * 「＋」提到输入框上沿做浮标，因此**不在**本顺序里。
  */
 internal fun inputActionOrder(streaming: Boolean): List<String> = buildList {
-    add(INPUT_ACTION_PLUS)
     if (streaming) add(INPUT_ACTION_STOP)
     add(INPUT_ACTION_SEND)
 }
 
 /**
- * 输入栏右侧竖排动作列：＋（开合扩展面板）/ 停止（仅执行中）/ 发送。
+ * 输入栏右侧竖排动作列：停止（仅执行中）/ 发送。
  *
- * 发送与停止的语义沿用改前口径（contentDescription 逐字沿用）；＋ 换掉原来的「附件」格——
- * 附件、推理强度、模型、插件一起进面板（C-2），常驻列只剩高频动作。
+ * 发送与停止的语义沿用改前口径（contentDescription 逐字沿用）；「＋」已提为输入框上沿的浮标
+ * （见 InputBar 的 TopEnd 子项），不再占常驻列的位置。
  */
 @Composable
 private fun InputActionColumn(
     streaming: Boolean,
-    panelExpanded: Boolean,
     canSend: Boolean,
-    onTogglePanel: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -4108,18 +4139,6 @@ private fun InputActionColumn(
     ) {
         inputActionOrder(streaming).forEach { action ->
             when (action) {
-                INPUT_ACTION_PLUS -> InputActionCell(
-                    desc = "扩展面板",
-                    onClick = onTogglePanel,
-                    background = if (panelExpanded) c.primary.copy(alpha = 0.12f) else Color.Transparent,
-                ) {
-                    Icon(
-                        if (panelExpanded) Icons.Outlined.Close else Icons.Outlined.Add,
-                        contentDescription = null,
-                        tint = if (panelExpanded) c.primary else c.secondary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
                 INPUT_ACTION_STOP -> InputActionCell(
                     desc = "停止",
                     onClick = onStop,
@@ -4132,7 +4151,7 @@ private fun InputActionColumn(
                         modifier = Modifier.size(17.dp),
                     )
                 }
-                else -> InputActionCell(
+                INPUT_ACTION_SEND -> InputActionCell(
                     desc = "发送",
                     onClick = if (canSend) onSend else null,
                     background = if (canSend) c.primary else c.outline,
@@ -4372,6 +4391,10 @@ private fun DrawerContent(
     val groups = remember(st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder) {
         buildWorkspaceGroups(st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder)
     }
+    // ui-r16 R2：每个工作区只给**最新那一条**已完成会话绿点（不追溯）。整张列表算一次，按 id 交给行。
+    val newestSessionIds = remember(st.sessions, st.home) {
+        newestIdsByWorkspace(st.sessions, st.home)
+    }
     // 固定工作区（PLAN pin-reorder-r1 P-2）：分档前先按 pins 顺序摘出来，置顶区不分档、排在「最近」之前。
     // 组内会话置顶在 workspaceGroup 里做（P-1：只在**所属组内**提，不跨组搬）。
     val orderedGroups = remember(groups, st.pinnedWorkspaces) {
@@ -4590,6 +4613,7 @@ private fun DrawerContent(
                                 active = s.id == st.currentId,
                                 pinned = s.id in st.pinnedSessions,
                                 readAtMs = st.readAt[s.id] ?: 0L,
+                                isNewestInWorkspace = s.id in newestSessionIds,
                                 selecting = st.sessionSelection,
                                 selected = s.id in st.selectedSessionIds,
                                 lineageChips = lineageChips(s) { pid -> sessionById[pid]?.title },
@@ -5405,12 +5429,21 @@ private fun AddWorkspaceDialog(
 internal enum class SessionBadge { SPINNER, ERROR, UNREAD, NONE }
 
 /**
- * 三态优先级（高到低）：
- * 1. `live` 且状态是 running/thinking/compacting ⇒ 转圈；
- * 2. `lastStatus` 是 error/aborted ⇒ 红点；
- * 3. `updatedMs > readAtMs`（本地已读时间戳之后又更新过）⇒ 绿点；
- * 4. 否则不显示。
- * 老服务端没有 `lastStatus`（null）按 done 处理——不能因为缺字段就把所有会话画成红点。
+ * 三态优先级（高到低，PLAN ui-r16 §0 R1/R2）：
+ * 1. `lastStatus == "running"` ⇒ 转圈。**这就是 R1 的主修**：服务端 `rowLastStatus()` 在 live 且
+ *    streaming/compacting 时就把 `lastStatus` 写成 `running`，而同一行的 `status` 可能还是 `idle`（或反过来
+ *    上一轮 `error` 的 `lastStatus` 盖住本轮）——只看 `session.status` 会让「agent 正在干活」先被画成红点。
+ *    所以 running 判定必须**先于**红点、且不看 `live`。
+ * 2. `live` 且 `status ∈ {starting,running,thinking,compacting}` ⇒ 转圈（老服务端没有 `lastStatus`，
+ *    以及两轮之间的瞬态都靠这条兜底）。
+ * 3. `lastStatus` 是 error/aborted ⇒ 红点（只留给「已结束且最后一轮异常」，running 已被上面截走）。
+ * 4. 绿点 = 「本工作区**最新那一条**已完成会话待读」：`isNewestInWorkspace` 且 `lastStatus` 是 done/null
+ *    （null = 老服务端缺字段，按 done 处理，不能因此全画红点）且 `updatedMs > readAtMs`。
+ *    **更旧的会话即使未读也不给绿**（用户 R2：不追溯）。
+ * 5. 否则不显示。
+ *
+ * 已读时间 [readAtMs] 来自客户端本地 `UiState.readAt`：**已读与否只在客户端判断，服务端不参与这个语义**
+ * （服务端只提供 `updatedAt`/`lastStatus`）。
  */
 internal fun statusBadge(
     live: Boolean,
@@ -5418,15 +5451,42 @@ internal fun statusBadge(
     lastStatus: String?,
     updatedMs: Long,
     readAtMs: Long,
+    isNewestInWorkspace: Boolean,
 ): SessionBadge {
+    val last = lastStatus?.trim()?.lowercase()
     val liveStatus = status?.trim()?.lowercase()
-    if (live && (liveStatus == "running" || liveStatus == "thinking" || liveStatus == "compacting")) {
+    // R1：服务端把「在跑」标在 lastStatus 上，优先于 live/status 与历史红点。
+    if (last == "running") return SessionBadge.SPINNER
+    if (live &&
+        (liveStatus == "starting" || liveStatus == "running" ||
+            liveStatus == "thinking" || liveStatus == "compacting")
+    ) {
         return SessionBadge.SPINNER
     }
-    val last = lastStatus?.trim()?.lowercase()
     if (last == "error" || last == "aborted") return SessionBadge.ERROR
-    if (updatedMs > readAtMs) return SessionBadge.UNREAD
+    val completed = last == null || last == "done"
+    if (isNewestInWorkspace && completed && updatedMs > readAtMs) return SessionBadge.UNREAD
     return SessionBadge.NONE
+}
+
+/**
+ * 每个工作区只留一条「最新会话」的 id 集合（PLAN ui-r16 §0 R2：绿点不追溯）。
+ *
+ * 工作区口径 = [canonicalWorkspacePath]（与抽屉分组、[buildWorkspaceGroups] 同一把尺子，否则同名不同形的
+ * 目录会各算一条）；同一工作区取 `updatedMs` 最大者，同值取 id 字典序最小 ⇒ 与输入顺序无关（稳定）。
+ * 空 cwd 的会话归「未分类」组，同样只留一条。
+ */
+internal fun newestIdsByWorkspace(sessions: List<SessionItem>, home: String?): Set<String> {
+    val newest = HashMap<String, SessionItem>()
+    sessions.forEach { s ->
+        // 局部变量别叫 key*：check-ui #6（ui-r2/check-lazy-keys.sh）按行抽「key 赋值」当 LazyList key 查前缀。
+        val wsPath = canonicalWorkspacePath(s.cwd, home)
+        val prev = newest[wsPath]
+        val wins = prev == null || s.updatedMs > prev.updatedMs ||
+            (s.updatedMs == prev.updatedMs && s.id < prev.id)
+        if (wins) newest[wsPath] = s
+    }
+    return newest.values.mapTo(HashSet()) { it.id }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -5438,6 +5498,8 @@ private fun SessionRow(
     pinned: Boolean = false,
     // drawer-jank-r1 H6：每行只拿一个稳定 Long（而不是整张 readAt Map）⇒ 参数可跳过，父级重组时行不再真重建。
     readAtMs: Long,
+    /** 这行是否它所在工作区的最新会话（ui-r16 R2：只有最新那条才可能绿点；由 [newestIdsByWorkspace] 一次算好）。 */
+    isNewestInWorkspace: Boolean,
     selecting: Boolean = false,
     selected: Boolean = false,
     /** 血缘徽标（源侧在前、目标侧在后，PLAN r6-compat §3）；空 = 这行没父也没子。 */
@@ -5457,6 +5519,7 @@ private fun SessionRow(
         lastStatus = session.lastStatus,
         updatedMs = session.updatedMs,
         readAtMs = readAtMs,
+        isNewestInWorkspace = isNewestInWorkspace,
     )
     Row(
         Modifier
@@ -5653,6 +5716,10 @@ private fun WorkspaceSessionsOverlay(
     BackHandler(enabled = true) { onClose() }
     // id → 行：血缘徽标把父/子 id 换成标题（跨工作区的父会话也可能用到，直接用全量列表）。
     val sessionById = remember(st.sessions) { st.sessions.associateBy { it.id } }
+    // ui-r16 R2：二级页与抽屉同口径——绿点只给每个工作区最新那一条（不追溯）。
+    val newestSessionIds = remember(st.sessions, st.home) {
+        newestIdsByWorkspace(st.sessions, st.home)
+    }
     Surface(color = c.background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(
@@ -5703,6 +5770,7 @@ private fun WorkspaceSessionsOverlay(
                         session = s,
                         active = s.id == st.currentId,
                         readAtMs = st.readAt[s.id] ?: 0L,
+                        isNewestInWorkspace = s.id in newestSessionIds,
                         selecting = st.sessionSelection,
                         selected = s.id in st.selectedSessionIds,
                         lineageChips = lineageChips(s) { pid -> sessionById[pid]?.title },

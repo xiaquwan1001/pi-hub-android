@@ -27,9 +27,14 @@
 #   （首连页去掉全局「默认工作目录」：ConnectScreen 函数体无它、无 cwd 输入、onConnect 两参；
 #   saveConfig 两参 + 首建主机 cwd 空 + 无 prefs.cwd 写点；主机详情仍有「默认工作目录」）+ tls-pinning-r1 lane B 的 #62
 #   （TLS 指纹 pinning：HubApi 装配 CertificatePinner + configFor 带 tlsFingerprint + 两条配对路径都在世代守卫后落盘
-#   + 「证书指纹不匹配」可见报错）= 74 条断言，最大编号 62。
+#   + 「证书指纹不匹配」可见报错）+ ui-r16 lane A 的 #63（会话行三态徽标语义：statusBadge 先认 lastStatus=running
+#   ⇒转圈（R1）+ 绿点只给「每个工作区最新那一条已完成会话」（R2，newestIdsByWorkspace 纯函数 + 抽屉逐行传参）
+#   = 75 条断言，最大编号 63）+ ui-r16 lane D 的 #64（R5：＋ 提为输入框上沿浮标 —— 常驻列不再有 plus、
+#   浮标在 InputBar 体内 TopEnd + offset 定位且直径 ≤ 36dp、左空隙收窄到 start=8dp、模式键仍 icon-only + 无障碍、
+#   停止/发送仍在同一行）= 76 条断言，最大编号 64。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
-#   条数不变；#1-#39 与 #43-#49 的谓词一字未动。）
+#   条数不变；ui-r16 R5 再把 #40/#41/#42 改成「默认一行 + ＋ 浮标」形状，意图（低频功能进面板、顺序有纯函数单测）
+#   与编号不变；#1-#39 与 #43-#49 的谓词一字未动。）
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -77,7 +82,7 @@ for n in 'ctx ' '"推理 ' 'modelChipLabel(' 'Text("插件"'; do
   grep -qF "$n" "$INPUTBAR_DUMP" && missing="$missing 仍有常驻「$n」"
 done
 grep -qF 'ComposerPanel(' "$INPUTBAR_DUMP" || missing="$missing InputBar 没挂 ＋ 面板"
-grep -qF 'onTogglePanel' "$INPUTBAR_DUMP" || missing="$missing InputBar 没接面板开合"
+grep -qF '{ panelExpanded = !panelExpanded }' "$INPUTBAR_DUMP" || missing="$missing InputBar 没接面板开合（＋ 浮标的开合回调）"
 if [ -z "$missing" ]; then
   pass "3 反向断言：常驻 chip 行已删（ctx/推理/模型/插件 均不在 InputBar），由 ＋ 面板接管"
 else
@@ -892,20 +897,30 @@ else
   fail "#39 全部测速可见性缺:$missing"
 fi
 
-# ---------- #40-#42 composer-panel-r1（r13 C-1/C-2）：输入栏仿 DeepSeek（常驻两格 + ＋ 扩展面板 + icon-only 模式键） ----------
-# 口径：用户 2026-12-11 17:25 真机反馈——闪电动画键的「插队/排队」小字挤不下，输入框被撑高；
-# 低频功能（附件/推理强度/模型/插件）收进「＋」面板，常驻右侧列只留高频（＋ / 发送，执行中加停止）。
+# ---------- #40-#42 ui-r16 lane D（R5）：输入栏默认一行 + ＋ 提为浮标 ----------
+# 口径：用户 2026-12-11 17:25 真机反馈——闪电动画键的「插队/排队」小字挤不下、输入框被撑高 ⇒
+# 低频功能（附件/推理强度/模型/插件）收进「＋」面板；用户 2026-12-13（ui-r16 R5）——左侧模式切换单独
+# 占太多空间，底部栏收成默认一行（左=模式键、中=文本域、右=停止（仅执行中）/发送），「＋」提到输入框上沿
+# 做浮标。**意图不变**：低频功能进面板、顺序有纯函数单测；只换形状。
 COMPOSER_PANEL="$REPO/app/src/main/java/dev/pi/hub/ComposerPanel.kt"
 INPUT_ACTION_TEST="$REPO/app/src/test/java/dev/pi/hub/InputActionOrderTest.kt"
+# 逐函数体 awk（不用全文件 grep）：InputActionColumn / inputActionOrder 都写在列 0，到列 0 的 `}` 收。
+ACTION_COLUMN_BODY=$(awk '/^private fun InputActionColumn\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+ORDER_BODY=$(awk '/^internal fun inputActionOrder\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
 missing=""
 grep -qF 'InputActionColumn(' "$INPUTBAR_DUMP" || missing="$missing InputBar 没调用动作列"
 grep -qF 'private fun InputActionColumn(' "$UI_MAIN" || missing="$missing 缺 InputActionColumn 实现"
+[ -n "$ACTION_COLUMN_BODY" ] || missing="$missing 抽不到 InputActionColumn 函数体"
+grep -qF 'INPUT_ACTION_STOP' <<< "$ACTION_COLUMN_BODY" || missing="$missing 常驻列没有停止格"
+grep -qF 'INPUT_ACTION_SEND' <<< "$ACTION_COLUMN_BODY" || missing="$missing 常驻列没有发送格"
+# 反向（R5）：常驻列不许再有 ＋ / 扩展面板格（提为浮标了，底部栏才会是一行）
+grep -q 'INPUT_ACTION_PLUS\|扩展面板' <<< "$ACTION_COLUMN_BODY" && missing="$missing ＋ 仍占常驻列（R5 要求提为输入框上沿浮标）"
 # 反向：常驻列不许再留附件格 / 发送方式格（都进了 ＋ 面板）
 grep -qF 'desc = "添加附件"' "$UI_MAIN" && missing="$missing 附件仍常驻在动作列"
 grep -qF 'INPUT_ACTION_SEND_MODE' "$UI_MAIN" && missing="$missing 发送方式格仍常驻在动作列"
 grep -qF '"⇥ 插队"' "$INPUTBAR_DUMP" && missing="$missing 插队仍是横排长文案 chip"
 if [ -z "$missing" ]; then
-  pass "#40 常驻动作列只剩 ＋/停止/发送（附件·推理强度·模型·插件都进面板）"
+  pass "#40 常驻动作列只剩 停止/发送（＋ 已提为浮标；附件·推理强度·模型·插件都进面板）"
 else
   fail "#40 常驻动作列缺:$missing"
 fi
@@ -913,10 +928,12 @@ fi
 missing=""
 grep -qF 'internal fun inputActionOrder(streaming: Boolean): List<String>' "$UI_MAIN" || missing="$missing 缺顺序纯函数"
 grep -qF 'inputActionOrder(streaming)' "$UI_MAIN" || missing="$missing 顺序纯函数未被实际调用（死函数）"
-grep -qF 'add(INPUT_ACTION_PLUS)' "$UI_MAIN" || missing="$missing 顺序纯函数里没有 ＋"
+grep -qF 'add(INPUT_ACTION_PLUS)' "$UI_MAIN" && missing="$missing 顺序纯函数里仍有 ＋（R5 要求它不在常驻列）"
 grep -qF 'internal fun sendModeDesc(steer: Boolean)' "$UI_MAIN" || missing="$missing 缺发送方式无障碍文案函数"
 grep -qF 'contentDescription = sendModeDesc(steer)' "$UI_MAIN" || missing="$missing 模式键没挂无障碍文案"
-for d in '扩展面板' '停止' '发送'; do
+grep -qF 'desc = "扩展面板"' "$UI_MAIN" && missing="$missing 动作列还在画 ＋ 格"
+grep -qF 'contentDescription = "扩展面板"' "$INPUTBAR_DUMP" || missing="$missing ＋ 浮标没挂「扩展面板」无障碍文案"
+for d in '停止' '发送'; do
   grep -qF "desc = \"$d\"" "$UI_MAIN" || missing="$missing 「$d」键不在动作列"
 done
 # 模式键 icon-only（中文常驻小字已删）+ 单击弹 3 s 气泡（文案来自纯函数，不复用 uiNotice 横幅）
@@ -926,7 +943,7 @@ grep -qF 'ModeHintBubble(sendModeHint(hintSteer))' "$UI_MAIN" || missing="$missi
 grep -qF 'delay(MODE_HINT_MS)' "$UI_MAIN" || missing="$missing 气泡没按 MODE_HINT_MS 定时收起"
 grep -qF '"插队" else "排队"' "$INPUTBAR_DUMP" && missing="$missing 模式键仍有中文常驻小字"
 if [ -z "$missing" ]; then
-  pass "#41 顺序/无障碍纯函数 + ＋·停止·发送挂 InputActionCell + 模式键 icon-only 且有 3 s 气泡纯函数"
+  pass "#41 顺序/无障碍纯函数 + 停止·发送挂 InputActionCell + ＋ 浮标带「扩展面板」文案 + 模式键 icon-only 且有 3 s 气泡纯函数"
 else
   fail "#41 输入栏契约缺:$missing"
 fi
@@ -935,10 +952,14 @@ missing=""
 [ -f "$INPUT_ACTION_TEST" ] || missing="$missing 缺 InputActionOrderTest.kt"
 grep -qF 'inputActionOrder(streaming = false)' "$INPUT_ACTION_TEST" || missing="$missing 单测未覆盖空闲态"
 grep -qF 'inputActionOrder(streaming = true)' "$INPUT_ACTION_TEST" || missing="$missing 单测未覆盖执行态"
-grep -qF 'INPUT_ACTION_PLUS' "$INPUT_ACTION_TEST" || missing="$missing 单测未断言 ＋ 在最上"
+grep -qF 'INPUT_ACTION_SEND' "$INPUT_ACTION_TEST" || missing="$missing 单测未断言发送在最下"
+grep -qF 'INPUT_ACTION_STOP' "$INPUT_ACTION_TEST" || missing="$missing 单测未断言停止仅执行中"
+# R5：单测必须钉住「＋ 不在常驻列」，否则有人把加号塞回底部栏测试也不会红
+grep -qF 'assertFalse(inputActionOrder(streaming = false).contains("plus"))' "$INPUT_ACTION_TEST" \
+  || missing="$missing 单测没钉住「＋ 不在常驻列」"
 grep -qF 'sendModeDesc(steer = true)' "$INPUT_ACTION_TEST" || missing="$missing 单测未覆盖文案"
 if [ -z "$missing" ]; then
-  pass "#42 两格/三格顺序有离线单测（InputActionOrderTest：＋ 最上 / 发送最下 / 停止仅执行中）"
+  pass "#42 一行/两格顺序有离线单测（InputActionOrderTest：发送最下 / 停止仅执行中 / ＋ 不在常驻列）"
 else
   fail "#42 顺序单测缺:$missing"
 fi
@@ -1059,7 +1080,8 @@ grep -qF 'fun composerPanelItems(): List<String>' "$COMPOSER_PANEL" || missing="
 grep -qF '"图片", "文件", "推理强度", "模型", "插件"' "$COMPOSER_PANEL" || missing="$missing 五项/顺序不符（图片·文件·推理强度·模型·插件）"
 grep -qF 'composerPanelItems().forEach' "$UI_MAIN" || missing="$missing UI 没按纯函数顺序渲染面板（死函数）"
 grep -qF 'private fun ComposerPanel(' "$UI_MAIN" || missing="$missing 缺 ComposerPanel 实现"
-grep -qF 'onTogglePanel = { panelExpanded = !panelExpanded }' "$UI_MAIN" || missing="$missing ＋ 不是面板开合开关"
+# ui-r16 R5 改写：＋ 从动作列格子变成输入框上沿浮标，开合仍是同一个 panelExpanded。
+grep -qF '{ panelExpanded = !panelExpanded }' "$INPUTBAR_DUMP" || missing="$missing ＋ 不是面板开合开关"
 grep -qF 'contentDescription = "扩展面板"' "$UI_MAIN" || missing="$missing 面板没挂无障碍文案"
 [ -f "$COMPOSER_PANEL_T" ] || missing="$missing 缺 ComposerPanelTest.kt"
 grep -qF 'composerPanelItems()' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言五项顺序"
@@ -1175,7 +1197,13 @@ grep -qF 'private fun ConnectionSettingsPage(' "$SETTINGS_KT" || missing="$missi
 grep -qF 'private fun HostsSection(' "$SETTINGS_KT" || missing="$missing HostsSection"
 grep -qF 'SettingsPage(title = "连接与配对"' "$SETTINGS_KT" || missing="$missing 页面标题不是「连接与配对」"
 grep -qF 'SectionLabel("主机")' "$SETTINGS_KT" || missing="$missing 页面缺「主机」段"
-grep -qF 'SecureWindow(enabled = section == SETTINGS_SECTION_CONNECTION)' "$SETTINGS_KT" || missing="$missing 安全窗口未覆盖合并页"
+# ui-r16 R3（用户口径）：隐私窗口只罩**主机详情**（含配对/令牌），选主机列表层放开可真机截屏。
+# 判据两条：必须按 `inHostDetail` 开；**不得**再按整段 connection 开（旧口径，改回必红）。
+grep -qF 'SecureWindow(enabled = inHostDetail)' "$SETTINGS_KT" || missing="$missing 安全窗口没收到主机详情层（inHostDetail）"
+grep -qF 'SecureWindow(enabled = section == SETTINGS_SECTION_CONNECTION)' "$SETTINGS_KT" &&
+  missing="$missing 安全窗口仍罩着整段连接与配对（选主机页不能截屏）"
+grep -qF 'val inHostDetail = section == SETTINGS_SECTION_CONNECTION && st.settingsHostId != null' "$SETTINGS_KT" ||
+  missing="$missing inHostDetail 判定丢了"
 # 三层结构（host-settings-r1 取代 r13 的「合并页四段顺序」）：设置首页四分类 → 主机列表 → 主机详情六段。
 # 逐函数体取（定义顺序与调用顺序无关，文件行号排不出层级）；每层都用 awk 抽体，不用全文件 grep。
 HOME_PAGE=$(awk '/^private fun SettingsHomePage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
@@ -1684,6 +1712,144 @@ if [ -z "$missing" ]; then
   pass "#62 TLS 指纹 pinning（HubApi 装 CertificatePinner + configFor 带指纹 + 配对写盘在世代守卫之后 + 「证书指纹不匹配」报错）"
 else
   fail "#62 TLS 指纹 pinning 缺:$missing"
+fi
+
+# ---------- #63 ui-r16 lane A：会话行三态徽标语义（R1 转圈优先 / R2 绿点只给每工作区最新一条） ----------
+#     口径（PLAN .pi/plans/ui-r16 §0 R1/R2）：
+#     ① `statusBadge` 函数体内：`lastStatus == "running"` 直接 ⇒ SPINNER，且这一判断**在红点之前**（行号比：
+#        R1 的根因正是红点把本轮的 running 盖住）；`live && status ∈ starting/running/thinking/compacting` 仍兜底；
+#     ② 绿点 UNREAD 必须带 `isNewestInWorkspace`（每个工作区最新那一条）且限「已完成（done 或 null）」；
+#     ③ `newestIdsByWorkspace(` 纯函数存在：按 `canonicalWorkspacePath(s.cwd, home)` 分组、同值按 id 字典序取最小（稳定）；
+#     ④ 抽屉 `DrawerContent` 函数体内算一次 `newestIdsByWorkspace(st.sessions, st.home)` 并按 id 传给行
+#        （`isNewestInWorkspace = s.id in newestSessionIds`）——只在行内判等于丢失「每工作区」口径；
+#     ⑤ 单测 `SessionBadgeTest` 覆盖 R1（live+running+lastStatus=error ⇒ SPINNER、live+idle+lastStatus=running ⇒ SPINNER）
+#        与 R2（非最新且未读 ⇒ NONE）。
+#     **逐函数体 awk**（不用全文件 grep）：函数体写错/删锚点才必红（阴性对照见 ui-r16/LANE-A.md）。
+# body63 <函数名>：Ui.kt 的**顶层**函数 —— `^(private |internal |public )?fun <名>(` 到列 0 的 `}`。
+# 不收「缩进的 `    }`」当结尾：#63 的三个函数体内都有 `    ) {` … `    }` 的嵌套块，按缩进收会截在第一个内层块。
+body63() {
+  awk -v n="$1" '$0 ~ "^(private |internal |public )?fun " n "\\(" {b=1} b{print} b && /^}$/{exit}' "$UI_MAIN"
+}
+missing=""
+BADGE_BODY=$(body63 statusBadge)
+[ -n "$BADGE_BODY" ] || missing="$missing 抽不到 statusBadge 函数体"
+RUNNING_LN=$(grep -nF 'if (last == "running") return SessionBadge.SPINNER' <<< "$BADGE_BODY" | head -1 | cut -d: -f1)
+[ -n "$RUNNING_LN" ] || missing="$missing statusBadge 体内没有「lastStatus == running ⇒ SPINNER」（R1：在跑的会话仍被画红/无徽标）"
+LIVESTATUS_LN=$(grep -nF 'liveStatus == "starting"' <<< "$BADGE_BODY" | head -1 | cut -d: -f1)
+[ -n "$LIVESTATUS_LN" ] || missing="$missing statusBadge 体内没有 live && status ∈ starting/running/thinking/compacting 兜底"
+ERROR_LN=$(grep -nF 'if (last == "error" || last == "aborted") return SessionBadge.ERROR' <<< "$BADGE_BODY" | head -1 | cut -d: -f1)
+[ -n "$ERROR_LN" ] || missing="$missing statusBadge 体内没有 error/aborted ⇒ ERROR"
+if [ -n "$RUNNING_LN" ] && [ -n "$ERROR_LN" ] && [ "$ERROR_LN" -le "$RUNNING_LN" ]; then
+  missing="$missing 红点判定在 running 之前（running@$RUNNING_LN error@$ERROR_LN：本轮在跑会被上一轮 error 的红点盖住 = R1 原样）"
+fi
+grep -qF 'isNewestInWorkspace && completed && updatedMs > readAtMs' <<< "$BADGE_BODY" ||
+  missing="$missing 绿点不是「isNewestInWorkspace && 已完成 && updatedMs > readAtMs」（R2：旧会话会被全部标绿）"
+grep -qF 'val completed = last == null || last == "done"' <<< "$BADGE_BODY" ||
+  missing="$missing 绿点没限「已完成（lastStatus 是 done 或 null）」"
+NEWEST_BODY=$(body63 newestIdsByWorkspace)
+[ -n "$NEWEST_BODY" ] || missing="$missing 缺纯函数 newestIdsByWorkspace(（「每工作区最新一条」没处可算）"
+grep -qF 'canonicalWorkspacePath(s.cwd, home)' <<< "$NEWEST_BODY" ||
+  missing="$missing newestIdsByWorkspace 没用 canonicalWorkspacePath 归一（同名不同形目录会各算一条）"
+grep -qF 's.updatedMs == prev.updatedMs && s.id < prev.id' <<< "$NEWEST_BODY" ||
+  missing="$missing newestIdsByWorkspace 同值没有 id 字典序兜底（结果随输入顺序抖动）"
+DRAWER_BODY=$(body63 DrawerContent)
+[ -n "$DRAWER_BODY" ] || missing="$missing 抽不到 DrawerContent 函数体"
+grep -qF 'newestIdsByWorkspace(st.sessions, st.home)' <<< "$DRAWER_BODY" ||
+  missing="$missing 抽屉没有按全量会话算「每工作区最新」集合"
+grep -qF 'isNewestInWorkspace = s.id in newestSessionIds' <<< "$DRAWER_BODY" ||
+  missing="$missing 抽屉调用点没有把每工作区最新集合传给会话行（绿点会回来成「全都绿」）"
+if [ -f "$HUB_TESTS/SessionBadgeTest.kt" ]; then
+  n_badge=$(grep -c '@Test' "$HUB_TESTS/SessionBadgeTest.kt")
+  [ "${n_badge:-0}" -ge 14 ] || missing="$missing SessionBadgeTest @Test=$n_badge<14"
+  grep -qF 'R1：live + status=idle + lastStatus=running ⇒ 转圈' "$HUB_TESTS/SessionBadgeTest.kt" ||
+    missing="$missing 单测缺 R1（lastStatus=running ⇒ SPINNER）用例"
+  grep -qF 'R2：同工作区的非最新会话即使未读 ⇒ 不标绿（不追溯）' "$HUB_TESTS/SessionBadgeTest.kt" ||
+    missing="$missing 单测缺 R2（非最新且未读 ⇒ NONE）用例"
+  grep -qF 'newestIdsByWorkspace(' "$HUB_TESTS/SessionBadgeTest.kt" ||
+    missing="$missing 单测没测 newestIdsByWorkspace"
+else
+  missing="$missing SessionBadgeTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#63 会话行徽标语义（lastStatus=running ⇒ 转圈且先于红点 + 绿点只给每工作区最新一条已完成 + newestIdsByWorkspace 归一稳定 + 抽屉传参 + 单测）"
+else
+  fail "#63 会话行徽标语义缺:$missing"
+fi
+
+# ---------- #64 ui-r16 lane D（R5）：＋ 提为输入框上沿浮标 + 底部栏默认一行 ----------
+#     口径（PLAN .pi/plans/ui-r16 §0 R5，用户原话见 PLAN）：底部输入栏默认**只有一行**——
+#     左=模式键（紧凑 icon-only）、中=文本域、右=停止（仅执行中）/发送；「＋」从常驻竖排格改成压在
+#     输入框上沿右上角的圆形浮标，点击仍开关同一个 panelExpanded，面板仍在上方展开。
+#     断言：
+#     ① 常驻列不再有 plus：inputActionOrder / InputActionColumn 两个函数体内都没有 INPUT_ACTION_PLUS；
+#     ② ＋ 浮标在 **InputBar 体内** `Alignment.TopEnd` + `offset(x = (-6).dp, y = (-14).dp)` 定位，
+#        `CircleShape` 圆钮且直径 32dp（≤36dp —— 再大就盖住文本）；
+#     ③ 左空隙收窄：Row `padding(start = 8.dp` + 模式键 `width(32.dp)`；
+#     ④ 模式键仍 icon-only + 无障碍文案（sendModeDesc）、停止/发送仍在同一行（bottom 对齐的 Row 里）。
+#     **逐函数体/逐块 awk**：锚点被改坏必红（阴性对照见 ui-r16/LANE-D.md）。
+missing=""
+grep -q 'INPUT_ACTION_PLUS' <<< "$ORDER_BODY" && missing="$missing inputActionOrder 仍含 ＋（底部栏又多一格）"
+grep -q 'INPUT_ACTION_PLUS' <<< "$ACTION_COLUMN_BODY" && missing="$missing InputActionColumn 仍含 ＋"
+# 浮标块：从「＋」浮标注释到它的 contentDescription 收（整条 Modifier 链都在里面）
+PLUS_FLOAT=$(awk '/「＋」浮标（ui-r16 R5）/{b=1} b{print} b && /contentDescription = "扩展面板"/{exit}' "$INPUTBAR_DUMP")
+[ -n "$PLUS_FLOAT" ] || missing="$missing InputBar 体内找不到 ＋ 浮标块"
+grep -qF 'Alignment.TopEnd' <<< "$PLUS_FLOAT" || missing="$missing ＋ 浮标没贴输入框右上角（TopEnd）"
+grep -qF 'offset(x = (-6).dp, y = (-14).dp)' <<< "$PLUS_FLOAT" || missing="$missing ＋ 浮标没有 offset 上移/右收（会压在文本上）"
+grep -qF '.size(32.dp)' <<< "$PLUS_FLOAT" || missing="$missing ＋ 浮标直径不是 32dp"
+PLUS_SIZE=$(grep -oE '\.size\([0-9]+\.dp\)' <<< "$PLUS_FLOAT" | head -1 | grep -oE '[0-9]+')
+if [ -z "${PLUS_SIZE:-}" ]; then
+  missing="$missing 抽不到 ＋ 浮标尺寸"
+elif [ "$PLUS_SIZE" -gt 36 ]; then
+  missing="$missing ＋ 浮标直径 ${PLUS_SIZE}dp > 36dp（会盖住输入文本）"
+fi
+grep -qF 'CircleShape' <<< "$PLUS_FLOAT" || missing="$missing ＋ 浮标不是圆形（CircleShape）"
+grep -qF '.border(1.dp, c.outline, CircleShape)' <<< "$PLUS_FLOAT" || missing="$missing ＋ 浮标没有边框（贴内容时看不出边界）"
+grep -qF 'onClick = { panelExpanded = !panelExpanded }' <<< "$PLUS_FLOAT" \
+  || grep -qF 'clickable { panelExpanded = !panelExpanded }' <<< "$PLUS_FLOAT" \
+  || missing="$missing ＋ 浮标没接同一个 panelExpanded 开合"
+# 左空隙 + 模式键紧凑
+grep -qF 'padding(start = 8.dp' "$INPUTBAR_DUMP" || missing="$missing InputBar 左空隙没收窄到 start = 8.dp"
+grep -qF '.width(32.dp)' "$INPUTBAR_DUMP" || missing="$missing 模式键宽度没收窄到 32dp"
+grep -qF 'contentDescription = sendModeDesc(steer)' "$INPUTBAR_DUMP" || missing="$missing 模式键丢了无障碍文案"
+# 同一行：底部对齐的 Row 里同时有文本域与动作列
+grep -qF 'verticalAlignment = Alignment.Bottom' "$INPUTBAR_DUMP" || missing="$missing 输入栏不是单行底对齐布局"
+grep -qF 'BasicTextField(' "$INPUTBAR_DUMP" || missing="$missing 输入栏没有文本域"
+if [ -z "$missing" ]; then
+  pass "#64 一行输入栏（左模式键 32dp / 右停止·发送）+ ＋ 浮标（TopEnd + offset(-6,-14) + 32dp 圆形带边框，不开新状态）"
+else
+  fail "#64 一行输入栏 / ＋ 浮标缺:$missing"
+fi
+
+# ---------- #65 ui-r16 lane E（R6）：附件按会话（草稿键）隔离 ----------
+# 用户 2026-12-12：切换会话时草稿文字是独立的，但「附加的插件」是全局的 —— 语义不对。
+# 口径：唯一真源 `UiState.attachmentsByKey`，键与草稿同源（`draftKeyOf`）；`attachments` 只是当前键的视图；
+# 换键/删会话必须重挂或清键。判据只认「写入口」与「换键点」，不认某个具体 Map 实现。
+ATT_TEST="$REPO/app/src/test/java/dev/pi/hub/AttachmentsBySessionTest.kt"
+missing=""
+grep -qF 'attachmentsByKey' "$VM" || missing="$missing 缺 attachmentsByKey（附件仍全局单条）"
+# helper 是 UiState 扩展（`private fun UiState.xxx()`），只认函数名在场，不咬死接收者写法。
+for fn in 'pendingAttachments(' 'setPendingAttachments(' 'dropAttachmentsOfSessions(' 'rekeyAttachments('; do
+  { grep -qF "fun UiState.${fn}" "$VM" || grep -qF "fun ${fn}" "$VM"; } || missing="$missing 缺 helper ${fn}"
+done
+grep -qF 'attachmentsFor(' "$REPO/app/src/main/java/dev/pi/hub/Attachments.kt" || missing="$missing Attachments.kt 缺纯函数 attachmentsFor"
+grep -qF 'withAttachments(' "$REPO/app/src/main/java/dev/pi/hub/Attachments.kt" || missing="$missing Attachments.kt 缺纯函数 withAttachments"
+grep -qF 'dropAttachmentsKey(' "$REPO/app/src/main/java/dev/pi/hub/Attachments.kt" || missing="$missing Attachments.kt 缺纯函数 dropAttachmentsKey"
+# 键单一来源：附件的读写只允许经过上面那四个 helper（出现了 attachmentsByKey 直接手写 map 就是绕过）。
+[ "$(grep -c 'attachmentsByKey' "$VM")" -ge 3 ] || missing="$missing attachmentsByKey 没被真正使用"
+grep -qF 'private fun draftKeyOf(st: UiState): String = draftKeyOf(' "$VM" ||
+  missing="$missing 附件的键不是 draftKeyOf（与草稿不同源）"
+# 旧全局清空写法不许回到发送路径：send / enqueuePrompt 函数体里不得再出现整表清空。
+for fn in send enqueuePrompt; do
+  BODY=$(awk -v n="$fn" '$0 ~ "^[[:space:]]*(private |internal )?fun " n "\\(" {b=1} b{print} b && /^[[:space:]]*}[[:space:]]*$/ {exit}' "$VM")
+  if [ -n "$BODY" ] && grep -qE 'attachments = emptyList\(\)' <<< "$BODY"; then
+    missing="$missing ${fn}() 仍整表清空附件（应按草稿键）"
+  fi
+done
+[ -f "$ATT_TEST" ] || missing="$missing 缺 AttachmentsBySessionTest.kt"
+if [ -z "$missing" ]; then
+  pass "#65 附件按会话（attachmentsByKey + 键与草稿同源 + 换键 helper + send/enqueuePrompt 不再整表清空 + 单测在册）"
+else
+  fail "#65 附件按会话缺:$missing"
 fi
 
 rm -f "$UI_ALL"

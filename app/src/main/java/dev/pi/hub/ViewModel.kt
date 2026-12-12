@@ -217,6 +217,16 @@ data class UiState(
     /** `/v1/plugins` 的结果（null = 没拉/失败）；三段：主机已安装 / hub 已加载 / 客户端接入点。 */
     val plugins: PluginsInfo? = null,
     val pluginsError: String? = null,
+    /**
+     * 输入区待发附件，**按草稿键隔离**（ui-r16 R6）：键与草稿同源（[draftKeyOf]），切会话/切主机
+     * 跟着换一份，新会话窗口按工作区共享。这张表是唯一真源（读写走 [attachmentsFor] /
+     * [withAttachments] / [dropAttachmentsKey]）。
+     */
+    val attachmentsByKey: Map<String, List<PendingAttachment>> = emptyMap(),
+    /**
+     * [attachmentsByKey] 里「当前草稿键」那一条的视图，只给 Compose 读：每次改了键或附件表的
+     * `_state.update` 都要同步（`AttachmentState` 三个扩展函数负责），不手写赋值。
+     */
     val attachments: List<PendingAttachment> = emptyList(),
     val speakingKey: Long? = null,
     val showSettings: Boolean = false,
@@ -589,7 +599,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         activeCwd = prefs.activeCwd,
                         baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
                         appInfo = it.appInfo.copy(serverVersion = data.serverVersion),
-                    )
+                    ).rekeyAttachments()
                 }
                 if (data.protocolVersion > ProtocolGenerated.VERSION) {
                     _state.update {
@@ -861,7 +871,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 pairingState = if (prefs.deviceToken.isNotBlank()) PairingState.Paired else PairingState.Idle,
                 deviceId = prefs.deviceId,
                 pairedAt = prefs.pairedAt,
-            )
+                // 附件跟草稿一起换键（R6）：新主机的窗口不继承上一台挂着的附件。
+            ).rekeyAttachments()
         }
         connect(silent = true)
         refreshSessions(force = true)
@@ -886,9 +897,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 「添加主机」：只入列表，**不切换**（点「使用」才切，PLAN C4）。
-     * 名称默认取地址（[labelFromUrl]），重名自动加 ` (2)`；默认目录可空。
+     * 名称默认取地址（[labelFromUrl]），重名自动加 ` (2)`。
+     * 默认工作目录不由这个入口收（ui-r16 R3：目录归主机详情），[rawCwd] 仅给可能的脚本/旧调用留默认空值。
      */
-    fun addHost(rawUrl: String, rawLabel: String, rawCwd: String) {
+    fun addHost(rawUrl: String, rawLabel: String, rawCwd: String = "") {
         val url = withDefaultPort(normalizeBaseUrl(rawUrl), prefs.defaultPort)
         if (url.isBlank()) return
         val list = prefs.hosts
@@ -994,7 +1006,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     deviceId = "",
                     pairedAt = 0L,
                     serverOk = false,
-                )
+                ).rekeyAttachments()
             }
             return
         }
@@ -2215,7 +2227,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 collapsedUserKeys = emptySet(),
                 expandedWorkspace = null,
                 editingMessageKey = null,
-            )
+                // 附件按草稿键换（R6）：A 挂着的附件不会出现在 B 的输入区。
+            ).rekeyAttachments()
         }
         markSessionRead(session.id)
         refreshSessions()
@@ -2542,7 +2555,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 turnSelection = false, selectedTurnKeys = emptySet(),
                 collapsedUserKeys = emptySet(),
                 expandedWorkspace = null,
-            )
+                // 回「新会话窗口」按工作区键取附件（与草稿同口径），同一项目切回来附件还在。
+            ).rekeyAttachments()
         }
     }
 
@@ -2685,9 +2699,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val metas = withContext(Dispatchers.IO) { uris.map { queryFileMeta(getApplication(), it) } }
             val st = _state.value
+            val existing = st.pendingAttachments()
             val plan = planAttachmentAdds(
-                existingImageCount = st.attachments.count { it.isImage },
-                existingTotalCount = st.attachments.size,
+                existingImageCount = existing.count { it.isImage },
+                existingTotalCount = existing.size,
                 candidates = metas.map { (name, size) -> AttachmentCandidate(isImage, size, name) },
             )
             if (plan.accepted.isEmpty()) {
@@ -2695,21 +2710,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             _state.update { s ->
+                val current = s.pendingAttachments()
                 val added = plan.accepted.map { i ->
                     val (name, size) = metas[i]
                     PendingAttachment(
-                        id = s.attachments.size.toLong() + i + System.currentTimeMillis() % 100000,
+                        id = current.size.toLong() + i + System.currentTimeMillis() % 100000,
                         uri = uris[i], name = name, isImage = isImage, size = size,
                     )
                 }
                 // 收下成功时清掉上一轮错误（与单条时代一致）；有拒绝就把提示留着
-                s.copy(attachments = s.attachments + added, error = plan.error)
+                s.setPendingAttachments(current + added).copy(error = plan.error)
             }
         }
     }
 
     fun removeAttachment(id: Long) {
-        _state.update { s -> s.copy(attachments = s.attachments.filterNot { it.id == id }) }
+        // 只动当前草稿键那一份：别的会话的附件不受影响（R6）。
+        _state.update { s -> s.setPendingAttachments(s.pendingAttachments().filterNot { it.id == id }) }
     }
 
     fun speakMessage(msg: ChatMessage) {
@@ -2855,7 +2872,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun send(text: String) {
         val st0 = _state.value
-        val atts = st0.attachments
+        val atts = st0.pendingAttachments()
         val typed = text.trim()
         if (typed.isEmpty() && atts.isEmpty()) return
         val body = typed.ifEmpty { if (atts.any { it.isImage }) "请看这些图片。" else "请查看附件。" }
@@ -2891,9 +2908,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 messages = it.messages + ChatMessage(key, "user", body, attachments = sentMeta),
-                attachments = emptyList(),
                 streaming = true, statusText = "正在连接…", error = null,
-            )
+            ).setPendingAttachments(emptyList())
         }
         viewModelScope.launch {
             try {
@@ -2912,7 +2928,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             currentTitle = body.lineSequence().first().take(40),
                             sessionModel = created.model ?: pending,
                             pendingModel = "",
-                        )
+                        ).rekeyAttachments()
                     }
                     startSse(id)
                 }
@@ -3192,7 +3208,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun enqueuePrompt(id: String, body: String, atts: List<PendingAttachment>) {
         // 附件先摘下来随排队消息一起上传（与空闲发送同口径：先清输入区，失败走错误提示）。
-        _state.update { it.copy(attachments = emptyList(), error = null) }
+        // 清的只是**当前草稿键**那一份（R6）：别的会话排着队的附件不动。
+        _state.update { it.copy(error = null).setPendingAttachments(emptyList()) }
         val sendMode = _state.value.streamingSendMode
         viewModelScope.launch {
             try {
@@ -3774,11 +3791,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 会话长按菜单的「删除」（PLAN ui-r10 F6）：`DELETE /v1/sessions/:id?delete=1`（[HubApi.delete]）。
      * 二次确认在 UI 层（`DeleteSessionDialog`）；删完列表强制刷新，删的是当前会话则先清空聊天区。
+     * 附件按会话 id 存（R6）：删掉的会话不留那一份（先清，否则 `newChat()` 后它已不在表里也无所谓）。
      */
     fun deleteSession(id: String) {
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) { runCatching { ensureApi().delete(id) } }
             res.onSuccess {
+                _state.update { it.dropAttachmentsOfSessions(listOf(id)) }
                 if (_state.value.currentId == id) newChat()
                 _state.update { it.copy(warnBanner = "已删除会话", warnLevel = BannerLevel.INFO) }
                 refreshSessions(force = true)
@@ -4447,11 +4466,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             openSession(session)
             // 新分支已就绪：直接把编辑后的文本发出去（send 会等新的 SSE ready）。
-            // 编辑发送只发这段文本：输入区挂着的附件不跟着走，发送后再放回去（不静默丢弃）。
-            val pendingAttachments = _state.value.attachments
-            if (pendingAttachments.isNotEmpty()) _state.update { it.copy(attachments = emptyList()) }
+            // 附件属于**原会话的草稿键**（R6）：切到分支后当前键是新的会话 id，输入区本来就空，
+            // `send` 不会把它们带过去；旧会话那份附件留在原键上，用户切回去还在。
+            // （旧实现是全单份值，才需要「摘出→发送→放回」一圈，现在不需要了。）
             send(typed)
-            if (pendingAttachments.isNotEmpty()) _state.update { it.copy(attachments = it.attachments + pendingAttachments) }
         }
     }
 
@@ -4466,7 +4484,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun selectWorkspace(path: String) {
         prefs.activeCwd = path
         rememberRecentCwd(path)
-        _state.update { it.copy(activeCwd = path) }
+        _state.update { it.copy(activeCwd = path).rekeyAttachments() }
         refreshHome()
     }
 
@@ -4549,8 +4567,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /* -------------------- 附件按草稿键隔离（ui-r16 R6） -------------------- */
+
+    /** 当前草稿键：草稿与附件共用这一个口径（纯函数见 [draftKeyOf]）。 */
+    private fun draftKeyOf(st: UiState): String = draftKeyOf(st.currentId, st.activeCwd, prefs.cwd)
+
+    /** 当前键的附件。**不要读 [UiState.attachments]**：那是给 Compose 的视图字段，可能落后一拍。 */
+    private fun UiState.pendingAttachments(): List<PendingAttachment> =
+        attachmentsFor(attachmentsByKey, draftKeyOf(this))
+
+    /** 写当前键的附件，同时刷新 UI 读的那个视图字段。 */
+    private fun UiState.setPendingAttachments(next: List<PendingAttachment>): UiState {
+        val key = draftKeyOf(this)
+        val map = withAttachments(attachmentsByKey, key, next)
+        return copy(attachmentsByKey = map, attachments = attachmentsFor(map, key))
+    }
+
+    /**
+     * 会话被删 ⇒ 它那份附件也删（R6），键与草稿同源（`s:<id>`）。批量删除（多选 / 整个工作区）
+     * 共用；正看着其中某个键时视图一起清空。
+     */
+    private fun UiState.dropAttachmentsOfSessions(ids: Collection<String>): UiState {
+        val map = ids.fold(attachmentsByKey) { acc, id -> dropAttachmentsKey(acc, draftKeyOf(id, "", "")) }
+        return copy(attachmentsByKey = map, attachments = attachmentsFor(map, draftKeyOf(this)))
+    }
+
+    /**
+     * 换了 [UiState.currentId] / [UiState.activeCwd] 之后重挂视图：附件表不动，只把 `attachments`
+     * 换成新键那一条（A 的附件不会出现在 B）。所有改这两个字段的 `_state.update` 末尾都要调。
+     */
+    private fun UiState.rekeyAttachments(): UiState =
+        copy(attachments = attachmentsFor(attachmentsByKey, draftKeyOf(this)))
+
     /** 当前会话 / 新会话窗口的草稿键（纯函数见 [draftKeyOf]）。 */
-    fun draftKey(): String = draftKeyOf(_state.value.currentId, _state.value.activeCwd, prefs.cwd)
+    fun draftKey(): String = draftKeyOf(_state.value)
 
     fun draftOf(key: String): String = _drafts.value[key].orEmpty()
 
@@ -4714,7 +4764,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     workspaces = mergeWorkspaces(it.sessions, saved),
                     activeCwd = abs,
                     error = null,
-                )
+                ).rekeyAttachments()
             }
             refreshSessions(force = true)
         }
@@ -4727,7 +4777,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 workspaces = mergeWorkspaces(it.sessions, saved),
                 activeCwd = if (it.activeCwd == path) prefs.cwd else it.activeCwd,
-            )
+            ).rekeyAttachments()
         }
     }
 
@@ -4744,7 +4794,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 hiddenWorkspaces = prefs.hiddenWorkspaces.map(::normalizeCwd).distinct().sorted(),
                 activeCwd = fallback,
                 expandedWorkspace = null,
-            )
+            ).rekeyAttachments()
         }
     }
 
@@ -4836,9 +4886,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ids = _state.value.selectedSessionIds
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                ids.forEach { id -> runCatching { ensureApi().delete(id) } }
+            val deleted = withContext(Dispatchers.IO) {
+                ids.filter { id -> runCatching { ensureApi().delete(id) }.isSuccess }
             }
+            _state.update { it.dropAttachmentsOfSessions(deleted) }
             val cur = _state.value.currentId
             if (cur != null && ids.contains(cur)) newChat()
             _state.update { it.copy(sessionSelection = false, selectedSessionIds = emptySet()) }
@@ -4895,7 +4946,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     recentCwds = prefs.recentCwds,
                     activeCwd = prefs.activeCwd,
                     expandedWorkspace = null,
-                )
+                ).dropAttachmentsOfSessions(ids - failed.toSet())
             }
             if (cur != null && ids.contains(cur)) newChat()
             refreshSessions(force = true)

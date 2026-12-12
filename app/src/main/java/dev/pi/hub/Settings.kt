@@ -89,12 +89,15 @@ import androidx.compose.ui.unit.sp
  * host-settings-r1 的三层（用户口径 2026-12-12「以主机为单位做二级菜单设置」）：
  *   第一层 设置首页（[SETTINGS_CATEGORIES] 四类）
  *   第二层「连接与配对」= 主机列表（`ConnectionSettingsPage` / `HostsSection`）
- *   第三层 主机详情（`HostSettingsPage`）：名称 / 地址表 / 配对 / 令牌 / 默认目录 / 服务器运维 / 删除。
+ *   第三层 主机详情（`HostSettingsPage`）：名称 / 地址表 / 配对 / 令牌 / 默认工作目录 / 服务器运维 / 删除。
  * 服务器运维不再是独立二级页 —— 重启、更新、恢复开关都作用在**这一台**主机上。
+ * 默认工作目录**只属于主机**（decouple-r3 G9 / ui-r16 R3）：第二层「添加主机」只收地址与名称，
+ * 目录只在第三层的「默认工作目录」里填 —— 用户已定过「移到每台主机内部」，别在第一层回归。
  *
- * FLAG_SECURE 按子页收窄（与独立 `AboutScreen`/`TutorialScreen` 同口径：**只有真的含凭据的页面才设**）：
- * 只有「连接与配对」这两层（访问令牌 / 设备 id+name / 6 位码）进安全窗口 —— 主机列表与主机详情都算；
- * 设置首页 / 显示 / 数据与缓存 / 关于不设，可以真机截图报障。
+ * FLAG_SECURE 只留在**第三层主机详情**（访问令牌 / 设备 id+name / 6 位码；与独立
+ * `AboutScreen`/`TutorialScreen` 同口径：**只有真的含凭据的页面才设**）：
+ * 第二层主机列表（选主机）与设置首页 / 显示 / 数据与缓存 / 关于都不设，可以真机截图报障
+ * （ui-r16 R3 用户原话：只需要主机详情/配对页是隐私页，选主机页与设置首页放开）。
  *
  * 布局契约（crossalign-r1 A1，审计 `SETTINGS-AUDIT.md` 的 5 个 P0 / 9 个 P1）：
  *  1. 页边距唯一 [SettingsDimens.PageMargin]（20dp）；滚动容器内只有骨架这一层水平 padding。
@@ -180,8 +183,9 @@ fun SettingsScreen(vm: AppViewModel, st: UiState, addressPrefill: String = st.ad
     val section = st.settingsSection
     // 第三层：连接与配对分支里 settingsHostId 非空 = 正在看某台主机的详情。
     val inHostDetail = section == SETTINGS_SECTION_CONNECTION && st.settingsHostId != null
-    // 只有含凭据的「连接与配对」两层进安全窗口；离开时 clearFlags（DisposableEffect 的 key 变化即 remove）
-    SecureWindow(enabled = section == SETTINGS_SECTION_CONNECTION)
+    // 只有含凭据的主机详情（第三层）进安全窗口；离开时 clearFlags（DisposableEffect 的 key 变化即 remove）。
+    // 选主机列表层只展示名称/地址/是否在用，不含凭据 ⇒ 放开，可真机截屏。
+    SecureWindow(enabled = inHostDetail)
     // 返回键三个作用域（同一时刻只有一个 enabled，不双消费）：
     // 主机详情 → 主机列表；二级页 → 设置首页；设置首页 → 聊天页。
     BackHandler(enabled = section == null) { vm.closeSettings() }
@@ -662,7 +666,6 @@ private fun HostsSection(vm: AppViewModel, st: UiState) {
     val c = LocalPiColors.current
     var newHostUrl by rememberSaveable { mutableStateOf("") }
     var newHostLabel by rememberSaveable { mutableStateOf("") }
-    var newHostCwd by rememberSaveable { mutableStateOf("") }
 
     SectionLabel("主机")
     st.hosts.forEach { host ->
@@ -719,21 +722,14 @@ private fun HostsSection(vm: AppViewModel, st: UiState) {
         placeholder = "名称（可选，默认取地址）",
         maxLines = 1,
     )
-    PiFieldRow(
-        label = null,
-        value = newHostCwd,
-        onChange = { newHostCwd = it },
-        placeholder = "默认目录（可选，绝对路径）",
-        maxLines = 1,
-    )
-    HintText("「添加主机」只入列表；点那一行的「使用」才切换连接。")
+    // 默认工作目录不在这里收：添加完进主机详情（第三层）填，只有那一层认路径。
+    HintText("「添加主机」只入列表；点那一行的「使用」才切换连接，目录在主机详情里配。")
     PiTextButton(
         text = "添加主机",
         onClick = {
-            vm.addHost(newHostUrl, newHostLabel, newHostCwd)
+            vm.addHost(newHostUrl, newHostLabel)
             newHostUrl = ""
             newHostLabel = ""
-            newHostCwd = ""
         },
         enabled = newHostUrl.trim().isNotBlank(),
     )

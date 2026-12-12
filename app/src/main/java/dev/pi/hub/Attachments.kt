@@ -36,7 +36,10 @@ data class PendingAttachment(
     val size: Long,
 )
 
-/** 附件配额：一次最多 5 个附件、其中图片最多 4 张、文档单文件 ≤32 MB。 */
+/**
+ * 附件配额：一次最多 5 个附件、其中图片最多 4 张、文档单文件 ≤32 MB。
+ * 「一次」= 当前草稿键那一条列表（[planAttachmentAdds] 的既有计数按它算，各会话互不挤占）。
+ */
 internal const val MAX_ATTACHMENTS = 5
 internal const val MAX_IMAGE_ATTACHMENTS = 4
 internal const val MAX_ATTACHMENT_BYTES = 32L * 1024 * 1024
@@ -92,6 +95,26 @@ internal fun planAttachmentAdds(
     }
     return AttachmentPlan(accepted, error)
 }
+
+/* -------------------- 附件按草稿键隔离（ui-r16 R6） -------------------- */
+
+/**
+ * 附件表读取：`attachmentsByKey` 是唯一真源，键与草稿同源（[draftKeyOf]，见 `Drafts.kt`）。
+ *
+ * 泛型只为一件事：[PendingAttachment] 持有 Android `Uri`，JVM 单测里造不出来；泛型让这套表
+ * 操作能用 `List<String>` 在本地单测跑（生产只以 `PendingAttachment` 实例化）。
+ */
+internal fun <T> attachmentsFor(map: Map<String, List<T>>, key: String): List<T> = map[key].orEmpty()
+
+/** 写一个键的附件：空列表即删键（与草稿 `setDraft("")` 同口径），不留空条目；不改入参。 */
+internal fun <T> withAttachments(
+    map: Map<String, List<T>>,
+    key: String,
+    list: List<T>,
+): Map<String, List<T>> = if (list.isEmpty()) map - key else map + (key to list)
+
+/** 删一个键的附件（删会话 / 清空该会话输入区）；别的键原样保留。 */
+internal fun <T> dropAttachmentsKey(map: Map<String, List<T>>, key: String): Map<String, List<T>> = map - key
 
 data class ImagePayload(val base64: String, val mimeType: String)
 
