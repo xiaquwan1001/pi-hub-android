@@ -5,6 +5,38 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.26.0 — 2026-12-12（versionCode 49）
+
+**ui-r17 用户四条真机反馈（输入栏重叠 / 用量入口 / 抽屉锚点 / 排队消息撤回编辑）**
+
+- **T1 ＋ 入口离开输入框**：`InputBar` 的「扩展面板」不再用 `offset` 浮在输入框上沿（与发送列上下相接 =
+  用户说的「重叠遮挡」），改成输入框**上方独立一行**（左对齐 32dp 圆形带边框、与输入框留 8dp），面板仍从
+  这一行向上展开；输入框本体彻底无覆盖层。check-ui #64 谓词按新形状重写（禁 `offset` 压边）。
+- **T2 面板「用量」入口**（`ComposerPanel.kt`）：列表 5 项 → 7 项（图片/文件/**用量**/**排队**/推理强度/模型/插件），
+  点「用量」直接复用既有 `UsageDialog`（上下文占用 + 计费 / 1M + 轮数与 tokens），不新造弹窗。
+- **T3 抽屉不因刷新丢位置**：新增 `DrawerRows.kt` —— 把 LazyColumn 行序列抽成纯数据 `DrawerRow`（与
+  `item(key=)` 同一份 key 真源）；关闭抽屉时记首可见行的 **key**（不是 index），打开并等
+  `refreshSessions(force)` + `commitSessionOrder()` 落地后 `planDrawerRestore` 找回那一行，行没了才回落原 index
+  （且不越界）。`DrawerAnchorTest` 9 条。check-ui #69。
+- **T4 排队中消息（查看/撤回/编辑）**：`QueueOps.kt` 纯函数（`queuedMessages`/`queuePanelLabel`/`queueBadgeText`/
+  `queueEmptyHint`），面板「排队」项内联展开逐条列出，每条「撤回」（调服务端 `queue/remove`）与「编辑」
+  （调 `queue/update` 后把文本回填输入框，用户改完自己发）；输入栏旁显示「排队 N」徽标。客户端这次开始消费
+  `queue` 事件（`{steering,followUp}`）。`QueueOpsTest` 5 条。check-ui #70。
+
+**自签 HTTPS 真正连得上：指纹即信任（tls-pinning-r3）**
+
+- 真机实测（v0.25.2，自签 hub `https://127.0.0.1:6794`，指纹已正确保存）配对仍失败
+  `CertPathValidatorException: Trust anchor …`。根因：OkHttp 的 `CertificatePinner` 只是链通过后的
+  **额外钉扎**，不替代系统信任链 —— 自签证书在链校验阶段就被拒，pin 根本走不到。
+- 新增 `TlsTrust.kt`：`buildTrustManager(pins)` 里当叶子证书 SPKI SHA-256 命中已存 pin 时**自己认它**
+  （绕过系统信任链），不匹配才回落 `delegate.checkServerTrusted` 走系统默认校验；`socketFactoryFor(pins)`
+  用该 trust manager 起 TLS。
+- `HubApi` 装配（都在 `tlsPinSpecFor(cfg)?.let` 内）：`sslSocketFactory(...)` + `buildTrustManager(...)`
+  = 信任，「指纹已验过 ⇒ 放行主机名不匹配」的 `hostnameVerifier`（自签常配 IP/内网名，pin 强于 hostname），
+  `certificatePinner` 保留为第二道钉子。**pins 为空 ⇒ 一行都不挂**（http / 公网反代零回归）。
+- `TlsTrustTest` 16 条（现场造自签证书：KeyPairGenerator + 手拼 DER，不依赖 keytool/BouncyCastle）；
+  check-ui #68 追加装配锚点。
+
 ## v0.25.2 — 2026-12-12（versionCode 48）
 
 **自签 HTTPS 的指纹引导（真机实测暴露的死锁）**
