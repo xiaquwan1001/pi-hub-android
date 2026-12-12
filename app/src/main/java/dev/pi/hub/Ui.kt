@@ -4388,8 +4388,12 @@ private fun DrawerContent(
     onListScroll: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    val groups = remember(st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder) {
-        buildWorkspaceGroups(st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder)
+    val groups = remember(
+        st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder, st.activeCwd, st.recentCwds,
+    ) {
+        buildWorkspaceGroups(
+            st.sessions, st.workspaces, searchQuery, st.home, st.sessionOrder, st.activeCwd, st.recentCwds,
+        )
     }
     // ui-r16 R2：每个工作区只给**最新那一条**已完成会话绿点（不追溯）。整张列表算一次，按 id 交给行。
     val newestSessionIds = remember(st.sessions, st.home) {
@@ -5159,10 +5163,11 @@ private data class WorkspaceGroup(
 )
 
 /**
- * 抽屉分组 + 组内/组间排序（PLAN session-order-r1 §1.3–1.7）。
+ * 抽屉分组 + 组内/组间排序（PLAN session-order-r1 §1.3–1.7，ui-r16 R4 改组间判据）。
  *
- * 组内顺序 = [SessionOrderState.ids] 的位置（提交式稳定顺序），**不再**按实时 `updatedAt` 排；
- * 组顺序 = 同一套冻结 rank + 迟滞（[orderWorkspaceGroups]）。搜索态例外：按相关度
+ * 组内顺序 = [SessionOrderState.ids] 的位置（提交式稳定顺序，只按活跃时间；打开会话不置顶）；
+ * 组间顺序 = **用户交互顺序**（[workspaceInteractionOrder]：`activeCwd` → `recentCwds` → 其余按上一版
+ * 相对顺序），固定工作区另由调用方 `pinnedFirst` 提前，未分类固定最后。搜索态例外：按相关度
  * （标题命中 > 正文命中 > 路径/名称）排，**不写回**稳定顺序（搜索退出即回到原顺序）。
  */
 private fun buildWorkspaceGroups(
@@ -5171,6 +5176,8 @@ private fun buildWorkspaceGroups(
     query: String,
     home: String?,
     sessionOrder: SessionOrderState,
+    activeCwd: String,
+    recentCwds: List<String>,
 ): List<WorkspaceGroup> {
     val q = query.trim().lowercase()
     val searching = q.isNotEmpty()
@@ -5220,7 +5227,9 @@ private fun buildWorkspaceGroups(
         groupRanks[UNCLASSIFIED_WORKSPACE] = groupRank(sessionOrder.ranks, rest.map { it.id }, 0L)
     }
     val prevGroupOrder = sessionOrder.ids.mapNotNull { cwdOf[it] }.distinct()
-    val orderedPaths = orderWorkspaceGroups(prevGroupOrder, groupRanks, System.currentTimeMillis(), ORDER_MOVE_UP_MS)
+    // ui-r16 R4：组间顺序只看用户交互（activeCwd → recentCwds），rank/迟滞不再参与。
+    val interactionOrder = workspaceInteractionOrder(activeCwd, recentCwds, home)
+    val orderedPaths = orderWorkspaceGroups(prevGroupOrder, interactionOrder, groupRanks.keys)
     val groups = ArrayList<WorkspaceGroup>(orderedPaths.size)
     orderedPaths.forEach { path ->
         if (path == UNCLASSIFIED_WORKSPACE) return@forEach

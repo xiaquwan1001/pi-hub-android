@@ -59,14 +59,21 @@ class SessionOrderCommitTest {
         assertEquals(2L, cleared.committedAt)
     }
 
-    /** 新工作区（新组）按组 rank 落位；未分类固定最后。 */
+    /**
+     * 新工作区（新组）**不因时间戳插队**（ui-r16 R4）：组序只认用户交互顺序，
+     * 交互里没有的组接在上一版之后，未分类固定最后。
+     */
     @Test
-    fun newGroupEntersByRankAndUnclassifiedStaysLast() {
-        val groups = orderWorkspaceGroups(
-            listOf("/old"),
-            mapOf("/old" to 1_000_000L, "/new" to 1_500_000L, UNCLASSIFIED_WORKSPACE to 9_000_000L),
-            nowMs = 1L,
+    fun newGroupQueuesAfterKnownGroups() {
+        val present = listOf("/old", "/new", UNCLASSIFIED_WORKSPACE)
+        assertEquals(
+            listOf("/old", "/new", UNCLASSIFIED_WORKSPACE),
+            orderWorkspaceGroups(listOf("/old"), emptyList(), present),
         )
-        assertEquals(listOf("/new", "/old", UNCLASSIFIED_WORKSPACE), groups)
+        // 用户点开过 /new（activeCwd）⇒ 才轮到它排到前面
+        assertEquals(
+            listOf("/new", "/old", UNCLASSIFIED_WORKSPACE),
+            orderWorkspaceGroups(listOf("/old"), workspaceInteractionOrder("/new", emptyList(), null), present),
+        )
     }
 }

@@ -5,10 +5,11 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * 会话列表提交式稳定排序的矩阵（PLAN session-order-r1 §4 的 12 条）。
+ * 会话列表提交式稳定排序的矩阵（PLAN session-order-r1 §4 的 12 条 + ui-r16 R4 的组间/组内口径）。
  *
- * 全部走纯函数（`SessionOrder.kt`，无 Android 依赖）：排序的唯一真源是提交时刻的 `ids`/`ranks`，
- * 迟滞阈值 90 s（[ORDER_MOVE_UP_MS]）。真机验收（V1）另测「两工作区交替活跃 3 分钟抽屉顺序不变」。
+ * 全部走纯函数（`SessionOrder.kt`，无 Android 依赖）：组内排序的唯一真源是提交时刻的 `ids`/`ranks`
+ * （只按活跃时间 + 90 s 迟滞，streaming 豁免），组间顺序只看用户交互顺序
+ * （[workspaceInteractionOrder]）。真机验收（V1）另测「两工作区交替活跃 3 分钟抽屉顺序不变」。
  */
 class SessionOrderTest {
 
@@ -58,33 +59,36 @@ class SessionOrderTest {
         assertEquals(mapOf("a" to 30_000L, "b" to 20_000L), state.ranks)
     }
 
-    /** 4. 当前会话在其工作区内置顶（哪怕 rank 最低），跨组不置顶。 */
+    /**
+     * 4.（ui-r16 R4）打开会话**不改变**组内顺序：用户只是看了一眼（写 activeCwd），既不该把自己提到
+     * 最前，更不该压过正在干活的会话。跨组也不置顶（组间顺序另由交互顺序决定）。
+     */
     @Test
-    fun currentSessionPinnedInsideItsWorkspace() {
-        val state = prev(listOf("a", "b", "c", "d"), mapOf("a" to 400L, "b" to 300L, "c" to 100L, "d" to 200L))
-        val next = commitSessionOrder(
-            state,
-            listOf(entry("a", 400L, "/w"), entry("b", 300L, "/w"), entry("c", 100L, "/w"), entry("d", 200L, "/u")),
-            currentId = "c",
-            nowMs = 9_000L,
+    fun openingSessionDoesNotMoveItToFront() {
+        val sessions = listOf(
+            entry("a", 400L, "/w"), entry("b", 300L, "/w"), entry("c", 100L, "/w"), entry("d", 200L, "/u"),
         )
-        // /w: c 置顶；/u 不动（跨组不置顶，组顺序也不是这里决定的）
-        assertEquals(listOf("c", "a", "b", "d"), next.ids)
+        val state = prev(listOf("a", "b", "c", "d"), mapOf("a" to 400L, "b" to 300L, "c" to 100L, "d" to 200L))
+        // 点开 rank 最低的 c：顺序一动不动
+        assertEquals(listOf("a", "b", "c", "d"), commitSessionOrder(state, sessions, nowMs = 9_000L).ids)
+        // 正在跑的是 a：点开 c 后 a 仍必须在前（R4 的原始抱怨场景）
+        val streaming = commitSessionOrder(state, sessions, streamingIds = setOf("a"), nowMs = 9_000L)
+        assertEquals(listOf("a", "b", "c", "d"), streaming.ids)
     }
 
-    /** 5. streaming 会话豁免迟滞，直接上浮到「当前会话之后」的首位。 */
+    /** 5. streaming 会话豁免迟滞，直接上浮到本组首位（多条 streaming 按各自 rank 降序）。 */
     @Test
     fun streamingSessionFloatsWithoutHysteresis() {
         val sessions = listOf(entry("a", 300L), entry("b", 200L), entry("c", 100L))
         val state = prev(listOf("a", "b", "c"), mapOf("a" to 300L, "b" to 200L, "c" to 100L))
         // 没有 streaming：c 落后最多，顺序不动
         assertEquals(listOf("a", "b", "c"), commitSessionOrder(state, sessions, nowMs = 1L).ids)
-        // c 正在跑 ⇒ 豁免迟滞
+        // c 正在跑 ⇒ 豁免迟滞（唯一能把旧会话提前的条件）
         val streamed = commitSessionOrder(state, sessions, streamingIds = setOf("c"), nowMs = 1L)
         assertEquals(listOf("c", "a", "b"), streamed.ids)
-        // 当前会话 + streaming：当前会话在前，streaming 紧随
-        val both = commitSessionOrder(state, sessions, currentId = "b", streamingIds = setOf("c"), nowMs = 1L)
-        assertEquals(listOf("b", "c", "a"), both.ids)
+        // 两条 streaming：b(200) 在 c(100) 之前，其余不动
+        val two = commitSessionOrder(state, sessions, streamingIds = setOf("c", "b"), nowMs = 1L)
+        assertEquals(listOf("b", "c", "a"), two.ids)
     }
 
     /** 6. 抽屉打开期间（C2/C3 不提交）：rank 变化不改 `ids`；下一次提交才把 pendingRank 折进去。 */
@@ -125,28 +129,53 @@ class SessionOrderTest {
         assertEquals(mapOf("a" to 300L, "c" to 100L), next.ranks)
     }
 
-    /** 9. 工作区组顺序：交替活跃领先 < 90 s 不换位；≥ 90 s 换位；未分类固定最后。 */
+    /**
+     * 9a.（ui-r16 R4）组间顺序 = 用户交互顺序：activeCwd 最前 → recentCwds 依序 → 其余按上一版相对顺序。
+     * 判据里**没有** rank/迟滞参数：服务端时间戳与新会话都动不了组序。
+     */
     @Test
-    fun workspaceGroupsHysteresis() {
-        val prevGroups = listOf("/w1", "/w2")
-        val small = orderWorkspaceGroups(
-            prevGroups,
-            mapOf("/w1" to 1_000_000L, "/w2" to 1_030_000L),
-            nowMs = 1L,
+    fun workspaceGroupsFollowInteractionOrder() {
+        val prevGroups = listOf("/a", "/b", "/c", "/d")
+        val interaction = workspaceInteractionOrder("/c", listOf("/b"), home = null)
+        assertEquals(
+            listOf("/c", "/b", "/a", "/d"),
+            orderWorkspaceGroups(prevGroups, interaction, listOf("/a", "/b", "/c", "/d")),
         )
-        assertEquals(listOf("/w1", "/w2"), small)
-        val big = orderWorkspaceGroups(
-            prevGroups,
-            mapOf("/w1" to 1_000_000L, "/w2" to 1_120_000L),
-            nowMs = 1L,
+    }
+
+    /** 9b. 交互顺序里没有的组保持上一版相对顺序；新组按 key 字典序接在尾部（绝不插队）。 */
+    @Test
+    fun groupsMissingFromInteractionKeepPrevOrder() {
+        assertEquals(
+            listOf("/a", "/b", "/c"),
+            orderWorkspaceGroups(listOf("/a", "/b", "/c"), emptyList(), listOf("/a", "/b", "/c")),
         )
-        assertEquals(listOf("/w2", "/w1"), big)
-        val withRest = orderWorkspaceGroups(
-            listOf("/w1", UNCLASSIFIED_WORKSPACE, "/w2"),
-            mapOf("/w1" to 1_000_000L, "/w2" to 1_120_000L, UNCLASSIFIED_WORKSPACE to 9_999_999L),
-            nowMs = 1L,
+        assertEquals(
+            listOf("/b", "/a", "/z"),
+            orderWorkspaceGroups(listOf("/b", "/a"), emptyList(), listOf("/b", "/a", "/z")),
         )
-        assertEquals(listOf("/w2", "/w1", UNCLASSIFIED_WORKSPACE), withRest)
+    }
+
+    /** 9c. 未分类组固定最后，即便它出现在交互顺序最前。 */
+    @Test
+    fun unclassifiedStaysLastRegardlessOfInteraction() {
+        assertEquals(
+            listOf("/w2", "/w1", UNCLASSIFIED_WORKSPACE),
+            orderWorkspaceGroups(
+                listOf("/w1", UNCLASSIFIED_WORKSPACE, "/w2"),
+                listOf(UNCLASSIFIED_WORKSPACE, "/w2"),
+                listOf("/w1", "/w2", UNCLASSIFIED_WORKSPACE),
+            ),
+        )
+    }
+
+    /** 9d. 交互顺序归一：canonical（`~/w` ≡ `/home/me/w`）、去重、空目录跳过。 */
+    @Test
+    fun interactionOrderCanonicalizesAndDedupes() {
+        assertEquals(
+            listOf("/home/me/w", "/w2"),
+            workspaceInteractionOrder("~/w", listOf("/home/me/w", "", "/w2/", "/w2"), home = "/home/me"),
+        )
     }
 
     /** 10. 时间分档用冻结 ranks：会话自己再更新也不改档；只有 nowMs 跨过边界才换档。 */

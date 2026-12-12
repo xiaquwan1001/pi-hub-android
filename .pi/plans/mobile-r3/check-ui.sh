@@ -31,7 +31,10 @@
 #   ⇒转圈（R1）+ 绿点只给「每个工作区最新那一条已完成会话」（R2，newestIdsByWorkspace 纯函数 + 抽屉逐行传参）
 #   = 75 条断言，最大编号 63）+ ui-r16 lane D 的 #64（R5：＋ 提为输入框上沿浮标 —— 常驻列不再有 plus、
 #   浮标在 InputBar 体内 TopEnd + offset 定位且直径 ≤ 36dp、左空隙收窄到 start=8dp、模式键仍 icon-only + 无障碍、
-#   停止/发送仍在同一行）= 76 条断言，最大编号 64。
+#   停止/发送仍在同一行）+ ui-r16 lane E 的 #65（附件按会话：attachmentsByKey + draftKeyOf 同源 + 换键 helper
+#   + send/enqueuePrompt 不再整表清空）= 76 条断言，最大编号 65；ui-r16 lane B 的 #66（R4 排序：pinAndBubble 体内
+#   无 currentId 置顶 + orderWorkspaceGroups 只吃交互顺序且体内不碰 rank/迟滞 + buildWorkspaceGroups/remember 带
+#   activeCwd+recentCwds + 单测）= 77 条断言，最大编号 66。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；ui-r16 R5 再把 #40/#41/#42 改成「默认一行 + ＋ 浮标」形状，意图（低频功能进面板、顺序有纯函数单测）
 #   与编号不变；#1-#39 与 #43-#49 的谓词一字未动。）
@@ -1850,6 +1853,100 @@ if [ -z "$missing" ]; then
   pass "#65 附件按会话（attachmentsByKey + 键与草稿同源 + 换键 helper + send/enqueuePrompt 不再整表清空 + 单测在册）"
 else
   fail "#65 附件按会话缺:$missing"
+fi
+
+# ---------- #66 ui-r16 lane B（R4）：会话组内只按活跃时间 / 工作区组间按用户交互 ----------
+#     口径（PLAN .pi/plans/ui-r16 §0 R4，用户原话：「只有工作区的排列顺序是按照用户点击交互来决定」）：
+#     ① 组内：`pinAndBubble` 体内**没有** currentId 分支（点开看一眼不置顶），但 streaming 上浮与 90 s 迟滞仍在；
+#        `commitSessionOrder` 体内也不许再出现 currentId（删干净，不留死参数）；
+#     ② 组间：`orderWorkspaceGroups(` 签名吃 `interactionOrder: List<String>`，体内不出现 moveUpMs/groupRanks/rankMs
+#        （组序与时间戳解耦），且保留「交互缺项回落 prev 相对顺序」与「未分类固定最后」；
+#     ③ `workspaceInteractionOrder` 把 activeCwd + recentCwds 用 canonicalWorkspacePath 归一；
+#     ④ `buildWorkspaceGroups` 体内按 (activeCwd, recentCwds, home) 算交互顺序并传给 orderWorkspaceGroups；
+#        抽屉 remember key 带 st.activeCwd / st.recentCwds（否则点了工作区组序不刷新）；
+#     ⑤ ViewModel 提交点不再传 currentId；
+#     ⑥ 单测在册（SessionOrderTest：打开会话不改组内顺序 / streaming 上浮 / 90 s 迟滞 / 组序=交互 / 未分类最后 /
+#        交互缺项保持 prev / 归一）。
+#     **逐函数体 awk**（不用全文件 grep）：任一处被改回旧口径必红（阴性对照见 ui-r16/LANE-B.md）。
+SO_KT="$REPO/app/src/main/java/dev/pi/hub/SessionOrder.kt"
+SO_TEST="$HUB_TESTS/SessionOrderTest.kt"
+# so_body <函数名>：SessionOrder.kt 的**顶层**函数 —— `^(private |internal |public )?fun <名>(` 到列 0 的 `}`。
+so_body() {
+  awk -v n="$1" '$0 ~ "^(private |internal |public )?fun " n "\\(" {b=1} b{print} b && /^}$/{exit}' "$SO_KT"
+}
+missing=""
+PIN_BODY66=$(so_body pinAndBubble)
+[ -n "$PIN_BODY66" ] || missing="$missing 抽不到 pinAndBubble 函数体"
+if grep -q 'currentId' <<< "$PIN_BODY66"; then
+  missing="$missing pinAndBubble 体内仍有 currentId 置顶（R4：点开会话就跳到最前，压过在跑的会话）"
+fi
+grep -qF 'streamingIds' <<< "$PIN_BODY66" || missing="$missing pinAndBubble 丢了 streaming 上浮（正在干活的会话该在最前）"
+grep -qF 'rankOf(a) + moveUpMs' <<< "$PIN_BODY66" || missing="$missing pinAndBubble 丢了 90 s 迟滞（小幅领先也换位 = 列表抖）"
+COMMIT_BODY66=$(so_body commitSessionOrder)
+[ -n "$COMMIT_BODY66" ] || missing="$missing 抽不到 commitSessionOrder 函数体"
+if grep -q 'currentId' <<< "$COMMIT_BODY66"; then
+  missing="$missing commitSessionOrder 仍吃/用 currentId（死参数或置顶残留）"
+fi
+grep -qF 'pinAndBubble(ids, rankOf, streamingIds, moveUpMs)' <<< "$COMMIT_BODY66" ||
+  missing="$missing commitSessionOrder 没按「只 streaming + 迟滞」调 pinAndBubble"
+GROUP_SIG=$(awk '/^fun orderWorkspaceGroups\(/{b=1} b{print} b && /\): List<String> \{/{exit}' "$SO_KT")
+[ -n "$GROUP_SIG" ] || missing="$missing 抽不到 orderWorkspaceGroups 签名"
+grep -qF 'interactionOrder: List<String>' <<< "$GROUP_SIG" ||
+  missing="$missing orderWorkspaceGroups 签名没吃交互顺序（组序仍在看 rank）"
+GROUP_BODY66=$(so_body orderWorkspaceGroups)
+[ -n "$GROUP_BODY66" ] || missing="$missing 抽不到 orderWorkspaceGroups 函数体"
+if grep -qE 'moveUpMs|groupRanks|rankMs' <<< "$GROUP_BODY66"; then
+  missing="$missing orderWorkspaceGroups 体内仍用 rank/迟滞决定组顺序（R4：组间只认用户交互）"
+fi
+grep -qF '(interactionOrder + prevGroupOrder)' <<< "$GROUP_BODY66" ||
+  missing="$missing 交互顺序缺项时没回落 prev 相对顺序（组会乱跳）"
+grep -qF 'UNCLASSIFIED_WORKSPACE' <<< "$GROUP_BODY66" || missing="$missing 未分类组没固定最后"
+IA_BODY66=$(so_body workspaceInteractionOrder)
+[ -n "$IA_BODY66" ] || missing="$missing 缺纯函数 workspaceInteractionOrder("
+grep -qF 'activeCwd' <<< "$IA_BODY66" || missing="$missing 交互顺序没用 activeCwd（当前工作区不置前）"
+grep -qF 'recentCwds' <<< "$IA_BODY66" || missing="$missing 交互顺序没用 recentCwds"
+grep -qF 'canonicalWorkspacePath(' <<< "$IA_BODY66" ||
+  missing="$missing 交互顺序没走 canonicalWorkspacePath（~/w 与 /home/me/w 会各算一组）"
+WSGROUPS_BODY=$(body63 buildWorkspaceGroups)
+[ -n "$WSGROUPS_BODY" ] || missing="$missing 抽不到 buildWorkspaceGroups 函数体"
+grep -qF 'workspaceInteractionOrder(activeCwd, recentCwds, home)' <<< "$WSGROUPS_BODY" ||
+  missing="$missing buildWorkspaceGroups 没把 activeCwd/recentCwds 变成交互顺序"
+grep -qF 'orderWorkspaceGroups(prevGroupOrder, interactionOrder, groupRanks.keys)' <<< "$WSGROUPS_BODY" ||
+  missing="$missing buildWorkspaceGroups 调用点没把交互顺序交给 orderWorkspaceGroups"
+DRAWER_BODY66=$(body63 DrawerContent)
+[ -n "$DRAWER_BODY66" ] || missing="$missing 抽不到 DrawerContent 函数体"
+# 只认 remember 的 **keys 段**（`val groups = remember(` 到 `) {`）：函数调用的实参里也出现 st.activeCwd，
+# 用整段函数体 grep 会把「key 漏了」判成绿（阴性对照实测过这一点）。
+GROUPS_KEYS=$(awk '/^    val groups = remember\(/{b=1} b{print} b && /^    \) \{/{exit}' <<< "$DRAWER_BODY66")
+[ -n "$GROUPS_KEYS" ] || missing="$missing 抽不到抽屉分组的 remember key 段"
+grep -qF 'st.activeCwd' <<< "$GROUPS_KEYS" ||
+  missing="$missing 抽屉分组的 remember key 没带 activeCwd（点了工作区组序不刷新）"
+grep -qF 'st.recentCwds' <<< "$GROUPS_KEYS" ||
+  missing="$missing 抽屉分组的 remember key 没带 recentCwds（点了工作区组序不刷新）"
+VM_COMMIT66=$(awk '/fun commitSessionOrder\(\) \{/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+[ -n "$VM_COMMIT66" ] || missing="$missing 抽不到 ViewModel.commitSessionOrder() 函数体"
+if grep -q 'currentId' <<< "$VM_COMMIT66"; then
+  missing="$missing ViewModel 提交点仍传 currentId（组内还会置顶）"
+fi
+if [ -f "$SO_TEST" ]; then
+  n_so=$(grep -c '@Test' "$SO_TEST")
+  [ "${n_so:-0}" -ge 15 ] || missing="$missing SessionOrderTest @Test=$n_so<15"
+  for fn in openingSessionDoesNotMoveItToFront streamingSessionFloatsWithoutHysteresis \
+            workspaceGroupsFollowInteractionOrder unclassifiedStaysLastRegardlessOfInteraction \
+            groupsMissingFromInteractionKeepPrevOrder interactionOrderCanonicalizesAndDedupes; do
+    grep -qF "fun ${fn}(" "$SO_TEST" || missing="$missing 单测缺 ${fn}"
+  done
+  grep -qF 'workspaceInteractionOrder(' "$SO_TEST" || missing="$missing 单测没测 workspaceInteractionOrder"
+  if grep -q 'currentId' "$SO_TEST"; then
+    missing="$missing 单测仍在传 currentId（删掉的参数没同步）"
+  fi
+else
+  missing="$missing SessionOrderTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#66 会话/工作区排序（组内无 currentId 置顶 + streaming 上浮 + 90 s 迟滞 + 组间按 activeCwd→recentCwds→prev→未分类 + 抽屉 remember + 单测）"
+else
+  fail "#66 会话/工作区排序缺:$missing"
 fi
 
 rm -f "$UI_ALL"

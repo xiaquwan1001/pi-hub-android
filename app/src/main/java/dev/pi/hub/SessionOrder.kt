@@ -47,8 +47,8 @@ data class OrderSession(
  * 提交一次新顺序（PLAN §1.2 C1/C2/C3/C4，§1.3 排序键，§1.4 迟滞）。
  *
  * - 起点是 [prev].ids（已是稳定顺序），新会话按 rank 插入；消失的 id 直接移除。
- * - **当前会话**在其工作区内置顶；**streaming 会话**豁免迟滞，紧随其后上浮。
- *   两者都只影响本组的相对顺序（其它组的内部顺序不动）。
+ * - **组内只看活跃时间**（ui-r16 R4）：没有「当前会话置顶」——用户只是点开看了一眼不该把会话提到
+ *   最前，更不该压过正在干活的会话。**streaming 会话**是唯一例外：豁免迟滞、上浮到本组最前。
  * - 其余会话按 [prev] 的相对顺序做**有界冒泡**（≤2 轮），仅当
  *   `rank[B] >= rank[A] + moveUpMs` 才交换 A/B —— 小幅领先不换位。
  * - 平手按 [prev] 的位置（冒泡不主动搬动同 rank 的相邻对），再按插入规则里的 id 字典序。
@@ -60,7 +60,6 @@ fun commitSessionOrder(
     prev: SessionOrderState,
     sessions: List<OrderSession>,
     pendingRanks: Map<String, Long> = emptyMap(),
-    currentId: String? = null,
     streamingIds: Set<String> = emptySet(),
     nowMs: Long,
     moveUpMs: Long = ORDER_MOVE_UP_MS,
@@ -74,7 +73,7 @@ fun commitSessionOrder(
         else maxOf(entry.rankMs, pendingRanks[id] ?: Long.MIN_VALUE)
     }
 
-    // 起点 = 上一次顺序 + C5 式插入（只插不挪），组内再置顶当前/streaming 并做有界冒泡。
+    // 起点 = 上一次顺序 + C5 式插入（只插不挪），组内只做 streaming 上浮 + 有界冒泡。
     val baseline = insertNewSessions(prev, sessions).ids
     val groups = LinkedHashMap<String, MutableList<String>>()
     baseline.forEach { id ->
@@ -84,7 +83,7 @@ fun commitSessionOrder(
     val result = ArrayList<String>(sessions.size)
     var unclassified: List<String> = emptyList()
     groups.forEach { (group, ids) ->
-        val ordered = pinAndBubble(ids, rankOf, currentId, streamingIds, moveUpMs)
+        val ordered = pinAndBubble(ids, rankOf, streamingIds, moveUpMs)
         if (group == UNCLASSIFIED_WORKSPACE) unclassified = ordered else result += ordered
     }
     result += unclassified
@@ -143,44 +142,51 @@ fun insertNewSessions(
 }
 
 /**
- * 工作区组顺序（PLAN §1.5）：组 rank = 组内会话 rank 的最大值，所以**同一套提交状态与迟滞**即可
- * 让「两个工作区交替活跃」在领先不足 90 s 时不换位。
+ * 用户交互顺序（ui-r16 R4，纯函数）：`activeCwd` 在最前，其后 `recentCwds` 依序。
  *
- * 未分类组（[UNCLASSIFIED_WORKSPACE]）固定最后；[prevGroupOrder] 里已消失的组丢掉，
- * 新组按 rank 降序、同 rank 按 key 字典序追加。
- *
- * [nowMs] 是调用方同一渲染帧的时钟（PLAN §2 的契约签名；组顺序本身只看冻结 rank，不读墙钟）。
+ * 三条归一规则与抽屉分组同一把尺子（[canonicalWorkspacePath]，`~/w` 与 `/home/me/w` 算一个组）：
+ * 空/空白跳过、重复只留第一次出现的位置。真源是用户在客户端的手工点击（开关会话 / 切工作区时
+ * ViewModel 写 `activeCwd` + `recentCwds`），**不是**服务端时间戳。
  */
-@Suppress("UNUSED_PARAMETER")
+fun workspaceInteractionOrder(
+    activeCwd: String?,
+    recentCwds: List<String>,
+    home: String?,
+): List<String> {
+    val out = ArrayList<String>(recentCwds.size + 1)
+    (listOfNotNull(activeCwd) + recentCwds).forEach { raw ->
+        val key = canonicalWorkspacePath(raw, home)
+        if (key.isNotEmpty() && key !in out) out += key
+    }
+    return out
+}
+
+/**
+ * 工作区（组间）顺序 = **用户交互顺序**（ui-r16 R4，用户原话：「只有工作区的排列顺序是按照用户点击交互
+ * 来决定」）。组与组之间不再看 rank / 迟滞 —— 两个工作区交替活跃时组序也不会自己换位。
+ *
+ * - ① [interactionOrder] 里出现、且此刻存在的组按该顺序排在最前（`activeCwd` 最前）——固定工作区由调用方
+ *   （`pinnedFirst`）另按 pins 顺序提到最前，这里不重复处理；
+ * - ② 交互顺序里没有的组按 [prevGroupOrder] 的相对顺序追加（服务端时间戳/新会话都不会让组跳到前面）；
+ * - ③ 两边都没有的新组按 key 字典序接在尾部（确定性；新工作区绝不插队）；
+ * - ④ 未分类组（[UNCLASSIFIED_WORKSPACE]）固定最后。
+ *
+ * [groups] 是此刻真实存在的组（`groupRanks.keys`）；返回的列表只含这些组。
+ */
 fun orderWorkspaceGroups(
     prevGroupOrder: List<String>,
-    groupRanks: Map<String, Long>,
-    nowMs: Long,
-    moveUpMs: Long = ORDER_MOVE_UP_MS,
+    interactionOrder: List<String>,
+    groups: Collection<String>,
 ): List<String> {
-    val current = prevGroupOrder.filter { it in groupRanks }.distinct()
-    val newcomers = groupRanks.keys.filter { it !in current }
-        .sortedWith(compareByDescending<String> { groupRanks.getValue(it) }.thenBy { it })
-    val rest = (current + newcomers)
-        .filter { it != UNCLASSIFIED_WORKSPACE }
-        .toMutableList()
-    var pass = 0
-    while (pass < ORDER_BUBBLE_PASSES) {
-        var swapped = false
-        for (i in 0 until rest.size - 1) {
-            val a = rest[i]
-            val b = rest[i + 1]
-            if (groupRanks.getValue(b) >= groupRanks.getValue(a) + moveUpMs) {
-                rest[i] = b
-                rest[i + 1] = a
-                swapped = true
-            }
-        }
-        if (!swapped) break
-        pass++
+    val present = groups.toSet()
+    val out = ArrayList<String>(present.size)
+    (interactionOrder + prevGroupOrder).forEach { path ->
+        if (path == UNCLASSIFIED_WORKSPACE || path !in present || path in out) return@forEach
+        out += path
     }
-    if (UNCLASSIFIED_WORKSPACE in groupRanks) rest += UNCLASSIFIED_WORKSPACE
-    return rest
+    present.filter { it != UNCLASSIFIED_WORKSPACE && it !in out }.sorted().forEach { out += it }
+    if (UNCLASSIFIED_WORKSPACE in present) out += UNCLASSIFIED_WORKSPACE
+    return out
 }
 
 /**
@@ -216,19 +222,19 @@ fun searchRelevance(
 }
 
 /**
- * 组内：当前会话置顶、streaming 会话紧随其后（豁免迟滞），其余做有界冒泡。
+ * 组内：streaming 会话置顶（豁免迟滞），其余做有界冒泡。
+ *
+ * ui-r16 R4：**没有 currentId 分支** —— 打开会话只写 `activeCwd`（影响组间顺序），不影响组内顺序。
  * [ids] 必须已是本组的稳定顺序（`prev` 的过滤结果 + 新会话插入）。
  */
 private fun pinAndBubble(
     ids: List<String>,
     rankOf: (String) -> Long,
-    currentId: String?,
     streamingIds: Set<String>,
     moveUpMs: Long,
 ): List<String> {
     val pinned = ArrayList<String>(ids.size)
-    if (currentId != null && currentId in ids) pinned += currentId
-    ids.filter { it in streamingIds && it != currentId }
+    ids.filter { it in streamingIds }
         .sortedWith(compareByDescending<String> { rankOf(it) }.thenBy { it })
         .forEach { pinned += it }
     val rest = ids.filter { it !in pinned }.toMutableList()

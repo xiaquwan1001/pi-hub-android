@@ -2807,7 +2807,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prev = st.sessionOrder,
             sessions = orderEntries(st.sessions),
             pendingRanks = pendingOrderRanks.toMap(),
-            currentId = st.currentId,
+            // ui-r16 R4：打开会话不再进排序 —— 组内顺序只按活跃时间（streaming 豁免迟滞）。
             streamingIds = streamingSessionIds(st.sessions),
             nowMs = now,
         )
