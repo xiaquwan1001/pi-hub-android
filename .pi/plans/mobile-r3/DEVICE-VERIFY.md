@@ -928,3 +928,19 @@ tappable/caption` 全 0），`bottomNavInset()` 只会走「48dp 兜底」那一
 - 关掉 B-2 会话与 B-1 probe 会话（`DELETE /v1/sessions/:id` / `?delete=1`）；App 先切「开启新对话」，否则打开着的会话会被自动 resume。
   `rm -rf /tmp/r11-boot-probe` 已做；`dev-lease release pi-hub-suite:r11-verify`。
 - 遗留：App 对「当前打开」的会话会 keep-live，清理顺序有讲究；另外 boot-brief 真注入要求项目目录有 `.pi/boot/INBOX.md` 或 `pointers`。
+
+## ui-r18 真机复验（华为 ELS-AN00 / MDX5T20730009849，2026-12-12 22:00–22:05）
+
+**实装**：CI signed release `pi-hub-android-v0.27.1-release.apk`（11,859,701 B，sha256 `2dda37be…15b75`）
+`adb -s MDX5T20730009849 install -r` ⇒ `versionName=0.27.1 versionCode=51`（同签名覆盖，配对/token/缓存保留）。
+
+| # | 项 | 读数 | 帧 |
+|---|---|---|---|
+| R18-1 | ＋ 回到输入框行内右侧、不再占独立一行 | 底部只剩一行：闪电（模式键）/ 文本域 / ＋ 圆键 / 发送；＋ 与发送同尺寸、不压文本 | `/tmp/pi-hub-ui-r3/r18-01-home.png` |
+| R18-2 | 面板悬浮（不推高、不挤文字） | 点 ＋ 后面板**覆盖**在消息区上方展开（图片/文件/用量/排队/推理强度/模型/插件），输入栏几何不变；＋ 变 ✕ | `/tmp/pi-hub-ui-r3/r18-02-plus-panel.png` |
+| R18-3 | 抽屉底部服务器行已删 + 工作区排序键 | 底部直接是会话列表（没有 48dp 服务器行）；「工作区」行右侧 = `客户端交互 ⇅`；抽屉头 ⋮ 在位 | `/tmp/pi-hub-ui-r3/r18-03-drawer.png` |
+| R18-4 | ⋮ = 服务器设置 / 服务器状态 | 菜单两项：「服务器设置」（绿点 + `192.168.42.97:6795`）、「服务器状态」；无「文件」 | `/tmp/pi-hub-ui-r3/r18-04-drawer-menu.png` + `r18-04-drawer-menu.xml`（dump 里两条文本在案） |
+| R18-5 | 排序三档切换（点击行为） | **未取证**：真机侧点击排序键后系统焦点被 Settings 抢走（`mCurrentFocus=com.android.settings/…`、uiautomator dump 也是 Settings，而 screencap 仍显示 App —— 当时手机很可能正被人工操作/App 在后台），无法稳定复现点击；改由 `WorkspaceSortTest`（13 条）+ `check-ui.sh #71` + 网页真浏览器 `check-web-sort.mjs`（W1–W5，点三档顺序/持久化/换序）覆盖。**待用户空闲时补一次真机点击** | — |
+
+结论：R18-1…R18-4 真机 PASS；R18-5 诚实登记为未取证（不写 PASS）。App 崩溃日志 0 条（`logcat -b crash` 只有 uiautomator 自身
+`UiAutomationService … already registered` 的历史条目，与 App 无关）。
