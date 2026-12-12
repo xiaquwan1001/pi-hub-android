@@ -160,3 +160,18 @@ cert `a40fefb9…`），`versionName 0.23.0 / versionCode 44`，`adb install -r`
 
 未覆盖：`一键测速` 未手点（11 ms 是进设置时的自动探活读数）；缓存文件系统层面的迁移无法直接看目录
 （release 包 `run-as` 不可用），b/c 以「同 N 保留 + 另一主机归零」的读数闭环判定。
+
+## 10 CI 签名产物实装（v0.23.0 tag）
+
+tag `v0.23.0` 的 CI run `48933507837` success，Release 资产 `pi-hub-android-v0.23.0-release.apk`
+**11 822 245 B / sha256 `e2f12b04ac7eac44eeaba87b08e5d4682a5c03995c6c817a46a62f174134fcb2`**（`gh release view` 读出）。
+
+| 项 | 期望 | 实测 |
+|---|---|---|
+| 资产下载 | `gh release download` 成功、大小与 Release 一致 | 11 822 245 B，sha256 `e2f12b04…fcb2` 与 GitHub 上报一致（`aria2c` 未参与） |
+| 覆盖安装 | 同签名 ⇒ `install -r` 成功、prefs/配对保留 | `Success`，`lastUpdateTime=2026-12-12 13:00:05` |
+| 版本 | v0.23.0 / vc44 | `versionName=0.23.0 versionCode=44` |
+| 连接 | 会话列表来自主机（不是空壳） | 抽屉列出真实会话（「调整一下litellm的网关设计…」等），工作区 `xuqianhui ~` |
+| 崩溃 | 空 | `logcat -d -b crash` = 0 行 |
+
+结论：设备上最终运行的是 **CI 签名产物**（此前 §1/§8/§9 是本地同签名 release 包的取证，代码同一 commit）。
