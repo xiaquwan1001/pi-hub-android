@@ -37,7 +37,15 @@
 #   activeCwd+recentCwds + 单测）= 77 条断言，最大编号 66；attach-echo-r1 lane A 的 #67（attach 回声 `user_message`
 #   与乐观气泡去重：applyEvent 体内先问 planUserEcho（命中 = 确认 pending 气泡，不新增）+ send 追加乐观气泡时
 #   `pending = true` + 纯函数/单测在册）= 78 条断言，最大编号 67；tls-pinning-r2 的 #68（自签 HTTPS 死锁：主机详情
-#   可手填证书指纹（非法不落盘 + 激活主机立刻重建 api）+ 配对失败文案改吃本次目标地址 url）= 79 条断言，最大编号 68。
+#   可手填证书指纹（非法不落盘 + 激活主机立刻重建 api）+ 配对失败文案改吃本次目标地址 url）= 79 条断言，最大编号 68；
+#   tls-pinning-r3 把 #68 **追加锚点**扩到「指纹即信任」（不新增编号）：HubApi 的 `tlsPinSpecFor(cfg)?.let` 范围内
+#   同时有 sslSocketFactory(` + buildTrustManager(`（= 自签证书的信任，绕过系统信任链）+ certificatePinner（第二道钉子）
+#   + hostnameVerifier（指纹已验过就放行主机名不匹配），且这三件一处都不许漏在 let 外；TlsTrust.kt 有
+#   spkiPin/spkiPinOf/matchesPin/buildTrustManager/socketFactoryFor，matchesPin 真比列表、buildTrustManager 不命中回落系统、
+#   空链抛 IllegalArgumentException；TlsTrustTest ≥14 条。条数仍 79（#68 扩容，无新编号）。
+#   ui-r17 的 #69（T3 抽屉锚点：行序列 drawerRows() 单一 key 真源 + planDrawerRestore 按 key 跟住/回落不越界
+#   + DrawerAnchorTest ≥8 条）= 80 条断言，最大编号 69；同轮 #64（T1 ＋ 独立一行、禁 offset 压输入框）与
+#   #50（T2 面板加「用量」入口、复用 UsageDialog）都是**追加锚点/改写谓词**，意图与编号不变。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；ui-r16 R5 再把 #40/#41/#42 改成「默认一行 + ＋ 浮标」形状，意图（低频功能进面板、顺序有纯函数单测）
 #   与编号不变；#1-#39 与 #43-#49 的谓词一字未动。）
@@ -1033,7 +1041,10 @@ grep -qF 'fun togglePinned(' "$PINS" 2>/dev/null || missing="$missing 缺 toggle
 grep -qF 'fun parsePinned(' "$PINS" 2>/dev/null || missing="$missing 缺 parsePinned"
 grep -qF 'fun serializePinned(' "$PINS" 2>/dev/null || missing="$missing 缺 serializePinned（写回 Prefs 用）"
 # 纯函数不能只躺着：UI 真要按它排、VM 真要按它写盘（否则就是死代码）。
-grep -qF 'pinnedFirst(entry.sessions, st.pinnedSessions) { it.id }' "$UI_MAIN" || missing="$missing 抽屉组内会话没按 pinnedFirst 排"
+# ui-r17 T3 追加锚点（意图不变）：抽屉行序列搬进纯函数 drawerRows()（DrawerRows.kt），组内固定会话仍按 pinnedFirst 排。
+grep -qF 'pinnedFirst(entry.sessions, st.pinnedSessions) { it.id }' "$UI_MAIN" \
+  || grep -qF 'pinnedFirst(entry.sessions, pinnedSessionIds.toList()) { it.id }' "$REPO/app/src/main/java/dev/pi/hub/DrawerRows.kt" \
+  || missing="$missing 抽屉组内会话没按 pinnedFirst 排"
 grep -qF 'pinnedFirst(groups, st.pinnedWorkspaces) { it.workspace.path }' "$UI_MAIN" || missing="$missing 工作区没按 pinnedFirst 排"
 grep -qF 'togglePinned(_state.value.pinnedSessions, id)' "$VM" || missing="$missing togglePinSession 没走 togglePinned"
 grep -qF 'togglePinned(_state.value.pinnedWorkspaces, canonical)' "$VM" || missing="$missing togglePinWorkspace 没走 togglePinned"
@@ -1079,20 +1090,28 @@ else
 fi
 
 # ---------- #50 composer-panel-r1 C-2：＋ 面板五项存在且被 UI 真消费 ----------
+#     ui-r17 T2（用户口径：「功能按钮里面添加一个查看计费和上下文的」）**追加锚点**（意图不变，编号不变）：
+#     面板多一项「用量」（排在附件之后），复用已存在的 UsageDialog（showUsage），只加入口不新造弹窗。
 COMPOSER_PANEL_T="$REPO/app/src/test/java/dev/pi/hub/ComposerPanelTest.kt"
 missing=""
 [ -f "$COMPOSER_PANEL" ] || missing="$missing 缺 ComposerPanel.kt"
 grep -qF 'fun composerPanelItems(): List<String>' "$COMPOSER_PANEL" || missing="$missing 缺 composerPanelItems()"
-grep -qF '"图片", "文件", "推理强度", "模型", "插件"' "$COMPOSER_PANEL" || missing="$missing 五项/顺序不符（图片·文件·推理强度·模型·插件）"
+grep -qF '"图片", "文件", "用量", "排队", "推理强度", "模型", "插件"' "$COMPOSER_PANEL" || missing="$missing 七项/顺序不符（图片·文件·用量·排队·推理强度·模型·插件）"
 grep -qF 'composerPanelItems().forEach' "$UI_MAIN" || missing="$missing UI 没按纯函数顺序渲染面板（死函数）"
 grep -qF 'private fun ComposerPanel(' "$UI_MAIN" || missing="$missing 缺 ComposerPanel 实现"
-# ui-r16 R5 改写：＋ 从动作列格子变成输入框上沿浮标，开合仍是同一个 panelExpanded。
+# ui-r16 R5 改写：＋ 从动作列格子变成输入框上方的面板开关，开合仍是同一个 panelExpanded。
 grep -qF '{ panelExpanded = !panelExpanded }' "$INPUTBAR_DUMP" || missing="$missing ＋ 不是面板开合开关"
 grep -qF 'contentDescription = "扩展面板"' "$UI_MAIN" || missing="$missing 面板没挂无障碍文案"
 [ -f "$COMPOSER_PANEL_T" ] || missing="$missing 缺 ComposerPanelTest.kt"
-grep -qF 'composerPanelItems()' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言五项顺序"
+grep -qF 'composerPanelItems()' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言六项顺序"
+# ui-r17 T2「用量」入口：面板行 → InputBar 回调 → 调用点走既有 showUsage（复用弹窗，不新造）。
+grep -qF '"用量" -> ComposerPanelRow(' "$UI_MAIN" || missing="$missing 面板没有「用量」行"
+grep -qF 'onOpenUsage: () -> Unit' "$UI_MAIN" || missing="$missing ComposerPanel/InputBar 缺 onOpenUsage 参数"
+grep -qF 'onOpenUsage = {' "$INPUTBAR_DUMP" || missing="$missing InputBar 没把「用量」接到 onOpenUsage"
+grep -qF 'onOpenUsage = { vm.showUsage() }' "$UI_MAIN" || missing="$missing 调用点没接既有 vm.showUsage()（会变成新造弹窗）"
+grep -qF 'private fun UsageDialog(' "$UI_MAIN" || missing="$missing 复用的 UsageDialog 不见了"
 if [ -z "$missing" ]; then
-  pass "#50 ＋ 面板五项（图片/文件/推理强度/模型/插件）存在且被 UI 顺序消费（纯函数 + 单测）"
+  pass "#50 ＋ 面板七项（图片/文件/用量/排队/推理强度/模型/插件）存在且被 UI 顺序消费（＋用量入口复用 UsageDialog）"
 else
   fail "#50 ＋ 面板缺:$missing"
 fi
@@ -1782,37 +1801,46 @@ else
   fail "#63 会话行徽标语义缺:$missing"
 fi
 
-# ---------- #64 ui-r16 lane D（R5）：＋ 提为输入框上沿浮标 + 底部栏默认一行 ----------
+# ---------- #64 ui-r16 lane D（R5）：＋ 入口定位 + 底部栏默认一行 ----------
 #     口径（PLAN .pi/plans/ui-r16 §0 R5，用户原话见 PLAN）：底部输入栏默认**只有一行**——
-#     左=模式键（紧凑 icon-only）、中=文本域、右=停止（仅执行中）/发送；「＋」从常驻竖排格改成压在
-#     输入框上沿右上角的圆形浮标，点击仍开关同一个 panelExpanded，面板仍在上方展开。
+#     左=模式键（紧凑 icon-only）、中=文本域、右=停止（仅执行中）/发送；「＋」从常驻竖排格提出来，
+#     点击开关同一个 panelExpanded，面板仍在上方展开。
+#     **ui-r17 T1 追加锚点（意图不变，编号不变）**：用户 2026-12-14 真机反馈——浮标与发送/输入框重叠、遮挡。
+#     ＋ 改为输入框**上方独立一行**、左对齐，禁止再用 `offset` 往输入框上沿压（旧形状必红）。
 #     断言：
 #     ① 常驻列不再有 plus：inputActionOrder / InputActionColumn 两个函数体内都没有 INPUT_ACTION_PLUS；
-#     ② ＋ 浮标在 **InputBar 体内** `Alignment.TopEnd` + `offset(x = (-6).dp, y = (-14).dp)` 定位，
-#        `CircleShape` 圆钮且直径 32dp（≤36dp —— 再大就盖住文本）；
+#     ② ＋ 入口在 **InputBar 体内**、输入框 Box **之前**：独立 `Row(fillMaxWidth ...)` ＋ `size(32.dp)` 圆钮，
+#        `CircleShape` + 边框；**不含** `offset(` / `Alignment.TopEnd`（压边形状）且与发送列不在同一 Box；
 #     ③ 左空隙收窄：Row `padding(start = 8.dp` + 模式键 `width(32.dp)`；
 #     ④ 模式键仍 icon-only + 无障碍文案（sendModeDesc）、停止/发送仍在同一行（bottom 对齐的 Row 里）。
-#     **逐函数体/逐块 awk**：锚点被改坏必红（阴性对照见 ui-r16/LANE-D.md）。
+#     **逐函数体/逐块 awk**：锚点被改坏必红（阴性对照见 ui-r16/LANE-D.md、ui-r17/REPORT-T1.md）。
 missing=""
 grep -q 'INPUT_ACTION_PLUS' <<< "$ORDER_BODY" && missing="$missing inputActionOrder 仍含 ＋（底部栏又多一格）"
 grep -q 'INPUT_ACTION_PLUS' <<< "$ACTION_COLUMN_BODY" && missing="$missing InputActionColumn 仍含 ＋"
-# 浮标块：从「＋」浮标注释到它的 contentDescription 收（整条 Modifier 链都在里面）
-PLUS_FLOAT=$(awk '/「＋」浮标（ui-r16 R5）/{b=1} b{print} b && /contentDescription = "扩展面板"/{exit}' "$INPUTBAR_DUMP")
-[ -n "$PLUS_FLOAT" ] || missing="$missing InputBar 体内找不到 ＋ 浮标块"
-grep -qF 'Alignment.TopEnd' <<< "$PLUS_FLOAT" || missing="$missing ＋ 浮标没贴输入框右上角（TopEnd）"
-grep -qF 'offset(x = (-6).dp, y = (-14).dp)' <<< "$PLUS_FLOAT" || missing="$missing ＋ 浮标没有 offset 上移/右收（会压在文本上）"
-grep -qF '.size(32.dp)' <<< "$PLUS_FLOAT" || missing="$missing ＋ 浮标直径不是 32dp"
+# ＋ 块：从「＋」入口注释到它的 contentDescription 收（整条 Modifier 链都在里面）
+PLUS_FLOAT=$(awk '/「＋」入口（ui-r17 T1）/{b=1} b{print} b && /contentDescription = "扩展面板"/{exit}' "$INPUTBAR_DUMP")
+[ -n "$PLUS_FLOAT" ] || missing="$missing InputBar 体内找不到 ＋ 入口块"
+grep -qF 'offset(' <<< "$PLUS_FLOAT" && missing="$missing ＋ 仍在用 offset 压输入框（ui-r17 T1 明确禁止）"
+grep -qF 'Alignment.TopEnd' <<< "$PLUS_FLOAT" && missing="$missing ＋ 仍贴输入框角（TopEnd = 旧压边形状）"
+grep -qF 'Row(' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没放进独立一行（Row）"
+grep -qF '.size(32.dp)' <<< "$PLUS_FLOAT" || missing="$missing ＋ 直径不是 32dp"
 PLUS_SIZE=$(grep -oE '\.size\([0-9]+\.dp\)' <<< "$PLUS_FLOAT" | head -1 | grep -oE '[0-9]+')
 if [ -z "${PLUS_SIZE:-}" ]; then
-  missing="$missing 抽不到 ＋ 浮标尺寸"
+  missing="$missing 抽不到 ＋ 尺寸"
 elif [ "$PLUS_SIZE" -gt 36 ]; then
-  missing="$missing ＋ 浮标直径 ${PLUS_SIZE}dp > 36dp（会盖住输入文本）"
+  missing="$missing ＋ 直径 ${PLUS_SIZE}dp > 36dp（会盖住输入文本）"
 fi
-grep -qF 'CircleShape' <<< "$PLUS_FLOAT" || missing="$missing ＋ 浮标不是圆形（CircleShape）"
-grep -qF '.border(1.dp, c.outline, CircleShape)' <<< "$PLUS_FLOAT" || missing="$missing ＋ 浮标没有边框（贴内容时看不出边界）"
-grep -qF 'onClick = { panelExpanded = !panelExpanded }' <<< "$PLUS_FLOAT" \
-  || grep -qF 'clickable { panelExpanded = !panelExpanded }' <<< "$PLUS_FLOAT" \
-  || missing="$missing ＋ 浮标没接同一个 panelExpanded 开合"
+grep -qF 'CircleShape' <<< "$PLUS_FLOAT" || missing="$missing ＋ 不是圆形（CircleShape）"
+grep -qF '.border(1.dp, c.outline, CircleShape)' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没有边框（贴内容时看不出边界）"
+grep -qF 'clickable { panelExpanded = !panelExpanded }' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没接同一个 panelExpanded 开合"
+# ＋ 必须在输入框 Box 之前（同一 Column 里独立成行），否则又是覆盖层
+PLUS_LINE=$(grep -nF '「＋」入口（ui-r17 T1）' "$INPUTBAR_DUMP" | head -1 | cut -d: -f1)
+BOX_LINE=$(grep -nF 'Box(Modifier.fillMaxWidth()) {' "$INPUTBAR_DUMP" | head -1 | cut -d: -f1)
+if [ -z "${PLUS_LINE:-}" ] || [ -z "${BOX_LINE:-}" ]; then
+  missing="$missing 抽不到 ＋ 行/输入框 Box 的行号（定位断言失效）"
+elif [ "$PLUS_LINE" -ge "$BOX_LINE" ]; then
+  missing="$missing ＋ 不在输入框 Box 之前（仍会与输入框/发送列重叠）"
+fi
 # 左空隙 + 模式键紧凑
 grep -qF 'padding(start = 8.dp' "$INPUTBAR_DUMP" || missing="$missing InputBar 左空隙没收窄到 start = 8.dp"
 grep -qF '.width(32.dp)' "$INPUTBAR_DUMP" || missing="$missing 模式键宽度没收窄到 32dp"
@@ -1821,9 +1849,9 @@ grep -qF 'contentDescription = sendModeDesc(steer)' "$INPUTBAR_DUMP" || missing=
 grep -qF 'verticalAlignment = Alignment.Bottom' "$INPUTBAR_DUMP" || missing="$missing 输入栏不是单行底对齐布局"
 grep -qF 'BasicTextField(' "$INPUTBAR_DUMP" || missing="$missing 输入栏没有文本域"
 if [ -z "$missing" ]; then
-  pass "#64 一行输入栏（左模式键 32dp / 右停止·发送）+ ＋ 浮标（TopEnd + offset(-6,-14) + 32dp 圆形带边框，不开新状态）"
+  pass "#64 一行输入栏（左模式键 32dp / 右停止·发送）+ ＋ 独立一行（输入框上方、32dp 圆形带边框、无 offset 压边）"
 else
-  fail "#64 一行输入栏 / ＋ 浮标缺:$missing"
+  fail "#64 一行输入栏 / ＋ 入口缺:$missing"
 fi
 
 # ---------- #65 ui-r16 lane E（R6）：附件按会话（草稿键）隔离 ----------
@@ -2079,6 +2107,56 @@ for fn in claimPairing claimPairingFor; do
   grep -qF 'pairingErrorMessage(err, url)' <<< "$body" ||
     missing="$missing $fn 没把本次目标地址交给 pairingErrorMessage(err, url)"
 done
+# ④ 扩到「指纹即信任」（tls-pinning-r3）：自签证书在**链校验**阶段就被系统信任链拒 ⇒ 只挂 `CertificatePinner`
+#    根本走不到 pin（真机 v0.25.2 实测 `CertPathValidatorException: Trust anchor …`）。自签主机要的是信任侧接管：
+#    叶子 SPKI SHA-256 命中已存 pin ⇒ 自己认；否则回落系统默认校验。三件装配必须全在 `tlsPinSpecFor(cfg)?.let`
+#    范围内（pins 为空时一行都不挂：http / 公网反代零回归）。
+TLSTRUST_KT="$REPO/app/src/main/java/dev/pi/hub/TlsTrust.kt"
+TLSTRUST_TEST="$HUB_TESTS/TlsTrustTest.kt"
+[ -f "$TLSTRUST_KT" ] ||
+  missing="$missing 缺 TlsTrust.kt（自签主机只有 pinner，握手照样被系统信任链拒）"
+HUBAPI_BODY68=$(awk '/^class HubApi\(/{b=1} b{print} b && /^    private val httpPrompt = /{exit}' "$API_KT")
+[ -n "$HUBAPI_BODY68" ] || missing="$missing 抽不到 HubApi 主客户端装配（class HubApi 到 httpPrompt 之间）"
+PIN_LET68=$(awk '/tlsPinSpecFor\(cfg\)\?\.let \{/{b=1} b{print} b && /^            }$/{exit}' <<< "$HUBAPI_BODY68")
+[ -n "$PIN_LET68" ] || missing="$missing 抽不到 HubApi 里 tlsPinSpecFor(cfg)?.let 的装配范围"
+for anchor in 'sslSocketFactory(' 'buildTrustManager(' 'hostnameVerifier' 'certificatePinner('; do
+  grep -qF "$anchor" <<< "$PIN_LET68" ||
+    missing="$missing tlsPinSpecFor(cfg)?.let 范围内没有 $anchor（自签主机：没有信任 TM ⇒ 握手仍被拒）"
+done
+# 一条都不许漏在 let 范围外：pins 为空时（http / 公网反代）必须一行都不挂。
+for anchor in 'sslSocketFactory(' 'buildTrustManager(' 'hostnameVerifier'; do
+  n_all=$(grep -F "$anchor" <<< "$HUBAPI_BODY68" | grep -vc '^[[:space:]]*//')
+  n_in=$(grep -F "$anchor" <<< "$PIN_LET68" | grep -vc '^[[:space:]]*//')
+  [ "${n_all:-0}" -eq "${n_in:-0}" ] ||
+    missing="$missing $anchor 有 ${n_all:-0} 处、let 范围内只有 ${n_in:-0} 处（挪出范围 ⇒ 没存指纹的主机也被接管）"
+done
+grep -qF 'matchesPin(pins, spkiPin(it))' <<< "$PIN_LET68" ||
+  missing="$missing hostnameVerifier 没按「叶子证书指纹命中 pin」放行（自签配 IP 时仍会卡主机名）"
+if [ -f "$TLSTRUST_KT" ]; then
+  for fn in 'fun spkiPin(' 'fun spkiPinOf(' 'fun matchesPin(' 'fun buildTrustManager(' 'fun socketFactoryFor('; do
+    grep -qF "$fn" "$TLSTRUST_KT" || missing="$missing TlsTrust.kt 缺 $fn"
+  done
+  grep -qF 'delegate.checkServerTrusted(' "$TLSTRUST_KT" ||
+    missing="$missing buildTrustManager 不命中时没回落系统默认校验（绕过变成无条件信任）"
+  MP_BODY68=$(awk '/^internal fun matchesPin\(/{b=1} b{print} b && /^}$/{exit}' "$TLSTRUST_KT")
+  [ -n "$MP_BODY68" ] || missing="$missing 抽不到 TlsTrust.matchesPin 函数体"
+  grep -qF 'pins.any' <<< "$MP_BODY68" ||
+    missing="$missing matchesPin 没真比列表（恒 true = 任何证书都信）"
+  grep -qF '== target' <<< "$MP_BODY68" ||
+    missing="$missing matchesPin 没做等值比较（恒 true = 任何证书都信）"
+  TM_BODY68=$(awk '/^internal fun buildTrustManager\(/{b=1} b{print} b && /^}$/{exit}' "$TLSTRUST_KT")
+  [ -n "$TM_BODY68" ] || missing="$missing 抽不到 buildTrustManager 函数体"
+  grep -qF 'matchesPin(pins, spkiPin(chain[0]))' <<< "$TM_BODY68" ||
+    missing="$missing buildTrustManager 没比叶子证书（chain[0]）的 SPKI 指纹"
+  grep -qF 'IllegalArgumentException' <<< "$TM_BODY68" ||
+    missing="$missing buildTrustManager 空证书链没抛 IllegalArgumentException"
+fi
+if [ -f "$TLSTRUST_TEST" ]; then
+  n_trust=$(grep -c '@Test' "$TLSTRUST_TEST")
+  [ "${n_trust:-0}" -ge 14 ] || missing="$missing TlsTrustTest @Test=$n_trust<14"
+else
+  missing="$missing TlsTrustTest.kt"
+fi
 # 纯函数/单测：只读行文案（未设置 vs 已生效）与 TlsPin 判据各有断言。
 grep -qF 'fun tlsFingerprintLabel(' "$SETTINGS_KT" || missing="$missing 缺纯函数 tlsFingerprintLabel("
 grep -qF 'fun `没存指纹时提示自签主机必填`' "$HUB_TESTS/HostSettingsTest.kt" ||
@@ -2086,9 +2164,104 @@ grep -qF 'fun `没存指纹时提示自签主机必填`' "$HUB_TESTS/HostSetting
 grep -qF 'fun `存了指纹时显示原值并注明已生效`' "$HUB_TESTS/HostSettingsTest.kt" ||
   missing="$missing 单测缺「存了指纹时显示原值并注明已生效」"
 if [ -z "$missing" ]; then
-  pass "#68 自签 HTTPS 指纹引导（主机详情可手填 + 非法不落盘 + 激活主机立刻生效 + 配对失败文案按目标地址 + 单测）"
+  pass "#68 自签 HTTPS 指纹引导（主机详情可手填 + 非法不落盘 + 激活主机立刻生效 + 配对失败文案按目标地址 + 单测）+ 指纹即信任（let 内 sslSocketFactory/buildTrustManager/hostnameVerifier/certificatePinner 齐全 + TlsTrust 比对与回落 + 单测 $n_trust 条）"
 else
   fail "#68 自签 HTTPS 指纹引导缺:$missing"
+fi
+
+# ---------- #69 ui-r17 T3：抽屉滚动锚点按 item key 恢复（不按 index） ----------
+#     出处（用户 2026-12-14 真机反馈）：抽屉一开就 force 刷新 + 提交稳定顺序（F3 新鲜度保留），
+#     旧实现 LazyColumn 只按 index 记位置 ⇒ 重排/截断一变，同一个 index 指向另一行，用户丢位置。
+#     口径：行序列抽成纯函数 drawerRows()（UI 与锚点同一份 key 真源）；关闭时记首可见行 key，
+#     打开并等刷新落地后用 planDrawerRestore() 按 key 找回（行没了才回落原 index 且钳范围）。
+DRAWER_ROWS="$REPO/app/src/main/java/dev/pi/hub/DrawerRows.kt"
+DRAWER_TEST="$HUB_TESTS/DrawerAnchorTest.kt"
+missing=""
+[ -f "$DRAWER_ROWS" ] || missing="$missing 缺 DrawerRows.kt（行序列/锚点纯函数）"
+grep -qF 'internal fun drawerRows(' "$DRAWER_ROWS" || missing="$missing 缺纯函数 drawerRows()"
+grep -qF 'internal fun planDrawerRestore(' "$DRAWER_ROWS" || missing="$missing 缺纯函数 planDrawerRestore()"
+grep -qF 'internal data class DrawerAnchor(' "$DRAWER_ROWS" || missing="$missing 缺 DrawerAnchor(key+index+offset)"
+for k in '"s-${' '"ws-${' '"ws-tier-${' '"more-${' '"ws-hit-${'; do
+  grep -qF "$k" "$DRAWER_ROWS" || missing="$missing DrawerRows.kt 的 key 前缀 $k 没了（与 LazyColumn key 漂移）"
+done
+grep -qF 'afterKeys.indexOf(anchorKey)' "$DRAWER_ROWS" || missing="$missing planDrawerRestore 没有按 key 找 index"
+grep -qF 'fallbackIndex.coerceIn(0, afterKeys.lastIndex)' "$DRAWER_ROWS" ||
+  missing="$missing planDrawerRestore 回落没钳进列表范围（会越界）"
+# UI 真消费：LazyColumn 逐行来自 rows（item key = row.key），不是另一套手写 item(key=)
+grep -qF 'item(key = row.key)' "$UI_MAIN" || missing="$missing LazyColumn 没按 drawerRows() 的 key 逐行渲染"
+grep -qF 'drawerRows(' "$UI_MAIN" || missing="$missing UI 没真调用 drawerRows()（死函数）"
+n_old_items=$(grep -c 'item(key = "ws-\|key = { "s-\|item(key = "more-\${' "$UI_MAIN")
+[ "${n_old_items:-0}" -eq 0 ] || missing="$missing LazyColumn 里还有手写 item(key=...) $n_old_items 处（两套 key 会漂）"
+# 关闭记锚点 / 打开按 key 恢复：只认「首可见行 key」+ planDrawerRestore + scrollToItem(target)
+grep -qF 'listState.layoutInfo.visibleItemsInfo.firstOrNull()' "$UI_MAIN" || missing="$missing 没读首可见行（锚点只能按 index 记）"
+grep -qF 'onRecordAnchor(' "$UI_MAIN" || missing="$missing 关闭抽屉没记锚点"
+grep -qF 'planDrawerRestore(rowsNow.value.map { it.key }, saved.key, saved.index)' "$UI_MAIN" ||
+  missing="$missing 打开抽屉没按 key 恢复（还是 index 锚点）"
+grep -qF 'listState.scrollToItem(target, saved.offset)' "$UI_MAIN" || missing="$missing 恢复没落到 scrollToItem(target, offset)"
+grep -qF 'open = drawerState.isOpen,' "$UI_MAIN" || missing="$missing DrawerContent 没拿到抽屉开关态"
+[ -f "$DRAWER_TEST" ] || missing="$missing 缺 DrawerAnchorTest.kt"
+if [ -f "$DRAWER_TEST" ]; then
+  for a in '顺序变了仍跟住那一行' '行没了回落原位置且不越界' '每个 key 都唯一' '行序列与旧 LazyColumn 的 key 形状一致'; do
+    grep -qF "$a" "$DRAWER_TEST" || missing="$missing 单测缺「$a」"
+  done
+  n_drawer=$(grep -c '@Test' "$DRAWER_TEST")
+  [ "${n_drawer:-0}" -ge 8 ] || missing="$missing DrawerAnchorTest @Test=$n_drawer<8"
+fi
+if [ -z "$missing" ]; then
+  pass "#69 抽屉锚点按 item key（drawerRows 单一 key 真源 + planDrawerRestore 跟住/回落/不越界 + DrawerAnchorTest $n_drawer 条）"
+else
+  fail "#69 抽屉锚点缺:$missing"
+fi
+
+# ---------- #70 ui-r17 T4：排队中消息（查看 / 撤回 / 编辑） ----------
+#     出处（用户 2026-12-14 真机反馈）：「客户端的功能按钮还需要添加一个看排队中消息/撤回/编辑的功能」。
+#     口径：服务端新增 /queue/remove 与 /queue/update（clear_queue 拿全量 → 改一项 → 按原顺序/原行为重投，
+#     src/queue-ops.mjs，单测 test/queue-ops.mjs）；客户端消费已有的 `queue` 事件（UiState 两个字段）+
+#     ＋ 面板「排队」项（展开列每条 + 撤回/编辑）+ Api 调用。判据只认「消费/接线/纯函数/单测」。
+QUEUE_OPS_SRC="$REPO/../pi-hub/src/queue-ops.mjs"
+QUEUE_OPS_TEST="$REPO/../pi-hub/test/queue-ops.mjs"
+QUEUE_KT="$REPO/app/src/main/java/dev/pi/hub/QueueOps.kt"
+QUEUE_TEST="$HUB_TESTS/QueueOpsTest.kt"
+missing=""
+[ -f "$QUEUE_OPS_SRC" ] || missing="$missing 服务端缺 src/queue-ops.mjs（单项操作纯函数）"
+for fn in 'export function applyQueueRemove(' 'export function applyQueueUpdate(' 'export function queueResubmitPlan('; do
+  grep -qF "$fn" "$QUEUE_OPS_SRC" 2>/dev/null || missing="$missing queue-ops.mjs 缺 $fn"
+done
+[ -f "$QUEUE_OPS_TEST" ] || missing="$missing 缺 pi-hub/test/queue-ops.mjs"
+grep -qF 'invalid_queue_index' "$QUEUE_OPS_TEST" 2>/dev/null || missing="$missing 服务端单测没覆盖 index 越界"
+grep -qF 'invalid_queue_kind' "$QUEUE_OPS_TEST" 2>/dev/null || missing="$missing 服务端单测没覆盖 kind 非法"
+grep -qF 'queue/remove' "$REPO/../pi-hub/src/server.mjs" || missing="$missing server.mjs 没接 /queue/remove"
+grep -qF 'queue/update' "$REPO/../pi-hub/src/server.mjs" || missing="$missing server.mjs 没接 /queue/update"
+grep -qF 'restoreQueue(session' "$REPO/../pi-hub/src/server.mjs" || missing="$missing 服务端失败没走回滚（restoreQueue）"
+# 客户端：事件消费 + UiState 字段 + Api 调用 + 面板项 + 动作回调
+grep -qF '"queue" -> {' "$VM" || missing="$missing ViewModel 没消费 queue 事件"
+grep -qF 'val queueSteering: List<String>' "$VM" || missing="$missing UiState 缺 queueSteering"
+grep -qF 'val queueFollowUp: List<String>' "$VM" || missing="$missing UiState 缺 queueFollowUp"
+grep -qF 'queueSteering = emptyList(),' "$VM" || missing="$missing 切会话没清排队字段（会把上个会话的队列画出来）"
+grep -qF 'fun queueRemove(id: String, kind: String, index: Int)' "$API_KT" || missing="$missing Api 缺 queueRemove"
+grep -qF 'fun queueUpdate(id: String, kind: String, index: Int, text: String)' "$API_KT" || missing="$missing Api 缺 queueUpdate"
+grep -qF '/queue/remove' "$API_KT" || missing="$missing Api 没真打 /queue/remove"
+grep -qF '/queue/update' "$API_KT" || missing="$missing Api 没真打 /queue/update"
+grep -qF 'fun queueRemove(kind: String, index: Int)' "$VM" || missing="$missing VM 缺 queueRemove 动作"
+grep -qF 'fun queueEdit(kind: String, index: Int, text: String)' "$VM" || missing="$missing VM 缺 queueEdit（撤回+回填）"
+grep -qF '"排队" -> {' "$UI_MAIN" || missing="$missing 面板没有「排队」分支"
+grep -qF 'ComposerPanelQueue(queued, onQueueRemove, onQueueEdit)' "$UI_MAIN" || missing="$missing 面板没把排队列表/动作接上"
+grep -qF 'Text("撤回"' "$UI_MAIN" || missing="$missing 面板没有「撤回」动作"
+grep -qF 'Text("编辑"' "$UI_MAIN" || missing="$missing 面板没有「编辑」动作"
+grep -qF 'queueBadgeText(queued.size)' "$INPUTBAR_DUMP" || grep -qF 'queueBadgeText(queued.size)' "$UI_MAIN" || missing="$missing 输入栏没有「排队 N」徽标"
+[ -f "$QUEUE_TEST" ] || missing="$missing 缺 QueueOpsTest.kt"
+if [ -f "$QUEUE_TEST" ]; then
+  for a in '插队在前排队在后' '空队列摊平为空列表且动作不可用' '本地撤回不越界且不动原表'; do
+    grep -qF "$a" "$QUEUE_TEST" || missing="$missing QueueOpsTest 缺「$a」"
+  done
+  n_queue=$(grep -c '@Test' "$QUEUE_TEST")
+  [ "${n_queue:-0}" -ge 5 ] || missing="$missing QueueOpsTest @Test=$n_queue<5"
+fi
+[ -f "$QUEUE_KT" ] || missing="$missing 缺客户端 QueueOps.kt 纯函数"
+if [ -z "$missing" ]; then
+  pass "#70 排队中消息（服务端 remove/update 纯函数+回滚 + 客户端消费 queue 事件/UiState/Api/面板 $n_queue 条单测）"
+else
+  fail "#70 排队中消息缺:$missing"
 fi
 
 rm -f "$UI_ALL"

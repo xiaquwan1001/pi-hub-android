@@ -71,6 +71,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Menu
@@ -902,6 +903,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    // ui-r17 T3：抽屉滚动锚点（关闭瞬间记首可见行的 key，打开后按 key 找回那一行）。
+    // 放在 MainScreen 而不是 DrawerContent 里：抽屉内容组合是否销毁不影响这份记忆。
+    var drawerAnchor by remember { mutableStateOf<DrawerAnchor?>(null) }
     val scope = rememberCoroutineScope()
     // 抽屉打开时按返回键 = 关抽屉（否则会直接退出 App，实测）
     BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
@@ -991,6 +995,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             ) {
                 DrawerContent(
                     st = st,
+                    open = drawerState.isOpen,
+                    anchor = drawerAnchor,
+                    onRecordAnchor = { drawerAnchor = it },
                     searchQuery = searchQuery,
                     searchVisible = searchVisible,
                     onSearchChange = { searchQuery = it },
@@ -1110,6 +1117,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                             vm.refreshExtensions()
                             showExtensionsSheet = true
                         },
+                        onOpenUsage = { vm.showUsage() },
+                        queueSteering = st.queueSteering,
+                        queueFollowUp = st.queueFollowUp,
+                        onQueueRemove = { kind, index -> vm.queueRemove(kind, index) },
+                        onQueueEdit = { kind, index, text -> vm.queueEdit(kind, index, text) },
                         onAddImage = {
                             imagePicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -3884,6 +3896,11 @@ private fun InputBar(
     currentModel: String?,
     onOpenModelSheet: () -> Unit,
     onOpenExtensions: () -> Unit,
+    onOpenUsage: () -> Unit,
+    queueSteering: List<String>,
+    queueFollowUp: List<String>,
+    onQueueRemove: (String, Int) -> Unit,
+    onQueueEdit: (String, Int, String) -> Unit,
     onAddImage: () -> Unit,
     onAddFile: () -> Unit,
     onRemoveAttachment: (Long) -> Unit,
@@ -3896,6 +3913,8 @@ private fun InputBar(
     val canSend = value.trim().isNotBlank()
     // 执行中发送方式（r11 契约 B）：默认「插队」= steer（本轮立即生效），点一下切「排队」= followUp。
     val steer = sendMode != STREAMING_SEND_FOLLOW_UP
+    // 排队消息（T4）：面板「排队」项与输入栏徽标共用这一份（纯函数 queuedMessages，单测 QueueOpsTest）。
+    val queued = remember(queueSteering, queueFollowUp) { queuedMessages(queueSteering, queueFollowUp) }
     // ＋ 面板由 InputBar 本地管：点 ＋ 开/合，选一项后收起（点输入框不自动收）。
     var panelExpanded by remember { mutableStateOf(false) }
     // 模式键气泡：切换后 [MODE_HINT_MS] 自动消失；null = 不显示。不复用服务端提示横幅（语义不同）。
@@ -3976,6 +3995,13 @@ private fun InputBar(
                     panelExpanded = false
                     onOpenExtensions()
                 },
+                onOpenUsage = {
+                    panelExpanded = false
+                    onOpenUsage()
+                },
+                queued = queued,
+                onQueueRemove = onQueueRemove,
+                onQueueEdit = onQueueEdit,
             )
             Spacer(Modifier.height(8.dp))
         }
@@ -3986,8 +4012,38 @@ private fun InputBar(
             CommandSuggestions(candidates, onPick = onPickCommand)
             Spacer(Modifier.height(8.dp))
         }
-        // ui-r16 R5（用户口径）：底部输入栏默认只有一行——左=模式键、中=文本域、右=停止（仅执行中）/发送。
-        // 「＋」不再是常驻竖排格，改成压在输入框上沿右上角的浮标（下方 Box 的 TopEnd 子项），面板仍在输入框上方展开。
+        // 「＋」入口（ui-r17 T1）：用户真机反馈——悬浮的功能栏与发送重叠、遮挡。＋ 不再压在输入框上沿，改成
+        // 输入框**上方独立一行**、左对齐；面板仍从这一行向上展开。输入框本体彻底无覆盖层，
+        // ＋ 与右侧停止/发送列、与输入框边框三者两两不相交（真机 dump 验 bounds）。
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .shadow(2.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(if (panelExpanded) c.primary.copy(alpha = 0.12f) else c.surfaceVariant)
+                    .border(1.dp, c.outline, CircleShape)
+                    .clickable { panelExpanded = !panelExpanded }
+                    .semantics { contentDescription = "扩展面板" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (panelExpanded) Icons.Outlined.Close else Icons.Outlined.Add,
+                    contentDescription = null,
+                    tint = if (panelExpanded) c.primary else c.secondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            // 有排队就点个数（用户一眼知道还有几条没发出去；面板里能撤回/编辑）。
+            queueBadgeText(queued.size)?.let { badge ->
+                Spacer(Modifier.width(8.dp))
+                Text(badge, fontSize = 11.sp, color = c.secondary)
+            }
+        }
+        // ui-r16 R5 的输入栏本体：默认只有一行——左=模式键、中=文本域、右=停止（仅执行中）/发送。
         Box(Modifier.fillMaxWidth()) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -4051,29 +4107,6 @@ private fun InputBar(
                     )
                 }
             }
-        // 「＋」浮标（ui-r16 R5）：32dp 圆钮压在输入框上沿右上角（右收 6dp、上移 14dp），不遮文本；
-        // 点它开关同一个 panelExpanded，面板仍在上方展开。contentDescription 仍是「扩展面板」
-        // （无障碍与真机 uiautomator 都认这句）。
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = (-6).dp, y = (-14).dp)
-                .size(32.dp)
-                .shadow(2.dp, CircleShape)
-                .clip(CircleShape)
-                .background(if (panelExpanded) c.primary.copy(alpha = 0.12f) else c.surfaceVariant)
-                .border(1.dp, c.outline, CircleShape)
-                .clickable { panelExpanded = !panelExpanded }
-                .semantics { contentDescription = "扩展面板" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                if (panelExpanded) Icons.Outlined.Close else Icons.Outlined.Add,
-                contentDescription = null,
-                tint = if (panelExpanded) c.primary else c.secondary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
         }
     }
 }
@@ -4213,8 +4246,14 @@ private fun ComposerPanel(
     onSelectThinking: (String) -> Unit,
     onOpenModelSheet: () -> Unit,
     onOpenExtensions: () -> Unit,
+    onOpenUsage: () -> Unit,
+    queued: List<QueuedMessage>,
+    onQueueRemove: (String, Int) -> Unit,
+    onQueueEdit: (String, Int, String) -> Unit,
 ) {
     val c = LocalPiColors.current
+    // 「排队」内联展开态（点标题行展开/收起；无消息时行仍可见，点开显示空态文案）。
+    var queueExpanded by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -4228,6 +4267,22 @@ private fun ComposerPanel(
                 "图片" -> ComposerPanelRow(Icons.Outlined.Image, item, onClick = onAddImage)
                 "文件" -> ComposerPanelRow(Icons.Outlined.NoteAdd, item, onClick = onAddFile)
                 "推理强度" -> ComposerPanelReasoningRow(thinkingLevel, thinkingLevels, onSelectThinking)
+                // ui-r17 T2：复用回合末的用量弹窗（上下文占用 + 计费），只加入口。
+                "用量" -> ComposerPanelRow(
+                    icon = Icons.Outlined.Insights,
+                    label = item,
+                    onClick = onOpenUsage,
+                )
+                // ui-r17 T4：排队中消息（查看 / 撤回 / 编辑）。展开后逐条列出，动作就地给。
+                "排队" -> {
+                    ComposerPanelRow(
+                        icon = Icons.Outlined.Schedule,
+                        label = item,
+                        trailing = if (queued.isEmpty()) "无" else "${queued.size} 条",
+                        onClick = { queueExpanded = !queueExpanded },
+                    )
+                    if (queueExpanded) ComposerPanelQueue(queued, onQueueRemove, onQueueEdit)
+                }
                 "模型" -> ComposerPanelRow(
                     icon = Icons.Outlined.Memory,
                     label = item,
@@ -4236,6 +4291,50 @@ private fun ComposerPanel(
                     onClick = onOpenModelSheet,
                 )
                 else -> ComposerPanelRow(Icons.Outlined.Build, item, onClick = onOpenExtensions)
+            }
+        }
+    }
+}
+
+/**
+ * 「排队」展开区（ui-r17 T4）：每条排队文本 + 「撤回」「编辑」两个动作。
+ *
+ * 「编辑」= 从队列撤回 + 原文回填输入框（见 AppViewModel.queueEdit）——不直接改服务端那条，
+ * 免得用户在没确认的情况下被改掉还没发出去的话。
+ */
+@Composable
+private fun ComposerPanelQueue(
+    queued: List<QueuedMessage>,
+    onQueueRemove: (String, Int) -> Unit,
+    onQueueEdit: (String, Int, String) -> Unit,
+) {
+    val c = LocalPiColors.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 8.dp, bottom = 6.dp)
+            .semantics { contentDescription = "排队中消息" },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (queued.isEmpty()) {
+            Text(queueEmptyHint(), fontSize = 12.sp, color = c.secondary)
+        }
+        queued.forEach { msg ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    msg.text,
+                    fontSize = 13.sp,
+                    color = c.onBackground,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { onQueueEdit(msg.kind, msg.index, msg.text) }) {
+                    Text("编辑", fontSize = 12.sp, color = c.primary)
+                }
+                TextButton(onClick = { onQueueRemove(msg.kind, msg.index) }) {
+                    Text("撤回", fontSize = 12.sp, color = c.warn)
+                }
             }
         }
     }
@@ -4360,6 +4459,11 @@ internal fun Modifier.bottomNavInset(fallback: Dp = 48.dp): Modifier {
 @Composable
 private fun DrawerContent(
     st: UiState,
+    /** 抽屉开关态（modal 抽屉自身状态）：关闭瞬间记锚点、打开后按 key 恢复（ui-r17 T3）。 */
+    open: Boolean,
+    /** 上一次关闭时记下的滚动锚点（null = 还没开关过）。 */
+    anchor: DrawerAnchor?,
+    onRecordAnchor: (DrawerAnchor) -> Unit,
     searchQuery: String,
     searchVisible: Boolean,
     onSearchChange: (String) -> Unit,
@@ -4459,8 +4563,60 @@ private fun DrawerContent(
     val tierSections = remember(unpinnedGroups, nowMs) {
         unpinnedGroups.groupBy { workspaceTier(it.rankMs, nowMs) }
     }
+    // ui-r17 T3：抽屉行序列的唯一真源（UI 照它渲染、锚点照它的 key 恢复 —— 同一份 key，不会漂）。
+    val rows = remember(
+        searching, workspaceMatches, pinnedGroups, tierSections, orderedGroups, expandedTiers,
+        st.collapsedWorkspaces, st.pinnedSessions, st.pinnedWorkspaces, st.activeCwd, searchQuery,
+    ) {
+        drawerRows(
+            searching = searching,
+            workspaceMatches = workspaceMatches,
+            pinnedGroups = pinnedGroups,
+            recentGroups = tierSections[WorkspaceTier.RECENT].orEmpty(),
+            dormantSections = listOf(
+                WorkspaceTier.DORMANT_7D to tierSections[WorkspaceTier.DORMANT_7D].orEmpty(),
+                WorkspaceTier.DORMANT_30D to tierSections[WorkspaceTier.DORMANT_30D].orEmpty(),
+            ),
+            orderedGroups = orderedGroups,
+            expandedTiers = expandedTiers,
+            collapsedPaths = st.collapsedWorkspaces,
+            pinnedSessionIds = st.pinnedSessions,
+            pinnedWorkspacePaths = st.pinnedWorkspaces,
+            activeCwd = st.activeCwd,
+            searchBlank = searchQuery.isBlank(),
+        )
+    }
     // 会话列表滚动状态必须留在 DrawerContent，头部逐级收起只读它，避免整块重组丢掉滚动位置。
     val listState = rememberLazyListState()
+    // ui-r17 T3：位置按 **item key** 记，不按 index。
+    // 关闭抽屉瞬间记首可见行 key（index/offset 只作回落）；打开后等刷新/重排落地，再按 key 找回那一行。
+    // 保留 F3「一开就刷新」的新鲜度，去掉的是「刷新把用户位置冲掉」。
+    val rowsNow = rememberUpdatedState(rows)
+    val loadingNow = rememberUpdatedState(st.sessionsLoading)
+    LaunchedEffect(open) {
+        if (!open) {
+            val info = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+            val visibleKey = info?.key as? String
+            if (visibleKey != null) {
+                onRecordAnchor(
+                    // 位置参数：key 本身已带命名空间前缀（s-/ws-/more-/ws-tier-/ws-hit-），见 DrawerRow。
+                    DrawerAnchor(visibleKey, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                )
+            }
+            return@LaunchedEffect
+        }
+        val saved = anchor ?: return@LaunchedEffect
+        // 等本次打开的 force 刷新 + 顺序提交落地（行序列与已测量行数一致且不在加载），最多 ~1.5 s。
+        var frames = 0
+        while (frames < 90 && (loadingNow.value || listState.layoutInfo.totalItemsCount != rowsNow.value.size)) {
+            withFrameNanos { }
+            frames++
+        }
+        // 用户在这一秒里已经开始自己滚了 ⇒ 别把他拽回来（恢复只服务「打开时位置丢了」）。
+        if (listState.isScrollInProgress) return@LaunchedEffect
+        val target = planDrawerRestore(rowsNow.value.map { it.key }, saved.key, saved.index)
+        runCatching { listState.scrollToItem(target, saved.offset) }
+    }
     // r9 P2-12-2：上下文菜单挂在 Popup 上不感知滚动；列表一动就销毁，免得菜单漂在错位置
     // （网页在 pointerdown/blur/Escape/滚动/resize 五条件下都会关菜单）。
     // drawer-jank-r1 H4'：滚动状态只在协程里读（snapshotFlow）。旧写法把 `listState.isScrollInProgress`
@@ -4585,97 +4741,62 @@ private fun DrawerContent(
                 contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
             ) {
                 // 一个工作区 = 头部一行 + 它的会话（折叠/预览条数与会话行本身的交互都不变）。
-                fun LazyListScope.workspaceGroup(entry: WorkspaceGroup) {
-                    val ws = entry.workspace
-                    // P-1：固定会话按 pins 顺序在**本组内**提到前面（其余保持稳定顺序）。
-                    val sessions = pinnedFirst(entry.sessions, st.pinnedSessions) { it.id }
-                    val active = ws.path == st.activeCwd && ws.path.isNotBlank()
-                    // mobile-r14 #9：搜索态下命中工作区的组整体不画（见下方 hitPaths），这里只走
-                    // 「未命中工作区」的原有折叠状态；平时怎么折还是怎么折。
-                    val collapsed = ws.path in st.collapsedWorkspaces
-                    val limit = workspacePreviewLimit(sessions.size, active)
-                    // 搜索时用户明确找过：不截断，直接给全
-                    val truncated = searchQuery.isBlank() && sessions.size > limit
-                    val shown = if (truncated) sessions.take(limit) else sessions
-                    item(key = "ws-${ws.path}") {
-                        WorkspaceHeader(
-                            workspace = ws,
-                            active = active,
-                            sessions = sessions,
-                            pinned = ws.path in st.pinnedWorkspaces,
-                            collapsed = collapsed,
-                            onToggleCollapsed = { onToggleCollapsed(ws.path) },
-                            onNewChat = { onNewChat(ws.path) },
-                            onViewAll = { onExpandWorkspace(ws) },
-                            onOpenMenu = { anchor -> onWorkspaceMenu(ws, sessions.size, anchor) },
-                        )
-                    }
-                    if (!collapsed) {
-                        items(shown, key = { "s-${it.id}" }) { s ->
-                            SessionRow(
-                                session = s,
-                                active = s.id == st.currentId,
-                                pinned = s.id in st.pinnedSessions,
-                                readAtMs = st.readAt[s.id] ?: 0L,
-                                isNewestInWorkspace = s.id in newestSessionIds,
-                                selecting = st.sessionSelection,
-                                selected = s.id in st.selectedSessionIds,
-                                lineageChips = lineageChips(s) { pid -> sessionById[pid]?.title },
-                                onOpenLineage = onOpenSessionById,
-                                isNew = st.recentlyAdded[s.id]?.let { badgeNowMs - it < NEW_SESSION_BADGE_MS } == true,
-                                onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
-                                onLongClick = { anchor -> onSessionMenu(s, anchor) },
-                            )
-                        }
-                        if (truncated) {
-                            item(key = "more-${ws.path}") {
-                                ShowAllSessionsRow(count = sessions.size) { onExpandWorkspace(ws) }
-                            }
-                        }
-                    }
-                }
-                if (searching) {
-                    // 搜索时不分档（展开全部）：折起来会让搜到的会话看不见。
-                    if (workspaceMatches.isNotEmpty()) {
-                        item(key = "ws-search-head") { DrawerGroupLabel("工作区") }
-                        items(workspaceMatches, key = { "ws-hit-${it.path}" }) { ws ->
-                            WorkspaceSearchRow(
-                                workspace = ws,
-                                server = serverByPath[ws.path],
-                                localSessions = sessionCountByCwd[ws.path] ?: 0,
+                // ui-r17 T3：行序列来自纯函数 drawerRows()（与锚点恢复同一份 key 真源）。
+                rows.forEach { row ->
+                    item(key = row.key) {
+                        when (row) {
+                            is DrawerRow.SearchHead -> DrawerGroupLabel("工作区")
+                            is DrawerRow.WorkspaceHit -> WorkspaceSearchRow(
+                                workspace = row.workspace,
+                                server = serverByPath[row.workspace.path],
+                                localSessions = sessionCountByCwd[row.workspace.path] ?: 0,
                                 nowMs = nowMs,
-                                onClick = { onExpandWorkspace(ws) },
+                                onClick = { onExpandWorkspace(row.workspace) },
                             )
-                        }
-                    }
-                    // 命中工作区的会话组不再单独画一行（否则同一工作区会出现「顶部结果 + 组头」两遍，
-                    // 用户 #9 的重复观感）：命中项点进去就是该工作区的会话二级页，等于默认折进工作区。
-                    val hitPaths = workspaceMatches.mapTo(HashSet()) { it.path }
-                    orderedGroups.forEach { entry ->
-                        if (entry.workspace.path !in hitPaths) workspaceGroup(entry)
-                    }
-                } else {
-                    // 置顶工作区不分档：固定的老工作区也要排在「最近」之前（P-2）。
-                    pinnedGroups.forEach { workspaceGroup(it) }
-                    tierSections[WorkspaceTier.RECENT].orEmpty().forEach { workspaceGroup(it) }
-                    listOf(
-                        WorkspaceTier.DORMANT_7D to "7 天未使用",
-                        WorkspaceTier.DORMANT_30D to "30 天未使用",
-                    ).forEach { (tier, label) ->
-                        val entries = tierSections[tier].orEmpty()
-                        if (entries.isEmpty()) return@forEach
-                        val open = tier.name in expandedTiers
-                        item(key = "ws-tier-${tier.name}") {
-                            DormantTierHeader(
-                                label = "${entries.size} 个工作区 · $label",
-                                expanded = open,
+                            is DrawerRow.WorkspaceHead -> WorkspaceHeader(
+                                workspace = row.workspace,
+                                active = row.active,
+                                sessions = row.sessions,
+                                pinned = row.pinned,
+                                collapsed = row.collapsed,
+                                onToggleCollapsed = { onToggleCollapsed(row.workspace.path) },
+                                onNewChat = { onNewChat(row.workspace.path) },
+                                onViewAll = { onExpandWorkspace(row.workspace) },
+                                onOpenMenu = { anchor -> onWorkspaceMenu(row.workspace, row.sessions.size, anchor) },
+                            )
+                            is DrawerRow.SessionLine -> {
+                                val s = row.session
+                                SessionRow(
+                                    session = s,
+                                    active = s.id == st.currentId,
+                                    pinned = s.id in st.pinnedSessions,
+                                    readAtMs = st.readAt[s.id] ?: 0L,
+                                    isNewestInWorkspace = s.id in newestSessionIds,
+                                    selecting = st.sessionSelection,
+                                    selected = s.id in st.selectedSessionIds,
+                                    lineageChips = lineageChips(s) { pid -> sessionById[pid]?.title },
+                                    onOpenLineage = onOpenSessionById,
+                                    isNew = st.recentlyAdded[s.id]?.let { badgeNowMs - it < NEW_SESSION_BADGE_MS } == true,
+                                    onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
+                                    onLongClick = { anchor -> onSessionMenu(s, anchor) },
+                                )
+                            }
+                            is DrawerRow.MoreSessions -> ShowAllSessionsRow(count = row.count) {
+                                onExpandWorkspace(row.workspace)
+                            }
+                            is DrawerRow.TierHead -> DormantTierHeader(
+                                label = "${row.count} 个工作区 · " + if (row.tier == WorkspaceTier.DORMANT_7D) {
+                                    "7 天未使用"
+                                } else {
+                                    "30 天未使用"
+                                },
+                                expanded = row.expanded,
                                 onToggle = {
-                                    expandedTiers = if (open) expandedTiers - tier.name
-                                    else expandedTiers + tier.name
+                                    expandedTiers = if (row.expanded) expandedTiers - row.tier.name
+                                    else expandedTiers + row.tier.name
                                 },
                             )
                         }
-                        if (open) entries.forEach { workspaceGroup(it) }
                     }
                 }
             }
@@ -5156,7 +5277,7 @@ private fun workspaceColor(path: String): Color {
 }
 
 /** 抽屉里的一个工作区分组：会话已按稳定顺序排好，[rankMs] 是冻结的组 rank（分档用，PLAN §1.6）。 */
-private data class WorkspaceGroup(
+internal data class WorkspaceGroup(
     val workspace: Workspace,
     val sessions: List<SessionItem>,
     val rankMs: Long,

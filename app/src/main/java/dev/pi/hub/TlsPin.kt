@@ -12,6 +12,9 @@ import java.util.Base64
  * - 接受三种等价写法：`AB:CD:…`（大小写与前后空格容忍）、纯 64 字符 hex、已带 `sha256/` 前缀的 base64；
  * - 任何对不上 32 字节的输入（错长度、非 hex、空串、随机字符串）⇒ `null`；
  * - 输出统一 `sha256/<标准 base64>`（带 `=` padding，OkHttp 两种都能解，这里只保留一种拼写）。
+ *
+ * 自签主机靠 [TlsTrust] 的「指纹即信任」通过 TLS（`buildTrustManager` 比叶子 SPKI 指纹，命中就绕过系统
+ * 信任链），`CertificatePinner` 只是链通过之后的第二道钉子 —— 自签证书在链校验阶段就被拒，光挂 pinner 连不上。
  */
 object TlsPin {
     private const val PIN_PREFIX = "sha256/"

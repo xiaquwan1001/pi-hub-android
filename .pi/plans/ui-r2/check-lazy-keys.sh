@@ -72,6 +72,8 @@ while IFS=$'\t' read -r lineno expr; do
     done
     case "$inner" in
         "it.key") ok=1 ;;
+        # ui-r17 T3：抽屉行序列来自纯函数 drawerRows()，每个 DrawerRow.key 自带同一套前缀（见 DrawerRows.kt）。
+        "row.key") ok=1 ;;
     esac
     if [ "$ok" -ne 1 ]; then
         printf '  ^ FAIL L%s: key 没有命名空间前缀（允许前缀：%s，或消息列表的 it.key），同 id 撞车会抛 Key was already used\n' \

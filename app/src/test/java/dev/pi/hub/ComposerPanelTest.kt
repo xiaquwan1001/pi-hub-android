@@ -13,8 +13,12 @@ import org.junit.Test
 class ComposerPanelTest {
 
     @Test
-    fun `面板五项且顺序固定`() {
-        assertEquals(listOf("图片", "文件", "推理强度", "模型", "插件"), composerPanelItems())
+    fun `面板七项且顺序固定`() {
+        // ui-r17 T2：用户要求「功能按钮里面添加一个查看计费和上下文的」⇒ 面板多一项「用量」，
+        // 复用回合末的 UsageDialog，只加入口；偏高频排在附件之后。
+        // ui-r17 T4：再添「排队」（查看/撤回/编辑排队中消息），与「用量」同批入表。
+        assertEquals(listOf("图片", "文件", "用量", "排队", "推理强度", "模型", "插件"), composerPanelItems())
+        assertEquals(7, composerPanelItems().size)
     }
 
     @Test

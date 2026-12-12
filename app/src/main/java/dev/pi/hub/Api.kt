@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
 import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
@@ -36,6 +37,9 @@ data class HubConfig(
     /**
      * 该主机的 TLS 证书指纹（PLAN tls-pinning-r1 §2）：配对响应里的 `AB:CD:…` 原样存，空 = 不 pin
      * （http 主机 / 公网反代的域名证书）。转换与「要不要 pin」都只走 [TlsPin]，见 [tlsPinSpecFor]。
+     *
+     * 自签主机靠 [TlsTrust] 的「指纹即信任」通过 TLS（[buildTrustManager]），`CertificatePinner` 只是
+     * 链通过后的第二道钉子 —— 自签证书在链校验阶段就被拒，光挂 pinner 连不上（tls-pinning-r3）。
      */
     val tlsFingerprint: String = "",
 )
@@ -616,13 +620,24 @@ class HubApi(@Volatile var cfg: HubConfig) {
         .readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
-        // 该主机存了指纹且是 https ⇒ 钉死证书（PLAN tls-pinning-r1 §2）。没指纹/http 一台不挂，
-        // 于是 httpPrompt / httpDownload / SSE 的 `http.newBuilder()` 全部自动继承同一份 pin 装配。
+        // 该主机存了指纹且是 https ⇒ 指纹即信任 + 钉死证书（PLAN tls-pinning-r1 §2 / tls-pinning-r3 §1）。
+        // 三件事都在同一个 `tlsPinSpecFor(cfg)?.let` 里：
+        // ① sslSocketFactory + buildTrustManager = 自签证书的**信任**（SPKI 指纹命中就绕过系统信任链，
+        //    否则交回系统默认校验；CertificatePinner 只在链通过后才有机会跑，光挂 pin 对自签没用）；
+        // ② certificatePinner = 第二道钉子（链通过后再核一遍 pin）；
+        // ③ hostnameVerifier = 指纹已验过就放行主机名不匹配（自签常配 IP/内网名，pin 强于 hostname）。
+        // 没指纹/http 一台不挂，于是 httpPrompt / httpDownload / SSE 的 `http.newBuilder()` 全部自动继承。
         .apply {
             tlsPinSpecFor(cfg)?.let { (host, pins) ->
                 certificatePinner(
                     okhttp3.CertificatePinner.Builder().apply { pins.forEach { add(host, it) } }.build(),
                 )
+                sslSocketFactory(socketFactoryFor(pins), buildTrustManager(pins))
+                hostnameVerifier { _, session ->
+                    runCatching { session.peerCertificates.first() as X509Certificate }
+                        .map { matchesPin(pins, spkiPin(it)) }
+                        .getOrDefault(false)
+                }
             }
         }
         .build()
@@ -1238,6 +1253,29 @@ class HubApi(@Volatile var cfg: HubConfig) {
     /** 停止前先把这轮排队中的 steer/followUp 拿回来，塞回输入框。 */
     fun clearQueue(id: String): QueueSnapshot {
         val obj = execute(req("/v1/sessions/$id/queue/clear", "POST", JSONObject()))
+        return queueSnapshotOf(obj)
+    }
+
+    /**
+     * 撤回一条排队消息（ui-r17 T4）：`POST /v1/sessions/:id/queue/remove {kind,index}`，
+     * 服务端用「clear → 改一项 → 按原顺序重投」实现，返回重投后的新队列。
+     */
+    fun queueRemove(id: String, kind: String, index: Int): QueueSnapshot {
+        val body = JSONObject().put("kind", kind).put("index", index)
+        return queueSnapshotOf(execute(req("/v1/sessions/$id/queue/remove", "POST", body)))
+    }
+
+    /**
+     * 编辑一条排队消息（T4）：`POST /v1/sessions/:id/queue/update {kind,index,text}`，返回新队列。
+     * 当前 UI 的「编辑」走「撤回 + 回填输入框」（见 AppViewModel.queueEdit），这条留给以后的原位编辑。
+     */
+    fun queueUpdate(id: String, kind: String, index: Int, text: String): QueueSnapshot {
+        val body = JSONObject().put("kind", kind).put("index", index).put("text", text)
+        return queueSnapshotOf(execute(req("/v1/sessions/$id/queue/update", "POST", body)))
+    }
+
+    /** 三个 queue 路由共用同一个响应形状 `{steering:[], followUp:[]}`。 */
+    private fun queueSnapshotOf(obj: JSONObject): QueueSnapshot {
         fun strings(key: String): List<String> {
             val arr = obj.optJSONArray(key) ?: return emptyList()
             val out = ArrayList<String>(arr.length())

@@ -228,6 +228,12 @@ data class UiState(
      * `_state.update` 都要同步（`AttachmentState` 三个扩展函数负责），不手写赋值。
      */
     val attachments: List<PendingAttachment> = emptyList(),
+    /**
+     * 本会话排队中的消息（ui-r17 T4）：`queue` 事件（`{steering,followUp}`）的唯一落地处。
+     * 切会话/新会话必须清空（别的会话的队列不能画到当前会话上）。
+     */
+    val queueSteering: List<String> = emptyList(),
+    val queueFollowUp: List<String> = emptyList(),
     val speakingKey: Long? = null,
     val showSettings: Boolean = false,
     /** 设置首页的六类里被点开的那一类（null = 首页本身）；取值见 Settings.kt 的 SETTINGS_SECTION_*。 */
@@ -2257,6 +2263,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 expandedWorkspace = null,
                 editingMessageKey = null,
                 // 附件按草稿键换（R6）：A 挂着的附件不会出现在 B 的输入区。
+                // 排队消息是**会话级**的：换了会话先清空，等新会话的 queue 事件再填（T4）。
+                queueSteering = emptyList(),
+                queueFollowUp = emptyList(),
             ).rekeyAttachments()
         }
         markSessionRead(session.id)
@@ -3287,6 +3296,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 撤回一条排队消息（T4）：服务端返回重投后的新队列，直接覆盖本地。
+     * 失败只给 INFO 横幅（队列没变，用户还能再点一次）。
+     */
+    fun queueRemove(kind: String, index: Int) {
+        val id = _state.value.currentId ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().queueRemove(id, kind, index) }
+            }
+            result.onSuccess { q ->
+                _state.update { it.copy(queueSteering = q.steering, queueFollowUp = q.followUp) }
+            }.onFailure { e ->
+                _state.update { it.copy(uiNotice = "撤回排队消息失败：${e.message ?: "未知错误"}") }
+            }
+        }
+    }
+
+    /**
+     * 编辑一条排队消息（T4）：从队列撤回，再把原文回填输入框（用户改完自己发）。
+     * 走既有的 [draftRestore] 通道（与「停止时取回队列文本」同一个落点），不新造状态。
+     */
+    fun queueEdit(kind: String, index: Int, text: String) {
+        val id = _state.value.currentId ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().queueRemove(id, kind, index) }
+            }
+            result.onSuccess { q ->
+                _state.update {
+                    it.copy(
+                        queueSteering = q.steering,
+                        queueFollowUp = q.followUp,
+                        draftRestore = text,
+                    )
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(uiNotice = "编辑排队消息失败：${e.message ?: "未知错误"}") }
+            }
+        }
+    }
+
     /** 停止：先清队列拿回未发送的 steer/followUp 塞回输入框，再 abort；clear 失败就直接 abort。 */
     fun abort() {
         val id = _state.value.currentId ?: return
@@ -4199,6 +4250,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
             // 一轮结束（pi 的 turn_end）：与 settled 同口径 —— 前台看完了，抽屉上不再算未读。
             "turn_end" -> if (appResumed) markSessionRead(id)
+
+            // ui-r17 T4：排队消息（服务端 pi-session 透传 pi 的 queue_update）。面板据此列「撤回/编辑」。
+            "queue" -> {
+                fun texts(key: String): List<String> {
+                    val arr = e.optJSONArray(key) ?: return emptyList()
+                    val out = ArrayList<String>(arr.length())
+                    for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { out += it }
+                    return out
+                }
+                _state.update {
+                    it.copy(queueSteering = texts("steering"), queueFollowUp = texts("followUp"))
+                }
+            }
 
             "status" -> {
                 val status = e.optString("status")
