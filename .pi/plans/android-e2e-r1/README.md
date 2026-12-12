@@ -6,7 +6,7 @@
 
 ```bash
 bash .pi/plans/android-e2e-r1/run.sh                 # 构建 + 排队拿 dev-lease + 跑
-bash .pi/plans/android-e2e-r1/run.sh --keep          # 保留 /tmp/pi-hub-e2e-*（hub.log、截图）
+bash .pi/plans/android-e2e-r1/run.sh --keep          # 保留临时根（$TMPDIR/pi-hub-e2e-*：hub.log、截图）
 NO_BUILD=1 bash .pi/plans/android-e2e-r1/run.sh      # 复用现有 app-debug.apk
 ```
 

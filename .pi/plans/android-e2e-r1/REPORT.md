@@ -10,7 +10,7 @@
 
 | 步骤 | 判据 | 实测读数 |
 |---|---|---|
-| 隔离 hub 启动 | 临时根、非 6768 端口 | `listening on http://127.0.0.1:53053`，root=`/tmp/pi-hub-e2e-giehls9o` |
+| 隔离 hub 启动 | 临时根、非 6768 端口 | `listening on http://127.0.0.1:53053`，root=`$TMPDIR/pi-hub-e2e-giehls9o`（本机 `~/.cache/pi-tmp/`） |
 | 配对码 | 6 位码 → App「已配对」 | code `215839`；填入后 app 自动建档并进主界面 |
 | 连 hub | `adb reverse` + 主界面 | reverse `tcp:53053`；主界面出现（`/v1/sessions` 200） |
 | 新建会话 | `/v1/sessions?live=1` 有 `cwd=<ws>` | id=`19a4309f-d786-4eb7-9d8b-5459a528cf82`，cwd=`…/ws` |
@@ -35,7 +35,7 @@ NO_BUILD=1 bash .pi/plans/android-e2e-r1/run.sh # 复用 debug APK
 
 - 日志：`/tmp/e2e-run16.log`（21 行 PASS 全量）
 - 截图：本目录 `e2e-01-connected.png`（配对+连接后）、`e2e-02-after-reconnect.png`（重启重连后）
-- 隔离证据：hub 的 `sessions/` 只在临时根，生产 `~/.pi/agent/sessions` 未写入；结束时 `adb reverse --remove`
+- 隔离证据：hub 的 `sessions/` 只在 `$TMPDIR/pi-hub-e2e-*` 临时根，生产 `~/.pi/agent/sessions` 未写入；结束时 `adb reverse --remove`
 
 ## 4 复跑时的已知坑（已在脚本里处理）
 
