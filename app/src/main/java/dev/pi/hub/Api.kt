@@ -1100,8 +1100,14 @@ class HubApi(@Volatile var cfg: HubConfig) {
     private fun parseHistoryMessages(raw: List<String>, keyStart: Long): List<ChatMessage> =
         dev.pi.hub.parseHistoryMessages(raw, keyStart)
 
-    fun createSession(cwd: String): SessionItem {
-        val obj = execute(req("/v1/sessions", "POST", JSONObject().put("cwd", cwd)))
+    /**
+     * 新建会话。[model] 非空就带 `body.model`（`provider/id`）：服务端 `POST /v1/sessions` 已支持，
+     * 无会话时选的「待生效模型」靠这里落地（PLAN r13 C3）。
+     */
+    fun createSession(cwd: String, model: String? = null): SessionItem {
+        val body = JSONObject().put("cwd", cwd)
+        if (!model.isNullOrBlank()) body.put("model", model)
+        val obj = execute(req("/v1/sessions", "POST", body))
         return sessionFrom(obj.getJSONObject("session"))
     }
 
@@ -1842,22 +1848,73 @@ class Prefs(context: Context) {
     /** 令牌类敏感值走 Keystore 加密（同一份 prefs 文件，键名不变）。 */
     private val secrets = SecretStore(context)
 
+    init {
+        // 单主机时代 → 主机档案（PLAN r13 C4）：在 ViewModel 读 configured/baseUrl 之前跑完。
+        migrateLegacyHostIfNeeded()
+        // 地址表也改成每主机一份（r13 复核 P1-1）：legacy 全局表要搬给激活主机，否则切主机后地址串台。
+        migrateLegacyHostAddressesIfNeeded()
+    }
+
+    /** 主机档案（r13 C4）：prefs 键 `hosts` 是一份 JSON 数组（见 [encodeHosts] / [decodeHosts]）。 */
+    var hosts: List<HostProfile>
+        get() = decodeHosts(p.getString(HOSTS_KEY, ""))
+        set(v) = p.edit().putString(HOSTS_KEY, encodeHosts(v)).apply()
+
+    /** 当前激活主机的 id；空串 = 一台都没有（首次连接页）。 */
+    var activeHost: String
+        get() = p.getString(ACTIVE_HOST_KEY, "") ?: ""
+        set(v) = p.edit().putString(ACTIVE_HOST_KEY, v).apply()
+
+    /** 生效主机：`activeHost` 指向的主机，id 失效时退到列表第一台（配置不至于整份变空）。 */
+    fun activeHostProfile(): HostProfile? {
+        val list = hosts
+        if (list.isEmpty()) return null
+        return list.firstOrNull { it.id == activeHost } ?: list.first()
+    }
+
+    /** 访问令牌按主机分开存（r13 C4）：`token.<id>`；设备令牌同样 `deviceToken.<id>`（SecretStore）。 */
+    fun hostToken(id: String): String = p.getString("token.$id", "") ?: ""
+    fun hostDeviceToken(id: String): String = secrets.read("deviceToken.$id")
+
+    /**
+     * 生效地址：有主机时就是激活主机的地址（多主机后这里不再是唯一的真源）；一台都没有时退回
+     * legacy 键（首连页回填用）。写入同时更新激活主机档案 + legacy 镜像 —— 地址表/测速/配对
+     * 仍然只认这一个入口（[AppViewModel.applyEffectiveAddress]）。
+     */
     var baseUrl: String
-        get() = p.getString("baseUrl", "http://127.0.0.1:6768") ?: ""
-        set(v) = p.edit().putString("baseUrl", v).apply()
+        get() = activeHostProfile()?.baseUrl?.takeIf { it.isNotBlank() }
+            ?: (p.getString("baseUrl", DEFAULT_BASE_URL) ?: "")
+        set(v) {
+            p.edit().putString("baseUrl", v).apply()
+            val host = activeHostProfile() ?: return
+            hosts = hosts.map { if (it.id == host.id) it.copy(baseUrl = v) else it }
+        }
+
+    /** 主令牌（高级/回退）：有主机时读 `token.<id>`；没有主机时读 legacy `token`。 */
     var token: String
-        get() = p.getString("token", "") ?: ""
-        set(v) = p.edit().putString("token", v).apply()
+        get() = activeHostProfile()?.let { hostToken(it.id) } ?: (p.getString("token", "") ?: "")
+        set(v) {
+            val host = activeHostProfile()
+            if (host == null) p.edit().putString("token", v).apply()
+            else p.edit().putString("token.${host.id}", v).apply()
+        }
 
     /** 服务端配对时分配的设备 id（只用于界面展示与吊销对照，不再当请求头发送）。 */
     var deviceId: String
         get() = p.getString("deviceId", "") ?: ""
         set(v) = p.edit().putString("deviceId", v).apply()
 
-    /** 设备令牌：配对时本机生成、Keystore 加密后存 prefs（PLAN auth-simple §1.6，明文不落盘）。 */
+    /**
+     * 设备令牌：配对时本机生成、Keystore 加密后存 prefs（PLAN auth-simple §1.6，明文不落盘）。
+     * r13 C4 起按主机分开：`deviceToken.<id>` ⇒ 换主机 = 换凭据（没配对过的就是未配对）。
+     */
     var deviceToken: String
-        get() = secrets.read(SecretStore.DEFAULT_KEY)
-        set(v) = secrets.write(SecretStore.DEFAULT_KEY, v.trim())
+        get() = activeHostProfile()?.let { hostDeviceToken(it.id) } ?: secrets.read(SecretStore.DEFAULT_KEY)
+        set(v) {
+            val host = activeHostProfile()
+            if (host == null) secrets.write(SecretStore.DEFAULT_KEY, v.trim())
+            else secrets.write("deviceToken.${host.id}", v.trim())
+        }
 
     /** 配对时上报给服务端的设备名（展示用；默认机型）。 */
     var deviceName: String
@@ -1870,10 +1927,17 @@ class Prefs(context: Context) {
         get() = p.getLong("pairedAt", 0L)
         set(v) = p.edit().putLong("pairedAt", v).apply()
 
-    /** 默认工作目录：不再预设个人路径（出厂值是空，由用户/工作区选择决定）。 */
+    /**
+     * 默认工作目录：不再预设个人路径（出厂值是空，由用户/工作区选择决定）。
+     * 有主机时是激活主机自己的目录（每台机器路径不同，不能串）；没有主机时退回 legacy 键。
+     */
     var cwd: String
-        get() = p.getString("cwd", "") ?: ""
-        set(v) = p.edit().putString("cwd", v).apply()
+        get() = activeHostProfile()?.cwd ?: (p.getString("cwd", "") ?: "")
+        set(v) {
+            p.edit().putString("cwd", v).apply()
+            val host = activeHostProfile() ?: return
+            hosts = hosts.map { if (it.id == host.id) it.copy(cwd = v) else it }
+        }
     var autoRead: Boolean
         get() = p.getBoolean("autoRead", false)
         set(v) = p.edit().putBoolean("autoRead", v).apply()
@@ -1958,14 +2022,29 @@ class Prefs(context: Context) {
 
     /**
      * 一个主机的多个地址（PLAN ui-r10 F1）：normalizeBaseUrl 后存、去重，含当前生效地址。
-     * 空表 = 单地址老行为（列表里只展示 [baseUrl]）。
+     *
+     * r13 复核 P1-1 起**每主机一份**（`addresses.<hostId>`，JSON 数组）：测速/自动选路只改激活主机
+     * 自己的地址，绝不能把 A 的地址写进 B。一台主机都没有（首次连接页）时读 legacy 全局键。
      */
     var hostAddresses: List<String>
-        get() = p.getString("hostAddresses", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
-        set(v) = p.edit().putString(
-            "hostAddresses",
-            v.map { normalizeBaseUrl(it) }.filter { it.isNotBlank() }.distinct().joinToString("\n"),
-        ).apply()
+        get() {
+            val host = activeHostProfile() ?: return readLegacyAddresses()
+            return decodeAddresses(p.getString(ADDRESSES_KEY_PREFIX + host.id, ""))
+        }
+        set(v) {
+            val normalized = v.map { normalizeBaseUrl(it) }.filter { it.isNotBlank() }.distinct()
+            val host = activeHostProfile() ?: return p.edit()
+                .putString(LEGACY_ADDRESSES_KEY, encodeAddresses(normalized))
+                .apply()
+            p.edit().putString(ADDRESSES_KEY_PREFIX + host.id, encodeAddresses(normalized)).apply()
+        }
+
+    /** legacy 全局表在 r13 前是换行分隔，之后（首连页）写的是 JSON 数组：两种都认。 */
+    private fun readLegacyAddresses(): List<String> {
+        val raw = p.getString(LEGACY_ADDRESSES_KEY, "") ?: ""
+        if (raw.trimStart().startsWith("[")) return decodeAddresses(raw)
+        return raw.split("\n").filter { it.isNotBlank() }
+    }
 
     /** 自动选最快地址（F1）：默认开；关掉后只在当前地址不可达时回退。 */
     var autoAddress: Boolean
@@ -1981,13 +2060,19 @@ class Prefs(context: Context) {
         set(v) = p.edit().putString("defaultPort", v.trim()).apply()
 
     /** 设备令牌优先（PLAN auth-simple §1.5）；没有设备令牌时退回主令牌（同样只带 Bearer）。 */
-    fun config(): HubConfig = HubConfig(
-        baseUrl = normalizeBaseUrl(baseUrl),
-        token = deviceToken.trim().ifBlank { token.trim() },
-        cwd = cwd.trim(),
-        deviceId = deviceId.trim(),
-        deviceToken = deviceToken.trim(),
-    )
+    fun config(): HubConfig {
+        val host = activeHostProfile()
+        val url = normalizeBaseUrl(host?.baseUrl ?: baseUrl)
+        val mainToken = if (host != null) hostToken(host.id) else token
+        val device = if (host != null) hostDeviceToken(host.id) else deviceToken
+        return HubConfig(
+            baseUrl = url,
+            token = device.trim().ifBlank { mainToken.trim() },
+            cwd = (host?.cwd ?: cwd).trim(),
+            deviceId = deviceId.trim(),
+            deviceToken = device.trim(),
+        )
+    }
 
     /** 自动检查更新开关（PLAN mobile-r4 C6）：默认开。 */
     var autoUpdate: Boolean
@@ -2004,8 +2089,91 @@ class Prefs(context: Context) {
         get() = p.getLong("pihub_last_update_check", 0L)
         set(v) = p.edit().putLong("pihub_last_update_check", v).apply()
 
-    /** 有服务器地址 + 任一令牌（设备令牌或主令牌）就能连。 */
-    fun hasConfig(): Boolean = baseUrl.isNotBlank() && (token.isNotBlank() || deviceToken.isNotBlank())
+    /** 有服务器地址 + 任一令牌（设备令牌或主令牌）就能连；一台主机都没有 = 首次连接页。 */
+    fun hasConfig(): Boolean {
+        val host = activeHostProfile() ?: return (p.getString("baseUrl", DEFAULT_BASE_URL) ?: "").isNotBlank() &&
+            ((p.getString("token", "") ?: "").isNotBlank() || secrets.read(SecretStore.DEFAULT_KEY).isNotBlank())
+        return host.baseUrl.isNotBlank() &&
+            (hostToken(host.id).isNotBlank() || hostDeviceToken(host.id).isNotBlank())
+    }
+
+    /** 删主机时顺手清掉它的两把凭据（设备令牌在 Keystore 里）与它自己的地址表。 */
+    fun clearHostSecrets(id: String) {
+        p.edit().remove("token.$id").remove(ADDRESSES_KEY_PREFIX + id).apply()
+        secrets.write("deviceToken.$id", "")
+    }
+
+    /** 删到 0 台主机时清掉 legacy 镜像，`hasConfig()` 立刻回落成「首次连接页」。 */
+    fun clearLegacyConnection() {
+        p.edit().remove("baseUrl").remove("token").apply()
+        secrets.write(SecretStore.DEFAULT_KEY, "")
+    }
+
+    /**
+     * 首次连接建 default 主机后，把配对阶段写在 legacy 键上的设备令牌搬进 `deviceToken.<id>`
+     * （幂等；写成功才清 legacy，避免把用户的配对弄丢）。
+     */
+    fun adoptLegacyDeviceToken(id: String) {
+        if (hostDeviceToken(id).isNotBlank()) return
+        val legacy = runCatching { secrets.read(SecretStore.DEFAULT_KEY) }.getOrDefault("")
+        if (legacy.isBlank()) return
+        runCatching {
+            secrets.write("deviceToken.$id", legacy)
+            if (hostDeviceToken(id) == legacy) secrets.write(SecretStore.DEFAULT_KEY, "")
+        }
+    }
+
+    /**
+     * 单主机时代的三件套 → 第一台 default 主机（PLAN r13 C4，一次性且幂等）。
+     * 决策在 [planLegacyHostMigration]（纯函数，有单测）；这里只负责落盘。
+     * 凭据与地址搬成功才清 legacy 键，失败下次启动再试。
+     */
+    private fun migrateLegacyHostIfNeeded() {
+        val plan = planLegacyHostMigration(
+            hosts = hosts,
+            legacyBaseUrl = p.getString("baseUrl", "") ?: "",
+            legacyCwd = p.getString("cwd", "") ?: "",
+            legacyToken = p.getString("token", "") ?: "",
+            legacyDeviceToken = runCatching { secrets.read(SecretStore.DEFAULT_KEY) }.getOrDefault(""),
+            defaultPort = defaultPort,
+        ) ?: return
+        val host = plan.host
+        val moved = runCatching {
+            hosts = listOf(host)
+            activeHost = host.id
+            if (plan.token.isNotBlank()) p.edit().putString("token.${host.id}", plan.token).apply()
+            if (plan.deviceToken.isNotBlank()) secrets.write("deviceToken.${host.id}", plan.deviceToken)
+            val tokenOk = plan.token.isBlank() || hostToken(host.id) == plan.token
+            val deviceOk = plan.deviceToken.isBlank() || hostDeviceToken(host.id) == plan.deviceToken
+            tokenOk && deviceOk
+        }.getOrDefault(false)
+        if (!moved) {
+            p.edit().remove(HOSTS_KEY).remove(ACTIVE_HOST_KEY).apply()
+            return
+        }
+        p.edit().remove("token").apply()
+        secrets.write(SecretStore.DEFAULT_KEY, "")
+    }
+
+    /**
+     * legacy 全局地址表 → 激活主机的 `addresses.<id>`（一次性且幂等，决策在
+     * [planLegacyAddressMigration]）。写成功才删 legacy 键；还没有主机就保留它等首连。
+     *
+     * 除 `init` 外，[AppViewModel.saveConfig] / [AppViewModel.completePairing] 在「刚建出第一台主机」
+     * 后也要调一次：那种情况下启动时还没有主机、迁移只能保留 legacy 键（P2-d，幂等所以重复调无副作用）。
+     */
+    fun migrateLegacyHostAddressesIfNeeded() {
+        val hasPerHost = p.all.keys.any { it.startsWith(ADDRESSES_KEY_PREFIX) }
+        val plan = planLegacyAddressMigration(
+            anyPerHostAddresses = hasPerHost,
+            activeHostId = activeHostProfile()?.id.orEmpty(),
+            legacyAddresses = readLegacyAddresses(),
+        ) ?: return
+        p.edit()
+            .putString(ADDRESSES_KEY_PREFIX + plan.first, encodeAddresses(plan.second))
+            .remove(LEGACY_ADDRESSES_KEY)
+            .apply()
+    }
 
     /**
      * 会话历史本地缓存开关（默认开）：关掉后不再读写缓存，已缓存的也在下次打开时清掉。
@@ -2025,8 +2193,21 @@ class Prefs(context: Context) {
         get() = normalizeStreamingSendMode(p.getString("streamingSendMode", STREAMING_SEND_STEER))
         set(v) = p.edit().putString("streamingSendMode", normalizeStreamingSendMode(v)).apply()
 
+    /**
+     * 无会话时选的模型（PLAN r13 C3）：`provider/id`，空 = 没选。建会话成功即清空；
+     * 跨启动保留，用户选完模型先去开工作目录/重启 App 也不会丢。
+     */
+    var pendingModel: String
+        get() = p.getString("pendingModel", "") ?: ""
+        set(v) = p.edit().putString("pendingModel", v.trim()).apply()
+
     private companion object {
         const val DEFAULT_CACHE_RETENTION_DAYS = 7
+        const val HOSTS_KEY = "hosts"
+        const val ACTIVE_HOST_KEY = "activeHost"
+        const val LEGACY_ADDRESSES_KEY = "hostAddresses"
+        const val ADDRESSES_KEY_PREFIX = "addresses."
+        const val DEFAULT_BASE_URL = "http://127.0.0.1:6768"
     }
 }
 

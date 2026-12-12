@@ -318,7 +318,8 @@ fun AppRoot(vm: AppViewModel) {
                     onOpenTutorial = { vm.openTutorial() },
                     home = st.home,
                 )
-                // 设置：首页六类 + 六个二级页（Settings.kt）；本屏含 token ⇒ SettingsScreen 自己设 FLAG_SECURE
+                // 设置：首页五类 + 五个二级页（Settings.kt，r13 把地址/配对并成「连接与配对」）；
+                // 本屏含 token ⇒ SettingsScreen 自己设 FLAG_SECURE
                 // 智能推荐的默认地址（UiState.addressPrefill）在这里显式交给设置页 → 填进「添加地址」输入框：
                 // 只填输入框，不落盘、不切换（PLAN §1.5「从不静默切换」）。
                 st.showSettings -> SettingsScreen(vm, st, addressPrefill = st.addressPrefill)
@@ -1101,7 +1102,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         },
                         onSelectThinking = { vm.setThinkingLevel(it) },
                         currentModel = st.currentModel,
-                        onOpenModelSheet = { showModelSheet = true },
+                        // r13 C3：无会话也要能选模型。打开弹层时补拉一次模型表（失败文案留在弹层里）。
+                        onOpenModelSheet = {
+                            vm.refreshExtensions()
+                            showModelSheet = true
+                        },
                         onOpenExtensions = {
                             vm.refreshExtensions()
                             showExtensionsSheet = true

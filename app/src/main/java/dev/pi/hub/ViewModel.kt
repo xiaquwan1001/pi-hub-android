@@ -182,8 +182,10 @@ data class UiState(
     val thinkingLevel: String = "medium",
     val thinkingLevels: List<String> = listOf("off", "low", "medium", "high"),
     val models: List<ModelInfo> = emptyList(),
-    /** 当前会话的模型别名（`provider/id`），供底栏模型按钮展示。 */
-    val currentModel: String? = null,
+    /** 当前会话自己的模型别名（`provider/id`）；底栏展示走 [currentModel]。 */
+    val sessionModel: String? = null,
+    /** 还没会话时选的「开新会话就生效」的模型（PLAN r13 C3）；建会话成功后清空。 */
+    val pendingModel: String = "",
     val workspaces: List<Workspace> = emptyList(),
     /**
      * `/v1/workspaces` 的服务端工作区汇总（会话数 / live / 最后使用）。
@@ -222,6 +224,10 @@ data class UiState(
     /** 「使用教程」与「关于」同级：同样是设置页的二级页，关掉回设置页。 */
     val showTutorial: Boolean = false,
     val baseUrl: String = "",
+    /** 主机档案（r13 C4）：名称 / 地址 / 默认目录；凭据按主机分开存。 */
+    val hosts: List<HostProfile> = emptyList(),
+    /** 当前激活主机的 id（空串 = 一台都没有 ⇒ 首次连接页）。 */
+    val activeHostId: String = "",
     /** 多地址（F1）：已保存的地址（含生效地址，首个地址之外的都靠「添加」进来）。 */
     val hostAddresses: List<String> = emptyList(),
     /** 默认端口：像改 IP 一样能单独配（http 地址没写端口就用它；https 的 443 不动）。 */
@@ -325,16 +331,27 @@ data class UiState(
     val fileBrowserRoot: String? = null,
     /** 下载面板当前指向的文件（null = 没开）。 */
     val fileSheet: FileSheetTarget? = null,
-)
+) {
+    /**
+     * 底栏模型按钮要显示的模型：有会话 = 该会话的模型；还没会话 = 回显 [pendingModel]（空则空）。
+     * 这样「无会话时切模型」不会因为 currentId 为空而看着什么都没发生。
+     * 派生属性，不进主构造 / `copy()`（PLAN r13 C3）。
+     */
+    val currentModel: String?
+        get() = if (currentId == null) pendingModel.ifBlank { null } else sessionModel
+}
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
     private val _state = MutableStateFlow(
         UiState(
-            configured = prefs.hasConfig(),
+            configured = prefs.hasConfig() || prefs.hosts.isNotEmpty(),
             baseUrl = prefs.baseUrl,
             token = prefs.token,
             cwd = prefs.cwd,
+            pendingModel = prefs.pendingModel,
+            hosts = prefs.hosts,
+            activeHostId = prefs.activeHost,
             autoRead = prefs.autoRead,
             collapsedWorkspaces = prefs.collapsedWorkspaces,
             pinnedSessions = prefs.pinnedSessions,
@@ -398,6 +415,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 消息 key 的唯一来源：SSE 回调在 IO 线程、send() 在主线程，必须原子取号（A2-P0-2）。 */
     private val nextKey = java.util.concurrent.atomic.AtomicLong(1L)
     private var lastSeq = 0L
+    /**
+     * 主机世代号（r13 复核 P2-10）：切/删/改激活主机时自增；[connect] / [refreshSessions] /
+     * [refreshModels] 发起请求时捕获它，写回 `_state` 前不等就丢弃 —— 旧主机在途的响应不能
+     * 盖掉新主机的会话/模型。只做这一个校验（不重构网络层）。
+     */
+    private var hostEpoch = 0
     private var flushJob: Job? = null
     /** 流式正文草稿：MessageList 里的流式气泡单独订阅，其余 UI 不跟着变。 */
     private val _draft = MutableStateFlow<StreamDraft?>(null)
@@ -462,12 +485,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun connect(silent: Boolean = false) {
         if (!prefs.hasConfig()) {
-            _state.update { it.copy(configured = false) }
+            // 一台主机都还没有 = 首次连接页；有主机但没令牌 = 这家还没配完，回聊天页只会吃 401，
+            // 所以给一条可操作 WARN 指到设置（PLAN r13 C4 + 复核 P2-6）。
+            val hasHosts = prefs.hosts.isNotEmpty()
+            _state.update {
+                it.copy(
+                    configured = hasHosts,
+                    checking = false,
+                    warnBanner = if (hasHosts) "这台主机还没有访问令牌：去 设置 → 连接与配对 填入" else it.warnBanner,
+                    warnLevel = if (hasHosts) BannerLevel.WARN else it.warnLevel,
+                )
+            }
             return
         }
         _state.update { it.copy(configured = true, checking = true, error = null) }
         // 连上就按保留档位清一次「长期没打开」的本地缓存（开关关掉时什么都不做）
         maybePruneCache()
+        val epoch = hostEpoch
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -488,6 +522,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             result.onSuccess { data ->
+                if (epoch != hostEpoch) return@onSuccess
                 lastWorkspacesFetchAt = System.currentTimeMillis()
                 _state.update {
                     it.copy(
@@ -508,6 +543,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 rememberCwds(data.sessions)
                 seedReadAtIfEmpty(data.sessions)
             }.onFailure { err ->
+                if (epoch != hostEpoch) return@onFailure
                 // 设备令牌被吊销 / 密钥失配 / 时钟偏差：401 时给「重新配对」提示（PLAN §6 真机项）
                 val authHint = deviceAuthHint(err)
                 _state.update {
@@ -525,20 +561,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun saveConfig(baseUrl: String, token: String, cwd: String) {
         // 端口与地址分开配（用户反馈）：地址里没写端口就套上用「端口」框里那个
         val url = withDefaultPort(normalizeBaseUrl(baseUrl), prefs.defaultPort)
-        prefs.token = token.trim()
         // 默认 cwd：`~` 先在客户端展开，再按「必须是绝对路径」校验（与手输对话框同口径）。
         // 非绝对路径不落盘（保留上一次有效值），免得客户端以为配好了、服务端建会话才报错。
         val resolvedCwd = resolveHomePath(cwd, _state.value.home).trim()
-        prefs.cwd = when {
+        val normalizedCwd = when {
             resolvedCwd.isEmpty() -> ""
             resolvedCwd.startsWith("/") -> normalizeCwd(resolvedCwd)
             else -> prefs.cwd
         }
+        if (prefs.hosts.isEmpty()) {
+            // 首次连接（或删光主机后重连）：把这次输入落成第一台 default 主机，多主机列表才有内容。
+            val host = HostProfile(DEFAULT_HOST_ID, labelFromUrl(url), url, normalizedCwd)
+            prefs.hosts = listOf(host)
+            prefs.activeHost = host.id
+            // 激活主机变了 ⇒ 世代号自增：在途配对 claim / 列表回填必须作废（R3 复核 P2）。
+            hostEpoch += 1
+            prefs.token = token.trim()
+            prefs.cwd = normalizedCwd
+            // 首连页/配对阶段写在 legacy 键上的设备令牌搬进 deviceToken.<id>（幂等）。
+            prefs.adoptLegacyDeviceToken(host.id)
+        } else {
+            prefs.token = token.trim()
+            prefs.cwd = normalizedCwd
+        }
+        // 刚建出主机时把「启动时没有主机、只能留在 legacy 键里的地址表」搬给它（P2-d，幂等）。
+        prefs.migrateLegacyHostAddressesIfNeeded()
         // 保存即把该地址收进多地址列表（F1）：下次测速/切换就在这一行里选。
         prefs.hostAddresses = addHostAddress(prefs.hostAddresses, url)
         _state.update {
             it.copy(
                 token = prefs.token, cwd = prefs.cwd, hostAddresses = prefs.hostAddresses,
+                hosts = prefs.hosts, activeHostId = prefs.activeHost,
+                configured = prefs.hasConfig() || prefs.hosts.isNotEmpty(),
+                pairingState = if (prefs.deviceToken.isNotBlank()) PairingState.Paired else it.pairingState,
                 showSettings = false, showAbout = false, showTutorial = false, settingsSection = null,
             )
         }
@@ -602,6 +657,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 就地改一条地址（手滑写错 IP 的常见场景）：原地替换，生效地址跟着改并重连；
      * 改成一个已在表里的地址就等价于合并（不留重复行）。
+     *
+     * r13 复核 P2-11 起地址表**只属于激活主机**（`prefs.hostAddresses` 读写 `addresses.<id>`），
+     * 所以这里每一行都是这台主机的；`wasActive=false` 只是「改的是备用地址，不用重连」。
      */
     fun updateHostAddress(oldRaw: String, newRaw: String) {
         val old = normalizeBaseUrl(oldRaw)
@@ -678,6 +736,203 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(autoAddress = enabled) }
     }
 
+    /* ---------------------------- 多主机（r13 C4） ---------------------------- */
+
+    /**
+     * 显式切到另一台主机（只有用户点「使用」/单选才调，PLAN C4）：写 `activeHost` → 重建 API →
+     * 断开当前 SSE → 清空当前会话视图 → 重拉列表与模型。
+     *
+     * **不 abort 远端会话**：切走只是不再订阅，主机上那一轮该跑还是跑（切回来按 history/SSE 接上）。
+     */
+    fun selectHost(id: String) {
+        val host = prefs.hosts.firstOrNull { it.id == id } ?: return
+        if (id == _state.value.activeHostId) return
+        prefs.activeHost = id
+        // 在途的旧主机响应（connect / 会话列表 / 模型表）从这一代起作废（P2-10）。
+        hostEpoch += 1
+        // 工作目录按主机作用域（复核 P1-2）：A 的工作区路径在 B 上不存在，建会话会 400；
+        // 草稿键 `draftKeyOf(currentId, activeCwd, cwd)` 也会把 A 的草稿画进 B 的输入框。
+        // recentCwds 是整个 App 的最近列表（跨主机仍有参考价值），不动。
+        prefs.activeCwd = ""
+        // 待生效模型同理（复核 P2-3）：不清 prefs 的话重启后上一台选的模型会复活到新主机首会话。
+        prefs.pendingModel = ""
+        // api 必须丢掉：它缓存了旧主机的地址与凭据（ensureApi 只按 HubConfig 相等复用）。
+        api = null
+        stopSse()
+        stopLeaseLoop()
+        clearUiRequests()
+        resetPendingDeltas()
+        lastSeq = 0L
+        nextKey.set(1L)
+        sessionRaw = ArrayList()
+        olderKeyFloor = OLDER_KEY_BASE
+        _state.update {
+            it.copy(
+                activeHostId = id,
+                baseUrl = host.baseUrl,
+                cwd = host.cwd,
+                // 地址表跟着主机走（P1-1）：这里读的是**这台**的 `addresses.<id>`，不再拿全局表。
+                activeCwd = "",
+                token = prefs.token,
+                hostAddresses = addHostAddress(prefs.hostAddresses, host.baseUrl),
+                configured = prefs.hasConfig() || prefs.hosts.isNotEmpty(),
+                currentId = null,
+                currentTitle = "",
+                messages = emptyList(),
+                streaming = false,
+                statusText = null,
+                error = null,
+                warnBanner = null,
+                // 测速结果属于上一台主机：切走就作废，免得新主机的地址行挂着 A 的延迟徽标。
+                addressProbes = emptyList(),
+                probingAddresses = false,
+                // 上一台的在途列表从这一代起作废（P2-a）：新主机的刷新由下面 refreshSessions 起，
+                // 没有令牌时它会早退，这里必须显式归位，否则抽屉永远转圈。
+                sessionsLoading = false,
+                loadingHistory = false,
+                historyFromCache = false,
+                historyTruncated = false,
+                loadingMoreHistory = false,
+                contextUsage = null,
+                serverStats = null,
+                draftRestore = null,
+                sessionSelection = false,
+                selectedSessionIds = emptySet(),
+                turnSelection = false,
+                selectedTurnKeys = emptySet(),
+                expandedWorkspace = null,
+                pendingModel = "",
+                sessionModel = null,
+                // 配对按主机作用域：这台没配对过就显示「未配对」，不是上一台的状态。
+                pairingState = if (prefs.deviceToken.isNotBlank()) PairingState.Paired else PairingState.Idle,
+                deviceId = prefs.deviceId,
+                pairedAt = prefs.pairedAt,
+            )
+        }
+        connect(silent = true)
+        refreshSessions(force = true)
+        refreshModels()
+    }
+
+    /** 拉一次模型表（模型弹层 / 切主机用）：不依赖当前会话，无会话也能拉。 */
+    fun refreshModels() {
+        if (!prefs.hasConfig()) return
+        val epoch = hostEpoch
+        viewModelScope.launch {
+            val models = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().models() }.getOrNull()
+            } ?: return@launch
+            // 旧主机的模型表不能盖到新主机上（P2-10）。
+            if (epoch != hostEpoch) return@launch
+            if (models.isNotEmpty()) _state.update { it.copy(models = models) }
+        }
+    }
+
+    /**
+     * 「添加主机」：只入列表，**不切换**（点「使用」才切，PLAN C4）。
+     * 名称默认取地址（[labelFromUrl]），重名自动加 ` (2)`；默认目录可空。
+     */
+    fun addHost(rawUrl: String, rawLabel: String, rawCwd: String) {
+        val url = withDefaultPort(normalizeBaseUrl(rawUrl), prefs.defaultPort)
+        if (url.isBlank()) return
+        val list = prefs.hosts
+        val label = uniqueLabel(rawLabel.trim().ifBlank { labelFromUrl(url) }, list.map { it.label })
+        val resolvedCwd = resolveHomePath(rawCwd, _state.value.home).trim()
+        val cwd = if (resolvedCwd.startsWith("/")) normalizeCwd(resolvedCwd) else ""
+        upsertHost(HostProfile(hostIdFor(list, url), label, url, cwd))
+    }
+
+    /** 新增/更新一台主机（按 id 覆盖）；改的是当前激活主机就立即按新地址重连。 */
+    fun upsertHost(host: HostProfile) {
+        val list = prefs.hosts
+        val previousUrl = normalizeBaseUrl(_state.value.baseUrl)
+        val next = if (list.any { it.id == host.id }) list.map { if (it.id == host.id) host else it } else list + host
+        prefs.hosts = next
+        if (prefs.activeHost.isBlank()) prefs.activeHost = next.firstOrNull()?.id.orEmpty()
+        _state.update { it.copy(hosts = next, activeHostId = prefs.activeHost) }
+        val nowUrl = normalizeBaseUrl(prefs.baseUrl)
+        if (host.id == prefs.activeHost && nowUrl != previousUrl) {
+            // 激活主机的地址被改了：同样是「连接目标换了」，旧世代在途响应作废（P2-10）。
+            hostEpoch += 1
+            applyEffectiveAddress(nowUrl)
+        }
+    }
+
+    /** 改名：只改展示名，不动连接（同一台的地址/令牌不变）。 */
+    fun renameHost(id: String, label: String) {
+        val list = prefs.hosts
+        val host = list.firstOrNull { it.id == id } ?: return
+        val name = uniqueLabel(
+            label.trim().ifBlank { labelFromUrl(host.baseUrl) },
+            list.filterNot { it.id == id }.map { it.label },
+        )
+        val next = list.map { if (it.id == id) it.copy(label = name) else it }
+        prefs.hosts = next
+        _state.update { it.copy(hosts = next) }
+    }
+
+    /**
+     * 删除一台主机（二次确认在 UI）：删激活主机按 [pickActiveAfterDelete] 回落到后一台/前一台；
+     * 删到 0 台 ⇒ 清掉 legacy 镜像与凭据、`configured=false` ⇒ 回首次连接页（PLAN C4）。
+     */
+    fun deleteHost(id: String) {
+        val list = prefs.hosts
+        if (list.none { it.id == id }) return
+        val nextActive = pickActiveAfterDelete(list, id, prefs.activeHost)
+        val wasActive = id == prefs.activeHost
+        if (wasActive) hostEpoch += 1
+        prefs.hosts = list.filterNot { it.id == id }
+        prefs.clearHostSecrets(id)
+        if (nextActive.isBlank()) {
+            prefs.activeHost = ""
+            prefs.clearLegacyConnection()
+            prefs.pendingModel = ""
+            // 与 selectHost 同口径（P2-b）：不清的话重连后 connect 会把旧路径写回 state.activeCwd。
+            prefs.activeCwd = ""
+            api = null
+            stopSse()
+            stopLeaseLoop()
+            clearUiRequests()
+            resetPendingDeltas()
+            _state.update {
+                it.copy(
+                    configured = false,
+                    hosts = emptyList(),
+                    activeHostId = "",
+                    activeCwd = "",
+                    currentId = null,
+                    currentTitle = "",
+                    messages = emptyList(),
+                    streaming = false,
+                    statusText = null,
+                    error = null,
+                    warnBanner = null,
+                    loadingHistory = false,
+                    historyFromCache = false,
+                    historyTruncated = false,
+                    loadingMoreHistory = false,
+                    contextUsage = null,
+                    serverStats = null,
+                    showSettings = false,
+                    settingsSection = null,
+                    pendingModel = "",
+                    sessionModel = null,
+                    pairingState = PairingState.Idle,
+                    deviceId = "",
+                    pairedAt = 0L,
+                    serverOk = false,
+                )
+            }
+            return
+        }
+        if (wasActive) {
+            // activeHost 已落盘；selectHost 的「同 id 不切」检查读的是 UiState（还是被删的旧 id），不会误早退。
+            selectHost(nextActive)
+        } else {
+            _state.update { it.copy(hosts = prefs.hosts, activeHostId = prefs.activeHost) }
+        }
+    }
+
     /**
      * 全部测速（F1）：并发 `GET /v1/health` → 写延迟徽标 → 按 [pickAddress] 决定是否切生效地址。
      * 触发点只剩两个（§2.7 P0-4 A6）：进设置页（[openSettings]）一次 + 用户点「全部测速」/
@@ -685,17 +940,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun probeAllAddresses() {
         if (_state.value.probingAddresses) return
+        // 候选集只来自**激活主机**自己那份地址表（`addresses.<id>`，P1-1）；空表才回退它的生效地址。
         val urls = _state.value.hostAddresses
             .ifEmpty { listOf(normalizeBaseUrl(prefs.baseUrl)) }
             .filter { it.isNotBlank() }
         if (urls.isEmpty()) return
+        // 测速是异步的：结果回来时用户可能已经切到另一台主机。世代号变了就整轮丢弃，
+        // 绝不能让 A 的最快地址写进 B 的 `prefs.baseUrl`（P1-1 的静默改写就是从这里来的）。
+        val epoch = hostEpoch
         _state.update { it.copy(probingAddresses = true) }
         viewModelScope.launch {
             val probes = runCatching { probeAddresses(urls, prefs.config().token) }
                 .getOrDefault(emptyList())
+            if (epoch != hostEpoch) return@launch
             _state.update { it.copy(probingAddresses = false, addressProbes = probes) }
             if (probes.isEmpty()) return@launch
             val picked = pickAddress(probes, prefs.baseUrl, prefs.autoAddress)
+            if (epoch != hostEpoch) return@launch
             if (normalizeBaseUrl(picked) != normalizeBaseUrl(prefs.baseUrl)) selectHostAddress(picked)
         }
     }
@@ -797,6 +1058,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         // 配对用的地址只留在局部变量里（§2.7 P0-5）：输错码时不能把生效地址改了却不重连。
+        // claim 在途时用户可能切主机（P1-1b）：记下发起时的世代与目标主机，写盘前比对，不等就丢弃。
+        val epoch = hostEpoch
+        val targetHostId = prefs.activeHostProfile()?.id.orEmpty()
         _state.update {
             it.copy(
                 pairingState = PairingState.Pairing,
@@ -815,7 +1079,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         token = token,
                     )
                 }
-                completePairing(claim.deviceId, token, claim.deviceName ?: prefs.deviceName, url)
+                completePairing(claim.deviceId, token, claim.deviceName ?: prefs.deviceName, url, epoch, targetHostId)
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Exception) {
@@ -829,7 +1093,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 配对成功之后才落生效地址（§2.7 P0-5）：配对用的地址收进地址表并**真正**连上去
      * （[applyEffectiveAddress] 会重建 api + 重订阅 SSE，不会再出现「地址变了但 api 还是旧的」）。
      */
-    private suspend fun completePairing(deviceId: String, deviceToken: String, deviceName: String, baseUrl: String) {
+    private suspend fun completePairing(
+        deviceId: String,
+        deviceToken: String,
+        deviceName: String,
+        baseUrl: String,
+        epoch: Int,
+        targetHostId: String,
+    ) {
+        // 配对是异步的（claim 请求 + 用户可能在等的时候点了另一台「使用」）：世代或目标主机变了就
+        // 整份丢弃 —— 否则 A 的地址与配对令牌会被写进 B 的档案（P1-1b，持久且不可撤销）。
+        // 例外（终验 P2）：首连页起手没有主机时，`claim` 在途期间用户点了「保存连接」会建出同一地址的
+        // default 主机并自增世代 —— 那不是「切走」，不能把真实成功的配对丢掉（服务端会留孤儿设备）。
+        val activeHost = prefs.activeHostProfile()
+        val targetStillCurrent = when {
+            targetHostId.isNotBlank() -> activeHost?.id.orEmpty() == targetHostId
+            activeHost == null -> true // 还没有任何主机：走下面的建档分支
+            else -> pairingTargetStillCurrent(targetHostId, activeHost.id, activeHost.baseUrl, baseUrl)
+        }
+        val switchedAway = if (targetStillCurrent && targetHostId.isBlank()) {
+            false // 首建主机/同地址保存会自增世代，这是本次配对自己造成的
+        } else {
+            epoch != hostEpoch || !targetStillCurrent
+        }
+        if (switchedAway) {
+            _state.update {
+                it.copy(
+                    pairingState = PairingState.Idle,
+                    warnBanner = "主机已切换，配对结果未应用：在这台主机的配对卡里重新配对",
+                    warnLevel = BannerLevel.WARN,
+                )
+            }
+            return
+        }
+        // 6 位码配对成功也是「连上一台新机器」（复核 P2-4）：没有主机档案时按 [saveConfig] 同一口径
+        // 建第一台 default 主机 —— 否则两把凭据/地址会落进 legacy 键、合并页一直显示「还没有主机」。
+        if (prefs.hosts.isEmpty()) {
+            val url = withDefaultPort(normalizeBaseUrl(baseUrl), prefs.defaultPort)
+            if (url.isNotBlank()) {
+                val host = HostProfile(DEFAULT_HOST_ID, labelFromUrl(url), url, normalizeCwd(prefs.cwd))
+                prefs.hosts = listOf(host)
+                prefs.activeHost = host.id
+            }
+        }
+        // 刚建出主机时把 legacy 地址表搬给它（P2-d，幂等；必须在下面的 hostAddresses 写入之前）。
+        prefs.migrateLegacyHostAddressesIfNeeded()
+        // 先建主机再写凭据：`deviceToken` 的 setter 按激活主机落 `deviceToken.<id>`。
         prefs.deviceId = deviceId
         prefs.deviceToken = deviceToken
         prefs.deviceName = deviceName
@@ -841,7 +1150,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 deviceId = deviceId,
                 deviceName = deviceName,
                 pairedAt = prefs.pairedAt,
-                configured = prefs.hasConfig(),
+                configured = prefs.hasConfig() || prefs.hosts.isNotEmpty(),
+                hosts = prefs.hosts,
+                activeHostId = prefs.activeHost,
                 token = prefs.token,
                 hostAddresses = prefs.hostAddresses,
             )
@@ -861,7 +1172,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 pairingState = PairingState.Idle,
                 deviceId = "",
                 pairedAt = 0L,
-                configured = prefs.hasConfig(),
+                configured = prefs.hasConfig() || prefs.hosts.isNotEmpty(),
                 serverOk = false,
                 error = null,
             )
@@ -918,11 +1229,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshCacheStats()
     }
 
-    /** 设置首页 → 某一类二级页；[id] 见 Settings.kt 的 `SETTINGS_SECTION_*`。 */
+    /**
+     * 设置首页 → 某一类二级页；[id] 见 Settings.kt 的 `SETTINGS_SECTION_*`。
+     * 分类 id 只来自 `SETTINGS_CATEGORIES`（`settingsSection` 不持久化），所以这里不做旧路由归一：
+     * 认不出的 id 由 SettingsScreen 的 `else ->` 落回设置首页。
+     */
     fun openSettingsSection(id: String) {
-        _state.update { it.copy(settingsSection = id) }
+        val section = id.takeIf { candidate -> SETTINGS_CATEGORIES.any { it.id == candidate } }
+        _state.update { it.copy(settingsSection = section) }
         // 运维页才拉 admin 状态（旧服务端 404 → 页面显示「升级 hub」，不打扰别的页）
-        if (id == SETTINGS_SECTION_ADMIN) loadAdminStatus()
+        if (section == SETTINGS_SECTION_ADMIN) loadAdminStatus()
     }
 
     /** 二级页 → 设置首页（返回键与「‹ 设置」同一个入口）。 */
@@ -1203,11 +1519,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 服务端工作区汇总顺带刷（自带 60 s 节流、失败静默）：抽屉分段与新建候选要它。
         if (force) refreshServerWorkspaces()
         if (!quiet) _state.update { it.copy(sessionsLoading = true) }
+        val epoch = hostEpoch
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().sessions(limit = if (wantFull) FULL_SESSIONS_LIMIT else SESSIONS_PAGE) }
             }
             result.onSuccess { page ->
+                // 切主机前的在途列表不能写进新主机的抽屉（P2-10）；但这一轮留下的 loading 要归位
+                // （P2-a：否则抽屉空列表永远转圈）。
+                if (epoch != hostEpoch) {
+                    if (!quiet) _state.update { it.copy(sessionsLoading = false) }
+                    return@onSuccess
+                }
                 val fresh = page.items
                 // 全量档下只拉到首页（50 行）⇒ 把老行按 id 拼回去并按 updatedAt 重排，
                 // 不能因为一次轻量刷新就把「查看全部」里的老会话丢掉。
@@ -1244,6 +1567,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshHome()
             }.onFailure { err ->
+                if (epoch != hostEpoch) {
+                    if (!quiet) _state.update { it.copy(sessionsLoading = false) }
+                    return@onFailure
+                }
                 _state.update {
                     // 轮询（quiet）失败只降 serverOk，不把网络抖动写成会话页错误横幅。
                     it.copy(sessionsLoading = false, serverOk = false, error = if (quiet) it.error else err.message)
@@ -1263,10 +1590,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         if (now - lastWorkspacesFetchAt < WORKSPACES_THROTTLE_MS) return
         lastWorkspacesFetchAt = now
+        val epoch = hostEpoch
         viewModelScope.launch {
             val list = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().workspaces() }.getOrNull()
             } ?: return@launch
+            // 旧主机的服务端工作区不能写进新主机（P2-c）。
+            if (epoch != hostEpoch) return@launch
             _state.update {
                 it.copy(
                     serverWorkspaces = list,
@@ -1284,6 +1614,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun fetchAllSessions() {
+        val epoch = hostEpoch
         // 服务端单页硬顶 1000：total 超过 1000 时靠 `before` 游标继续翻（最多 20 页 = 2 万条），
         // 直到 truncated=false / 空页 / 游标不前进。这样「全量档」才是真的全量。
         val merged = LinkedHashMap<String, SessionItem>()
@@ -1295,7 +1626,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { ensureApi().sessions(limit = FULL_SESSIONS_LIMIT, before = before) }
             }
             val page = res.getOrElse { err ->
+                if (epoch != hostEpoch) {
+                    _state.update { it.copy(sessionsLoading = false) }
+                    return
+                }
                 _state.update { it.copy(error = err.message ?: "会话列表加载失败") }
+                return
+            }
+            // 翻页途中切了主机：整轮丢弃（P2-c），loading 归位（P2-a）。
+            if (epoch != hostEpoch) {
+                _state.update { it.copy(sessionsLoading = false) }
                 return
             }
             page.items.forEach { merged[it.id] = it }
@@ -1309,6 +1649,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .map { s -> s to s.updatedMs }
             .sortedWith(compareByDescending<Pair<SessionItem, Long>> { it.second }.thenBy { it.first.id })
             .map { it.first }
+        if (epoch != hostEpoch) {
+            _state.update { it.copy(sessionsLoading = false) }
+            return
+        }
         lastSessionsFetchAt = System.currentTimeMillis()
         rememberCwds(list)
         _state.update {
@@ -1387,7 +1731,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 currentId = session.id,
                 currentTitle = session.title,
-                currentModel = session.model,
+                sessionModel = session.model,
                 messages = emptyList(),
                 streaming = session.status == "running" || session.status == "thinking",
                 statusText = null,
@@ -1421,13 +1765,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         sessionRaw = ArrayList()
         olderKeyFloor = OLDER_KEY_BASE
         sentAttachments = emptyMap()
+        val epoch = hostEpoch
         viewModelScope.launch {
             // ① 本地缓存先上屏：打开用过的会话不再先等一轮网络（用户在设置里关掉缓存就走老路径）
             if (_state.value.cacheEnabled) {
                 val cached = withContext(Dispatchers.IO) {
                     runCatching { historyCache.load(session.id) }.getOrNull()
                 }
-                if (_state.value.currentId != session.id) return@launch
+                if (epoch != hostEpoch || _state.value.currentId != session.id) return@launch
                 if (cached != null) {
                     // 附件索引先落地：下面的历史（缓存或网络）都要按它把附件贴回 user 气泡
                     sentAttachments = cached.attachments
@@ -1441,7 +1786,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().historyPage(session.id, limit = HISTORY_PAGE) }
             }
-            if (_state.value.currentId != session.id) return@launch
+            if (epoch != hostEpoch || _state.value.currentId != session.id) return@launch
             result.onSuccess { page ->
                 val merged = if (sessionRaw.isEmpty()) page.raw else mergeNewestPage(sessionRaw, page.raw)
                 // 合并后比最新一页更长 ⇒ 本地还握着更早的消息，可以继续往上翻
@@ -2066,12 +2411,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 var id = _state.value.currentId
                 if (id == null) {
                     val cwd = _state.value.activeCwd.ifBlank { prefs.cwd }
-                    val created = withContext(Dispatchers.IO) { apiNow.createSession(cwd) }
+                    // 无会话时选的模型（r13 C3）随建会话一起落生效：服务端 POST /v1/sessions 支持 body.model。
+                    val pending = _state.value.pendingModel.takeIf { it.isNotBlank() }
+                    val created = withContext(Dispatchers.IO) { apiNow.createSession(cwd, pending) }
                     id = created.id
+                    prefs.pendingModel = ""
                     _state.update {
                         it.copy(
                             currentId = created.id,
                             currentTitle = body.lineSequence().first().take(40),
+                            sessionModel = created.model ?: pending,
+                            pendingModel = "",
                         )
                     }
                     startSse(id)
@@ -2180,7 +2530,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "model" -> {
                 val model = result.model
                 if (model != null) {
-                    _state.update { it.copy(currentModel = model) }
+                    _state.update { it.copy(sessionModel = model) }
                     refreshThinking(id)
                 } else {
                     // 无参 `/model`（V-2）：服务端回 `{current, list}`，只显示「当前模型 X」等于把
@@ -3781,19 +4131,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(pinnedWorkspaces = next) }
     }
 
-    /** 切换当前会话模型（底栏模型按钮）；服务端不存就只提示，不改本地状态。 */
+    /**
+     * 切换模型（底栏模型按钮）。有会话 = 立即切（服务端 `/model`）；**还没会话** = 记成「待生效」
+     * （PLAN r13 C3）：落盘 [Prefs.pendingModel]，下次建会话时随 `POST /v1/sessions` 的 `body.model` 带上，
+     * 不再逼用户先硬开一个会话、也不再弹 WARN。
+     */
     fun setModel(provider: String, modelId: String) {
+        val alias = "$provider/$modelId"
         val id = _state.value.currentId
         if (id == null) {
-            _state.update { it.copy(warnBanner = "先开一个会话再切换模型", warnLevel = BannerLevel.WARN) }
+            prefs.pendingModel = alias
+            _state.update {
+                it.copy(
+                    pendingModel = alias,
+                    warnBanner = "已选 $alias，开新会话时生效",
+                    warnLevel = BannerLevel.INFO,
+                )
+            }
             return
         }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().setModel(id, provider, modelId) }
             }
-            result.onSuccess { alias ->
-                _state.update { it.copy(currentModel = alias, warnBanner = "模型已切到 $alias", warnLevel = BannerLevel.INFO) }
+            result.onSuccess { switched ->
+                prefs.pendingModel = ""
+                _state.update {
+                    it.copy(
+                        sessionModel = switched,
+                        pendingModel = "",
+                        warnBanner = "模型已切到 $switched",
+                        warnLevel = BannerLevel.INFO,
+                    )
+                }
                 refreshThinking(id)
                 refreshSessions(force = true)
             }.onFailure { err ->

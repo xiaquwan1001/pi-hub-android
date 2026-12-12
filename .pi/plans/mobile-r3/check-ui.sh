@@ -6,7 +6,11 @@
 # 计数（脚本自身维护，改断言就同步改这里）：编号 1–36 共 48 条（mobile-r3 / r6 / r7 / r9 / r10 /
 # r12 / r13 / r14，含 7b/10b–10e/22b/22c/23b/24b/24c/25b/26b 这些后缀条）+ mobile-r15 的 37/38 两条
 # + r12-inputbar-steer 的 40/41/42/43/44/45/46 七条（编号 #39 已属「全部测速」那条）+ pin-reorder-r1 的 47/48/49
-# + composer-panel-r1 的 50/51/52 + scrollbar-r1 的 #53 = 65 条断言，最大编号 53。
+# + composer-panel-r1 的 50/51/52 + scrollbar-r1 的 #53 + r13 的 #54/#55（r13 二轮复核后按规则 30 再收紧：
+#   #54 分支/顺序敏感断言 + setModel 有会话成功分支清盘；#55 selectHost 真行为 + 地址表按主机 +
+#   各函数体内世代校验（refreshSessions 成功/失败两条、fetchAllSessions、refreshModels、openSession）+
+#   F4 配对建档顺序 + P1-1b 配对世代校验 + HostsTest 真断言并发比；每条都做过「注入坏值必红」自证）
+#   = 67 条断言，最大编号 55。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；#1-#39 与 #43-#49 的谓词一字未动。）
 set -uo pipefail
@@ -1087,6 +1091,189 @@ if [ -z "$missing" ]; then
   pass "#53 滑块长度只由检查点个数决定（windowHeightFor + 帧统一取值 + 负相关/位置无关单测）"
 else
   fail "#53 滑块长度缺:$missing"
+fi
+
+
+# ---------- #54 r13 C3：无会话也能选模型（待生效 pendingModel → 建会话带 body.model） ----------
+#     口径（r13 复核后收紧，规则 30：每条都要「写错也红」）：
+#     ① setModel 的 currentId==null 分支只写 pendingModel + `warnLevel = BannerLevel.INFO`（不是「不是 WARN 就行」），
+#        且不发任何请求；② 发送路径的 createSession 实参来自 `_state.value.pendingModel`（两行显式局部变量都在）；
+#     ③ 建会话成功块（createSession → startSse 之间）里清盘，不是全文件任意一处；
+#     ④ 模型弹层打开时补拉模型表，且 refreshExtensions 体内没有「无会话早退」。
+missing=""
+grep -qF 'val pendingModel: String = ""' "$VM" || missing="$missing UiState.pendingModel"
+grep -qF 'pendingModel.ifBlank { null } else sessionModel' "$VM" || missing="$missing UiState.currentModel 回显 pending"
+# ① 抽 `if (id == null) { ... return }` 这一块（到该分支的 return 为止，不含有会话分支）
+NO_SESSION=$(awk '/fun setModel\(/{f=1} f && /if \(id == null\) \{/{b=1} b{print} b && /^            return$/{exit}' "$VM")
+[ -n "$NO_SESSION" ] || missing="$missing 抽不到 setModel 的无会话分支"
+grep -qF 'prefs.pendingModel = alias' <<< "$NO_SESSION" || missing="$missing 无会话没写 prefs.pendingModel"
+grep -qF 'warnLevel = BannerLevel.INFO' <<< "$NO_SESSION" || missing="$missing 无会话横幅不是 INFO"
+grep -qF 'BannerLevel.WARN' <<< "$NO_SESSION" && missing="$missing 无会话仍弹 WARN"
+grep -q 'ensureApi()' <<< "$NO_SESSION" && missing="$missing 无会话分支仍发请求"
+grep -qF '已选 $alias，开新会话时生效' <<< "$NO_SESSION" || missing="$missing 无会话 INFO 横幅文案"
+grep -qF '先开一个会话再切换模型' "$VM" && missing="$missing 旧的「先开一个会话」WARN 仍在"
+grep -qF 'fun createSession(cwd: String, model: String? = null): SessionItem' "$API" || missing="$missing Api.createSession(cwd, model?)"
+grep -qF 'body.put("model", model)' "$API" || missing="$missing createSession 未带 body.model"
+# ② 实参来自 state.pendingModel（改成恒 null 就红）
+grep -qF 'val pending = _state.value.pendingModel.takeIf { it.isNotBlank() }' "$VM" || missing="$missing 建会话的 pending 不是取自 _state.value.pendingModel"
+grep -qF 'apiNow.createSession(cwd, pending)' "$VM" || missing="$missing 发送路径没带 pending"
+# ③ 成功块位置敏感地清盘
+CREATED=$(awk '/apiNow.createSession\(cwd, pending\)/{b=1} b{print} b && /startSse\(id\)/{exit}' "$VM")
+grep -qF 'prefs.pendingModel = ""' <<< "$CREATED" || missing="$missing 建会话成功块里没清 prefs.pendingModel"
+grep -qF 'pendingModel = "",' <<< "$CREATED" || missing="$missing 建会话成功块里没清 UiState.pendingModel"
+# 已断言「建会话成功块」清盘；「有会话切换成功」那半句另算（复核 P2-e②，限定在 setModel 体内）
+SET_MODEL=$(awk '/fun setModel\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+[ -n "$SET_MODEL" ] || missing="$missing 抽不到 setModel 函数体"
+grep -qF 'prefs.pendingModel = ""' <<< "$SET_MODEL" || missing="$missing setModel 有会话成功分支没清 prefs.pendingModel"
+# ④ 弹层补拉模型表 + refreshExtensions 无「无会话早退」
+grep -A3 'onOpenModelSheet = {' "$UI_MAIN" | grep -qF 'vm.refreshExtensions()' || missing="$missing 打开模型弹层没补拉模型表"
+EXT=$(awk '/fun refreshExtensions\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+grep -qF 'currentId == null' <<< "$EXT" && missing="$missing refreshExtensions 里又有「无会话早退」"
+grep -qF 'pluginsError = "未配置服务器地址或令牌"' <<< "$EXT" || missing="$missing refreshExtensions 未配置时没给错误文案"
+if [ -z "$missing" ]; then
+  pass "#54 无会话选模型（pendingModel 落盘 + INFO 横幅 + createSession 取 state.pendingModel + 成功块清空 + 弹层无早退）"
+else
+  fail "#54 无会话选模型缺:$missing"
+fi
+
+# ---------- #55 r13 C4：设置合并（连接与配对）+ 多主机数据模型 + 地址表按主机 ----------
+#     口径（r13 复核后收紧）：connection 路由存在、旧路由常量与 `normalizeSettingsSection` 死映射都已删
+#     （`settingsSection` 不持久化、分类 id 只来自 SETTINGS_CATEGORIES）；Hosts.kt 纯函数 + HostsTest；
+#     selectHost 体内真的断开 SSE / 清会话 / 重拉（不是只有签名）；合并页四段顺序；
+#     地址表每主机一份（`addresses.<id>`）且迁移决策是纯函数。
+HOSTS="$REPO/app/src/main/java/dev/pi/hub/Hosts.kt"
+HOSTS_TEST="$REPO/app/src/test/java/dev/pi/hub/HostsTest.kt"
+missing=""
+grep -qF 'SETTINGS_SECTION_CONNECTION = "connection"' "$SETTINGS_KT" || missing="$missing SETTINGS_SECTION_CONNECTION"
+grep -qF 'SETTINGS_SECTION_ADDRESS' "$SETTINGS_KT" && missing="$missing 旧 address 路由仍在"
+grep -qF 'SETTINGS_SECTION_PAIRING' "$SETTINGS_KT" && missing="$missing 旧 pairing 路由仍在"
+grep -qF 'normalizeSettingsSection' "$SETTINGS_KT" "$VM" && missing="$missing 死代码 normalizeSettingsSection 又回来了"
+grep -qF 'private fun ConnectionSettingsPage(' "$SETTINGS_KT" || missing="$missing ConnectionSettingsPage"
+grep -qF 'private fun HostsSection(' "$SETTINGS_KT" || missing="$missing HostsSection"
+grep -qF 'SettingsPage(title = "连接与配对"' "$SETTINGS_KT" || missing="$missing 页面标题不是「连接与配对」"
+grep -qF 'SectionLabel("主机")' "$SETTINGS_KT" || missing="$missing 页面缺「主机」段"
+grep -qF 'SecureWindow(enabled = section == SETTINGS_SECTION_CONNECTION)' "$SETTINGS_KT" || missing="$missing 安全窗口未覆盖合并页"
+# 合并页四段顺序（文件内索引递增）：主机 → 地址表 → 配对卡 → 保存连接
+idx_hosts=$(grep -nF 'HostsSection(vm, st)' "$SETTINGS_KT" | head -1 | cut -d: -f1)
+idx_addr=$(grep -nF 'AddressSection(vm, st, addressPrefill)' "$SETTINGS_KT" | head -1 | cut -d: -f1)
+idx_pair=$(grep -nF 'DevicePairingCard(' "$SETTINGS_KT" | head -1 | cut -d: -f1)
+idx_save=$(grep -nF 'text = "保存连接"' "$SETTINGS_KT" | head -1 | cut -d: -f1)
+if [ -z "$idx_hosts" ] || [ -z "$idx_addr" ] || [ -z "$idx_pair" ] || [ -z "$idx_save" ] ||
+   [ "$idx_hosts" -ge "$idx_addr" ] || [ "$idx_addr" -ge "$idx_pair" ] || [ "$idx_pair" -ge "$idx_save" ]; then
+  missing="$missing 合并页顺序不是 主机($idx_hosts)→地址($idx_addr)→配对($idx_pair)→保存($idx_save)"
+fi
+[ -f "$HOSTS" ] || missing="$missing Hosts.kt"
+grep -qF 'data class HostProfile(' "$HOSTS" 2>/dev/null || missing="$missing HostProfile"
+grep -qF 'internal fun labelFromUrl(' "$HOSTS" 2>/dev/null || missing="$missing labelFromUrl"
+grep -qF 'internal fun pickActiveAfterDelete(' "$HOSTS" 2>/dev/null || missing="$missing pickActiveAfterDelete"
+grep -qF 'internal fun planLegacyHostMigration(' "$HOSTS" 2>/dev/null || missing="$missing 主机迁移决策纯函数"
+grep -qF 'internal fun planLegacyAddressMigration(' "$HOSTS" 2>/dev/null || missing="$missing 地址表迁移决策纯函数"
+grep -qF 'internal fun decodeAddresses(' "$HOSTS" 2>/dev/null || missing="$missing 地址表编解码"
+grep -qF 'var hosts: List<HostProfile>' "$API" || missing="$missing Prefs.hosts"
+grep -qF 'fun hostToken(id: String)' "$API" || missing="$missing 凭据键 token.<id>"
+grep -qF 'fun hostDeviceToken(id: String)' "$API" || missing="$missing 凭据键 deviceToken.<id>"
+# 地址表每主机一份（P1-1）：键前缀 + 迁移落盘 + 清除
+grep -qF 'ADDRESSES_KEY_PREFIX = "addresses."' "$API" || missing="$missing 地址表未按主机存（addresses.<id>）"
+grep -qF 'p.getString(ADDRESSES_KEY_PREFIX + host.id' "$API" || missing="$missing 地址表读的不是激活主机那份"
+grep -qF 'migrateLegacyHostAddressesIfNeeded()' "$API" || missing="$missing legacy 地址表迁移没接进 init"
+grep -qF 'remove(ADDRESSES_KEY_PREFIX + id)' "$API" || missing="$missing 删主机没清它自己的地址表"
+# 自动选路写 baseUrl 之前必须再校验一次世代（P1-1 的静默改写就发生在「测速回来时已切主机」）
+PROBE=$(awk '/fun probeAllAddresses\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+grep -B3 'selectHostAddress(picked)' <<< "$PROBE" | grep -qF 'if (epoch != hostEpoch) return@launch' ||
+  missing="$missing 测速自动选路没在写 baseUrl 前校验主机世代"
+grep -qF 'fun selectHost(id: String)' "$VM" || missing="$missing VM.selectHost"
+grep -qF 'fun upsertHost(host: HostProfile)' "$VM" || missing="$missing VM.upsertHost"
+grep -qF 'fun deleteHost(id: String)' "$VM" || missing="$missing VM.deleteHost"
+grep -qF 'fun renameHost(id: String, label: String)' "$VM" || missing="$missing VM.renameHost"
+grep -qF 'pickActiveAfterDelete(list, id, prefs.activeHost)' "$VM" || missing="$missing 删除回落在 VM"
+grep -qF 'vm.selectHost(host.id)' "$SETTINGS_KT" || missing="$missing 主机行没接显式切换"
+# selectHost 体内真行为（空体/漏清理必须红）
+SELECT_HOST=$(awk '/fun selectHost\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+[ -n "$SELECT_HOST" ] || missing="$missing 抽不到 selectHost 函数体"
+for need in 'prefs.activeHost = id' 'stopSse()' 'currentId = null' 'prefs.pendingModel = ""' 'refreshSessions(force = true)' 'refreshModels()'; do
+  grep -qF "$need" <<< "$SELECT_HOST" || missing="$missing selectHost 体内缺 $need"
+done
+# 带缩进的 `activeCwd = "",` 才是 UiState.copy 里那一行；prefs 那行要单独断言（复核 P2-e③）
+grep -qF '                activeCwd = "",' <<< "$SELECT_HOST" || missing="$missing selectHost 没清 state.activeCwd"
+grep -qF 'prefs.activeCwd = ""' <<< "$SELECT_HOST" || missing="$missing selectHost 没清 prefs.activeCwd"
+# 切主机竞态：世代号 + 三处在途响应丢弃
+grep -qF 'private var hostEpoch = 0' "$VM" || missing="$missing 主机世代号 hostEpoch"
+# 世代校验必须落在各自函数体内（全文件 grep 会被 connect 那行满足 ⇒ 写错也绿；r13 复核 P2-e①）
+REFRESH_SESSIONS=$(awk '/fun refreshSessions\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+[ -n "$REFRESH_SESSIONS" ] || missing="$missing 抽不到 refreshSessions 函数体"
+# 成功/失败两条回调都要丢（只留一条 = 另一种「写错也绿」）
+[ "$(grep -c 'if (epoch != hostEpoch)' <<< "$REFRESH_SESSIONS")" -ge 2 ] ||
+  missing="$missing refreshSessions 的成功/失败回调没有各自按世代丢弃在途响应"
+# 两条陈旧分支各自都要归位 loading（只留一处 = 另一条分支仍会永久转圈；R3 复核 P2）
+[ "$(grep -cF 'if (!quiet) _state.update { it.copy(sessionsLoading = false) }' <<< "$REFRESH_SESSIONS")" -ge 2 ] ||
+  missing="$missing refreshSessions 只有一条陈旧分支把 sessionsLoading 归位"
+CONNECT=$(awk '/fun connect\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+[ -n "$CONNECT" ] || missing="$missing 抽不到 connect 函数体"
+grep -qF 'if (epoch != hostEpoch)' <<< "$CONNECT" || missing="$missing connect 没有按世代丢弃在途响应"
+REFRESH_MODELS=$(awk '/fun refreshModels\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+grep -qF 'if (epoch != hostEpoch)' <<< "$REFRESH_MODELS" || missing="$missing refreshModels 没有按世代丢弃在途响应"
+FETCH_ALL=$(awk '/private suspend fun fetchAllSessions\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+grep -qF 'if (epoch != hostEpoch)' <<< "$FETCH_ALL" || missing="$missing fetchAllSessions 没有按世代丢弃在途响应"
+# 3 个陈旧出口 + 最终成功写入各一处（删任一个都会让某条早退路径永久转圈；R3 复核 P2）
+[ "$(grep -cF 'sessionsLoading = false' <<< "$FETCH_ALL")" -ge 4 ] ||
+  missing="$missing fetchAllSessions 的陈旧出口没逐个归位 sessionsLoading"
+grep -qF '                sessionsLoading = false,' <<< "$SELECT_HOST" || missing="$missing selectHost 没重置 sessionsLoading"
+# F4 行为断言（复核 P2-e④）：配对成功而还没有主机时真的建档，且先建主机再写凭据
+COMPLETE_PAIRING=$(awk '/private suspend fun completePairing\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+[ -n "$COMPLETE_PAIRING" ] || missing="$missing 抽不到 completePairing 函数体"
+grep -qF 'HostProfile(DEFAULT_HOST_ID, labelFromUrl(url), url, normalizeCwd(prefs.cwd))' <<< "$COMPLETE_PAIRING" ||
+  missing="$missing 配对成功没有建 default 主机"
+idx_active=$(grep -n 'prefs.activeHost = host.id' <<< "$COMPLETE_PAIRING" | head -1 | cut -d: -f1)
+idx_devtok=$(grep -n 'prefs.deviceToken = deviceToken' <<< "$COMPLETE_PAIRING" | head -1 | cut -d: -f1)
+if [ -z "$idx_active" ] || [ -z "$idx_devtok" ] || [ "$idx_active" -ge "$idx_devtok" ]; then
+  missing="$missing 配对建主机的 activeHost($idx_active) 不在 deviceToken($idx_devtok) 之前"
+fi
+grep -qF 'hosts = prefs.hosts,' <<< "$COMPLETE_PAIRING" || missing="$missing 配对成功没把 state.hosts 同步"
+# P1-1b：claim 在途时切主机 ⇒ 配对结果必须丢弃（世代 + 目标主机；终验 P2 补了「首建同地址主机不算切走」）
+grep -qF 'pairingTargetStillCurrent(targetHostId, activeHost.id, activeHost.baseUrl, baseUrl)' <<< "$COMPLETE_PAIRING" ||
+  missing="$missing 配对成功没校验目标主机是否还是那台"
+grep -qF 'epoch != hostEpoch || !targetStillCurrent' <<< "$COMPLETE_PAIRING" ||
+  missing="$missing 配对成功没按世代丢弃在途结果"
+grep -qF 'targetStillCurrent && targetHostId.isBlank()' <<< "$COMPLETE_PAIRING" ||
+  missing="$missing 首建主机自增世代被误判成「主机已切换」（真实成功的配对会被丢）"
+# 分支值也要看：只断言条件不看结果的话，把 false↔true 对调仍会绿（终验 P2）
+grep -A1 -F 'targetStillCurrent && targetHostId.isBlank()) {' <<< "$COMPLETE_PAIRING" | grep -qF 'false' ||
+  missing="$missing 首建主机分支没有把 switchedAway 置 false"
+# 纯函数本体：首连页空白 target 只在地址相同时放行
+grep -qF 'internal fun pairingTargetStillCurrent(' "$HOSTS" || missing="$missing 配对目标判定没有抽成纯函数"
+PAIRING_GUARD=$(awk '/internal fun pairingTargetStillCurrent\(/{b=1} b{print} b && /^}/{exit}' "$HOSTS")
+grep -qF 'normalizeBaseUrl(activeBaseUrl) == normalizeBaseUrl(pairingBaseUrl)' <<< "$PAIRING_GUARD" ||
+  missing="$missing 配对目标判定没比对地址"
+grep -qF 'return activeHostId == targetHostId' <<< "$PAIRING_GUARD" ||
+  missing="$missing 配对目标判定有目标主机时没比对 id"
+# P2-b：删到 0 台也要清 prefs.activeCwd（与 selectHost 同口径）
+DELETE_HOST=$(awk '/fun deleteHost\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+grep -qF 'prefs.activeCwd = ""' <<< "$DELETE_HOST" || missing="$missing deleteHost 零台分支没清 prefs.activeCwd"
+# P2-d：建主机后要搬 legacy 地址表（按函数体各查一次：全文件数次数会被搬进别处的写法骗绿；R3 复核 P2）
+SAVE_CONFIG=$(awk '/fun saveConfig\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+[ -n "$SAVE_CONFIG" ] || missing="$missing 抽不到 saveConfig 函数体"
+grep -qF 'prefs.migrateLegacyHostAddressesIfNeeded()' <<< "$SAVE_CONFIG" ||
+  missing="$missing saveConfig 建主机后没调用地址表迁移"
+grep -qF 'prefs.migrateLegacyHostAddressesIfNeeded()' <<< "$COMPLETE_PAIRING" ||
+  missing="$missing completePairing 建主机后没调用地址表迁移"
+if [ -f "$HOSTS_TEST" ]; then
+  n_hosts=$(grep -c '@Test' "$HOSTS_TEST")
+  [ "${n_hosts:-0}" -ge 19 ] || missing="$missing HostsTest @Test=$n_hosts<19"
+  # 真断言调用计数（复核 P2-e⑤）：`assert` 字面量会把 import/注释也算进去，且空测试也能凑数；
+  # 要求断言调用数 ≥ 2×@Test（32 个测试至少 64 处断言）。
+  n_asserts=$(grep -oE 'assert(Equals|True|False|Null|NotNull|Throws)\(' "$HOSTS_TEST" | wc -l | tr -d ' ')
+  [ "${n_asserts:-0}" -ge $((2 * ${n_hosts:-0})) ] ||
+    missing="$missing HostsTest 真断言=$n_asserts<2×@Test($((2 * ${n_hosts:-0})))"
+  for t in 'labelFromUrl' 'decodeHosts' 'decodeAddresses' 'planLegacyHostMigration' 'planLegacyAddressMigration' 'pairingTargetStillCurrent' 'pickActiveAfterDelete' 'uniqueLabel'; do
+    grep -qF "$t" "$HOSTS_TEST" || missing="$missing 单测:$t"
+  done
+else
+  missing="$missing HostsTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#55 设置合并 + 多主机（connection 路由 + Hosts 纯函数/单测 + selectHost 真行为 + 地址表按主机 + 世代号）"
+else
+  fail "#55 设置合并/多主机缺:$missing"
 fi
 
 rm -f "$UI_ALL"

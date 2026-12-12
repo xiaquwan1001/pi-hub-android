@@ -80,16 +80,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 设置（PLAN update-settings-r1 §2.7 P0-1）：**设置首页六类 + 六个二级页**。
+ * 设置（PLAN update-settings-r1 §2.7 P0-1；r13 C4 合并成**首页五类 + 五个二级页**）。
  *
  * 为什么要拆：以前设置页是一条 430 行 `ConnectScreen` 的无限长滚动，连接/配对/显示/数据/入口
  * 五类混排，找「字号」要滑过整张地址表；而首连页（1 个地址输入）和设置页（地址表/测速/推荐）
  * 是两种完全不同的信息密度。现在 `ConnectScreen` 只管首连，本文件管设置。
  *
  * FLAG_SECURE 按子页收窄（与独立 `AboutScreen`/`TutorialScreen` 同口径：**只有真的含凭据的页面才设**）：
- * 只有「设备与配对」（有访问令牌、设备 id/name）进安全窗口；
- * 连接与地址 / 设置首页 / 显示 / 数据与缓存 / 服务器运维 / 关于与教程 都不设 —— 地址只是「往哪连」，
- * 不是凭据（用户要截屏报障/对地址，vivo 上整页黑屏只会让人以为是 bug），所以这几页可以真机截图。
+ * 只有「连接与配对」（访问令牌 / 设备 id+name / 6 位码）进安全窗口 —— r13 把原来的「设备与配对」
+ * 并进这一页后，安全窗口覆盖整页（含主机列表）；设置首页 / 显示 / 数据与缓存 / 服务器运维 / 关于
+ * 不设，可以真机截图报障。
  *
  * 布局契约（crossalign-r1 A1，审计 `SETTINGS-AUDIT.md` 的 5 个 P0 / 9 个 P1）：
  *  1. 页边距唯一 [SettingsDimens.PageMargin]（20dp）；滚动容器内只有骨架这一层水平 padding。
@@ -101,9 +101,8 @@ import androidx.compose.ui.unit.sp
  *  5. 说明文字永远在控件下方整行（不与控件同行）；动态标题 `maxLines = 1` + 省略号。
  */
 
-/** 六类的路由 id（放 `UiState.settingsSection`，null = 设置首页）。 */
-internal const val SETTINGS_SECTION_ADDRESS = "address"
-internal const val SETTINGS_SECTION_PAIRING = "pairing"
+/** 五类的路由 id（放 `UiState.settingsSection`，null = 设置首页）。 */
+internal const val SETTINGS_SECTION_CONNECTION = "connection"
 internal const val SETTINGS_SECTION_DISPLAY = "display"
 internal const val SETTINGS_SECTION_DATA = "data"
 internal const val SETTINGS_SECTION_ADMIN = "admin"
@@ -146,8 +145,7 @@ internal data class SettingsCategory(val id: String, val title: String, val subt
 
 /** 六类分组（顺序 = 用户从「要连上」到「看更新」的路径）。 */
 internal val SETTINGS_CATEGORIES: List<SettingsCategory> = listOf(
-    SettingsCategory(SETTINGS_SECTION_ADDRESS, "连接与地址", "地址表 / 端口 / 测速 / 智能推荐"),
-    SettingsCategory(SETTINGS_SECTION_PAIRING, "设备与配对", "6 位码配对 / 访问令牌 / 默认工作目录"),
+    SettingsCategory(SETTINGS_SECTION_CONNECTION, "连接与配对", "主机 / 地址 / 配对 / 默认目录"),
     SettingsCategory(SETTINGS_SECTION_DISPLAY, "显示", "深浅色主题 / 字号 / 运行中发送方式"),
     SettingsCategory(SETTINGS_SECTION_DATA, "数据与缓存", "本地缓存与清理 / 已隐藏的工作区"),
     SettingsCategory(SETTINGS_SECTION_ADMIN, "服务器运维", "重启 / 更新 / 重载后恢复中断会话"),
@@ -171,14 +169,13 @@ private const val PLACEHOLDER_ALPHA = 0.6f
 @Composable
 fun SettingsScreen(vm: AppViewModel, st: UiState, addressPrefill: String = st.addressPrefill) {
     val section = st.settingsSection
-    // 只有含凭据的两页进安全窗口；离开时 clearFlags（DisposableEffect 的 key 变化即 remove）
-    SecureWindow(enabled = section == SETTINGS_SECTION_PAIRING)
+    // 只有含凭据的「连接与配对」进安全窗口；离开时 clearFlags（DisposableEffect 的 key 变化即 remove）
+    SecureWindow(enabled = section == SETTINGS_SECTION_CONNECTION)
     // 返回键两个作用域：首页 → 回聊天页；二级页 → 回设置首页（同一时刻只有一个 enabled，不双消费）。
     BackHandler(enabled = section == null) { vm.closeSettings() }
     BackHandler(enabled = section != null) { vm.closeSettingsSection() }
     when (section) {
-        SETTINGS_SECTION_ADDRESS -> AddressSettingsPage(vm, st, addressPrefill)
-        SETTINGS_SECTION_PAIRING -> PairingSettingsPage(vm, st)
+        SETTINGS_SECTION_CONNECTION -> ConnectionSettingsPage(vm, st, addressPrefill)
         SETTINGS_SECTION_DISPLAY -> DisplaySettingsPage(vm, st)
         SETTINGS_SECTION_DATA -> DataSettingsPage(vm, st)
         SETTINGS_SECTION_ADMIN -> AdminSettingsPage(vm, st)
@@ -619,10 +616,209 @@ private fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable
     }
 }
 
-/* ------------------------ 1 连接与地址 ------------------------ */
+/* ------------------------ 1 连接与配对（r13 C4 合并） ------------------------ */
+
+/**
+ * 「连接与配对」页（PLAN r13 C4）：页面顺序 ① 主机 ② 服务器地址表/测速/推荐 ③ 配对卡 + 令牌 + 默认目录
+ * ④ 保存连接。r13 之前 address / pairing 是两个独立页，用户要改一台机器的连接得来回切两次。
+ */
+@Composable
+private fun ConnectionSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: String) {
+    // 令牌/目录按**激活主机**初始化：切主机后输入框要跟着换成那台的值，不能残留上一台的。
+    var token by rememberSaveable(st.activeHostId, st.token) { mutableStateOf(st.token) }
+    var cwd by rememberSaveable(st.activeHostId, st.cwd) { mutableStateOf(st.cwd) }
+    val home = st.home
+    SettingsPage(title = "连接与配对", onBack = { vm.closeSettingsSection() }) {
+        HostsSection(vm, st)
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        AddressSection(vm, st, addressPrefill)
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        // 首选路径：6 位码配对（PLAN auth-simple §1.5）；主令牌退到下面的「高级 / 回退」。
+        DevicePairingCard(
+            state = st.pairingState,
+            deviceId = st.deviceId,
+            deviceName = st.deviceName,
+            pairedAt = st.pairedAt,
+            onClaim = { code -> vm.claimPairing(st.baseUrl, code) },
+            onUnpair = { vm.unpairLocal() },
+        )
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        PiFieldRow(
+            label = "访问令牌（高级 / 回退）",
+            value = token,
+            onChange = { token = it },
+            placeholder = UiCopy.token,
+            secret = true,
+        )
+        Spacer(Modifier.height(SettingsDimens.GapInner))
+        HintText("已配对时只带设备令牌（Bearer），不再签名；这里的长期令牌只在未配对/回退时用。")
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        PiFieldRow(
+            label = "默认工作目录",
+            value = cwd,
+            onChange = { cwd = it },
+            placeholder = UiCopy.cwd,
+        )
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        PrimaryButton(
+            text = "保存连接",
+            onClick = { vm.saveConfig(st.baseUrl, token, cwd) },
+            enabled = st.baseUrl.trim().isNotBlank() &&
+                (token.trim().isNotBlank() || st.pairingState == PairingState.Paired) &&
+                // 默认 cwd 可留空；填了就必须是绝对路径（`~` 先展开，与手输对话框同口径）
+                (cwd.isBlank() || resolveHomePath(cwd, home).trim().startsWith("/")),
+        )
+    }
+}
+
+/**
+ * 主机列表（r13 C4）：单选（点「使用」/当前行 = **显式**切换）、改名、删除（二次确认）、添加。
+ * 「添加」只入列表，点那一行的「使用」才切连接 —— 绝不在用户没点的时候换掉正在用的主机。
+ */
+@Composable
+private fun HostsSection(vm: AppViewModel, st: UiState) {
+    val c = LocalPiColors.current
+    var renameTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameText by rememberSaveable { mutableStateOf("") }
+    var deleteTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var newHostUrl by rememberSaveable { mutableStateOf("") }
+    var newHostLabel by rememberSaveable { mutableStateOf("") }
+    var newHostCwd by rememberSaveable { mutableStateOf("") }
+
+    SectionLabel("主机")
+    if (st.hosts.isEmpty()) {
+        HintText("还没有主机：填一个地址添加，或在下面直接「保存连接」（会建第一台 default 主机）。", tone = HintTone.Warn)
+    }
+    st.hosts.forEach { host ->
+        val active = host.id == st.activeHostId
+        PiCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    if (active) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = if (active) "当前主机" else "切换到此主机",
+                    tint = if (active) c.success else c.secondary,
+                    modifier = Modifier.size(SettingsDimens.IconSlot),
+                )
+                Spacer(Modifier.width(SettingsDimens.GapRow))
+                Column(Modifier.weight(1f)) {
+                    Text(host.label, fontSize = 14.sp, color = c.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        host.baseUrl,
+                        fontSize = 12.sp,
+                        color = c.secondary,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (host.cwd.isNotBlank()) {
+                        Text(host.cwd, fontSize = 11.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (active) Badge("当前", c.success)
+                else PiTextButton(text = "使用", onClick = { vm.selectHost(host.id) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PiTextButton(
+                    text = "改名",
+                    onClick = {
+                        renameTarget = host.id
+                        renameText = host.label
+                    },
+                    secondary = true,
+                )
+                PiTextButton(text = "删除", onClick = { deleteTarget = host.id }, secondary = true)
+            }
+        }
+        Spacer(Modifier.height(SettingsDimens.GapInner))
+    }
+
+    // 改名：只改展示名，不动地址与凭据。
+    renameTarget?.let { id ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("主机改名") },
+            text = {
+                Column {
+                    PiFieldRow(label = null, value = renameText, onChange = { renameText = it }, maxLines = 2)
+                    HintText("只改显示名，不动地址与凭据。")
+                }
+            },
+            confirmButton = {
+                PiTextButton(
+                    text = "保存",
+                    onClick = {
+                        vm.renameHost(id, renameText)
+                        renameTarget = null
+                    },
+                    enabled = renameText.trim().isNotBlank(),
+                )
+            },
+            dismissButton = { PiTextButton("取消", onClick = { renameTarget = null }, secondary = true) },
+        )
+    }
+
+    // 删除二次确认：删最后一台会回首次连接页（令牌一起清）。
+    deleteTarget?.let { id ->
+        val host = st.hosts.firstOrNull { it.id == id }
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除主机") },
+            text = {
+                Text(
+                    if (st.hosts.size <= 1) {
+                        "删除最后一台主机会回到首次连接页；它的访问令牌、设备令牌与地址表一并清掉。"
+                    } else {
+                        "会从列表删掉「${host?.label ?: id}」并清掉它的令牌与地址表；删的是当前主机会切到另一台。"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteHost(id)
+                    deleteTarget = null
+                }) { Text("删除", color = c.danger) }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
+        )
+    }
+
+    Spacer(Modifier.height(SettingsDimens.GapRow))
+    PiFieldRow(
+        label = null,
+        value = newHostUrl,
+        onChange = { newHostUrl = it },
+        placeholder = "主机地址（如 192.168.1.5:6768）",
+        maxLines = 3,
+    )
+    PiFieldRow(
+        label = null,
+        value = newHostLabel,
+        onChange = { newHostLabel = it },
+        placeholder = "名称（可选，默认取地址）",
+        maxLines = 1,
+    )
+    PiFieldRow(
+        label = null,
+        value = newHostCwd,
+        onChange = { newHostCwd = it },
+        placeholder = "默认目录（可选，绝对路径）",
+        maxLines = 1,
+    )
+    HintText("「添加主机」只入列表；点那一行的「使用」才切换连接。")
+    PiTextButton(
+        text = "添加主机",
+        onClick = {
+            vm.addHost(newHostUrl, newHostLabel, newHostCwd)
+            newHostUrl = ""
+            newHostLabel = ""
+            newHostCwd = ""
+        },
+        enabled = newHostUrl.trim().isNotBlank(),
+    )
+}
 
 @Composable
-private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: String) {
+private fun ColumnScope.AddressSection(vm: AppViewModel, st: UiState, addressPrefill: String) {
     // 「添加地址」输入框：智能推荐的默认项会**自动填进来**（§2.7），只填不落盘，用户可改。
     var newAddress by rememberSaveable { mutableStateOf("") }
     // 行内编辑中的地址（null = 没在编辑）：手滑写错 IP 的常见场景，不能逼用户删了重加。
@@ -633,120 +829,110 @@ private fun AddressSettingsPage(vm: AppViewModel, st: UiState, addressPrefill: S
     }
     val effectiveUrl = st.baseUrl
 
-    SettingsPage(title = "连接与地址", onBack = { vm.closeSettingsSection() }) {
-        SectionLabel("服务器地址")
-        st.hostAddresses.forEach { addr ->
-            if (editingAddress != null && normalizeBaseUrl(editingAddress!!) == normalizeBaseUrl(addr)) {
-                AddressEditRow(
-                    value = editingAddressText,
-                    onChange = { editingAddressText = it },
-                    canSave = editingAddressText.trim().isNotBlank(),
-                    onSave = {
-                        vm.updateHostAddress(addr, editingAddressText)
-                        editingAddress = null
-                    },
-                    onCancel = { editingAddress = null },
-                )
-            } else {
-                HostAddressRow(
-                    address = addr,
-                    active = normalizeBaseUrl(addr) == normalizeBaseUrl(effectiveUrl),
-                    // 测速进行中就把「测速中」落到每一行：以前只有按钮变字，看不出到底在测哪几个。
-                    latency = when {
-                        st.probingAddresses -> "测速中…"
-                        else -> st.addressProbes
-                            .firstOrNull { normalizeBaseUrl(it.url) == normalizeBaseUrl(addr) }
-                            ?.let { formatLatency(it) }
-                    },
-                    canDelete = st.hostAddresses.size > 1,
-                    onSelect = { vm.selectHostAddress(addr) },
-                    onEdit = {
-                        editingAddress = addr
-                        editingAddressText = addr
-                    },
-                    onDelete = { vm.removeHostAddress(addr) },
-                )
-            }
-            Spacer(Modifier.height(SettingsDimens.GapInner))
-        }
-        PiFieldRow(
-            label = null,
-            value = newAddress,
-            onChange = { newAddress = it },
-            // 占位文案只写「干什么」（300dp 宽下长占位会直接被省略号吃掉）；默认端口由下面那行 HintText 说。
-            placeholder = "添加服务器地址",
-            maxLines = 3,
-        )
-        // 端口不再单占一栏（用户反馈：一行 label + 专用输入框大半是空的）：默认端口并在地址输入框下面提一句，
-        // 要别的端口直接在地址里写 `:端口`。首连页同一口径（Ui.kt 只用一句 HintText）。
-        HintText("不带端口的 http 地址会用 :${st.defaultPort}（也可在地址里直接写 :端口）")
-        // 添加按钮与页内其它按钮同一条左边缘（20dp）：以前它单独右对齐，同页两个次按钮一左一右。
-        PiTextButton(
-            text = "添加",
-            onClick = {
-                vm.addHostAddressEntry(newAddress)
-                newAddress = ""
-            },
-            enabled = newAddress.trim().isNotBlank(),
-        )
-        // 前缀/去重提示：预览要跟真落盘的值一致（没写端口的 http 地址会被套上默认端口）。
-        val addPreview = withDefaultPort(newAddress, st.defaultPort)
-        when {
-            newAddress.isBlank() -> Unit
-            st.hostAddresses.any { normalizeBaseUrl(it) == normalizeBaseUrl(addPreview) } ->
-                HintText("这条已经在列表里，重复的不会再加一条")
-            addPreview != newAddress.trim() -> HintText("将使用 $addPreview", mono = true)
-        }
-        Spacer(Modifier.height(SettingsDimens.GapRow))
-        PiTextButton(
-            text = if (st.probingAddresses) "测速中…" else "一键测速",
-            onClick = { vm.probeAllAddresses() },
-            enabled = !st.probingAddresses,
-        )
-        // 测速结果汇总（用户反馈「体感只测了一个」）：把「测了几个 / 几个可达」明写出来，
-        // 每行徽标也各自显示「测速中…」/「11 ms」/「超时」，不再只能靠一个按钮字猜。
-        if (!st.probingAddresses && st.addressProbes.isNotEmpty()) {
-            val total = st.addressProbes.size
-            val reachable = st.addressProbes.filter { it.reachable }
-            val fastest = reachable.mapNotNull { it.latencyMs }.minOrNull()
-            HintText(
-                buildString {
-                    append("已测 $total 个地址：${reachable.size} 个可达")
-                    if (fastest != null) append("（最快 $fastest ms）")
-                    if (reachable.size < total) append("，${total - reachable.size} 个不可达")
+    SectionLabel("服务器地址")
+    st.hostAddresses.forEach { addr ->
+        if (editingAddress != null && normalizeBaseUrl(editingAddress!!) == normalizeBaseUrl(addr)) {
+            AddressEditRow(
+                value = editingAddressText,
+                onChange = { editingAddressText = it },
+                canSave = editingAddressText.trim().isNotBlank(),
+                onSave = {
+                    vm.updateHostAddress(addr, editingAddressText)
+                    editingAddress = null
                 },
-                tone = if (reachable.isEmpty()) HintTone.Danger else HintTone.Secondary,
+                onCancel = { editingAddress = null },
+            )
+        } else {
+            HostAddressRow(
+                address = addr,
+                active = normalizeBaseUrl(addr) == normalizeBaseUrl(effectiveUrl),
+                // 测速进行中就把「测速中」落到每一行：以前只有按钮变字，看不出到底在测哪几个。
+                latency = when {
+                    st.probingAddresses -> "测速中…"
+                    else -> st.addressProbes
+                        .firstOrNull { normalizeBaseUrl(it.url) == normalizeBaseUrl(addr) }
+                        ?.let { formatLatency(it) }
+                },
+                canDelete = st.hostAddresses.size > 1,
+                onSelect = { vm.selectHostAddress(addr) },
+                onEdit = {
+                    editingAddress = addr
+                    editingAddressText = addr
+                },
+                onDelete = { vm.removeHostAddress(addr) },
             )
         }
-        ToggleRow(
-            title = "自动换线选最快",
-            checked = st.autoAddress,
-            onCheckedChange = { vm.setAutoAddress(it) },
-            caption = if (st.autoAddress) null else "已关闭自动换线：手动选的地址会被保留（想恢复就打开这个开关）。",
-        )
-        // 「智能推荐连接地址」：地址来自服务端 /v1/reach + 手机侧实测，点名 + 推荐项自动填入上面的输入框。
-        ReachSuggestionSection(
-            suggestions = st.reachSuggestions,
-            loading = st.reachLoading,
-            error = st.reachError,
-            nextStep = st.reachNextStep,
-            listen = st.reachListen,
-            prefilled = newAddress,
-            onLoadReach = { vm.loadReachSuggestions() },
-            onAdoptReach = { vm.adoptReachSuggestion(it) },
-            onAdoptAndSwitch = { vm.addAndSwitchAddress(it) },
-            onPrefill = { newAddress = it },
-            onDismiss = { vm.dismissReachSuggestions() },
-        )
-        Spacer(Modifier.height(SettingsDimens.GapSection))
-        PrimaryButton(
-            text = "保存连接",
-            onClick = { vm.saveConfig(st.baseUrl, st.token, st.cwd) },
-            enabled = st.baseUrl.isNotBlank(),
-        )
-        // 以前这里还有一行绿色「已连接」：与「保存连接」语义重复（按钮已经是唯一动作），
-        // 而且它真实含义是“当前生效地址可连”—— 这件事地址行徽标/抽屉状态已经说了。
+        Spacer(Modifier.height(SettingsDimens.GapInner))
     }
+    PiFieldRow(
+        label = null,
+        value = newAddress,
+        onChange = { newAddress = it },
+        // 占位文案只写「干什么」（300dp 宽下长占位会直接被省略号吃掉）；默认端口由下面那行 HintText 说。
+        placeholder = "添加服务器地址",
+        maxLines = 3,
+    )
+    // 端口不再单占一栏（用户反馈：一行 label + 专用输入框大半是空的）：默认端口并在地址输入框下面提一句，
+    // 要别的端口直接在地址里写 `:端口`。首连页同一口径（Ui.kt 只用一句 HintText）。
+    HintText("不带端口的 http 地址会用 :${st.defaultPort}（也可在地址里直接写 :端口）")
+    // 添加按钮与页内其它按钮同一条左边缘（20dp）：以前它单独右对齐，同页两个次按钮一左一右。
+    PiTextButton(
+        text = "添加",
+        onClick = {
+            vm.addHostAddressEntry(newAddress)
+            newAddress = ""
+        },
+        enabled = newAddress.trim().isNotBlank(),
+    )
+    // 前缀/去重提示：预览要跟真落盘的值一致（没写端口的 http 地址会被套上默认端口）。
+    val addPreview = withDefaultPort(newAddress, st.defaultPort)
+    when {
+        newAddress.isBlank() -> Unit
+        st.hostAddresses.any { normalizeBaseUrl(it) == normalizeBaseUrl(addPreview) } ->
+            HintText("这条已经在列表里，重复的不会再加一条")
+        addPreview != newAddress.trim() -> HintText("将使用 $addPreview", mono = true)
+    }
+    Spacer(Modifier.height(SettingsDimens.GapRow))
+    PiTextButton(
+        text = if (st.probingAddresses) "测速中…" else "一键测速",
+        onClick = { vm.probeAllAddresses() },
+        enabled = !st.probingAddresses,
+    )
+    // 测速结果汇总（用户反馈「体感只测了一个」）：把「测了几个 / 几个可达」明写出来，
+    // 每行徽标也各自显示「测速中…」/「11 ms」/「超时」，不再只能靠一个按钮字猜。
+    if (!st.probingAddresses && st.addressProbes.isNotEmpty()) {
+        val total = st.addressProbes.size
+        val reachable = st.addressProbes.filter { it.reachable }
+        val fastest = reachable.mapNotNull { it.latencyMs }.minOrNull()
+        HintText(
+            buildString {
+                append("已测 $total 个地址：${reachable.size} 个可达")
+                if (fastest != null) append("（最快 $fastest ms）")
+                if (reachable.size < total) append("，${total - reachable.size} 个不可达")
+            },
+            tone = if (reachable.isEmpty()) HintTone.Danger else HintTone.Secondary,
+        )
+    }
+    ToggleRow(
+        title = "自动换线选最快",
+        checked = st.autoAddress,
+        onCheckedChange = { vm.setAutoAddress(it) },
+        caption = if (st.autoAddress) null else "已关闭自动换线：手动选的地址会被保留（想恢复就打开这个开关）。",
+    )
+    // 「智能推荐连接地址」：地址来自服务端 /v1/reach + 手机侧实测，点名 + 推荐项自动填入上面的输入框。
+    ReachSuggestionSection(
+        suggestions = st.reachSuggestions,
+        loading = st.reachLoading,
+        error = st.reachError,
+        nextStep = st.reachNextStep,
+        listen = st.reachListen,
+        prefilled = newAddress,
+        onLoadReach = { vm.loadReachSuggestions() },
+        onAdoptReach = { vm.adoptReachSuggestion(it) },
+        onAdoptAndSwitch = { vm.addAndSwitchAddress(it) },
+        onPrefill = { newAddress = it },
+        onDismiss = { vm.dismissReachSuggestions() },
+    )
 }
 
 /**
@@ -942,52 +1128,6 @@ private fun reasonSuffix(reason: String?): String = when (reason) {
     "no_public_entry" -> "：没有公网入口"
     "usb_adb_required" -> "：需要先建 USB 转发"
     else -> "：$reason"
-}
-
-/* ------------------------ 2 设备与配对 ------------------------ */
-
-@Composable
-private fun PairingSettingsPage(vm: AppViewModel, st: UiState) {
-    var token by rememberSaveable(st.token) { mutableStateOf(st.token) }
-    var cwd by rememberSaveable(st.cwd) { mutableStateOf(st.cwd) }
-    val home = st.home
-    SettingsPage(title = "设备与配对", onBack = { vm.closeSettingsSection() }) {
-        // 首选路径：6 位码配对（PLAN auth-simple §1.5）；主令牌退到下面的「高级 / 回退」。
-        DevicePairingCard(
-            state = st.pairingState,
-            deviceId = st.deviceId,
-            deviceName = st.deviceName,
-            pairedAt = st.pairedAt,
-            onClaim = { code -> vm.claimPairing(st.baseUrl, code) },
-            onUnpair = { vm.unpairLocal() },
-        )
-        Spacer(Modifier.height(SettingsDimens.GapSection))
-        PiFieldRow(
-            label = "访问令牌（高级 / 回退）",
-            value = token,
-            onChange = { token = it },
-            placeholder = UiCopy.token,
-            secret = true,
-        )
-        Spacer(Modifier.height(SettingsDimens.GapInner))
-        HintText("已配对时只带设备令牌（Bearer），不再签名；这里的长期令牌只在未配对/回退时用。")
-        Spacer(Modifier.height(SettingsDimens.GapSection))
-        PiFieldRow(
-            label = "默认工作目录",
-            value = cwd,
-            onChange = { cwd = it },
-            placeholder = UiCopy.cwd,
-        )
-        Spacer(Modifier.height(SettingsDimens.GapSection))
-        PrimaryButton(
-            text = "保存令牌与目录",
-            onClick = { vm.saveConfig(st.baseUrl, token, cwd) },
-            enabled = st.baseUrl.trim().isNotBlank() &&
-                (token.trim().isNotBlank() || st.pairingState == PairingState.Paired) &&
-                // 默认 cwd 可留空；填了就必须是绝对路径（`~` 先展开，与手输对话框同口径）
-                (cwd.isBlank() || resolveHomePath(cwd, home).trim().startsWith("/")),
-        )
-    }
 }
 
 /* ---------------------------- 3 显示 ---------------------------- */

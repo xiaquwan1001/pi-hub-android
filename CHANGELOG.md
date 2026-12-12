@@ -5,6 +5,45 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.20.0 — 2026-12-12（versionCode 40）
+
+**设置六类合成五类「连接与配对」+ 多主机档案 + 没会话也能选模型（r13）**
+
+- **设置合并**：`连接与地址` + `设备与配对` 两页合成一页「连接与配对」，顺序 = ① 主机 ② 地址表/测速/推荐
+  ③ 6 位码配对卡 + 访问令牌 + 默认工作目录 ④ 保存连接；改一台机器的连接不再来回切两页。旧路由常量
+  `address`/`pairing` 已删（`settingsSection` 不持久化、分类 id 只来自 `SETTINGS_CATEGORIES`，不再保留
+  归一映射这层死代码；认不出的 id 落回设置首页）。`SecureWindow` 仍只覆盖这一页（含令牌），其余页可正常截图报障。
+- **多主机**：`Hosts.kt` 纯函数维护主机档案（`HostProfile(id,label,baseUrl,cwd)`）：显示名去 scheme/路径、
+  同名自动加 ` (2)`、JSON 数组往返（**逐元素容错**：坏条目只丢自己，重复 id 保留先出现的）、legacy 单地址
+  **一次性幂等迁移**（决策抽成 `planLegacyHostMigration` 纯函数）、删激活主机回落到后一台/前一台、
+  删到 0 台回首次连接页并清掉它的令牌与地址表。凭据按主机分开存（`token.<id>`/`deviceToken.<id>`）；切换主机
+  = 断 SSE、清当前会话视图与历史、重拉会话/模型列表（streaming 中只提示不 abort 远端会话），**只由用户显式
+  点击触发，绝不静默切换**。切主机同时清 `activeCwd`/`pendingModel`（上一台的工作目录不存在会让建会话 400，
+  上一台选的模型也不该复活到新主机首个会话）。6 位码配对成功而还没有主机档案时按保存连接同一口径建第一台。
+- **地址表按主机一份**：`addresses.<hostId>`（JSON 数组）取代全局 `hostAddresses`；legacy 全局表一次性迁给
+  激活主机（幂等，迁移后删 legacy 键）。测速/自动选最快只在激活主机自己的地址里挑，且写回生效地址前校验
+  主机世代号（切主机后回来的旧结果直接丢弃，绝不把 A 的地址写进 B）；删主机一并清 `addresses.<id>`。
+  有主机但还没令牌时 `connect()` 落一条 WARN（「这台主机还没有访问令牌：去 设置 → 连接与配对 填入」）。
+- **没会话也能选模型**：`currentId == null` 时模型按钮不再弹「先开一个会话」，改为把选择落盘 `pendingModel`
+  并给 INFO 横幅「已选 …，开新会话时生效」（不发请求、不弹 WARN）；底栏模型按钮回显待生效值；首次发消息/新建
+  会话把 `pendingModel` 作为 `POST /v1/sessions` 的 `body.model` 带上，成功后清空。
+- **二轮复核修复**：6 位码配对是异步的 —— claim 在途时切主机，A 的地址/配对令牌会被写进 B 的档案，
+  现在 claim 起手记世代 + 目标主机，`completePairing` 写盘前比对，不等则丢弃并提示「主机已切换，配对结果
+  未应用」；世代校验扩到 `fetchAllSessions` / `refreshServerWorkspaces` / `openSession` 历史回填；所有
+  世代不符的早退都把 `sessionsLoading` 归位、切主机显式重置（抽屉不再永久转圈）；删到 0 台也清
+  `prefs.activeCwd`（与切主机同口径）；「启动时还没有主机」留下的 legacy 地址表在首连/配对建主机后补迁移
+  （幂等，不再变孤儿）。
+- **终验修复**：首连页起手还没有主机时，claim 在途期间点「保存连接」会建同一地址的 default 主机并自增世代 ——
+  这不是「切走」，不能把真实成功的配对丢掉（服务端会留孤儿设备）。判定抽成纯函数
+  `pairingTargetStillCurrent(targetHostId, activeHostId, activeBaseUrl, pairingBaseUrl)`：有目标主机只认 id，
+  首连页空白目标只认同地址；`saveConfig` 首建主机也自增世代（在途旧回调必被作废）。
+- 门禁：`bash .pi/plans/mobile-r3/check-ui.sh` = 0（67 条；#54/#55 已按复核收紧成「写错也红」：
+  无会话分支必须 INFO、建会话实参取自 `state.pendingModel`、成功块位置敏感清盘、refreshExtensions 无无会话早退、
+  selectHost 体内真断开/清空/重拉、合并页四段顺序、世代校验落在各函数体内（refreshSessions 成功+失败两条、
+  fetchAllSessions、refreshModels、openSession）、F4 配对建档在 deviceToken 之前、P1-1b 配对世代校验、
+  `HostsTest` ≥19 个 `@Test` 且真断言调用 ≥2×`@Test`）；
+  `assembleDebug` + `testDebugUnitTest` 519 条全绿（`HostsTest` 35/35）。
+
 ## v0.19.1 — 2026-12-11（versionCode 39）
 
 **滚动条滑块长度不再随位置/会话变化（scrollbar-r1）**

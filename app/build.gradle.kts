@@ -32,8 +32,8 @@ android {
         applicationId = "dev.pi.hub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.19.1"
+        versionCode = 40
+        versionName = "0.20.0"
     }
 
     signingConfigs {
