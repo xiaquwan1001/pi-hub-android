@@ -5,6 +5,20 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.25.2 — 2026-12-12（versionCode 48）
+
+**自签 HTTPS 的指纹引导（真机实测暴露的死锁）**
+
+- 真机实测：加 `https://127.0.0.1:6794`（自签）后配对失败 `CertPathValidatorException: Trust anchor …` ——
+  该主机还没存指纹 ⇒ claim 不挂 `CertificatePinner`，走系统信任链必拒；而 UI 没有手填指纹的入口 ⇒ 自签 HTTPS 在
+  App 上配不上。
+- 主机详情新增 ②b「证书指纹（自签 HTTPS 用）」：`PiFieldRow` + 「保存指纹」；`setHostTlsFingerprint` 先过
+  `TlsPin.toPin`（非法不落盘、给红字提示），写盘后刷新详情、激活主机立刻重建 api（pin 下一次请求即生效，claim 也带 pin）；
+  已存指纹有只读行（未设置 / 已保存…（已生效））。
+- 修误导文案：`pairingErrorMessage(err, url)` 改用**本次配对目标地址**（原来拼 `prefs.baseUrl`，从非激活主机配对时
+  会说「连不上 <另一台>」）；两条配对路径都传自己的 url。
+- `HostSettingsTest` 9 条；check-ui #68（三条锚点阴性对照全红）→ 79 条。
+
 ## v0.25.1 — 2026-12-12（versionCode 47）
 
 **attach 会话的用户消息实时可见（桌面 TUI 手敲 / 插件队列消息）**

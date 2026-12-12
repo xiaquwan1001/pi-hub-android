@@ -89,7 +89,7 @@ import androidx.compose.ui.unit.sp
  * host-settings-r1 的三层（用户口径 2026-12-12「以主机为单位做二级菜单设置」）：
  *   第一层 设置首页（[SETTINGS_CATEGORIES] 四类）
  *   第二层「连接与配对」= 主机列表（`ConnectionSettingsPage` / `HostsSection`）
- *   第三层 主机详情（`HostSettingsPage`）：名称 / 地址表 / 配对 / 令牌 / 默认工作目录 / 服务器运维 / 删除。
+ *   第三层 主机详情（`HostSettingsPage`）：名称 / 地址表 / 证书指纹 / 配对 / 令牌 / 默认工作目录 / 服务器运维 / 删除。
  * 服务器运维不再是独立二级页 —— 重启、更新、恢复开关都作用在**这一台**主机上。
  * 默认工作目录**只属于主机**（decouple-r3 G9 / ui-r16 R3）：第二层「添加主机」只收地址与名称，
  * 目录只在第三层的「默认工作目录」里填 —— 用户已定过「移到每台主机内部」，别在第一层回归。
@@ -740,9 +740,10 @@ private fun HostsSection(vm: AppViewModel, st: UiState) {
 /**
  * 主机详情（host-settings-r1）：设置拆到**每一台主机**自己的第三层。
  *
- * 段顺序（PLAN host-settings-r1 §2.3）：① 头部（名称 / 生效地址 / 使用或当前）② 地址表（添加 / 编辑 / 删除 /
- * 测速 / 最快地址 / 推荐）③ 配对（6 位码 / 已配对时间 / 设备名 / 解除）④ 访问令牌（高级 / 回退）+ 默认工作目录
- * ⑤ 服务器运维（状态卡 / 恢复开关 / 重启 / 更新 / 进度）⑥「删除主机」的二次确认。
+ * 段顺序（PLAN host-settings-r1 §2.3 + tls-pinning-r1 §2）：① 头部（名称 / 生效地址 / 使用或当前）② 地址表（添加 / 编辑 / 删除 /
+ * 测速 / 最快地址 / 推荐）②b 证书指纹（自签 HTTPS 手填入口，先有指纹才能连）③ 配对（6 位码 / 已配对时间 / 设备名 /
+ * 解除）④ 访问令牌（高级 / 回退）+ 默认工作目录 ⑤ 服务器运维（状态卡 / 恢复开关 / 重启 / 更新 / 进度）
+ * ⑥「删除主机」的二次确认。
  *
  * 两条硬约束：
  *  1. **令牌不进 [UiState]**：初值只在这里用 `vm.hostTokenOf(hostId)` 读一次进本地 state，保存时才回写
@@ -778,6 +779,10 @@ private fun HostSettingsPage(
     var editingAddress by rememberSaveable { mutableStateOf<String?>(null) }
     var editingAddressText by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
+    // 指纹不是秘密（公开值），与其它详情输入一样按 hostId 存；存盘后 detail 变了会重新取到原值。
+    var fingerprintText by rememberSaveable(hostId, detail?.tlsFingerprint) {
+        mutableStateOf(detail?.tlsFingerprint ?: "")
+    }
     var repair by rememberSaveable { mutableStateOf(false) }
     var confirmUnpair by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -959,6 +964,38 @@ private fun HostSettingsPage(
                 )
             } else {
                 HintText("「智能推荐连接地址」要连上这台主机才跑得动；点上面的「使用」切过去后再来看。")
+            }
+            Spacer(Modifier.height(SettingsDimens.GapSection))
+
+            // ---------- ②b TLS 证书指纹（自签 HTTPS：先有指纹才能连上） ----------
+            // 自签证书的主机在存指纹之前，连 claim 都握手不过（系统信任链必然拒），所以必须有手填入口。
+            SectionLabel("证书指纹")
+            PiCard {
+                PiFieldRow(
+                    label = "证书指纹（自签 HTTPS 用）",
+                    value = fingerprintText,
+                    onChange = { fingerprintText = it },
+                    placeholder = "AB:CD:…（电脑上 pi-hub token --pair 会打印）",
+                    mono = true,
+                    maxLines = 3,
+                )
+                val fingerprint = fingerprintText.trim()
+                // 格式在本地先判一次（同一判据 `TlsPin.toPin` 也守 ViewModel 的写盘口）：不合法的值
+                // 存进去就是「下次连接必失败还看不出为什么」。空串是合法输入 = 清除指纹。
+                val fingerprintOk = fingerprint.isEmpty() || TlsPin.toPin(fingerprint) != null
+                HintText(
+                    tlsFingerprintLabel(detail.tlsFingerprint),
+                    tone = if (detail.tlsFingerprint.isBlank()) HintTone.Warn else HintTone.Success,
+                )
+                if (!fingerprintOk) {
+                    HintText("指纹格式不对（SHA-256，64 个十六进制字节，用冒号分隔）", tone = HintTone.Danger)
+                }
+                PiTextButton(
+                    text = "保存指纹",
+                    onClick = { vm.setHostTlsFingerprint(hostId, fingerprintText) },
+                    enabled = fingerprintOk && fingerprint != detail.tlsFingerprint.trim(),
+                )
+                HintText("自签主机必须填；公网反代域名证书留空（走系统信任链）。留空保存 = 清除已存指纹。")
             }
             Spacer(Modifier.height(SettingsDimens.GapSection))
 
@@ -1175,6 +1212,15 @@ private fun HostSettingsPage(
 internal fun pairedAtLabel(ms: Long): String =
     java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
         .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+
+/**
+ * 主机详情「证书指纹」那一行的只读文案（PLAN tls-pinning-r1 §2）：空 = 自签主机还没填（必填），
+ * 非空 = 原值 + 已生效（指纹已进 `HubConfig`，下一次请求就带 pin）。
+ */
+internal fun tlsFingerprintLabel(saved: String): String {
+    val text = saved.trim()
+    return if (text.isEmpty()) "未设置（https 自签主机必须填）" else "已保存：$text（已生效）"
+}
 
 /**
  * 「端口」不再是一个独立输入框（用户反馈 2026-12-11：设置页与首连页都有一栏端口，大半是空的）：

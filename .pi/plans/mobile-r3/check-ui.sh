@@ -36,7 +36,8 @@
 #   无 currentId 置顶 + orderWorkspaceGroups 只吃交互顺序且体内不碰 rank/迟滞 + buildWorkspaceGroups/remember 带
 #   activeCwd+recentCwds + 单测）= 77 条断言，最大编号 66；attach-echo-r1 lane A 的 #67（attach 回声 `user_message`
 #   与乐观气泡去重：applyEvent 体内先问 planUserEcho（命中 = 确认 pending 气泡，不新增）+ send 追加乐观气泡时
-#   `pending = true` + 纯函数/单测在册）= 78 条断言，最大编号 67。
+#   `pending = true` + 纯函数/单测在册）= 78 条断言，最大编号 67；tls-pinning-r2 的 #68（自签 HTTPS 死锁：主机详情
+#   可手填证书指纹（非法不落盘 + 激活主机立刻重建 api）+ 配对失败文案改吃本次目标地址 url）= 79 条断言，最大编号 68。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；ui-r16 R5 再把 #40/#41/#42 改成「默认一行 + ＋ 浮标」形状，意图（低频功能进面板、顺序有纯函数单测）
 #   与编号不变；#1-#39 与 #43-#49 的谓词一字未动。）
@@ -2017,6 +2018,77 @@ if [ -z "$missing" ]; then
   pass "#67 attach 回声去重（applyEvent 先问 planUserEcho + 命中只确认 pending 气泡 + send 置 pending = true + 200 条/120 s 窗口按正文键 + source 两两一致 + 单测 $n_echo 条）"
 else
   fail "#67 attach 回声去重缺:$missing"
+fi
+
+# ---------- #68 tls-pinning-r2：自签 HTTPS 的「先有指纹才能连」引导 + 配对失败文案按目标地址 ----------
+#     口径（PLAN .pi/plans/tls-pinning-r1 §2 + 2026-12-12 真机实测）：自签证书的主机在存指纹之前，
+#     连 claim 都握手不过（系统信任链必拒）—— 而此前 App 里**没有任何入口**能手填指纹 ⇒ 自签 HTTPS 死锁。
+#     ① 主机详情（HostSettingsPage）有「证书指纹（自签 HTTPS 用）」输入 + 保存调用（setHostTlsFingerprint）+ 只读现状行；
+#     ② `setHostTlsFingerprint` 体内**先** `TlsPin.toPin` 判非法再写盘（非法不写），激活主机走 applyEffectiveAddress 重建 api；
+#     ③ `pairingErrorMessage(` 吃本次**配对目标地址**（url），连接失败文案不再用激活主机的 `prefs.baseUrl`；
+#        两条配对路径都传 url。
+#     **逐函数体 awk**（不用全文件 grep）：三处锚点任一处改坏必红（阴性对照见 .pi/plans/tls-pinning-r2/REPORT.md）。
+missing=""
+HSP_BODY68=$(awk '/^private fun HostSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
+[ -n "$HSP_BODY68" ] || missing="$missing 抽不到 HostSettingsPage 函数体"
+grep -qF '证书指纹（自签 HTTPS 用）' <<< "$HSP_BODY68" ||
+  missing="$missing 主机详情没「证书指纹（自签 HTTPS 用）」字段（自签主机仍无手填入口）"
+grep -qF 'vm.setHostTlsFingerprint(hostId, ' <<< "$HSP_BODY68" ||
+  missing="$missing 主机详情没有保存指纹的调用 vm.setHostTlsFingerprint(hostId,"
+grep -qF 'TlsPin.toPin(' <<< "$HSP_BODY68" ||
+  missing="$missing 主机详情没在本地判格式（TlsPin.toPin：非法值要靠禁用 + 红字拦）"
+grep -qF 'tlsFingerprintLabel(' <<< "$HSP_BODY68" ||
+  missing="$missing 主机详情没显示已存指纹现状（tlsFingerprintLabel）"
+FP_BODY68=$(vm_body setHostTlsFingerprint)
+[ -n "$FP_BODY68" ] || missing="$missing 抽不到 ViewModel.setHostTlsFingerprint 函数体"
+# 顺序敏感：判非法的那一行必须在写盘前（否则非法指纹会落盘 ⇒ 下次连接必失败）。
+fp_guard=$(grep -n 'TlsPin.toPin(' <<< "$FP_BODY68" | head -1 | cut -d: -f1)
+fp_write=$(grep -n 'prefs.setTlsFingerprint(' <<< "$FP_BODY68" | head -1 | cut -d: -f1)
+[ -n "$fp_guard" ] || missing="$missing setHostTlsFingerprint 体内没有 TlsPin.toPin（非法指纹会落盘）"
+[ -n "$fp_write" ] || missing="$missing setHostTlsFingerprint 体内没有 prefs.setTlsFingerprint"
+if [ -n "$fp_guard" ] && [ -n "$fp_write" ] && [ "$fp_guard" -ge "$fp_write" ]; then
+  missing="$missing setHostTlsFingerprint 先写盘后判格式（顺序反了：非法值已经落盘）"
+fi
+grep -qF '== null) return' <<< "$FP_BODY68" ||
+  missing="$missing setHostTlsFingerprint 判非法时没早退（不合法不写盘）"
+grep -qF 'if (hostId == _state.value.activeHostId)' <<< "$FP_BODY68" ||
+  missing="$missing setHostTlsFingerprint 没单独处理激活主机（pin 不立刻生效）"
+grep -qF 'applyEffectiveAddress(' <<< "$FP_BODY68" ||
+  missing="$missing 激活主机没走 applyEffectiveAddress（api 缓存旧配置，pin 不生效）"
+DETAIL_STATE68=$(awk '/^data class HostDetailState\(/,/^\)/' "$VM")
+[ -n "$DETAIL_STATE68" ] || missing="$missing 抽不到 HostDetailState"
+grep -qF 'val tlsFingerprint: String = ""' <<< "$DETAIL_STATE68" ||
+  missing="$missing HostDetailState 没有 tlsFingerprint 字段（详情页显示不了已存指纹）"
+DETAIL_FOR68=$(vm_body detailFor)
+[ -n "$DETAIL_FOR68" ] || missing="$missing 抽不到 ViewModel.detailFor 函数体"
+grep -qF 'tlsFingerprint = prefs.tlsFingerprint(host.id)' <<< "$DETAIL_FOR68" ||
+  missing="$missing detailFor 没把该主机的指纹填进详情快照（显示会永远为空）"
+# ③ 报错文案必须用**本次配对的目标地址**：签名吃 url 且体内不得再出现 prefs.baseUrl。
+PEM_BODY68=$(vm_body pairingErrorMessage)
+[ -n "$PEM_BODY68" ] || missing="$missing 抽不到 ViewModel.pairingErrorMessage 函数体"
+grep -qF 'url: String' <<< "$PEM_BODY68" ||
+  missing="$missing pairingErrorMessage 签名没吃本次配对目标地址（url）"
+if grep -q 'prefs.baseUrl' <<< "$PEM_BODY68"; then
+  missing="$missing pairingErrorMessage 仍拿激活主机的 prefs.baseUrl 拼连接失败文案（非激活主机会报错另一台）"
+fi
+grep -qF 'normalizeBaseUrl(url)' <<< "$PEM_BODY68" ||
+  missing="$missing pairingErrorMessage 没用本次目标地址 normalizeBaseUrl(url)"
+for fn in claimPairing claimPairingFor; do
+  body=$(vm_body "$fn")
+  [ -n "$body" ] || { missing="$missing 抽不到 $fn 函数体"; continue; }
+  grep -qF 'pairingErrorMessage(err, url)' <<< "$body" ||
+    missing="$missing $fn 没把本次目标地址交给 pairingErrorMessage(err, url)"
+done
+# 纯函数/单测：只读行文案（未设置 vs 已生效）与 TlsPin 判据各有断言。
+grep -qF 'fun tlsFingerprintLabel(' "$SETTINGS_KT" || missing="$missing 缺纯函数 tlsFingerprintLabel("
+grep -qF 'fun `没存指纹时提示自签主机必填`' "$HUB_TESTS/HostSettingsTest.kt" ||
+  missing="$missing 单测缺「没存指纹时提示自签主机必填」"
+grep -qF 'fun `存了指纹时显示原值并注明已生效`' "$HUB_TESTS/HostSettingsTest.kt" ||
+  missing="$missing 单测缺「存了指纹时显示原值并注明已生效」"
+if [ -z "$missing" ]; then
+  pass "#68 自签 HTTPS 指纹引导（主机详情可手填 + 非法不落盘 + 激活主机立刻生效 + 配对失败文案按目标地址 + 单测）"
+else
+  fail "#68 自签 HTTPS 指纹引导缺:$missing"
 fi
 
 rm -f "$UI_ALL"

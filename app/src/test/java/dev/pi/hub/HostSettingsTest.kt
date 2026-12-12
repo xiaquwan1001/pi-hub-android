@@ -99,4 +99,21 @@ class HostSettingsTest {
         assertTrue(SETTINGS_CATEGORIES.all { it.title.isNotBlank() })
         assertTrue(SETTINGS_CATEGORIES.all { it.subtitle.isNotBlank() })
     }
+
+    // ---------- tlsFingerprintLabel：主机详情「证书指纹」那一行（tls-pinning-r2 #68） ----------
+
+    @Test
+    fun `没存指纹时提示自签主机必填`() {
+        assertEquals("未设置（https 自签主机必须填）", tlsFingerprintLabel(""))
+        assertEquals("未设置（https 自签主机必须填）", tlsFingerprintLabel("   "))
+    }
+
+    @Test
+    fun `存了指纹时显示原值并注明已生效`() {
+        val saved = "00:01:02:03:04:05:06:07:08:09:0A:0B:0C:0D:0E:0F:" +
+            "10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F"
+        assertEquals("已保存：$saved（已生效）", tlsFingerprintLabel(saved))
+        // 前后空格不影响原值展示（写盘口也会 trim）。
+        assertEquals("已保存：$saved（已生效）", tlsFingerprintLabel(" $saved "))
+    }
 }

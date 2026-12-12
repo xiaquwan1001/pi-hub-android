@@ -382,6 +382,8 @@ data class HostDetailState(
     val deviceId: String = "",
     val deviceName: String = "",
     val isActive: Boolean = false,
+    /** 这台主机已存的 TLS 证书指纹（`AB:CD:…`，PLAN tls-pinning-r1 §2）；空 = 不 pin / 还没填。 */
+    val tlsFingerprint: String = "",
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -1178,7 +1180,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 throw err
             } catch (err: Exception) {
                 // 失败信息只进配对状态（卡片里渲染一处）；不写 st.error，避免同一条红字出现两遍
-                _state.update { it.copy(pairingState = PairingState.Error(pairingErrorMessage(err)), error = null) }
+                _state.update { it.copy(pairingState = PairingState.Error(pairingErrorMessage(err, url)), error = null) }
             }
         }
     }
@@ -1281,8 +1283,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (prefs.hasConfig()) connect(silent = true)
     }
 
-    /** 服务端错误码 → 中文人话（PLAN auth-simple §1.2 的 claim 错误码）。 */
-    private fun pairingErrorMessage(err: Throwable): String = when (err) {
+    /**
+     * 服务端错误码 → 中文人话（PLAN auth-simple §1.2 的 claim 错误码）。
+     *
+     * [url] = **本次配对的目标地址**（不是激活主机地址）：从非当前主机的详情页配对时，
+     * 报错里说「连不上 <另一台>」会把人指错方向。
+     */
+    private fun pairingErrorMessage(err: Throwable, url: String): String = when (err) {
         is HubHttpException -> when (err.errorCode) {
             "invalid_code" -> "配对码不对（6 位数字，看电脑上显示的那一组）"
             "code_used" -> "这个码已经用过了，在电脑上重新生成一个"
@@ -1297,11 +1304,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 超时/链路中断：OkHttp 的原文（`failed to connect to /1.2.3.4 (port …) from … after 12000ms`）
         // 在手机上要占两行，也不告诉人下一步做什么——换成中文短句 + 当前地址。
         is java.net.SocketTimeoutException, is java.io.InterruptedIOException ->
-            "连不上 ${normalizeBaseUrl(prefs.baseUrl)}：请求超时（确认电脑上 `pi-hub status` 显示在跑、地址里的端口对得上）"
+            "连不上 ${normalizeBaseUrl(url)}：请求超时（确认电脑上 `pi-hub status` 显示在跑、地址里的端口对得上）"
         // TLS 指纹不符（PLAN tls-pinning-r1 §2）：安全事件，原样透出，绝不进下面的「连不上」截断分支。
         is HubTlsPinException -> err.message ?: "证书指纹不匹配"
         is java.io.IOException ->
-            "连不上 ${normalizeBaseUrl(prefs.baseUrl)}：${err.message?.take(60) ?: "网络错误"}"
+            "连不上 ${normalizeBaseUrl(url)}：${err.message?.take(60) ?: "网络错误"}"
         else -> err.message ?: "配对失败"
     }
 
@@ -1394,6 +1401,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             deviceId = prefs.hostDeviceIdOf(host.id),
             deviceName = prefs.hostDeviceNameOf(host.id),
             isActive = isActive,
+            tlsFingerprint = prefs.tlsFingerprint(host.id),
         )
     }
 
@@ -1541,6 +1549,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshOpenHostDetail()
     }
 
+    /**
+     * 详情页「证书指纹（自签 HTTPS 用）」（PLAN tls-pinning-r1 §2）：自签主机**先有指纹才能连**，
+     * 这是用户手填的唯一入口（配对请求本身也要 pin 才握手得过）。
+     *
+     * - 空串 = 清除（回到「不 pin」，例如换回公网反代域名证书）；
+     * - `TlsPin.toPin` 解析不出来就**不写盘**（写进去只会让下次连接必然失败还看不出原因）；
+     * - 激活主机写完立即重建 api（指纹是 HubConfig 的一部分，`ensureApi` 按配置相等复用，不重建不生效）。
+     */
+    fun setHostTlsFingerprint(hostId: String, raw: String) {
+        if (prefs.hosts.none { it.id == hostId }) return
+        val text = raw.trim()
+        // 非法格式保持原值：宁可「没生效」也不能落一个永远连不上的值。
+        if (text.isNotEmpty() && TlsPin.toPin(text) == null) return
+        prefs.setTlsFingerprint(hostId, text)
+        refreshOpenHostDetail()
+        if (hostId == _state.value.activeHostId) {
+            // 走生效地址唯一入口：`api` 缓存的是旧配置 ⇒ 它重建 api + 重连 + 重订阅 SSE，pin 立刻生效。
+            applyEffectiveAddress(prefs.baseUrl, silent = true)
+        }
+    }
+
     /** 详情页「配对」：用 6 位码给**这一台**配对（地址取它的地址表首项）；不自动切主机。 */
     fun claimPairingFor(hostId: String, code: String) {
         val host = prefs.hosts.firstOrNull { it.id == hostId } ?: return
@@ -1583,7 +1612,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Exception) {
-                _state.update { it.copy(pairingState = PairingState.Error(pairingErrorMessage(err)), error = null) }
+                _state.update { it.copy(pairingState = PairingState.Error(pairingErrorMessage(err, url)), error = null) }
             }
         }
     }
