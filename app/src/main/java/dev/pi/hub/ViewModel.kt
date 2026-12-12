@@ -84,6 +84,9 @@ private class SseSession(val id: String) {
     @Volatile
     var call: Call? = null
 
+    /** gap 帧只触发一次全量重拉（同一连接可能连续收到多帧 gap）。 */
+    val gapReload = java.util.concurrent.atomic.AtomicBoolean(false)
+
     val lock = Any()
     val pendingText = StringBuilder()
     val pendingThinking = StringBuilder()
@@ -2122,11 +2125,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         onLive = {
                             sseReady.complete(Unit)
                             first = false
+                            // 连接真的活了：退避计数归零（契约 C-CONN §5）。
+                            fails = 0
                             stopLeaseLoop()
                         },
                         onEvent = { seq, obj ->
                             if (seq > lastSeq) lastSeq = seq
                             applyEvent(session, obj)
+                        },
+                        onGap = { gap ->
+                            // 契约 C-CONN §4：服务端不回放 ring，只给 gap + live(since=latestSeq)。
+                            // 老游标指向的事件已滑出窗口 ⇒ 归零到窗口末端（= 随后 live.since），
+                            // 否则紧接着的重连会拿一个必然再 gap 的 since 去撞。
+                            val latestSeq = gap.optLong("latestSeq", 0L)
+                            lastSeq = latestSeq
+                            since = latestSeq
+                            android.util.Log.w(
+                                "pi-hub-sse",
+                                "gap 已滑出回放窗口 since=${gap.optLong("since", -1L)}" +
+                                    " oldest=${gap.optLong("oldestSeq", -1L)} latest=$latestSeq",
+                            )
+                            // 全量重拉该会话历史（复用 reloadAllHistory 的 `/history?limit=0`，不新增端点）。
+                            if (session.gapReload.compareAndSet(false, true)) {
+                                viewModelScope.launch { reloadAllHistory(id) }
+                            }
                         },
                         onFrame = { session.lastFrameAt = System.currentTimeMillis() },
                         onCallStarted = { call -> session.call = call },
@@ -2141,7 +2163,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     android.util.Log.w("pi-hub-sse", "events 断开 code=$code since=$since: ${e.message}")
                     // 只有「凭据/会话真没了」才停订；409 锁冲突之类最多是暂时的，退避重连。
                     // （旧口径把整个 400..499 都 break ⇒ 一次 409 就永久停订，此后不再有任何增量。）
-                    if (code == 401 || code == 403 || code == 404) {
+                    if (shouldGiveUp(code)) {
                         _state.update {
                             it.copy(error = e.message, streaming = false, statusText = null)
                         }
@@ -2156,14 +2178,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 断开期间续租约，别让服务端 10 min 空闲回收把长任务杀掉
                 startLeaseLoop(id)
                 fails++
-                // 退避：0.8s → 1.6s → … 封顶 5s；连续 20 次（≈1 分钟）仍连不上就报一次错收口。
-                if (fails >= 20) {
+                // 退避：2s → 4s → 8s → 封顶 10s（base × 2^(n-1)，契约 C-CONN §5）；连续 20 次仍连不上就报一次错收口。
+                if (fails >= SSE_MAX_FAILS) {
                     _state.update {
                         it.copy(error = "事件流连续 ${fails} 次连不上，已暂停重连（切走再回来会重试）")
                     }
                     break
                 }
-                delay(minOf(800L * fails, 5_000L))
+                delay(sseBackoffMs(fails))
             }
         }
     }
@@ -4948,4 +4970,30 @@ internal fun writeShareMarkdown(cacheDir: File, text: String): File {
     val stamp = java.time.LocalDateTime.now()
         .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
     return File(dir, "pi-hub-$stamp.md").apply { writeText(text) }
+}
+
+/* ------------------------- SSE 重连常量与判据（契约 decouple-r2 C-CONN §5） ------------------------- */
+
+/**
+ * 重连退避：第 n 次连续失败等 `min(RECONNECT_BASE_MS × 2^(n-1), RECONNECT_MAX_MS)`
+ * （序列 2/4/8/10/10s）。收到 data `live`（连接恢复）后计数归零；连续 [SSE_MAX_FAILS] 次报错收口。
+ */
+internal const val RECONNECT_BASE_MS = 2_000L
+internal const val RECONNECT_MAX_MS = 10_000L
+/** 连续失败上限：沿用旧口径（≈1 分钟）收口并提示「切走再回来会重试」。 */
+internal const val SSE_MAX_FAILS = 20
+
+/** 第 [fails] 次连续失败后的等待毫秒（fails 从 1 起；封顶 [RECONNECT_MAX_MS]，2 的幂不溢出）。 */
+internal fun sseBackoffMs(fails: Int): Long {
+    val shift = (fails - 1).coerceIn(0, 16)
+    return minOf(RECONNECT_MAX_MS, RECONNECT_BASE_MS shl shift)
+}
+
+/**
+ * 是否停止重连（契约 C-CONN §5）：401/403/404 = 凭据或会话真没了，退避重连没有意义。
+ * 其他 4xx（如 409 锁冲突）与网络异常都是暂时的，照旧退避重试。
+ */
+internal fun shouldGiveUp(code: Int?): Boolean {
+    if (code == 401 || code == 403 || code == 404) return true
+    return false
 }

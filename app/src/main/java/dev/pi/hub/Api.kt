@@ -1552,10 +1552,13 @@ class HubApi(@Volatile var cfg: HubConfig) {
     }
 
     /**
-     * 阻塞读取 SSE。服务端在回放完缓冲后写 `: live` 注释行；
-     * firstConnect=true 时该行之前的事件全部忽略（那些是历史回放，已由 /history 渲染）。
+     * 阻塞读取 SSE。边界（回放 → 实时）的权威帧是 data `{"type":"live"}`（契约 C-CONN §2）；
+     * legacy `: live` 注释帧仍兼容。firstConnect=true 时边界之前的事件全部忽略（历史回放已由 /history 渲染）。
      *
-     * `onFrame` 每读到一帧（含 `: ping` 注释帧与无 `id:` 行的 data 帧）回调一次，
+     * `gap` 帧（C-CONN §4）**可能出现在边界之前**，因此不受边界过滤，一律走 [onGap]：
+     * 它的语义是「服务端回放窗口已经滚掉你的 since，没有回放」，调用方据此归零游标 + 全量重拉历史。
+     *
+     * `onFrame` 每读到一行（含 `: ping` 注释帧与无 `id:` 行的 data 帧）回调一次，
      * 调用方据此做静默判死；`onCallStarted` 交出 okhttp Call，判死后主动 cancel 断链。
      */
     suspend fun events(
@@ -1564,6 +1567,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         firstConnect: Boolean,
         onLive: () -> Unit,
         onEvent: (Long, JSONObject) -> Unit,
+        onGap: (JSONObject) -> Unit = {},
         onFrame: () -> Unit = {},
         onCallStarted: (Call) -> Unit = {},
     ) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1596,32 +1600,19 @@ class HubApi(@Volatile var cfg: HubConfig) {
                     throw HubHttpException(resp.code, msg ?: "events HTTP ${resp.code}")
                 }
                 val source = resp.body?.source() ?: throw IOException("empty body")
-                var boundarySeen = !firstConnect
-                var data = StringBuilder()
-                var eventId = -1L
+                val parser = SseStreamParser(firstConnect)
                 while (true) {
                     // 协程被取消（切会话/新建对话）时阻塞读不会自己返回：这里主动退出（A2-P0-1）
                     if (cancelled()) break
                     val line = source.readUtf8Line() ?: break
                     onFrame()
-                    when {
-                        line.isEmpty() -> {
-                            if (data.isNotEmpty()) {
-                                val raw = data.toString()
-                                data = StringBuilder()
-                                val obj = runCatching { JSONObject(raw) }.getOrNull()
-                                if (obj != null && boundarySeen) onEvent(eventId, obj)
-                            }
-                            eventId = -1L
-                        }
-                        line.startsWith(":") -> {
-                            if (!boundarySeen && line.contains("live")) {
-                                boundarySeen = true
-                                onLive()
-                            }
-                        }
-                        line.startsWith("id:") -> eventId = line.substring(3).trim().toLongOrNull() ?: -1L
-                        line.startsWith("data:") -> data.append(line.substring(5).trim())
+                    when (val frame = parser.line(line)) {
+                        null -> Unit
+                        is SseStreamFrame.Live -> onLive()
+                        is SseStreamFrame.Gap ->
+                            runCatching { JSONObject(frame.raw) }.getOrNull()?.let(onGap)
+                        is SseStreamFrame.Event ->
+                            runCatching { JSONObject(frame.raw) }.getOrNull()?.let { onEvent(frame.seq, it) }
                     }
                 }
             }
@@ -1630,6 +1621,125 @@ class HubApi(@Volatile var cfg: HubConfig) {
             call.cancel()
         }
     }
+}
+
+/**
+ * 一帧 SSE 的结算结果（契约 C-CONN §2/§4）。
+ *
+ * [Gap]/[Event] 只带 data 正文原文：本类**不碰 org.json**（JVM 单测里 android.jar 的 org.json 是桩，
+ * 调方法即抛），JSONObject 解析留在 [Api.events] 的读循环里。
+ */
+internal sealed interface SseStreamFrame {
+    /** 边界建立：data `{"type":"live"}`（权威）或 legacy 注释 `: live`。 */
+    data object Live : SseStreamFrame
+
+    /** 回放窗口已滚掉客户端游标（`{"type":"gap",…}`）：无回放，调用方必须归零游标 + 全量重拉。 */
+    data class Gap(val raw: String) : SseStreamFrame
+
+    /** 边界之后的事件（含无 `id:` 的心跳帧，seq = -1）。 */
+    data class Event(val seq: Long, val raw: String) : SseStreamFrame
+}
+
+/**
+ * SSE 行 → 帧（纯逻辑：无 OkHttp、无 org.json，JUnit 直接喂行文本）。
+ *
+ * - 边界（契约 C-CONN §2）：data `{"type":"live"}` 是**权威**边界；注释帧 `: live` 只作 legacy 兼容
+ *   （SSE 的注释帧是可选实现细节，不能当唯一判据）。firstConnect=false 时一开始就在边界后（历史已由 /history 渲染）。
+ * - `gap`（C-CONN §4）：出现在边界**之前**也必须交付，所以 gap 判定在边界过滤之外——否则客户端会静默丢一段。
+ * - 边界之前的普通 data 帧（历史回放）丢弃；`id:` 只对它后面那帧有效。
+ */
+internal class SseStreamParser(firstConnect: Boolean) {
+    private var boundarySeen = !firstConnect
+    private val data = StringBuilder()
+    private var eventId = -1L
+
+    /** 喂一行（不含换行符）；帧在空行（SSE 分帧行）处结算，每行最多结算一帧。 */
+    fun line(line: String): SseStreamFrame? = when {
+        line.isEmpty() -> endFrame()
+        line.startsWith(":") -> commentFrame(line)
+        line.startsWith("id:") -> {
+            eventId = line.substring(3).trim().toLongOrNull() ?: -1L
+            null
+        }
+        line.startsWith("data:") -> {
+            data.append(line.substring(5).trim())
+            null
+        }
+        // `event:` / `retry:` 等：契约不发，老客户端口径是忽略未知字段，不破坏后续帧。
+        else -> null
+    }
+
+    private fun commentFrame(line: String): SseStreamFrame? {
+        if (boundarySeen || !line.contains("live")) return null
+        boundarySeen = true
+        return SseStreamFrame.Live
+    }
+
+    private fun endFrame(): SseStreamFrame? {
+        val seq = eventId
+        eventId = -1L
+        if (data.isEmpty()) return null
+        val raw = data.toString()
+        data.setLength(0)
+        when (sseFrameType(raw)) {
+            "gap" -> return SseStreamFrame.Gap(raw) // 边界前也要交付
+            "live" -> {
+                boundarySeen = true
+                return SseStreamFrame.Live
+            }
+            else -> return if (boundarySeen) SseStreamFrame.Event(seq, raw) else null
+        }
+    }
+}
+
+/**
+ * 取一帧 data 正文的**顶层** `"type"` 值；非对象/非法 JSON/无 type ⇒ null（调用方当普通帧处理）。
+ *
+ * 为什么手扫而不用 org.json：单测要直接调本函数（见 [SseStreamParser]）；只认契约发得出来的形状
+ * （顶层字符串字段）：嵌套同名键、字符串值里的 `"type"` 都不会误命中，只线性扫一遍字符。
+ */
+internal fun sseFrameType(raw: String): String? {
+    var depth = 0
+    var i = 0
+    while (i < raw.length) {
+        val c = raw[i]
+        if (c == '"') {
+            val end = stringEnd(raw, i + 1)
+            if (end < 0) return null
+            val token = raw.substring(i + 1, end)
+            i = end + 1
+            if (depth != 1) continue
+            var j = i
+            while (j < raw.length && raw[j].isWhitespace()) j++
+            if (j >= raw.length || raw[j] != ':') continue
+            if (token != "type") continue
+            j++
+            while (j < raw.length && raw[j].isWhitespace()) j++
+            if (j >= raw.length || raw[j] != '"') return null
+            val valueEnd = stringEnd(raw, j + 1)
+            if (valueEnd < 0) return null
+            return raw.substring(j + 1, valueEnd)
+        }
+        when (c) {
+            '{', '[' -> depth++
+            '}', ']' -> depth--
+        }
+        i++
+    }
+    return null
+}
+
+/** [raw] 中从 [start] 起找未转义的 `"` 下标；没找到返回 -1（非法 JSON ⇒ 该帧当普通帧忽略）。 */
+private fun stringEnd(raw: String, start: Int): Int {
+    var k = start
+    while (k < raw.length) {
+        when (raw[k]) {
+            '\\' -> k += 2
+            '"' -> return k
+            else -> k++
+        }
+    }
+    return -1
 }
 
 /**
