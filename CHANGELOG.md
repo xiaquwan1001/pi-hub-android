@@ -5,6 +5,26 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.23.0 — 2026-12-12（versionCode 44）
+
+**设置页以「主机」为单位重组：服务器运维并入主机详情，配对/令牌/目录/缓存都按主机**
+
+- **三层设置**：首页只剩四类（连接与配对 / 显示 / 数据与缓存 / 关于与教程）；「连接与配对」= 主机列表，
+  点整卡进**主机详情**（第三层）；三层返回键互斥，逐层退（详情→列表→首页→聊天）。
+- **服务器运维并入主机详情**：状态卡（版本/运行时长/监听/live 会话）、重启、更新、「重载后恢复中断会话」
+  全部作用在**这一台**主机；`loadAdminStatusFor/restartHubFor/updateHubFor/setResumeAfterRestartFor` 带 `hostId`，
+  旧的无参形状已删（不留双路径）。非激活主机一律 `HubApi(prefs.configFor(hostId))`，绝不借激活主机的 api。
+- **每台主机自带**：名称、地址表（测速/推荐/添加，落 `addresses.<id>`）、默认工作目录、6 位码配对
+  （已配对时间 / 设备名 / 重新配对 / 解除配对）、访问令牌（高级/回退，`token.<id>`）。
+- **配对/令牌/身份的键名统一**：`saveHostPairing`/`clearHostPairing` 四键改走 `PrefsKeys.scoped`（不再硬编码拼接）。
+- **会话缓存按主机（整体切换）**：目录 `filesDir/history-cache/<hostId>/<sessionId>.json`；
+  `historyCache` 每次按**激活主机**取用（取消 `by lazy` 单例）；「数据与缓存」的用量与清理只算当前主机。
+  legacy 扁平缓存仅在**单主机**时迁进该主机目录（多主机下同名会话归属不可知，宁弃不猜）。
+- **令牌保存会重订阅事件流**：改对令牌后走 `applyEffectiveAddress(..., silent = true)`，
+  不再「连上了但当前会话的事件流是死的」（401 停订后无法恢复的回归）。
+- **修两类串台显示**：非激活主机的运维卡不再显示激活主机的「监听」；配对失败提示只出现在发起那台主机。
+- 单测 **566 / 0 失败**（新增 `HostSettingsTest`、`SessionCacheHostTest` 8 条）；`check-ui` **72** 条（新增 #59/#60）。
+
 ## v0.22.1 — 2026-12-12（versionCode 43）
 
 **切主机时序不再串台/卡转圈；坏主机档案不再整表丢失**

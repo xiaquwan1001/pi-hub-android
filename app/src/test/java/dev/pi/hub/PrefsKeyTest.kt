@@ -31,6 +31,18 @@ class PrefsKeyTest {
         assertEquals("pairedAt.default", PrefsKeys.scoped("pairedAt", "default"))
     }
 
+    @Test
+    fun `四个身份键与 token deviceToken 同形`() {
+        // saveHostPairing / clearHostPairing 也走 PrefsKeys.scoped：五把键只差前缀，切主机 = 换整套凭据。
+        val keys = listOf("deviceId", "deviceName", "pairedAt", "deviceToken", "token")
+            .associateWith { PrefsKeys.scoped(it, "host-1") }
+        for ((base, key) in keys) assertEquals("$base.host-1", key)
+        assertEquals(
+            keys.getValue("token").removePrefix("token."),
+            keys.getValue("deviceToken").removePrefix("deviceToken."),
+        )
+    }
+
     // ---------- scoped：无主机 ----------
 
     @Test

@@ -16,7 +16,13 @@
 #   token/token.<hostId> 无明文 prefs 读写 + 迁移经 SecretStore.read 的 enc:v1 分支）+ r14-hardening 的 #58
 #   （切主机时序：fetchAllSessions / refreshServerWorkspaces / openSession 三个函数体内有 `epoch != hostEpoch` 早退，
 #   前两个与 selectHost 复位 sessionsLoading，deleteHost 清 prefs.activeCwd；**逐函数体 awk** 不许可全文件
-#   grep，删任一处必红（规则 30 三组阴性对照见 r14-hardening/LANE-A.md））= 70 条断言，最大编号 58。
+#   grep，删任一处必红（规则 30 三组阴性对照见 r14-hardening/LANE-A.md））+ host-settings-r1 的 #59
+#   （设置按「主机」重组：首页四分类且无独立运维分类 + 三层路由（open/close 逐函数体写/清 settingsHostId）+
+#   运维/配对/令牌按 hostId + 非激活主机不准 ensureApi（体级）+ 配对徽标；同轮把 #39（地址表搬进主机详情：
+#   行内测速中为 detail.probing、主按钮「保存连接」拆成添加 / 使用最快地址）与 #55（合并页四段顺序 → 三层：
+#   设置首页四分类 → 主机列表 → 主机详情六段）按实装改写，意图不变）+ host-settings-r1 lane F 的 #60
+#   （会话缓存按主机：目录不再扁平 / SessionCache(context, hostId) / historyCache 每取用都按激活主机 /
+#   cacheHostDirName + planLegacyCacheMigration 纯函数 / 数据与缓存页标「当前主机」）= 72 条断言，最大编号 60。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；#1-#39 与 #43-#49 的谓词一字未动。）
 set -uo pipefail
@@ -848,21 +854,25 @@ else
 fi
 
 # ---------- #39 「全部测速」看得见测了几个（vivo 真机反馈「体感只测了一个」） ----------
-# 口径：
+# 口径（host-settings-r1 改写：地址表搬进主机详情；意图一条未丢）：
 #  a) 测全部地址（不是只测生效地址）：probeAllAddresses 取 hostAddresses 全表（空表才回退生效地址）；
+#     详情页 probeDetailAddresses 取该主机 `prefs.hostAddressesOf(id)` 全表；
 #  b) 进行中把「测速中…」落到每一行（以前只有按钮变字）；
 #  c) 测完给一行汇总「已测 N 个地址：X 个可达（最快 M ms），Y 个不可达」，N 与行数可核对。
 missing=""
 VIEWMODEL="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
 API_KT="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
 grep -qF 'val urls = _state.value.hostAddresses' "$VIEWMODEL" || missing="$missing 测速未取全表"
+PROBE_DETAIL=$(awk '/fun probeDetailAddresses\(/{b=1} b{print} b && /^    }$/{exit}' "$VIEWMODEL")
+grep -qF 'prefs.hostAddressesOf(id)' <<< "$PROBE_DETAIL" || missing="$missing 详情页测速未取该主机全表"
 grep -qF 'async {' "$API_KT" || missing="$missing probeAddresses 未并发"
 grep -qF 'urls.map { raw ->' "$API_KT" || missing="$missing probeAddresses 未遍历全部 url"
-grep -qF 'st.probingAddresses -> "测速中…"' "$SETTINGS_KT" || missing="$missing 行内无测速中态"
-# 地址页最终只留四个动作：添加服务器 / 一键测速 / 自动换线选最快 / 保存连接（2026-12-11 用户口径）
-grep -qF 'text = if (st.probingAddresses) "测速中…" else "一键测速"' "$SETTINGS_KT" || missing="$missing 测速按钮文案不是「一键测速」"
+grep -qF 'detail.probing -> "测速中…"' "$SETTINGS_KT" || missing="$missing 行内无测速中态"
+# 地址段四个动作（host-settings-r1：添加 / 一键测速 / 使用最快地址（仅当前主机）/ 自动换线选最快）
+grep -qF 'text = if (detail.probing) "测速中…" else "一键测速"' "$SETTINGS_KT" || missing="$missing 测速按钮文案不是「一键测速」"
 grep -qF 'title = "自动换线选最快"' "$SETTINGS_KT" || missing="$missing 自动换线开关标题"
-grep -qF 'text = "保存连接",' "$SETTINGS_KT" || missing="$missing 主按钮不是「保存连接」"
+grep -qF 'text = "使用最快地址",' "$SETTINGS_KT" || missing="$missing 地址段没有「使用最快地址」动作"
+grep -qF 'vm.addDetailAddress(newAddress)' "$SETTINGS_KT" || missing="$missing 地址段没有「添加」动作"
 grep -qF 'HintText("已连接"' "$SETTINGS_KT" && missing="$missing 地址页还留着重复的「已连接」"
 # 「智能推荐连接地址」旁必须有 ⓘ 能解释原理（不是只有结论）
 grep -qF 'Icons.Outlined.Info' "$SETTINGS_KT" || missing="$missing 推荐旁无 ⓘ 图标"
@@ -1145,7 +1155,9 @@ fi
 # ---------- #55 r13 C4：设置合并（连接与配对）+ 多主机数据模型 + 地址表按主机 ----------
 #     口径（r13 复核后收紧）：connection 路由存在、旧路由常量与 `normalizeSettingsSection` 死映射都已删
 #     （`settingsSection` 不持久化、分类 id 只来自 SETTINGS_CATEGORIES）；Hosts.kt 纯函数 + HostsTest；
-#     selectHost 体内真的断开 SSE / 清会话 / 重拉（不是只有签名）；合并页四段顺序；
+#     selectHost 体内真的断开 SSE / 清会话 / 重拉（不是只有签名）；
+#     三层路由顺序（host-settings-r1：#55 原「合并页四段」已随主机详情页取代 —— 设置首页四分类 → 主机列表 →
+#     主机详情六段，逐函数体判；意图「层级不能接反」不变）；
 #     地址表每主机一份（`addresses.<id>`）且迁移决策是纯函数。
 HOSTS="$REPO/app/src/main/java/dev/pi/hub/Hosts.kt"
 HOSTS_TEST="$REPO/app/src/test/java/dev/pi/hub/HostsTest.kt"
@@ -1159,14 +1171,32 @@ grep -qF 'private fun HostsSection(' "$SETTINGS_KT" || missing="$missing HostsSe
 grep -qF 'SettingsPage(title = "连接与配对"' "$SETTINGS_KT" || missing="$missing 页面标题不是「连接与配对」"
 grep -qF 'SectionLabel("主机")' "$SETTINGS_KT" || missing="$missing 页面缺「主机」段"
 grep -qF 'SecureWindow(enabled = section == SETTINGS_SECTION_CONNECTION)' "$SETTINGS_KT" || missing="$missing 安全窗口未覆盖合并页"
-# 合并页四段顺序（文件内索引递增）：主机 → 地址表 → 配对卡 → 保存连接
-idx_hosts=$(grep -nF 'HostsSection(vm, st)' "$SETTINGS_KT" | head -1 | cut -d: -f1)
-idx_addr=$(grep -nF 'AddressSection(vm, st, addressPrefill)' "$SETTINGS_KT" | head -1 | cut -d: -f1)
-idx_pair=$(grep -nF 'DevicePairingCard(' "$SETTINGS_KT" | head -1 | cut -d: -f1)
-idx_save=$(grep -nF 'text = "保存连接"' "$SETTINGS_KT" | head -1 | cut -d: -f1)
-if [ -z "$idx_hosts" ] || [ -z "$idx_addr" ] || [ -z "$idx_pair" ] || [ -z "$idx_save" ] ||
-   [ "$idx_hosts" -ge "$idx_addr" ] || [ "$idx_addr" -ge "$idx_pair" ] || [ "$idx_pair" -ge "$idx_save" ]; then
-  missing="$missing 合并页顺序不是 主机($idx_hosts)→地址($idx_addr)→配对($idx_pair)→保存($idx_save)"
+# 三层结构（host-settings-r1 取代 r13 的「合并页四段顺序」）：设置首页四分类 → 主机列表 → 主机详情六段。
+# 逐函数体取（定义顺序与调用顺序无关，文件行号排不出层级）；每层都用 awk 抽体，不用全文件 grep。
+HOME_PAGE=$(awk '/^private fun SettingsHomePage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
+CONN_PAGE=$(awk '/^private fun ConnectionSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
+HOSTS_SEC=$(awk '/^private fun HostsSection\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
+DETAIL_PAGE=$(awk '/^private fun HostSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
+CATS=$(awk '/^internal val SETTINGS_CATEGORIES/{b=1} b{print} b && /^\)$/{exit}' "$SETTINGS_KT")
+n_cats=$(grep -c 'SettingsCategory(SETTINGS_SECTION_' <<< "$CATS")
+[ "${n_cats:-0}" -eq 4 ] || missing="$missing 设置首页不是四分类（实际 ${n_cats:-0}）"
+grep -q '服务器运维' <<< "$CATS" && missing="$missing 分类里仍有独立「服务器运维」"
+grep -qF 'SETTINGS_CATEGORIES' <<< "$HOME_PAGE" || missing="$missing 设置首页没消费 SETTINGS_CATEGORIES"
+grep -qF 'HostSettingsPage(vm, st, hostId' <<< "$CONN_PAGE" || missing="$missing 连接与配对页没接主机详情"
+grep -qF 'HostsSection(vm, st)' <<< "$CONN_PAGE" || missing="$missing 连接与配对页没挂主机列表"
+grep -qF 'openHostSettings(' <<< "$HOSTS_SEC" || missing="$missing 主机卡片点不进详情（没调 openHostSettings）"
+# 主机详情六段顺序（① 主机 → ② 服务器地址 → ③ 配对 → ④ 连接凭据 → ⑤ 服务器运维 → ⑥ 删除主机）
+idx_seg1=$(grep -nF 'SectionLabel("主机")' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+idx_seg2=$(grep -nF 'SectionLabel("服务器地址")' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+idx_seg3=$(grep -nF 'SectionLabel("配对")' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+idx_seg4=$(grep -nF 'SectionLabel("连接凭据")' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+idx_seg5=$(grep -nF 'SectionLabel("服务器运维")' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+idx_seg6=$(grep -nF 'title = { Text("删除主机") }' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+if [ -z "$idx_seg1" ] || [ -z "$idx_seg2" ] || [ -z "$idx_seg3" ] || [ -z "$idx_seg4" ] ||
+   [ -z "$idx_seg5" ] || [ -z "$idx_seg6" ] ||
+   [ "$idx_seg1" -ge "$idx_seg2" ] || [ "$idx_seg2" -ge "$idx_seg3" ] ||
+   [ "$idx_seg3" -ge "$idx_seg4" ] || [ "$idx_seg4" -ge "$idx_seg5" ] || [ "$idx_seg5" -ge "$idx_seg6" ]; then
+  missing="$missing 主机详情六段顺序不是 主机($idx_seg1)→地址($idx_seg2)→配对($idx_seg3)→凭据($idx_seg4)→运维($idx_seg5)→删除($idx_seg6)"
 fi
 [ -f "$HOSTS" ] || missing="$missing Hosts.kt"
 grep -qF 'data class HostProfile(' "$HOSTS" 2>/dev/null || missing="$missing HostProfile"
@@ -1404,6 +1434,146 @@ if [ -z "$missing" ]; then
   pass "#58 切主机时序（fetchAllSessions/refreshServerWorkspaces/openSession 逐函数体校 epoch != hostEpoch + 早退复位 sessionsLoading + selectHost 复位 + deleteHost 清 activeCwd）"
 else
   fail "#58 切主机时序缺:$missing"
+fi
+
+# ---------- #59 host-settings-r1：设置按「主机」重组（三层 + 运维/配对/令牌按主机） ----------
+#     口径（PLAN .pi/plans/host-settings-r1 §2/§4）：设置首页四分类 →「连接与配对」= 主机列表 → 主机详情（第三层）；
+#     运维 / 配对 / 令牌 / 地址表全部以 hostId 为单位；非激活主机的请求不许借激活主机的 api。
+#     **逐函数体 awk**（不用全文件 grep）：函数体写错才必红（规则 30 阴性对照见 host-settings-r1/LANE-C.md）。
+HUB_SRC="$REPO/app/src/main/java/dev/pi/hub"
+HUB_TESTS="$REPO/app/src/test/java/dev/pi/hub"
+# hsr1_body <函数名>：从 `    fun <名>(` 到该函数的顶层缩进 `    }`（与 #58 同口径）。
+hsr1_body() {
+  awk -v n="$1" '$0 ~ "^    (private |internal |public )?(suspend |inline )*fun " n "\\(" {b=1} b{print} b && /^    }$/{exit}' "$VM"
+}
+missing=""
+# a) 首页恰四项、无独立「服务器运维」；独立运维页/常量全仓 0 命中
+n59_cats=$(grep -c 'SettingsCategory(SETTINGS_SECTION_' <<< "$CATS")
+[ "${n59_cats:-0}" -eq 4 ] || missing="$missing SETTINGS_CATEGORIES 不是四项(${n59_cats:-0})"
+grep -q '服务器运维' <<< "$CATS" && missing="$missing 分类里仍有「服务器运维」"
+grep -rqF 'SETTINGS_SECTION_ADMIN' "$HUB_SRC" "$HUB_TESTS" && missing="$missing SETTINGS_SECTION_ADMIN 全仓仍有引用"
+grep -rqF 'AdminSettingsPage' "$HUB_SRC" "$HUB_TESTS" && missing="$missing AdminSettingsPage 全仓仍在"
+# b) 三层路由（逐函数体）：进详情写 settingsHostId，两个退出层都清
+for pair in 'openHostSettings:settingsHostId = host.id' 'closeHostSettings:settingsHostId = null' \
+            'closeSettingsSection:settingsHostId = null' 'closeSettings:settingsHostId = null'; do
+  fn=${pair%%:*}; want=${pair#*:}
+  body=$(hsr1_body "$fn")
+  [ -n "$body" ] || { missing="$missing 抽不到 $fn 函数体"; continue; }
+  grep -qF "$want" <<< "$body" || missing="$missing $fn 体内没有「$want」（三层路由不闭合）"
+done
+# c) 运维按主机：四个 *For 存在、无参定义 0 命中、loadAdminStatusFor 体内有归属比对
+for fn in loadAdminStatusFor restartHubFor updateHubFor setResumeAfterRestartFor; do
+  grep -q "^    fun $fn(" "$VM" || missing="$missing 缺 $fn(hostId)"
+done
+for fn in loadAdminStatus restartHub updateHub setResumeAfterRestart; do
+  grep -qE "^    fun $fn\\(\\s*\\)" "$VM" && missing="$missing 无参 $fn() 定义仍在（双路径）"
+done
+body=$(hsr1_body loadAdminStatusFor)
+# 串台防线只认**早退比对**那一行（host-settings-r1 复核 P1-2）：同函数体内还有写语句
+# `adminForHost = hostId` 和状态更新里的 `if (it.adminForHost == hostId)`，泛式 grep 会被它们满足。
+grep -qF 'if (_state.value.adminForHost != hostId) return@launch' <<< "$body" \
+  || missing="$missing loadAdminStatusFor 缺早退比对 if (_state.value.adminForHost != hostId) return@launch（A 的状态会盖到 B）"
+# d) 配对按主机：claim 用该主机 configFor；unpairFor 存在；令牌不进 UiState
+body=$(hsr1_body claimPairingFor)
+grep -qF 'configFor(' <<< "$body" || missing="$missing claimPairingFor 没用 configFor(（会配到激活主机）"
+grep -q '^    fun unpairFor(' "$VM" || missing="$missing 缺 unpairFor(hostId)"
+DETAIL_STATE=$(awk '/^data class HostDetailState\(/,/^\)/' "$VM")
+[ -n "$DETAIL_STATE" ] || missing="$missing 抽不到 HostDetailState"
+grep -qE 'val (token|deviceToken)\b' <<< "$DETAIL_STATE" && missing="$missing HostDetailState 带了令牌字段（令牌不许进 UiState）"
+# e) 非激活主机不发请求：详情页动作用 apiFor(/configFor(，不得直接 ensureApi()（体级）
+for fn in restartHubFor updateHubFor setResumeAfterRestartFor loadAdminStatusFor; do
+  body=$(hsr1_body "$fn")
+  grep -qF 'apiFor(hostId)' <<< "$body" || missing="$missing $fn 体内没用 apiFor(hostId)（非激活主机会借激活主机的 api）"
+  grep -qF 'ensureApi()' <<< "$body" && missing="$missing $fn 体内直接用了 ensureApi()（只认激活主机配置）"
+done
+body=$(hsr1_body claimPairingFor)
+grep -qF 'ensureApi()' <<< "$body" && missing="$missing claimPairingFor 体内用了 ensureApi()"
+body=$(hsr1_body probeDetailAddresses)
+grep -qF 'prefs.configFor(id)' <<< "$body" || missing="$missing probeDetailAddresses 没用该主机的 configFor(id) 取令牌"
+grep -qF 'if (hostId == _state.value.activeHostId) ensureApi() else HubApi(prefs.configFor(hostId))' "$VM" \
+  || missing="$missing apiFor 非激活分支不是 HubApi(prefs.configFor(hostId))"
+# f) 列表/详情都用 pairedAt 做配对徽标
+body=$(awk '/^private fun HostsSection\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
+grep -qF 'hostPairedAt' <<< "$body" || missing="$missing 主机列表没读 hostPairedAt 徽标"
+# 配对徽标必须是**去注释后的代码行**（复核 P1-3）：注释「缺 / 0 = 未配对」不算，
+# 真正的徽标行 `if (pairedAt > 0) Badge("已配对", …) else Badge("未配对", …)` 删掉必须红。
+hosts_code=$(grep -vE '^[[:space:]]*//' <<< "$body")
+grep -qE 'pairedAt > 0.*"已配对' <<< "$hosts_code" || missing="$missing 主机列表没有「pairedAt > 0 ⇒ 已配对」的代码行"
+grep -qF '"未配对"' <<< "$hosts_code" || missing="$missing 主机列表没有「未配对」的代码行"
+body=$(awk '/^private fun HostSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
+grep -qF 'pairedAt' <<< "$body" || missing="$missing 主机详情没显示 pairedAt"
+grep -qF 'if (detail.pairedAt > 0) "已配对 ${pairedAtLabel(detail.pairedAt)}" else "未配对"' <<< "$body" \
+  || missing="$missing 详情页配对态不是「0 ⇒ 未配对 / >0 ⇒ 已配对+时间」"
+# g) 令牌读取单入口（lane C 收口）：UI 不自建 Prefs 实例，只读 vm.hostTokenOf
+[ -n "$(grep -F 'fun hostTokenOf(hostId: String): String = prefs.hostTokenOf(hostId)' "$VM")" ] \
+  || missing="$missing VM 缺 hostTokenOf(hostId) 只读访问器"
+grep -qF 'vm.hostTokenOf(hostId)' "$SETTINGS_KT" || missing="$missing 详情页没走 vm.hostTokenOf(hostId)"
+grep -qF 'Prefs(appContext)' "$SETTINGS_KT" && missing="$missing UI 又自建第二个 Prefs 实例（会重跑 legacy 迁移侧效应）"
+# h) 改令牌 = 恢复路径（复核 P1-1）：激活主机必须走 applyEffectiveAddress「唯一入口」——
+#    它重建 api + 重连 + **按当前会话重订阅 SSE**；只调 connect() 的话 401 停订后事件流仍是死的。
+body=$(hsr1_body setHostTokenFor)
+[ -n "$body" ] || missing="$missing 抽不到 setHostTokenFor 函数体"
+grep -qF 'applyEffectiveAddress(prefs.baseUrl, silent = true)' <<< "$body" \
+  || missing="$missing setHostTokenFor 激活分支没走 applyEffectiveAddress（改对令牌后 SSE 不会重订阅）"
+grep -qF 'connect(silent = true)' <<< "$body" \
+  && missing="$missing setHostTokenFor 仍直接调 connect(silent = true)（绕过生效地址唯一入口）"
+if [ -z "$missing" ]; then
+  pass "#59 设置按主机（四分类三层路由 + 运维/配对/令牌按 hostId + 非激活主机不借 apiFor/ensureApi + 配对徽标）"
+else
+  fail "#59 设置按主机缺:$missing"
+fi
+
+# ---------- #60 host-settings-r1 lane F：会话缓存按主机（G8） ----------
+#     口径（PLAN .pi/plans/host-settings-r1 §1 G8）：磁盘目录 `history-cache/<hostId>/`；ViewModel 每次取用
+#     都按 `prefs.activeHost` 现构造实例（不缓存旧主机）；用量/清理只算当前主机；legacy 扁平缓存只在单主机时
+#     搬一次（多主机不搬）。**逐函数体 awk**，删任一处必红（阴性对照见 host-settings-r1/LANE-F.md）。
+CACHE_KT="$REPO/app/src/main/java/dev/pi/hub/SessionCache.kt"
+# cache_body <方法名>：SessionCache.kt 里 `    fun <名>(` 到该类方法顶层的 `    }`。
+cache_body() {
+  awk -v n="$1" '$0 ~ "^    fun " n "\\(" {b=1} b{print} b && /^    }$/{exit}' "$CACHE_KT"
+}
+# settings_body <函数名>：Settings.kt 顶层 composable（`private fun <名>(` 在行首）到第一个 4 空格 `}`，
+# 与 host-settings-r1 gate.sh 的 dump_fn 同口径（函数体被同名子块截断是既有行为，故文案锚点必须在前段）。
+settings_body() {
+  awk -v n="$1" 'index($0,"fun " n "("){b=1} b{print} b && /^    }$/{exit}' "$SETTINGS_KT"
+}
+missing=""
+[ -f "$CACHE_KT" ] || missing="$missing 缺 SessionCache.kt"
+# a) 目录不再扁平：旧的 `File(context.filesDir, "history-cache")` 平铺写法必须消失，且目录名走纯函数
+grep -qF 'File(context.filesDir, "history-cache")' "$CACHE_KT"   && missing="$missing SessionCache 仍用扁平目录 history-cache/（未按 hostId 分）"
+grep -qE 'fun cacheHostDirName\(hostId: String\)' "$CACHE_KT"   || missing="$missing 缺纯函数 cacheHostDirName(hostId)"
+grep -qF 'cacheHostDirName(hostId)' "$CACHE_KT"   || missing="$missing 目录构造没用 cacheHostDirName(hostId)"
+# 类必须收 hostId 参数（单参形状 = 又回到与主机无关）
+grep -qE 'internal class SessionCache\(context: Context, hostId: String\)' "$CACHE_KT"   || missing="$missing SessionCache 构造缺 hostId 参数"
+# b) legacy 迁移：纯决策 + 落盘入口都在，且迁移入口被 ViewModel 调过
+grep -qE 'fun planLegacyCacheMigration\(' "$CACHE_KT" \
+  || missing="$missing 缺 planLegacyCacheMigration(（legacy 扁平缓存会成孤儿）"
+grep -qE 'fun migrateLegacyFlat\(hostCount: Int, activeHostId: String\)' "$CACHE_KT"   || missing="$missing 缺 migrateLegacyFlat(hostCount, activeHostId)"
+body=$(cache_body migrateLegacyFlat)
+[ -n "$body" ] || missing="$missing 抽不到 migrateLegacyFlat 函数体"
+grep -qF 'planLegacyCacheMigration(' <<< "$body" || missing="$missing migrateLegacyFlat 没走 planLegacyCacheMigration（决策与落盘分叉）"
+grep -qF 'runCatching' <<< "$body" || missing="$missing migrateLegacyFlat 没包 runCatching（迁移失败会挡住读写）"
+# c) ViewModel：不是 lazy 单例，取用带激活主机，且首次取用调迁移
+grep -qE 'val historyCache by lazy' "$VM" && missing="$missing historyCache 仍是 lazy 单例（切主机后读到旧主机的缓存）"
+hc_line=$(grep -nE 'fun historyCache|val historyCache' "$VM" | head -1)
+[ -n "$hc_line" ] || missing="$missing 找不到 historyCache 取用声明"
+grep -qE 'prefs\.activeHost|activeHostId' <<< "${hc_line#*:}"   || missing="$missing historyCache 取用未绑定激活主机（${hc_line}）"
+body=$(hsr1_body newHistoryCache)
+[ -n "$body" ] || missing="$missing 抽不到 newHistoryCache（按主机新建实例的唯一入口）"
+grep -qF 'migrateLegacyFlat(' <<< "$body" || missing="$missing newHistoryCache 没调 migrateLegacyFlat（legacy 缓存永远搬不过来）"
+# 旧单参构造 `SessionCache(getApplication())` 不许再出现（与主机无关的实例）
+grep -qF 'SessionCache(getApplication())' "$VM" && missing="$missing VM 里还有 SessionCache(getApplication())（不带 hostId）"
+# d) 数据与缓存页标明只算当前主机（逐函数体，注释外的代码行不算数）
+body=$(settings_body SessionCacheSection)
+[ -n "$body" ] || missing="$missing 抽不到 SessionCacheSection 函数体"
+code=$(grep -vE '^[[:space:]]*//' <<< "$body")
+grep -qE '当前主机|这台主机' <<< "$code" || missing="$missing 数据与缓存页没标明缓存归属（切主机后看不出统计范围）"
+# e) 单测文件在
+[ -f "$HUB_TESTS/SessionCacheHostTest.kt" ] || missing="$missing 缺 SessionCacheHostTest.kt"
+if [ -z "$missing" ]; then
+  pass "#60 会话缓存按主机（目录带 hostId + historyCache 按激活主机 + legacy 迁移 + 数据与缓存页标当前主机）"
+else
+  fail "#60 会话缓存按主机缺:$missing"
 fi
 
 rm -f "$UI_ALL"

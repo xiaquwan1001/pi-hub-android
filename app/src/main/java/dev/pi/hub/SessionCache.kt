@@ -29,18 +29,24 @@ internal data class CachedSession(
 }
 
 /**
- * 会话历史的本地缓存（`filesDir/history-cache/<id>.json`）。
+ * 会话历史的本地缓存（`filesDir/history-cache/<cacheHostDirName(hostId)>/<sessionId>.json`）。
  *
  * 目的：**打开用过的会话先出内容，不等网络**。缓存的是 `/history` 返回的原始消息数组 +
  * `hasMore`/`total`，与分页同一口径（见 [mergeNewestPage]）；打开时立刻上屏，再拉最新一页覆盖重叠段。
+ *
+ * **目录按主机分**（PLAN host-settings-r1 G8）：A 主机与 B 主机的同名会话是两个文件，
+ * 切主机整体切换（实例随激活主机新建，见 AppViewModel.historyCache），用量/清理也只算这一台。
  *
  * 「最后使用时刻」= 文件 mtime（[load]/[save] 都会刷新），淘汰只按它算 ——
  * 用户在意的是「多久没在这台手机上打开过它」，不是会话自身何时被写过。
  *
  * 所有方法都是阻塞 IO，调用方必须在 `Dispatchers.IO` 上跑。
  */
-internal class SessionCache(context: Context) {
-    private val dir = File(context.filesDir, "history-cache")
+internal class SessionCache(context: Context, hostId: String) {
+    private val dir = File(File(context.filesDir, HISTORY_CACHE_DIR), cacheHostDirName(hostId))
+
+    /** 单主机时代的扁平目录（`history-cache/<id>.json`）：只给 [migrateLegacyFlat] 读，读写一律走 [dir]。 */
+    private val legacyDir = File(context.filesDir, HISTORY_CACHE_DIR)
 
     fun fileFor(id: String): File = File(dir, cacheFileName(id))
 
@@ -123,6 +129,37 @@ internal class SessionCache(context: Context) {
         )
     }
 
+    /**
+     * 把单主机时代的**扁平**缓存搬进本主机目录（幂等：搬完 [legacyDir] 里就没这些文件了）。
+     *
+     * 调用方在**首次取用**缓存时调一次即可（见 AppViewModel.historyCache）；整体 `runCatching`，
+     * 迁移失败不能让打开会话的读写跟着失败（最坏结果只是这一轮用不到旧缓存）。
+     *
+     * @param hostCount 当前主机台数（`prefs.hosts.size`）；口径见 [planLegacyCacheMigration]。
+     * @return 实际搬走的文件数。
+     */
+    fun migrateLegacyFlat(hostCount: Int, activeHostId: String): Int {
+        return runCatching {
+            val names = legacyDir.listFiles()
+                ?.filter { it.isFile }
+                ?.map { it.name }
+                .orEmpty()
+            val plan = planLegacyCacheMigration(names, hostCount, activeHostId)
+            if (plan.isEmpty()) return@runCatching 0
+            dir.mkdirs()
+            var moved = 0
+            for (name in plan) {
+                val src = File(legacyDir, name)
+                val dst = File(dir, name)
+                // dst 已存在 ⇒ 本主机这份更新，别用旧文件盖掉；也算「不再需要搬」。
+                if (!src.isFile || dst.exists()) continue
+                if (runCatching { src.renameTo(dst) }.getOrDefault(false)) moved++
+            }
+            if (moved > 0) runCatching { legacyDir.delete() } // 只在空目录时成功
+            moved
+        }.getOrDefault(0)
+    }
+
     fun stats(nowMs: Long = System.currentTimeMillis()): CacheStats {
         val files = listFiles()
         if (files.isEmpty()) return CacheStats()
@@ -153,10 +190,58 @@ internal class SessionCache(context: Context) {
             ?: emptyList()
 
     private companion object {
+        /** 缓存根目录名（下面再按主机分一层，见 [cacheHostDirName]）。 */
+        const val HISTORY_CACHE_DIR = "history-cache"
+
         const val CACHE_VERSION = 1
 
         /** 单会话缓存上限（原始消息条数）：再长就只留最近这些，并把 `hasMore` 置真。 */
         const val MAX_RAW_MESSAGES = 4000
+    }
+}
+
+/* ------------------------- 缓存目录按主机（G8） ------------------------- */
+
+/** 没有主机（首次连接页）或 hostId 非法时的统一目录名：不与任何真实主机 id 共用拼写。 */
+internal const val NO_HOST_CACHE_DIR = "_no-host"
+
+/**
+ * 缓存目录名：[hostId] 的**唯一**拼法（单测覆盖）。只保留 `[A-Za-z0-9._-]`，其余字符（含 `/`、`\\`）
+ * 一律映射成 `_`，因此结果永远是一个**单层**名字，`../` 之类的目录穿越路径进不来；全是点的名字
+ * （`.` / `..` / `...`）与空串一样落回 [NO_HOST_CACHE_DIR]。
+ *
+ * 纯函数（不碰 File/Context），JVM 单测直接钉住。真实主机 id 由 `hostIdFor` 生成（字母数字与 `.-_`），
+ * 映射后不变 ⇒ 目录名可读。
+ */
+internal fun cacheHostDirName(hostId: String): String {
+    val mapped = hostId.trim()
+        .map { ch -> if (ch.isLetterOrDigit() || ch == '-' || ch == '_' || ch == '.') ch else '_' }
+        .joinToString("")
+    if (mapped.isBlank() || mapped.all { it == '.' }) return NO_HOST_CACHE_DIR
+    return mapped
+}
+
+/**
+ * legacy 扁平缓存（`history-cache/<sessionId>.json`）该搬哪些进激活主机目录 —— 纯决策，不落盘。
+ *
+ * **多主机时一律不搬**：那些文件名里只有 sessionId，没有主机信息；A 与 B 都可能有同名会话，
+ * 猜一份归属就是往新主机里塞别家的消息（比丢掉缓存坏得多）。所以只有 `hostCount <= 1`
+ * （单主机时代迁移过来的唯一一台，归属无歧义）才搬，多主机场景直接忽略遗留文件。
+ *
+ * @param legacyFiles 扁平目录里的直接子项名字（可以含子目录/临时文件，非 `.json` 一律跳过）
+ * @return 要搬的文件名（按输入顺序）；搬完再算一次 = 空表（幂等）
+ */
+internal fun planLegacyCacheMigration(
+    legacyFiles: List<String>,
+    hostCount: Int,
+    activeHostId: String,
+): List<String> {
+    if (hostCount > 1) return emptyList()
+    // 一台主机都没有时旧缓存没有归属：等有了主机（并成为激活主机）再来取，读写此刻也命中不到。
+    if (activeHostId.isBlank()) return emptyList()
+    return legacyFiles.filter { name ->
+        name.endsWith(".json") && name.isNotBlank() && '/' !in name && '\\' !in name &&
+            cacheHostDirName(name.removeSuffix(".json")) != NO_HOST_CACHE_DIR
     }
 }
 
