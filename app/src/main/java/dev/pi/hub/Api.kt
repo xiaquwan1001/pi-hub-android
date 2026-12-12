@@ -158,6 +158,13 @@ data class ChatMessage(
     val elapsedMs: Long? = null,
     /** 这条 user 消息带出去的附件（mobile-r13 #3）：气泡里画缩略图/chip，历史重载后仍在。 */
     val attachments: List<MessageAttachment> = emptyList(),
+    /**
+     * 本机刚发出、还在等 `user_message` 回显确认的乐观气泡（attach-echo-r1 §3）。
+     * 只有 [ViewModel.send] 追加的那条是 true；历史/刷新进来的、桌面写者回显出来的都是 false。
+     */
+    val pending: Boolean = false,
+    /** 消息时刻（ms）：乐观气泡记本机发送时刻，被回显确认时换成服务端 `ts`；0 = 未知。 */
+    val sentAtMs: Long = 0L,
 )
 
 data class Workspace(
@@ -2683,22 +2690,101 @@ internal fun mergeUserEcho(
     newKey: Long,
     index: Map<String, List<MessageAttachment>> = emptyMap(),
 ): List<ChatMessage> {
+    val last = messages.lastOrNull()
+    if (last != null && last.role == "user" &&
+        (last.text == text || attachmentBodyKey(last.text) == attachmentBodyKey(text))
+    ) {
+        val merged = confirmUserEcho(last, text, index = index)
+        // 重复帧（内容一字未变）原样返回：调用方据此不再发一次状态更新
+        return if (merged == last) messages else messages.dropLast(1) + merged
+    }
     val incomingKey = attachmentBodyKey(text)
     val attachments = index[incomingKey]?.takeIf { it.isNotEmpty() } ?: attachmentsFromEchoTail(text)
     // 尾注剥掉后的展示正文；没有附件时原样展示（普通消息一个字都不改）
     val display = if (attachments.isEmpty()) text else incomingKey
-    val last = messages.lastOrNull()
-    if (last != null && last.role == "user" &&
-        (last.text == text || attachmentBodyKey(last.text) == incomingKey)
-    ) {
-        val merged = last.copy(
-            text = display,
-            attachments = withEchoPaths(last.attachments.ifEmpty { attachments }, attachmentsFromEchoTail(text)),
-        )
-        // 重复帧（内容一字未变）原样返回：调用方据此不再发一次状态更新
-        return if (merged == last) messages else messages.dropLast(1) + merged
-    }
     return messages + ChatMessage(newKey, "user", display, attachments = attachments)
+}
+
+/**
+ * 把一条回显正文并进**既有**的 user 气泡：展示正文剥掉附件尾注、附件回填 hub 路径，
+ * 并把本机乐观气泡的待确认标记收掉（[ChatMessage.pending] = false，时刻换成服务端 `ts`）。
+ *
+ * `user_message` 的两条命中路径共用这一处口径：[planUserEcho] 确认「刚发出去那条」，
+ * [mergeUserEcho] 升级「最后一条」（排队发送没有乐观气泡，靠它按正文键并回去）。
+ */
+internal fun confirmUserEcho(
+    msg: ChatMessage,
+    text: String,
+    tsMs: Long = 0L,
+    index: Map<String, List<MessageAttachment>> = emptyMap(),
+): ChatMessage {
+    val incomingKey = attachmentBodyKey(text)
+    val attachments = index[incomingKey]?.takeIf { it.isNotEmpty() } ?: attachmentsFromEchoTail(text)
+    val display = if (attachments.isEmpty()) text else incomingKey
+    return msg.copy(
+        text = display,
+        attachments = withEchoPaths(msg.attachments.ifEmpty { attachments }, attachmentsFromEchoTail(text)),
+        pending = false,
+        // 解析不出的 ts（旧服务端/本地时钟）保留原值，别把时刻清成 0
+        sentAtMs = if (tsMs > 0L) tsMs else msg.sentAtMs,
+    )
+}
+
+/**
+ * 一条 `user_message` 回显该落在哪儿（纯函数，单测在 `UserEchoPlanTest`）。
+ *
+ * attach-echo-r1 §3 的客户端去重：桌面 TUI 是写者时 hub 只跟随，桌面手敲/插件注入的话也会回显；
+ * 本机刚发出去的那条在界面上已有乐观气泡，回显只能**确认**它，绝不允许同一句话两个气泡。
+ */
+internal sealed interface UserEchoPlan {
+    /** 命中一条未确认的乐观气泡：[index] 是它在消息列表里的位置，[tsMs] 是服务端 `ts`（解析不出 = 0）。 */
+    data class Confirm(val index: Int, val tsMs: Long) : UserEchoPlan
+
+    /** 没有可确认的乐观气泡（桌面手敲 / 插件注入 / 排队那句）：照常新增一条。 */
+    data object Append : UserEchoPlan
+}
+
+/** 只看最近这么多条气泡：更早的同一句话是用户真的又发了一遍，不许误确认。 */
+internal const val USER_ECHO_SCAN_MAX = 200
+
+/** 只看最近这么久（ms）的乐观气泡：防止很久以前相同的一句话被迟到帧误确认。 */
+internal const val USER_ECHO_WINDOW_MS = 120_000L
+
+/** 回显的 `ts`（ISO 8601）→ 毫秒；缺省/非法 = 0（调用方保留原时刻）。 */
+internal fun echoTsMs(tsIso: String?): Long {
+    val iso = tsIso?.takeIf { it.isNotBlank() } ?: return 0L
+    return runCatching { java.time.Instant.parse(iso) }.getOrNull()?.toEpochMilli() ?: 0L
+}
+
+/**
+ * `user_message` 回显的去重判据：在最近 [USER_ECHO_SCAN_MAX] 条、[USER_ECHO_WINDOW_MS] 毫秒内
+ * 找 `role == user && pending` 且正文键（[attachmentBodyKey]，剥掉 `📎` / `[附件]` 尾注）相同的乐观气泡。
+ * 命中 ⇒ 只确认那一条（不新增），未命中 ⇒ 交给调用方追加。
+ *
+ * 文本比较用正文键而不是整串：带附件时乐观气泡与服务端回显的尾注写法不同（r13 #4）。
+ * `source`（`"attach"` = 桌面写者补发；缺省 = spawn 路径）**不改变判定** —— 两个客户端同一套算法，
+ * 参数留在签名里是为了让调用点与单测显式对齐这个「两两组合行为一致」的约束。
+ */
+internal fun planUserEcho(
+    messages: List<ChatMessage>,
+    text: String,
+    tsIso: String? = null,
+    nowMs: Long = 0L,
+    source: String? = null,
+): UserEchoPlan {
+    val incoming = attachmentBodyKey(text).trim()
+    val first = maxOf(0, messages.size - USER_ECHO_SCAN_MAX)
+    for (i in messages.indices.reversed()) {
+        if (i < first) break
+        val msg = messages[i]
+        if (msg.role != "user" || !msg.pending) continue
+        // 时刻未知（0）或已经出窗 ⇒ 不参与确认（继续往前看：更早的只会更旧）
+        if (msg.sentAtMs <= 0L || nowMs - msg.sentAtMs > USER_ECHO_WINDOW_MS) continue
+        if (attachmentBodyKey(msg.text).trim() == incoming) {
+            return UserEchoPlan.Confirm(i, echoTsMs(tsIso))
+        }
+    }
+    return UserEchoPlan.Append
 }
 
 /**

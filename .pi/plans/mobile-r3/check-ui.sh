@@ -34,7 +34,9 @@
 #   停止/发送仍在同一行）+ ui-r16 lane E 的 #65（附件按会话：attachmentsByKey + draftKeyOf 同源 + 换键 helper
 #   + send/enqueuePrompt 不再整表清空）= 76 条断言，最大编号 65；ui-r16 lane B 的 #66（R4 排序：pinAndBubble 体内
 #   无 currentId 置顶 + orderWorkspaceGroups 只吃交互顺序且体内不碰 rank/迟滞 + buildWorkspaceGroups/remember 带
-#   activeCwd+recentCwds + 单测）= 77 条断言，最大编号 66。
+#   activeCwd+recentCwds + 单测）= 77 条断言，最大编号 66；attach-echo-r1 lane A 的 #67（attach 回声 `user_message`
+#   与乐观气泡去重：applyEvent 体内先问 planUserEcho（命中 = 确认 pending 气泡，不新增）+ send 追加乐观气泡时
+#   `pending = true` + 纯函数/单测在册）= 78 条断言，最大编号 67。
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；ui-r16 R5 再把 #40/#41/#42 改成「默认一行 + ＋ 浮标」形状，意图（低频功能进面板、顺序有纯函数单测）
 #   与编号不变；#1-#39 与 #43-#49 的谓词一字未动。）
@@ -1947,6 +1949,74 @@ if [ -z "$missing" ]; then
   pass "#66 会话/工作区排序（组内无 currentId 置顶 + streaming 上浮 + 90 s 迟滞 + 组间按 activeCwd→recentCwds→prev→未分类 + 抽屉 remember + 单测）"
 else
   fail "#66 会话/工作区排序缺:$missing"
+fi
+
+# ---------- #67 attach-echo-r1 lane A：attach 回声 `user_message` 与乐观气泡去重 ----------
+#     口径（PLAN .pi/plans/attach-echo-r1 §1/§3，用户报障：「TUI 发的内容 web 必须 F5 刷新才能看到用户发言」）：
+#     ① 桌面 TUI 是会话写者（attach）时 hub 补发 `user_message`（新字段 `source:"attach"`，spawn 路径缺省）；
+#     ② 客户端收到回显先问一句「这是我刚发出去的那条吗」：最近 200 条 / 120 s 内 `role==user && pending`
+#        且正文键相同 ⇒ 只把那条标成已确认（`pending=false`），**不新增**；未命中 ⇒ 照旧合并/追加；
+#     ③ 只有本机发送的乐观气泡 `pending=true`（历史/刷新进来的恒 false）；
+#     ④ `source` 缺省与 `"attach"` 走同一条判定（两个客户端同一套算法，不许按来源分支）。
+#     **逐函数体 awk**（不用全文件 grep）：三处锚点任一处改坏必红（阴性对照见 attach-echo-r1/LANE-A.md）。
+ECHO_TEST="$HUB_TESTS/UserEchoPlanTest.kt"
+# vm_body <函数名>：ViewModel.kt 的类成员函数体（4 空格缩进的 `fun <名>(` 到同缩进的 `}`）。
+vm_body() {
+  awk -v n="$1" '$0 ~ "^    (private |internal |public )?fun " n "\\(" {b=1} b{print} b && /^    }$/{exit}' "$VM"
+}
+# pure_body <函数名>：Api.kt 的**顶层**函数体（`^(internal |private )?fun <名>(` 到列 0 的 `}`）。
+pure_body() {
+  awk -v n="$1" '$0 ~ "^(private |internal |public )?fun " n "\\(" {b=1} b{print} b && /^}$/{exit}' "$API_KT"
+}
+API_KT="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+missing=""
+APPLY_BODY67=$(vm_body applyEvent)
+[ -n "$APPLY_BODY67" ] || missing="$missing 抽不到 ViewModel.applyEvent 函数体"
+grep -qF 'planUserEcho(' <<< "$APPLY_BODY67" ||
+  missing="$missing applyEvent 的 user_message 分支没先问 planUserEcho（回显仍是无条件 append/merge）"
+grep -qF 'is UserEchoPlan.Confirm' <<< "$APPLY_BODY67" ||
+  missing="$missing applyEvent 没按 UserEchoPlan.Confirm 分岔（命中也走追加）"
+grep -qF 'confirmUserEcho(' <<< "$APPLY_BODY67" ||
+  missing="$missing applyEvent 命中后没调 confirmUserEcho（乐观气泡不会被标成已确认）"
+SEND_BODY67=$(vm_body send)
+[ -n "$SEND_BODY67" ] || missing="$missing 抽不到 ViewModel.send 函数体"
+grep -qF 'pending = true' <<< "$SEND_BODY67" ||
+  missing="$missing send 追加乐观气泡时没置 pending = true（去重永远命不中）"
+grep -qF 'sentAtMs = System.currentTimeMillis()' <<< "$SEND_BODY67" ||
+  missing="$missing send 的乐观气泡没记本机发送时刻（120 s 窗口无法判定）"
+# 纯函数本体：窗口两个常量、只看 pending、按正文键比（带附件的尾注写法不同，r13 #4）
+grep -qF 'USER_ECHO_SCAN_MAX = 200' "$API_KT" || missing="$missing 缺 USER_ECHO_SCAN_MAX = 200"
+grep -qF 'USER_ECHO_WINDOW_MS = 120_000L' "$API_KT" || missing="$missing 缺 USER_ECHO_WINDOW_MS = 120_000L"
+PLAN_BODY67=$(pure_body planUserEcho)
+[ -n "$PLAN_BODY67" ] || missing="$missing 缺纯函数 planUserEcho("
+grep -qF 'USER_ECHO_SCAN_MAX' <<< "$PLAN_BODY67" || missing="$missing planUserEcho 体内没用 USER_ECHO_SCAN_MAX"
+grep -qF 'USER_ECHO_WINDOW_MS' <<< "$PLAN_BODY67" || missing="$missing planUserEcho 体内没用 USER_ECHO_WINDOW_MS"
+grep -qF '!msg.pending' <<< "$PLAN_BODY67" || missing="$missing planUserEcho 没过滤 pending=false 的旧消息"
+grep -qF 'attachmentBodyKey(' <<< "$PLAN_BODY67" || missing="$missing planUserEcho 没按正文键比（带附件会漏配成两条）"
+CONFIRM_BODY67=$(pure_body confirmUserEcho)
+[ -n "$CONFIRM_BODY67" ] || missing="$missing 缺纯函数 confirmUserEcho("
+grep -qF 'pending = false' <<< "$CONFIRM_BODY67" || missing="$missing confirmUserEcho 没把 pending 落下"
+grep -qF 'sentAtMs = ' <<< "$CONFIRM_BODY67" || missing="$missing confirmUserEcho 没把时刻换成服务端 ts"
+# ChatMessage 的字段（挂在 data class 末尾，历史/刷新路径不置 ⇒ 缺省 false）
+CM_BODY67=$(awk '/^data class ChatMessage\(/{b=1} b{print} b && /^\)$/{exit}' "$API_KT")
+[ -n "$CM_BODY67" ] || missing="$missing 抽不到 ChatMessage data class"
+grep -qF 'val pending: Boolean = false' <<< "$CM_BODY67" || missing="$missing ChatMessage 缺 pending: Boolean = false"
+grep -qF 'val sentAtMs: Long = 0L' <<< "$CM_BODY67" || missing="$missing ChatMessage 缺 sentAtMs: Long = 0L"
+if [ -f "$ECHO_TEST" ]; then
+  n_echo=$(grep -c '@Test' "$ECHO_TEST")
+  [ "${n_echo:-0}" -ge 12 ] || missing="$missing UserEchoPlanTest @Test=$n_echo<12"
+  for fn in '窗内同文本的乐观气泡被确认且下标正确' '超窗的乐观气泡不参与确认'             '文本不同不确认' '已确认过的旧消息不参与确认' '空列表必追加'             'source 缺省与 attach 行为一致'; do
+    grep -qF "fun \`${fn}\`" "$ECHO_TEST" || missing="$missing 单测缺「${fn}」"
+  done
+  grep -qF 'UserEchoPlan.Confirm(' "$ECHO_TEST" || missing="$missing 单测没断言 Confirm 下标"
+  grep -qF 'UserEchoPlan.Append' "$ECHO_TEST" || missing="$missing 单测没断言 Append"
+else
+  missing="$missing UserEchoPlanTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#67 attach 回声去重（applyEvent 先问 planUserEcho + 命中只确认 pending 气泡 + send 置 pending = true + 200 条/120 s 窗口按正文键 + source 两两一致 + 单测 $n_echo 条）"
+else
+  fail "#67 attach 回声去重缺:$missing"
 fi
 
 rm -f "$UI_ALL"

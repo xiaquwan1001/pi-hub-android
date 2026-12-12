@@ -5,6 +5,18 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.25.1 — 2026-12-12（versionCode 47）
+
+**attach 会话的用户消息实时可见（桌面 TUI 手敲 / 插件队列消息）**
+
+- 桌面 TUI 是写者、hub 只读跟随时（attach），旧 hub 不发 `user_message` ⇒ 桌面敲的话与
+  `【pi:auto:idle】`/`【pi:auto:bg-done】` 这类插件消息在手机上只有重进会话才看得到。
+- 新事件带 `source:"attach"`；客户端先按「文本 + 120 s 窗口 + pending」匹配本机的乐观气泡：
+  命中 ⇒ 只把那条确认为已发送（不新增气泡），未命中才追加。`ChatMessage` 加 `pending`/`sentAtMs`，
+  发送路径置 `pending = true`；`mergeUserEcho` 的附件升级分支复用同一确认函数。
+- 单测 `UserEchoPlanTest` 13 条（窗内命中 / 超窗 / 不同文本 / 非 pending 不参与 / 空表 / source 两态）；
+  check-ui #67（三条锚点阴性对照全红）→ 78 条。
+
 ## v0.25.0 — 2026-12-12（versionCode 46）
 
 **自签 HTTPS 指纹 pinning + 用户口述六条交互修正**
