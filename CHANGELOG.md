@@ -5,6 +5,28 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.28.0 — 2026-12-13（versionCode 54）
+
+**peek-mode：打开会话不再替你把 pi 拉起来（发送才拉起 / 发送即接管）**
+
+hub v0.38.0 起，细节页多了只增字段 `viewer:{pid,alive,mode}`，`prompt` 成功回 `claimed:true`；
+`/events` 仍是 **live-only** 路由（非 live 连上去会让服务端 spawn 一个 pi 并抢 owner）。
+客户端因此改成与 web 同口径的「先探再连」：
+
+- **打开会话先取详情**：`GET /v1/sessions/:id`（只读、不 spawn）与历史并行拉；`follow` 才连 SSE。
+  `follow` 只有两条来源，且都不 spawn：`live`（hub 自己就在跑）、活 `viewer.mode="owner"`（桌面在写 ⇒ 服务端
+  attach 只读跟随）。显式 `mode:"viewer"`（另一处只是打开着）不连（`/events` 回 `404 not_live`）；都没有就只走
+  `/history`。旧服务端没有 `viewer`/`live` 就按「不连」降级——宁可不实时，也不为「只看一眼」的会话拉起进程。
+- **输入区常驻一行只读提示**（新增 `peekState` 纯函数 + `UiState.peekNote`）三档：
+  「未运行 · 发送即启动」/「桌面正在写 · 实时跟随（只读）」/「只读（另一处打开）· 发送即接管」。
+  `mode` 缺省按 `owner`（0.5.x 指针只有 pid），只有显式 `viewer` 才算另一处打开；坏入参一律降级不抛。
+  「桌面在写」必须连接（attach 零 spawn）：不连就等于看不到桌面在写的内容（复核 P1）。
+- **发送即接管**：`prompt` 成功（旧服务端没有 `claimed` 也照此办）⇒ 收掉提示行并接上流
+  （已有同一会话的流时不重连）；`POST /thinking` 在非 live 时本就 404，记下失败、认领后补一次，
+  免得「发送后才生效的推理档位」被吞。
+- **切地址重订阅只在本来就有流时做**：非 live 的 peek 会话不会因为换了条链路就顺手 spawn。
+- 纯函数单测：`PeekTest`（live 不挂提示 / 活 viewer 判只读 / 死指针降级 / 老服务端 / 坏入参 / `mode` 只认 `viewer` 字面量）。
+
 ## v0.27.3 — 2026-12-13（versionCode 53）
 
 **会话进度滑块设像素上限 / 一键回到最早 / 全量缓存体积门**

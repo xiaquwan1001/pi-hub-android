@@ -212,7 +212,12 @@ lane_c() {
   fi
   # --- lane C 追加（r13 C）：附件元数据随消息走完整链路（乐观气泡 → 回显升级 → 缓存 → 渲染） ---
   # C9：send() 的乐观气泡必须带附件元数据，且不再拼 📎 文本尾注（那是双渲染的第二个成因）
-  if grep -q 'rememberSentAttachments' "$VM" && grep -qE 'ChatMessage\(key, "user", body, attachments = ' "$VM"; then
+  # 判据只看**行为**（send 里那条乐观气泡带 `attachments = sentMeta`），不锁代码格式：
+  # 调用早就是多行写的，旧的单行正则 `ChatMessage\(key, "user", body, attachments = ` 会永远红（假红）。
+  # 注意 `set -o pipefail`：`awk | grep -q` 会因 grep 提前退出把 awk 打成 SIGPIPE(141) ⇒ 假红。
+  # 用 `grep -c`（读完整个输入）再比数。
+  send_opt_atts=$(awk '/fun send\(/,/^    }$/' "$VM" | grep -c 'attachments = sentMeta,' || true)
+  if grep -q 'rememberSentAttachments' "$VM" && [ "${send_opt_atts:-0}" -gt 0 ]; then
     pass "C9 乐观气泡带附件元数据、不再拼 📎 文本"
   else
     fail "C9 乐观气泡还是只带文本（无 attachments）或仍在拼 📎 尾注"

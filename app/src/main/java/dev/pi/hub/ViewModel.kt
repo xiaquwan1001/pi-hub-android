@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -310,6 +311,11 @@ data class UiState(
     val uiRequests: List<UiRequest> = emptyList(),
     /** 一次性提示（如「该请求已过期」），几秒后自动消失。 */
     val uiNotice: String? = null,
+    /**
+     * 输入区常驻的只读提示（peek-mode-r1，文案见 [peekState]）：「未运行 · 发送即启动」/
+     * 「桌面正在写 · 实时跟随（只读）」/「只读（另一处打开）· 发送即接管」。空串 = 不挂提示（会话自己就是写者）。
+     */
+    val peekNote: String = "",
     /** 点了折叠的 user 条目键（`entryId ?: 消息 key`，见 [collapseKeyOf]）；切会话/新建清空。 */
     val collapsedUserKeys: Set<String> = emptySet(),
     /** 本地已读时间戳（会话 id → epoch millis）：抽屉三态图标的「完成未读」绿点据此判定。 */
@@ -565,6 +571,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     @Volatile
     private var sseSession: SseSession? = null
+    /**
+     * 已经「发送即接管」过的会话 id（peek-mode-r1）：`prompt` 回 `claimed:true` 后本端就是写者，
+     * 不能在详情（peek）晚到时再把刚接上的流停掉。每次 [openSession] 重置。
+     */
+    @Volatile
+    private var claimedLive: String? = null
     /** 已答/已过期的 uiId：同一请求回放重新到达时幂等丢弃（SSE 回调在 IO 线程，需同步）。 */
     private val answeredUi = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
@@ -718,7 +730,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         connect(silent = silent)
         // 切链路后旧 SSE 死在新地址上（典型：校园网 ↔ Tailscale 自动选路）：
         // 按 since=lastSeq 重新订阅当前会话，不丢已经收到的行，也不要求用户重开会话。
-        _state.value.currentId?.let { startSse(it) }
+        // 本来就没有流（非 live 的 peek 会话）就不要在这里顺手连一次：/events 会 spawn。
+        if (sseSession != null) _state.value.currentId?.let { startSse(it) }
     }
 
     /* ---------------------------- 多地址（F1） ---------------------------- */
@@ -882,6 +895,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 currentId = null,
                 currentTitle = "",
                 messages = emptyList(),
+                peekNote = "",
                 streaming = false,
                 statusText = null,
                 error = null,
@@ -2276,6 +2290,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         stopSse()
         stopLeaseLoop()
+        // peek-mode-r1：「发送即接管」的标记属于上一个会话，打开新会话时清零
+        claimedLive = null
         clearUiRequests()
         resetPendingDeltas()
         lastSeq = 0L
@@ -2299,6 +2315,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 marks = emptyList(),
                 marksTruncated = false,
                 error = null,
+                peekNote = "",
                 showSettings = false,
                 activeCwd = cwd ?: it.activeCwd,
                 serverStats = null,
@@ -2326,6 +2343,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         olderKeyFloor = OLDER_KEY_BASE
         sentAttachments = emptyMap()
         viewModelScope.launch {
+            // peek-mode-r1：`/v1/sessions/:id` 与历史并行拿。「能不能连 /events」必须先定下来：
+            // 非 live 会话连 /events 会让 hub `requireLive()` spawn 一个 pi 并抢 owner —— 只想看一眼时
+            // 不该付这个代价（手机端因此被挤成 409 attached_read_only）。拿不到就当「不连」。
+            val peekDeferred = async(Dispatchers.IO) {
+                runCatching { ensureApi().sessionDetail(session.id) }.getOrNull()
+            }
             // ① 本地缓存先上屏：打开用过的会话不再先等一轮网络（用户在设置里关掉缓存就走老路径）
             if (_state.value.cacheEnabled) {
                 val cached = withContext(Dispatchers.IO) {
@@ -2370,7 +2393,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     warn("拉取最新内容失败，先显示本地缓存：${err.message ?: "未知错误"}")
                 }
             }
-            startSse(session.id)
+            // 历史落地后再落 peek 结论（切走了就不落）。期间如果用户已经「发送即接管」过
+            // （claimedLive = 本会话），就不要再把刚接上的流停掉：peek 只是打开那一刻的快照。
+            // `follow` = live 或活桌面写者（attach 零 spawn）：后者不能不发，否则看不到桌面在写的内容。
+            val peek = peekStateFrom(peekDeferred.await())
+            if (epoch != hostEpoch || _state.value.currentId != session.id) return@launch
+            if (claimedLive == session.id) return@launch
+            _state.update { it.copy(peekNote = peek.note) }
+            if (peek.follow) startSse(session.id) else stopSse()
         }
     }
 
@@ -2699,12 +2729,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         clearUiRequests()
         resetPendingDeltas()
         lastSeq = 0L
+        // peek-mode-r1：「发送即接管」标记与只读提示都属于上一个会话；新会话窗口两者都清零
+        claimedLive = null
         nextKey.set(1L)
         sessionRaw = ArrayList()
         olderKeyFloor = OLDER_KEY_BASE
         _state.update {
             it.copy(
                 currentId = null, currentTitle = "", messages = emptyList(),
+                peekNote = "",
                 streaming = false, statusText = null, error = null, loadingHistory = false,
                 historyFromCache = false, historyTruncated = false, loadingMoreHistory = false,
                 loadingOldest = false, scrollToOldestTick = 0, oldestOverGateNote = null,
@@ -2730,6 +2763,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         session?.call = null
         sseJob?.cancel()
         sseJob = null
+    }
+
+    /**
+     * 「发送即接管」（peek-mode-r1）：`prompt` 成功 ⇒ 本端是写者。收掉只读提示，没流就把流接上。
+     * 幂等：已经有同一会话的流时只收提示行，不重建连接（双流会让 seq 去重看到双源）。
+     */
+    private fun claimLive(id: String) {
+        claimedLive = id
+        if (_state.value.peekNote.isNotEmpty()) _state.update { it.copy(peekNote = "") }
+        if (sseSession?.id != id) startSse(id)
     }
 
     private fun startSse(id: String) {
@@ -3099,10 +3142,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     startSse(id)
                 }
-                withTimeoutOrNull(4000) { sseReady.await() }
+                // 没有流（非 live 的 peek 会话）就没必要等「流就绪」：那 4 s 只是白等，服务端没有要回的流。
+                if (sseSession != null) withTimeoutOrNull(4000) { sseReady.await() }
                 val level = _state.value.thinkingLevel
+                // `POST /thinking` 是写路径：非 live 会话会 404 not_live（peek 不该把它拉起来），
+                // 记下失败，等 prompt 真的把会话认领起来（claimed）再补一次。
+                var thinkingFailed = false
                 if (level.isNotBlank()) {
-                    withContext(Dispatchers.IO) { runCatching { apiNow.setThinking(id, level) } }
+                    thinkingFailed = withContext(Dispatchers.IO) {
+                        !runCatching { apiNow.setThinking(id, level) }.isSuccess
+                    }
                 }
                 val composed = composePrompt(apiNow, body, atts) { status ->
                     _state.update { it.copy(statusText = status) }
@@ -3120,6 +3169,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     return@launch
+                }
+                // peek-mode-r1：服务端回 `claimed:true` = 这条写已被接住（可能刚把活 viewer 指针 auto-upgrade 成
+                // owner）⇒ 本端从此是写者：收掉只读提示、接上流（已实时就不重连）。
+                claimLive(id)
+                if (thinkingFailed && level.isNotBlank()) {
+                    withContext(Dispatchers.IO) { runCatching { apiNow.setThinking(id, level) } }
                 }
                 _state.update { it.copy(statusText = "思考中…", serverOk = true) }
                 // C2（session-order-r1 §1.2）：自己发的消息被服务端接受 ⇒ 本会话必须立刻上浮。

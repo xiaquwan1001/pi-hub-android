@@ -1285,6 +1285,13 @@ class HubApi(@Volatile var cfg: HubConfig) {
         return QueueSnapshot(steering = strings("steering"), followUp = strings("followUp"))
     }
 
+    /**
+     * `GET /v1/sessions/:id`（peek-mode-r1）：打开会话前拿「能不能连 `/events`」的结论。
+     * 返回原始 JSON（`live` + 只增字段 `viewer`），解析与判定在 [peekState]（纯函数，单测）。
+     * 这是一个**只读**端点：服务端不会因为这次请求 spawn 任何进程。
+     */
+    fun sessionDetail(id: String): JSONObject = execute(req("/v1/sessions/$id"))
+
     /** `POST /v1/sessions/:id/lease`：只续服务端活动时间，绝不 spawn；live=false 表示已被回收。 */
     fun lease(id: String): LeaseState {
         val obj = execute(req("/v1/sessions/$id/lease", "POST", JSONObject()))

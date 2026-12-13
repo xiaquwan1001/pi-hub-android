@@ -28,6 +28,8 @@ internal val HOST_SCOPED_RESETS: List<String> = listOf(
     "workspaces = emptyList()",
     // 上一台在途的列表请求（P2-a：不清则抽屉永远转圈）
     "sessionsLoading = false",
+    // peek-mode-r1：只读提示是「上一台那份会话」的结论（切换主机后 session id 不再同一含义）
+    "peekNote = \"\"",
 )
 
 /** `fun selectHost(` 的函数体（切到下一个 4 空格缩进的顶层成员为止）；找不到返回 null。 */

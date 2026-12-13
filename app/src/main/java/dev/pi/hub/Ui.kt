@@ -1128,6 +1128,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         },
                         onAddFile = { filePicker.launch(arrayOf("*/*")) },
                         onRemoveAttachment = { vm.removeAttachment(it) },
+                        peekNote = st.peekNote,
                         onSend = {
                             val text = input
                             input = ""
@@ -3959,6 +3960,8 @@ private fun InputBar(
     onAddImage: () -> Unit,
     onAddFile: () -> Unit,
     onRemoveAttachment: (Long) -> Unit,
+    /** 输入区常驻只读提示（peek-mode-r1）：空串 = 不挂。文案由 [peekState] 给。 */
+    peekNote: String,
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -4019,6 +4022,18 @@ private fun InputBar(
         }
         // r13 composer-panel C-3：输入框上方的常驻 chip 行整行删除（上下文 / 推理 / 模型 / 插件），低频功能进「＋」面板；
         // 上下文占用不迁移（用户口径：已由回合结束的统计代替），用量面板仍可从抽屉进。
+        // peek-mode-r1：非 live 会话常驻一行「未运行 · 发送即启动」/「只读（另一处打开）· 发送即接管」。
+        // 只有这一行（不是 banner、不是弹窗）：它解释的是「为什么没有实时」与「发送会怎样」。
+        if (peekNote.isNotBlank()) {
+            Text(
+                peekNote,
+                fontSize = 11.sp,
+                color = c.secondary,
+                modifier = Modifier
+                    .padding(start = 8.dp, bottom = 6.dp)
+                    .semantics { contentDescription = "peek-note" },
+            )
+        }
         // C-1：模式键切换后弹几秒气泡解释（时长 = MODE_HINT_MS，状态在 InputBar 顶上）。
         modeHintSteer?.let { hintSteer ->
             ModeHintBubble(sendModeHint(hintSteer))
