@@ -944,3 +944,182 @@ tappable/caption` 全 0），`bottomNavInset()` 只会走「48dp 兜底」那一
 
 结论：R18-1…R18-4 真机 PASS；R18-5 诚实登记为未取证（不写 PASS）。App 崩溃日志 0 条（`logcat -b crash` 只有 uiautomator 自身
 `UiAutomationService … already registered` 的历史条目，与 App 无关）。
+
+## ADEV 补证：v0.28.1 / v0.30.0 / v0.31.0 三轮 UI 改动的真机取证（2026-12-13 20:18–20:40）
+
+> 目的：三份实现报告（`settings-dot-r1.md` / `subagent-panel-entry-r1.md` / `subagent-switch-r1.md`）都以「待真机」收尾，本节补真机证据。
+> 本轮**只取证、不改产品代码**。
+
+### 0 环境、安装与配对（读数）
+
+| 项 | 读数 |
+|---|---|
+| 设备 | 华为 ELS-AN00 `MDX5T20730009849`（1200×2640 / 530dpi），`adb -s` 独占，租约 `slots run pi-hub-android:adev --dev --`（每批结束自动释放，`dev-lease status` 末态「无占用」） |
+| APK | `gh release download v0.31.0 -R xiaquwan1001/pi-hub-android -p '*release.apk' -D /tmp/pi-hub-adev/` → `pi-hub-android-v0.31.0-release.apk` 11,914,325 B，sha256 `658ad4269204662c024adf8a061ea10fed6bd41cf90c86c08b230427e5ffe36f` |
+| 安装 | 首次 `install -r` **FAIL**：`INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package dev.pi.hub signatures do not match previously installed version`（设备上是 debug 签名 v0.28.0 code 54）。`adb uninstall dev.pi.hub` → `install -r` = `Success` |
+| 装后读数 | `dumpsys package dev.pi.hub` → `versionCode=58`、`versionName=0.31.0`，`flags=[HAS_CODE ALLOW_CLEAR_USER_DATA]`（非 debuggable = CI release 签名），`firstInstallTime=lastUpdateTime=2026-12-13 20:21:25` |
+| 连接的 hub | 隔离 hub `PI_HUB_CONFIG_DIR=/tmp/pi-hub-adev/cfg PI_HUB_PORT=6791 PI_HUB_HOST=127.0.0.1 node bin/pi-hub.mjs serve` + `adb -s … reverse tcp:6791 tcp:6791`；配对码 `POST /v1/pair/code` 生成，App 里地址 `http://127.0.0.1:6791` + 6 位码 → 已配对。**生产 hub 6768 全程只读、未配对、未重启** |
+| 卸载代价 | 旧 App 数据里 `baseUrl=http://127.0.0.1:45223`（history-reach 轮次的临时 hub，早已不在）⇒ 卸载无可用的历史状态；重装后重新配对到 6791 |
+| 取证目录 | `/tmp/pi-hub-ui-r3/r3-4x-*`、`r3-5x-*`（PNG + 同名 uiautomator XML） |
+
+自动取证的两个已知坑（下面读数要用到）：
+
+1. **配对/服务器设置页是 `FLAG_SECURE`** ⇒ 该两页 `screencap` 返回 rc=1 / 0 字节，证据只能用 `uiautomator dump` XML（与 `DEVICE-VERIFY-PAIRING.md` §2.11 同口径）。
+2. **＋ 面板是独立 popup 窗口，uiautomator 不暴露其子节点**（dump 17,416 B 里 0 个「子代理」，见 `r3-49b-panel.xml`）⇒ 面板内顺序/尾注用截图 `r3-49-panel.png` 判读，坐标按截图像素给。
+
+会话载体：`01a26f2d-29c5-70d3-bf7f-58add8b1f6b6`（cwd `/home/xuqianhui/src/kirin-tool-linux`，`/v1/subagents?agents=1` 有 `agents[]`），抽屉搜索 `kirin` → 工作区 `kirin-tool-linux` → 「全部会话（4）」第一条打开。
+
+---
+
+### 1 v0.28.1 · 设置标识化简（期望：状态点常驻 + ⋮ 直连设置 + 点状态点弹详情）
+
+#### 1.1 抽屉标题行 = 「Pi」+ 常驻三色点 + 最右 ⋮（无下拉菜单）
+
+`r3-44-drawer.png` / `r3-44-drawer.xml`（抽屉打开后 dump）：
+
+| 节点 | `content-desc` / `text` | bounds | 中心 |
+|---|---|---|---|
+| π 标 | `text="π"` | `[87,227][120,307]` | (103.5, 267) |
+| 标题 | `text="Pi"` | `[176,227][230,307]` | (203, 267) |
+| **状态点** | `content-desc="服务器状态"` | `[237,187][396,346]` | **(316.5, 266.5)**（40dp 热区） |
+| **⋮** | `content-desc="服务器设置"` | `[912,238][972,298]` | **(942, 268)** |
+
+- 状态点颜色：`r3-44-drawer.png` 在 (316,266) 取像素 = **RGB(74,222,128) 绿**（已连接且不在检查中口径）。
+- 旧形状的红点/绿点+⋮ 两项菜单**不存在**：dump 里没有任何 `DropdownMenu` 子节点，`服务器设置` 只作为 ⋮ 的 `contentDescription` 出现（这条正是 #9 断言的对象）。
+
+**PASS**（状态点常驻标题行、⋮ 在最右）。
+
+#### 1.2 点状态点 ⇒ 弹「服务器状态」详情（不是进设置）
+
+`adb -s … input tap 316 266` → `r3-45-status.png` / `r3-45-status.xml`：
+
+| 文本 | bounds |
+|---|---|
+| `服务器状态`（标题） | `[150,1001][545,1107]` |
+| `地址` / `http://127.0.0.1:6791` | `[150,1216][468,1283]` / `[468,1216][1050,1283]` |
+| `Token` / `无` | `[150,1306][468,1373]` / `[468,1306][1050,1373]` |
+| `最近错误` / `无` | `[150,1396][468,1463]` / `[468,1396][1050,1463]` |
+| `当前颜色` / `绿色：已连接，且不在检查中` | `[150,1486][468,1553]` / `[468,1486][1050,1553]` |
+| `关闭` | `[907,1679][1001,1746]` |
+
+**PASS**（点击弹详情，且颜色文案与点的绿色一致）。
+
+#### 1.3 点 ⋮ ⇒ **一次点击直接进设置页**（无菜单中转）
+
+`关闭` 后 `top tap 942 268` → `r3-46-settings.png` / `r3-46-settings.xml`：
+
+| 文本 | bounds |
+|---|---|
+| `设置`（页标题） | `[225,221][342,301]` |
+| `连接与配对` / `主机 / 地址 / 配对 / 令牌 / 重启与更新` | `[66,394][306,474]` / `[66,474][763,531]` |
+| `Pi Hub v0.31.0 (code 58)` | `[66,1196][541,1253]` |
+
+**PASS**（⋮ 单击落到设置页，中途无「服务器设置/服务器状态」两项菜单；版本行顺带核对为 0.31.0/58）。
+
+---
+
+### 2 v0.30.0 · 子代理入口搬进 ＋ 面板（期望：顶栏无胶囊、不被遮挡；面板有「子代理」行挨着「插件」）
+
+#### 2.1 会话详情顶栏没有「子代理 N 个」胶囊
+
+会话 `01a26f2d…`（该会话有 agents[]）打开后 `r3-47-chat.png` / `r3-47-chat.xml`：
+
+| 节点 | `content-desc` / `text` | bounds |
+|---|---|---|
+| 抽屉 | `会话列表` | `[53,201][133,281]` |
+| 标题 | `整理一下我们的分支相对于上游还有哪些可以pr的内容，最近上游合并了两个` | `[172,200][869,280]` |
+| AI 状态 | `正在回答…` | `[433,260][608,300]`（标题下一行，居中，未被覆盖） |
+| 自动朗读 | `自动朗读：关` | `[909,201][989,281]` |
+| 新对话 | `新对话` | `[1068,201][1148,281]` |
+
+- `grep -c '子代理' r3-47-chat.xml` = **0** ⇒ 顶栏体内没有胶囊文案（该会话确实有子代理，不是空态误判）。
+- 标题占用到 x=869，`正在回答…` 完整显示在两行布局里 ⇒ 老问题「胶囊遮挡标题/AI 状态」不复现。
+
+**PASS**。
+
+#### 2.2 点输入栏 ＋ ⇒ 面板里「子代理」行紧邻「插件」
+
+`＋` 节点 = `content-desc="扩展面板"`，dump bounds `[889,2468][1048,2486]`（被 app 窗口下沿 2486 裁切；截图里圆键圆心约 (1020,2520)）。`input tap 1020 2520` 后补点 `968 2477` 打开面板，`r3-49-panel.png`：
+
+面板行自上而下（截图像素 y）：`图片`(~1325) → `文件`(~1470) → `用量`(~1615) → `排队`(~1760，尾注 `无`) → `推理强度`(~1905，关/低/**中**/高) → `模型`(~2080，尾注 `ustc-dsf`) → **`子代理`(~2200，尾注 `4 个（在跑 2）`）** → **`插件`(~2330，最后一项)**；＋ 圆键变 ✕。
+
+- 顺序 = `图片/文件/用量/排队/推理强度/模型/子代理/插件`，与 `composerPanelItems()` 及 `check-ui.sh #50` 一致；「子代理」紧跟「插件」且「插件」收尾。
+- 尾注只写 `N 个（在跑 k）`，行标签不重复「子代理」。
+- 取证口径说明：面板是 popup 窗口，uiautomator 不暴露子节点（见 §0 坑 2），因此本条以截图为证；行序与尾注均可在 `r3-49-panel.png` 直接读。
+
+**PASS**。
+
+---
+
+### 3 v0.31.0 · 子代理视图内切换（期望：列表 + 正文同屏；点另一行就地换正文且不回父会话）
+
+#### 3.1 点面板「子代理」行 ⇒ 收起面板、打开子代理列表
+
+`r3-50-subagent-view.png` / `r3-50-subagent-view.xml`：
+
+| 节点 | bounds |
+|---|---|
+| `关闭子代理列表`（X） | `[53,201][133,281]` |
+| `子代理`（页标题） | `[518,160][683,240]` |
+| `子代理 3 个（在跑 0）` | `[424,240][776,320]` |
+| `刷新子代理` | `[1068,201][1148,281]` |
+| 行 1 `lane D: dload sentinel PR` / `已完成 · worker · 2 步` | `[67,380][630,460]`（`content-desc="子代理 lane D: dload sentinel PR"`） |
+| 行 2 `lane C: sparse block-sum PR` / `已完成 · worker · 1 步` | `[67,615][705,695]` |
+| 行 3 `lane A: rescue chip resolver PR` / `失败 · worker · 2 步` | `[67,850][759,930]` |
+
+这是 v0.30.0 规格里「面板行 = 点开既有列表」的那一层（不是 v0.31.0 的切换视图）；比任务描述多一跳，**与实现报告 `subagent-panel-entry-r1.md` ② 的接线一致**，不算 FAIL。
+
+#### 3.2 点列表行 ⇒ 子代理视图（页头 + 列表 + 正文同屏）
+
+`tap 300 420`（行 1）→ `r3-51-subagent-child.png` / `r3-51-subagent-child.xml`：
+
+| 元素 | 读数 |
+|---|---|
+| 返回 | `content-desc="返回父会话"` `[53,201][133,281]` |
+| 页头标题 | `子代理 · lane D: dload sentinel PR` `[172,160][930,240]` |
+| 页头 meta | `已完成 · worker · 2 步` `[369,240][734,320]` |
+| steer 缝 | `content-desc="steer：服务端未接线"` `[930,154][1187,326]`，内层 `steer` / `服务端未接线` |
+| 只读提示行 | `只读：子代理会话` `[40,346][1160,426]` |
+| 列表（LazyRow） | `lane D…` `[33,466][590,612]`（选中：左缘 3dp 主色竖条）、`lane C…` `[610,466][1167,612]`、`lane A…` `[1187,466][1200,612]`（右侧只露 13px，可横滑） |
+| 正文 | `用户` `[40,659][111,739]` + `Task: 你在 lane D（worktree …/kt-pr-d …）` |
+
+标题/meta/只读提示/列表/正文全在同一条纵向流里，**没有覆盖层** ⇒ 页头不被列表遮挡。
+
+#### 3.3 点第二行 ⇒ 正文就地换、不回父会话
+
+`tap 880 530`（lane C 行中心）→ `r3-52-subagent-switch-c.png` / `r3-52-subagent-switch-c.xml`：
+
+| 口径 | 切换前（lane D） | 切换后（lane C） |
+|---|---|---|
+| 页头 label | `子代理 · lane D: dload sentinel PR` | **`子代理 · lane C: sparse block-sum PR`** |
+| 页头 meta | `已完成 · worker · 2 步` | **`已完成 · worker · 1 步`** |
+| 正文首句 | `Task: 你在 lane D …` | **`Task: 你在 lane C（worktree …/kt-pr-c，分支 pr/next-sparse-block-sum…）`** |
+| 选中行 | lane D（左缘主色竖条） | lane C（蓝色竖条 + `surfaceVariant` 底，截图可见） |
+| 父会话输入栏 | — | **`扩展面板` / `输入栏动作列` 均不在 dump ⇒ 没有回父会话** |
+
+#### 3.4 再点回第一行 ⇒ 切回（可逆）
+
+`tap 300 530` → `r3-53-subagent-switch-back-d.png` / `r3-53-subagent-switch-back-d.xml`：页头 `子代理 · lane D: dload sentinel PR`、meta `已完成 · worker · 2 步`、正文 `Task: 你在 lane D`；`扩展面板` 仍不在 dump。
+
+三条切换的正文首句如实取到：`r3-51`=lane D / `r3-52`=lane C / `r3-53`=lane D。
+
+**PASS**（a→b→a 就地切换，页头/正文跟着换，全程留在子代理视图）。
+
+---
+
+### 4 结论与遗留（只登记，不改代码）
+
+| 轮次 | 判据 | 结论 |
+|---|---|---|
+| v0.28.1 | 状态点常驻「Pi」右侧 · 点它弹「服务器状态」 · ⋮ 一次点击直进设置 | **真机 PASS** |
+| v0.30.0 | 详情顶栏无「子代理 N 个」胶囊（标题/AI 状态不被遮挡）· ＋ 面板有「子代理」行且紧邻「插件」 | **真机 PASS** |
+| v0.31.0 | 子代理视图列表 + 正文同屏 · 点另一行就地换正文 · 不出现父会话输入栏 · 可切回 | **真机 PASS** |
+
+**真机三态 PASS。**
+
+观察项（不是本轮判据，未改代码）：
+
+- 子代理计数存在快照时差：面板尾注 `4 个（在跑 2）`（`r3-49-panel.png`）→ 列表页 `3 个（在跑 0）`（`r3-50`）→ 服务端同一会话此刻 `/v1/subagents` = `total 5 / active 2`（`final review 4 upstream PR lanes` ×2 后起的 run）。三个数字来自不同轮询快照，不是同一时刻的互相矛盾。
+- ＋ 圆键的 uiautomator bounds 被 app 窗口下沿（`dumpsys window displays`：`app=1200x2486`）裁成 18px 高（`[889,2468][1048,2486]`），视觉圆心约 (1020,2520)；按 dump bounds 点可稳定打开面板。
+- 装载后 App 配对到临时 hub `127.0.0.1:6791`（取证结束该 6791 进程已停），设备当前没有连生产 6768；需要真机日常用时按 `DEVICE-VERIFY-PAIRING.md` 重新对 6768 配对。
+
