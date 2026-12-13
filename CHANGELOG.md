@@ -5,6 +5,20 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.27.2 — 2026-12-13（versionCode 52）
+
+**修回归：切主机后抽屉还挂着上一台的会话列表**
+
+- 用户 2026-12-13 报告：「不同主机的会话列表缓存没有分开？我依然能看到不同主机的内容」。
+- 根因：`selectHost()` 清了当前会话（`currentId`/`messages`/`cwd`/草稿附件键），但**漏了抽屉列表本身**
+  —— `sessions`、`sessionOrder`、`recentlyAdded`、`sessionsTotal`、`sessionsFull`、`serverWorkspaces`、
+  `workspaces` 都还是上一台的值。新主机没配对/连不上时 `refreshSessions()` 早退或失败，旧行就一直可见
+  （host-settings-r1 G8 只把**历史缓存**按主机分了目录，列表状态漏了）。
+- 修法：`selectHost()` 一并归零上述字段，并把列表轮询节流时间戳清零（新主机不能因为上一台 5 s 内刚
+  拉过就跳过首拉）。字段清单抽成纯数据 `HOST_SCOPED_RESETS`（`HostSwitch.kt`），配 `HostSwitchTest`
+  用真实 `ViewModel.kt` 做阳性样本、逐条「删掉必红」做阴性控制（否则这条判据是空转）。
+- 历史缓存（`SessionCache`）本来就是按 `cacheHostDirName(hostId)` 分目录的，不受影响。
+
 ## v0.27.1 — 2026-12-12（versionCode 51）
 
 **修复 CI 偶发假红：`TlsTrustTest` 用 base64 首字符做大小写反例**

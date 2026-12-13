@@ -844,6 +844,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         nextKey.set(1L)
         sessionRaw = ArrayList()
         olderKeyFloor = OLDER_KEY_BASE
+        // 列表轮询的节流时间戳也归零：新主机是「全部没见过」，不能因为上一台 5 s 内刚拉过就跳过首拉。
+        lastSessionsFetchAt = 0L
+        lastQuietFullFetchAt = 0L
         _state.update {
             it.copy(
                 activeHostId = id,
@@ -867,6 +870,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 上一台的在途列表从这一代起作废（P2-a）：新主机的刷新由下面 refreshSessions 起，
                 // 没有令牌时它会早退，这里必须显式归位，否则抽屉永远转圈。
                 sessionsLoading = false,
+                // 抽屉列表本身也是主机派生的（G8 漏项，v0.27.2 修）：不清的话，切到没配对/连不上的
+                // 主机时 `refreshSessions` 早退或失败，上一台的会话行会一直挂在抽屉里（用户实测
+                // 「依然能看到不同主机的内容」）。清单与判据在 `HostSwitch.kt#HOST_SCOPED_RESETS`。
+                sessions = emptyList(),
+                sessionOrder = SessionOrderState(),
+                recentlyAdded = emptyMap(),
+                sessionsTotal = 0,
+                sessionsFull = false,
+                serverWorkspaces = emptyList(),
+                workspaces = emptyList(),
                 loadingHistory = false,
                 historyFromCache = false,
                 historyTruncated = false,

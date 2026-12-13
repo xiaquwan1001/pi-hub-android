@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 42853b9d66f8989b9631dc17ecfa27a172a306e4257d876ecfd410b32eed7ba9）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 23e3d989705dfa9ac4c13160e5c750fe460279e13b8eff394d80aa7e7f8c7cbc）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -64,7 +64,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（98 条）。 */
+    /** 契约 errors[].code（99 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -134,6 +134,7 @@ object ProtocolGenerated {
         "prompt_rejected",
         "queue_rewrite_failed",
         "rate_limited",
+        "read_only_session",
         "replay",
         "same_session",
         "self_update_disabled",

@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "42853b9d66f8989b9631dc17ecfa27a172a306e4257d876ecfd410b32eed7ba9",
+  "sha256": "23e3d989705dfa9ac4c13160e5c750fe460279e13b8eff394d80aa7e7f8c7cbc",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -575,6 +575,14 @@
       "body": {
         "error": "请求过于频繁",
         "code": "rate_limited"
+      }
+    },
+    {
+      "path": "errors/read_only_session.json",
+      "http": 409,
+      "body": {
+        "error": "session 01a26a7b-4bbf-756e-9a59-8a0bd372b2c8 is a read-only subagent session",
+        "code": "read_only_session"
       }
     },
     {
