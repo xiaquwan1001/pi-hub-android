@@ -942,7 +942,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     var searchVisible by remember { mutableStateOf(false) }
     var showAddWorkspace by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
-    var showExtensionsSheet by remember { mutableStateOf(false) }
+    var showPluginSheet by remember { mutableStateOf(false) }
     // #3：会话长按 / 工作区长按 / 工作区 ⋮ 共用一个动作浮层，目标只记在这里。
     var sheetTarget by remember { mutableStateOf<ActionSheetTarget?>(null) }
     // 会话长按菜单「重命名」需要一个文本输入框；记住目标，对话框与浮层分开渲染。
@@ -1112,13 +1112,13 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                             vm.refreshExtensions()
                             showModelSheet = true
                         },
-                        onOpenExtensions = {
-                            vm.refreshExtensions()
-                            showExtensionsSheet = true
-                        },
+                        // dispatch-r5 A1：面板「插件」行只列本会话可做的事（插件注入的斜杠命令 + 指路），
+                        // 全局三段在 设置 → 插件，所以这里不再拉 /v1/plugins。
+                        onOpenPlugins = { showPluginSheet = true },
                         onOpenUsage = { vm.showUsage() },
                         subagentBadge = st.subagentBadge,
-                        onOpenSubagents = { vm.openSubagentList() },
+                        // dispatch-r5 A1：一步直达 —— 有子会话就直接进只读页，空/坏清单才开列表覆盖层。
+                        onOpenSubagents = { vm.openSubagents() },
                         queueSteering = st.queueSteering,
                         queueFollowUp = st.queueFollowUp,
                         onQueueRemove = { kind, index -> vm.queueRemove(kind, index) },
@@ -1432,12 +1432,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             onDismiss = { showModelSheet = false },
         )
     }
-    if (showExtensionsSheet) {
-        ExtensionsSheet(
-            plugins = st.plugins,
-            pluginsError = st.pluginsError,
-            fallbackCommands = st.commands.filter { it.source == "extension" },
-            onDismiss = { showExtensionsSheet = false },
+    if (showPluginSheet) {
+        ComposerPluginSheet(
+            extensionCommands = st.commands.filter { it.source == "extension" },
+            onDismiss = { showPluginSheet = false },
         )
     }
 
@@ -1872,14 +1870,16 @@ private fun ModelSheet(
 }
 
 /**
- * 插件弹层（PLAN §3 / 需求 5）：三段只读语义——主机已安装 / 本机 hub 已加载 / 客户端接入点。
- * 空 host 与空 hub 分别给准确文案（旧版一律「没有加载任何插件」是「no extension」误报的来源）。
+ * 「＋」面板「插件」弹层（dispatch-r5 lane A1 / DUAL-CLIENT-ALIGN #A2）：**只**列本会话可做的事 ——
+ * 插件注入的斜杠命令 + 一句指路（[COMPOSER_PLUGIN_HINT]）。
+ *
+ * 全局三段（主机已安装 / hub 已加载 / 客户端接入点）已搬去设置 → 插件（`PluginsSettingsPage`）：
+ * 那是全局主机状态、不是本会话内容，从会话级「＋」入口看是错位（用户 2026-12-13 17:58 口径）。
+ * 段序由纯函数 [composerPluginEntryItems] 决定（正负样本见 `ComposerPanelTest`）。
  */
 @Composable
-private fun ExtensionsSheet(
-    plugins: PluginsInfo?,
-    pluginsError: String?,
-    fallbackCommands: List<SlashCommand>,
+private fun ComposerPluginSheet(
+    extensionCommands: List<SlashCommand>,
     onDismiss: () -> Unit,
 ) {
     val c = LocalPiColors.current
@@ -1888,14 +1888,11 @@ private fun ExtensionsSheet(
         title = { Text("插件") },
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
-                when {
-                    // 错误优先：拉取失败时绝不能接着显示上一次的旧列表（A4 P0-4）。
-                    pluginsError != null -> {
-                        Text(pluginsError, fontSize = 13.sp, color = c.danger)
-                        if (fallbackCommands.isNotEmpty()) {
-                            Spacer(Modifier.height(10.dp))
-                            Text("可用插件命令", fontSize = 11.sp, color = c.secondary)
-                            fallbackCommands.forEach { cmd ->
+                composerPluginEntryItems(extensionCommands.size).forEach { segment ->
+                    when (segment) {
+                        COMPOSER_PLUGIN_SEGMENT_COMMANDS -> {
+                            Text("本会话可用的插件命令", fontSize = 11.sp, color = c.secondary)
+                            extensionCommands.forEach { cmd ->
                                 Text(
                                     "/" + cmd.name,
                                     fontSize = 13.sp,
@@ -1906,22 +1903,14 @@ private fun ExtensionsSheet(
                                 )
                             }
                             Spacer(Modifier.height(6.dp))
-                            Text(
-                                "来源：/v1/commands（旧服务端无 /v1/extensions）",
-                                fontSize = 11.sp,
-                                color = c.secondary,
-                            )
+                            Text("来源：/v1/commands（插件注入的斜杠命令）", fontSize = 10.sp, color = c.secondary)
                         }
-                    }
-                    plugins != null -> PluginsBody(plugins)
-                    else -> {
-                        Text("加载中…", fontSize = 13.sp, color = c.secondary)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "如果一直没出来，试试关掉重开插件面板。",
-                            fontSize = 11.sp,
+                        COMPOSER_PLUGIN_SEGMENT_EMPTY -> Text(
+                            "本会话没有插件注入的斜杠命令。",
+                            fontSize = 12.sp,
                             color = c.secondary,
                         )
+                        else -> Text(COMPOSER_PLUGIN_HINT, fontSize = 11.sp, color = c.secondary)
                     }
                 }
             }
@@ -1932,140 +1921,6 @@ private fun ExtensionsSheet(
     )
 }
 
-/** 插件弹层三段的正文（与 [ExtensionsSheet] 拆开，避免一个 when 里接 80 行 UI）。 */
-@Composable
-private fun PluginsBody(info: PluginsInfo) {
-    val c = LocalPiColors.current
-    // 旧服务端（无 /v1/plugins）必须显式标注，否则用户会误以为「主机上一个插件都没装」
-    if (info.legacy) {
-        Text(
-            "旧服务端：没有 /v1/plugins，主机侧插件无法浏览（只能看 hub 已加载）。",
-            fontSize = 11.sp,
-            color = c.warn,
-        )
-        Spacer(Modifier.height(8.dp))
-    }
-
-    /* ---- ① 主机已安装（只读） ---- */
-    PluginSectionTitle("主机已安装（只读）")
-    val host = info.host
-    if (info.legacy) {
-        Text("未知（旧服务端）", fontSize = 12.sp, color = c.secondary)
-    } else if (host.total == 0) {
-        Text("主机未配置 pi 包或扩展（~/.pi/agent 下没有 settings 包/npm 包/本地包）。", fontSize = 12.sp, color = c.secondary)
-    } else {
-        host.agentDir?.let {
-            Text(
-                "目录 " + pathDisplayLabel(it, LocalPiHome.current),
-                fontSize = 10.sp,
-                color = c.secondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(4.dp))
-        }
-        (host.settingsPackages + host.extensions + host.npmPackages + host.localPackages).forEach { e ->
-            PluginRow(name = e.name, kind = e.kind, detail = e.detail, bad = !e.exists)
-        }
-        if (host.truncated) {
-            Spacer(Modifier.height(4.dp))
-            Text("列表过长，只显示前 200 条。", fontSize = 11.sp, color = c.secondary)
-        }
-    }
-    if (host.errors.isNotEmpty()) {
-        Spacer(Modifier.height(6.dp))
-        Text("读取失败 ${host.errors.size} 项：", fontSize = 11.sp, color = c.danger)
-        host.errors.take(3).forEach {
-            Text(it, fontSize = 11.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-    }
-
-    Spacer(Modifier.height(12.dp))
-
-    /* ---- ② 本机 hub 已加载 ---- */
-    PluginSectionTitle("本机 hub 已加载")
-    val hub = info.hub
-    if (hub.extensions.isEmpty()) {
-        Text(
-            "hub 没加载任何扩展（启动参数里没有 -e）；这不等于主机上没装插件。",
-            fontSize = 12.sp,
-            color = c.secondary,
-        )
-    } else {
-        hub.extensions.forEach { ext ->
-            PluginRow(name = ext.name, kind = if (ext.ok) "已加载" else "加载失败", detail = ext.path, bad = !ext.ok)
-            ext.error?.let {
-                Text("  $it", fontSize = 10.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-    if (hub.extras.isNotEmpty()) {
-        Spacer(Modifier.height(4.dp))
-        Text("启动参数：" + hub.extras.joinToString(", "), fontSize = 11.sp, color = c.secondary)
-    }
-    if (hub.source.isNotBlank()) {
-        Text("来源：${hub.source}", fontSize = 11.sp, color = c.secondary)
-    }
-
-    Spacer(Modifier.height(12.dp))
-
-    /* ---- ③ 客户端接入点 ---- */
-    PluginSectionTitle("客户端接入点")
-    if (info.clientIntegrationPoints.isEmpty()) {
-        Text(
-            if (info.legacy) "未知（旧服务端）" else "服务端未声明接入点。",
-            fontSize = 12.sp,
-            color = c.secondary,
-        )
-    } else {
-        info.clientIntegrationPoints.forEach { p ->
-            PluginRow(name = p.name, kind = "只读", detail = p.source, bad = false)
-        }
-        Spacer(Modifier.height(4.dp))
-        Text("接入点是客户端这边已接的扩展能力，不是主机上已装的插件。", fontSize = 10.sp, color = c.secondary)
-    }
-}
-
-@Composable
-private fun PluginSectionTitle(text: String) {
-    val c = LocalPiColors.current
-    Text(
-        text,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        color = c.primary,
-        modifier = Modifier.padding(bottom = 4.dp),
-    )
-}
-
-@Composable
-private fun PluginRow(name: String, kind: String, detail: String?, bad: Boolean) {
-    val c = LocalPiColors.current
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(if (bad) c.danger else c.success))
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    name,
-                    fontSize = 13.sp,
-                    color = c.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(kind, fontSize = 10.sp, color = c.secondary)
-            }
-            if (!detail.isNullOrBlank()) {
-                Text(detail, fontSize = 10.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
 
 @Composable
 private fun Suggestion(text: String, onClick: () -> Unit) {
@@ -3977,7 +3832,7 @@ private fun InputBar(
     onSelectThinking: (String) -> Unit,
     currentModel: String?,
     onOpenModelSheet: () -> Unit,
-    onOpenExtensions: () -> Unit,
+    onOpenPlugins: () -> Unit,
     onOpenUsage: () -> Unit,
     /**
      * 子代理徽标文案（dispatch-r2 lane A1，`子代理 N 个（在跑 k）`；空串 = 本会话没有子代理）。
@@ -4095,9 +3950,9 @@ private fun InputBar(
                     panelExpanded = false
                     onOpenModelSheet()
                 },
-                onOpenExtensions = {
+                onOpenPlugins = {
                     panelExpanded = false
-                    onOpenExtensions()
+                    onOpenPlugins()
                 },
                 onOpenUsage = {
                     panelExpanded = false
@@ -4374,7 +4229,7 @@ private fun ComposerPanel(
     onAddFile: () -> Unit,
     onSelectThinking: (String) -> Unit,
     onOpenModelSheet: () -> Unit,
-    onOpenExtensions: () -> Unit,
+    onOpenPlugins: () -> Unit,
     onOpenUsage: () -> Unit,
     subagentBadge: String,
     onOpenSubagents: () -> Unit,
@@ -4431,7 +4286,7 @@ private fun ComposerPanel(
                     trailing = composerSubagentTrailing(subagentBadge),
                     onClick = onOpenSubagents,
                 )
-                else -> ComposerPanelRow(Icons.Outlined.Build, item, onClick = onOpenExtensions)
+                else -> ComposerPanelRow(Icons.Outlined.Build, item, onClick = onOpenPlugins)
             }
         }
     }

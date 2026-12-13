@@ -166,6 +166,35 @@ fun subagentPollIntervalMs(attached: Boolean, alive: Boolean): Long? =
 fun subagentHistorySignature(raw: List<String>): String =
     if (raw.isEmpty()) "0:" else "${raw.size}:${raw.last()}"
 
+/** 「＋」面板「子代理」行的去向：直接看只读会话页（`view`）或先开列表覆盖层（`list`）。 */
+const val SUBAGENT_ENTRY_VIEW = "view"
+const val SUBAGENT_ENTRY_LIST = "list"
+
+/** [subagentEntryPlan] 的返回：`mode` = [SUBAGENT_ENTRY_VIEW] 时 [runId] 非空。 */
+data class SubagentEntryPlan(val mode: String, val runId: String = "")
+
+/**
+ * 「＋」面板「子代理」点下去往哪里走（dispatch-r5 lane A1，`TODO-2026-12-13 §0t`）：
+ * 有能打开的 run ⇒ 直接进只读会话页（[SUBAGENT_ENTRY_VIEW]），一个都没有 ⇒ 列表覆盖层（[SUBAGENT_ENTRY_LIST]，
+ * 空态/旧服务端仍看得见）。省掉「先开列表再多点一次」那一跳。
+ *
+ * 「最新」= **清单顺序**：服务端按 `compareAgents` 排（`alive` 优先 + 最近活动降序 + runId 定序），
+ * 所以「第一条 childSessionId 非空的 alive」就是最新在跑的；没有 alive 时取「第一条 childSessionId 非空的」。
+ * `childSessionId` 为空的 run（服务端解析不到子会话文件）不可点，直接跳过。
+ * 入参 `null` / 空清单 / 字段坏 ⇒ 一律 [SUBAGENT_ENTRY_LIST]，不抛。
+ */
+fun subagentEntryPlan(runs: List<SubagentRun>?): SubagentEntryPlan {
+    val openable = runs.orEmpty().filter { run ->
+        run.runId.isNotBlank() && !run.childSessionId.isNullOrBlank()
+    }
+    val target = openable.firstOrNull { it.alive } ?: openable.firstOrNull()
+    return if (target == null) {
+        SubagentEntryPlan(SUBAGENT_ENTRY_LIST)
+    } else {
+        SubagentEntryPlan(SUBAGENT_ENTRY_VIEW, target.runId)
+    }
+}
+
 // ---------- dispatch-r4 lane A3：子代理视图内 a→b 就地切换 ----------
 
 /**

@@ -32,6 +32,34 @@ fun composerPanelItems(): List<String> =
 fun composerSubagentTrailing(badge: String): String? =
     badge.removePrefix("子代理 ").trim().takeIf { it.isNotEmpty() && it != "子代理" }
 
+// ---------- dispatch-r5 lane A1 / DUAL-CLIENT-ALIGN #A2：「＋」面板「插件」行只留本会话可做的事 ----------
+
+/** 面板「插件」弹层的指路句：全局插件信息（主机已安装 / hub 已加载 / 客户端接入点）在设置页。 */
+const val COMPOSER_PLUGIN_HINT = "全局安装/加载的插件在：设置 → 插件"
+
+/** 弹层正文段：插件注入的斜杠命令。 */
+const val COMPOSER_PLUGIN_SEGMENT_COMMANDS = "commands"
+
+/** 弹层正文段：本会话没有插件注入命令时的空态。 */
+const val COMPOSER_PLUGIN_SEGMENT_EMPTY = "empty"
+
+/** 弹层正文段：指路句（[COMPOSER_PLUGIN_HINT]）。 */
+const val COMPOSER_PLUGIN_SEGMENT_HINT = "hint"
+
+/**
+ * 「＋」面板「插件」弹层的正文段（顺序即展示顺序）：**只**有本会话/本客户端可做的事 ——
+ * 插件注入的斜杠命令（`/v1/commands` 里 `source == "extension"` 的那些）+ 一句指路。
+ *
+ * 主机已安装 / hub 已加载 / 客户端接入点是**全局**信息，已搬去 设置 → 插件（用户 2026-12-13 17:58
+ * 口径：会话级入口不该列出全局主机安装/生效的插件）⇒ 返回值里永远不出现 `host`/`hub`/`clients`。
+ */
+fun composerPluginEntryItems(extensionCommandCount: Int): List<String> =
+    if (extensionCommandCount > 0) {
+        listOf(COMPOSER_PLUGIN_SEGMENT_COMMANDS, COMPOSER_PLUGIN_SEGMENT_HINT)
+    } else {
+        listOf(COMPOSER_PLUGIN_SEGMENT_EMPTY, COMPOSER_PLUGIN_SEGMENT_HINT)
+    }
+
 /** 模式键切换后的气泡文案（两态）：[steer] = true 表示本轮插队（steer），false 表示排队（followUp）。 */
 fun sendModeHint(steer: Boolean): String =
     if (steer) "已切到「插队」：这句话马上加进这一轮" else "已切到「排队」：等这一轮说完再发"

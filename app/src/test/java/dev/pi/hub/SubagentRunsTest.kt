@@ -230,6 +230,84 @@ class SubagentRunsTest {
         assertEquals("{\"text\":\"a\\\"b\\nc\\\\d\"}", plan.body)
     }
 
+
+    // ---------- dispatch-r5 lane A1：「＋」面板「子代理」一步直达（TODO-2026-12-13 §0t） ----------
+
+    @Test
+    fun `一步直达：有 alive 行就去最新那条（清单顺序 = 服务端 alive 优先 + 最近活动降序）`() {
+        // 服务端 compareAgents：alive 在前、组内最近活动降序 ⇒ 第一条 alive = 最新在跑的。
+        val plan = subagentEntryPlan(
+            listOf(
+                run(runId = "a", childSessionId = "child-a", alive = true),
+                run(runId = "b", childSessionId = "child-b", alive = true),
+                run(runId = "c", childSessionId = "child-c", alive = false),
+            )
+        )
+        assertEquals(SUBAGENT_ENTRY_VIEW, plan.mode)
+        assertEquals("a", plan.runId)
+    }
+
+    @Test
+    fun `一步直达：没有 alive 就取最新一条已完成`() {
+        val plan = subagentEntryPlan(
+            listOf(
+                run(runId = "a", childSessionId = "child-a", alive = false),
+                run(runId = "b", childSessionId = "child-b", alive = false),
+            )
+        )
+        assertEquals(SUBAGENT_ENTRY_VIEW, plan.mode)
+        assertEquals("a", plan.runId)
+    }
+
+    @Test
+    fun `一步直达：childSessionId 为空的行跳过（不可点的不许当入口）`() {
+        val plan = subagentEntryPlan(
+            listOf(
+                run(runId = "nochild", childSessionId = null, alive = true),
+                run(runId = "b", childSessionId = "child-b", alive = false),
+            )
+        )
+        assertEquals(SUBAGENT_ENTRY_VIEW, plan.mode)
+        // 第 0 行虽然 alive，但子会话没落盘 ⇒ 不可点；退到第一条可打开的。
+        assertEquals("b", plan.runId)
+        // alive 但子会话缺失、且没有别的可开行 ⇒ 只能看列表空态。
+        assertEquals(SUBAGENT_ENTRY_LIST, subagentEntryPlan(listOf(run(runId = "x", childSessionId = null))).mode)
+    }
+
+    @Test
+    fun `一步直达：全空与旧服务端无 agents 都给列表`() {
+        assertEquals(SUBAGENT_ENTRY_LIST, subagentEntryPlan(emptyList()).mode)
+        assertEquals("", subagentEntryPlan(emptyList()).runId)
+        // 旧服务端没有 agents[] ⇒ 调用方拿到的是空表（null 也当空表）。
+        assertEquals(SUBAGENT_ENTRY_LIST, subagentEntryPlan(null).mode)
+    }
+
+    @Test
+    fun `一步直达：runId 空白的行不算可打开`() {
+        val plan = subagentEntryPlan(
+            listOf(
+                run(runId = "", childSessionId = "child-orphan", alive = true),
+                run(runId = "  ", childSessionId = "child-orphan2", alive = true),
+            )
+        )
+        assertEquals(SUBAGENT_ENTRY_LIST, plan.mode)
+    }
+
+    @Test
+    fun `一步直达：坏入参不抛`() {
+        val bad = subagentRowOf(null, null, null, null, null, null, null)
+        val plan = subagentEntryPlan(listOf(bad))
+        assertEquals(SUBAGENT_ENTRY_LIST, plan.mode)
+        assertEquals("", plan.runId)
+    }
+
+    @Test
+    fun `一步直达：单条可打开的行直接进视图`() {
+        val plan = subagentEntryPlan(listOf(run(runId = "only", childSessionId = "child-only")))
+        assertEquals(SUBAGENT_ENTRY_VIEW, plan.mode)
+        assertEquals("only", plan.runId)
+    }
+
     /**
      * 切换仿真（dispatch-r4 §4 机检口径的 JVM 版）：把 VM `showSubagentChild` 里那三件可观测的事
      * （`stopSubagentPoll()` / `subagentViewToken = token` / 起**一条**新循环）搬成一个计数器，

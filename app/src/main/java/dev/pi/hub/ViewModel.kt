@@ -2440,20 +2440,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshSubagentRuns() {
         val id = _state.value.currentId ?: return
         val epoch = hostEpoch
-        viewModelScope.launch {
-            val runs = withContext(Dispatchers.IO) {
-                runCatching { ensureApi().subagents(id) }.getOrDefault(emptyList())
-            }
-            if (epoch != hostEpoch || _state.value.currentId != id) return@launch
-            _state.update { it.copy(subagentRuns = runs, subagentBadge = subagentBadgeText(runs)) }
-        }
+        viewModelScope.launch { fetchSubagentRuns(id, epoch) }
     }
 
-    /** 打开子代理列表面板（全屏覆盖层）：打开时再补拉一次清单，面板里的状态是活的。 */
-    fun openSubagentList() {
-        if (_state.value.currentId == null) return
-        _state.update { it.copy(subagentListOpen = true) }
-        refreshSubagentRuns()
+    /**
+     * 拉一次清单并落进 state（[refreshSubagentRuns] 与 [openSubagents] 共用同一条路）。
+     *
+     * 失败 / 旧服务端没有 `agents[]` ⇒ 空表（徽标隐藏）；世代或会话换了 ⇒ `null`（**不写**状态，
+     * 别把 A 会话的清单盖到 B 上）。
+     */
+    private suspend fun fetchSubagentRuns(id: String, epoch: Int): List<SubagentRun>? {
+        val runs = withContext(Dispatchers.IO) {
+            runCatching { ensureApi().subagents(id) }.getOrDefault(emptyList())
+        }
+        if (epoch != hostEpoch || _state.value.currentId != id) return null
+        _state.update { it.copy(subagentRuns = runs, subagentBadge = subagentBadgeText(runs)) }
+        return runs
+    }
+
+    /**
+     * 「＋」面板「子代理」行的入口（dispatch-r5 lane A1，`TODO-2026-12-13 §0t`）：**一步直达**。
+     *
+     * 先补拉一次清单（面板里的状态是活的），再按 [subagentEntryPlan] 走：有能打开的 run ⇒ 直接进只读
+     * 会话页（复用 [openSubagentSession]，不新开第二条轮询）；一个都没有（空表 / 旧服务端 / 子会话未落盘）
+     * ⇒ 才开列表覆盖层看空态。视图内返回 / 切行仍走既有路径，列表覆盖层本身保留。
+     */
+    fun openSubagents() {
+        val id = _state.value.currentId ?: return
+        val epoch = hostEpoch
+        viewModelScope.launch {
+            val runs = fetchSubagentRuns(id, epoch) ?: return@launch
+            val plan = subagentEntryPlan(runs)
+            val run = runs.firstOrNull { it.runId == plan.runId }
+            if (plan.mode == SUBAGENT_ENTRY_VIEW && run != null) {
+                openSubagentSession(run)
+                return@launch
+            }
+            _state.update { it.copy(subagentListOpen = true) }
+        }
     }
 
     fun closeSubagentList() {

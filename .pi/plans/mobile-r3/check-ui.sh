@@ -62,6 +62,16 @@
 #   阴性控制（实测见 subagent-switch-r1.md）：a) 切换改回 closeSubagentSession()+openSubagentSession()；
 #   b) 只调 openSubagentSession(run)（双轮询）；c) Api 新造 /steer；d) 列表叠到页头/正文之后；
 #   e) steer 入口放开 enabled —— 五组注入均实测必红。
+# dispatch-r5 lane A1 的 #75/#76/#77（DUAL-CLIENT-ALIGN #A2 + TODO-2026-12-13 §0t）：#75 全局插件三段
+#   搬进 设置 → 插件（分类/路由/进页即 refreshExtensions + 三段标题与空态逐句未改）；#76「＋」面板「插件」
+#   弹层只留插件注入命令 + 「设置 → 插件」指路（弹层代码里不得出现主机安装/hub 已加载/接入点，面板调用点
+#   不再拉 /v1/plugins）；#77 子代理入口一步直达（subagentEntryPlan 纯函数 + openSubagents 先刷新再按 plan
+#   进视图、才在空/坏清单时开列表覆盖层）。三条各配阴性控制（实测见 dispatch-r5/A1.md）：
+#   a) 把主机安装段塞回面板弹层 ⇒ #76 红；b) 删掉 设置 → 插件 分类/页面 ⇒ #75 红；
+#   c) openSubagents 改回「先 subagentListOpen = true 再打算」⇒ #77 的顺序断言红。
+#   同轮按实装改写三处**已存在**的谓词（意图不变）：#55/#59 的「设置首页四分类」→ 五分类（多一个全局
+#   「插件」分类，主机相关的四类逐个仍在）；#73 的面板子代理入口锚点 openSubagentList() → openSubagents()。
+#   = 89 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 77。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -1261,8 +1271,13 @@ CONN_PAGE=$(awk '/^private fun ConnectionSettingsPage\(/{b=1} b{print} b && /^}$
 HOSTS_SEC=$(awk '/^private fun HostsSection\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
 DETAIL_PAGE=$(awk '/^private fun HostSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
 CATS=$(awk '/^internal val SETTINGS_CATEGORIES/{b=1} b{print} b && /^\)$/{exit}' "$SETTINGS_KT")
+# dispatch-r5 A1（DUAL-CLIENT-ALIGN #A2）：首页新增「插件」分类（全局插件信息从会话级 ＋ 面板搬来）
+# ⇒ 四类变五类；**主机相关的四类一个都不许少**（层级口径不变，只多一个全局插件入口）。
 n_cats=$(grep -c 'SettingsCategory(SETTINGS_SECTION_' <<< "$CATS")
-[ "${n_cats:-0}" -eq 4 ] || missing="$missing 设置首页不是四分类（实际 ${n_cats:-0}）"
+[ "${n_cats:-0}" -eq 5 ] || missing="$missing 设置首页不是五分类（实际 ${n_cats:-0}）"
+for cid in SETTINGS_SECTION_CONNECTION SETTINGS_SECTION_DISPLAY SETTINGS_SECTION_DATA SETTINGS_SECTION_ABOUT; do
+  grep -qF "$cid" <<< "$CATS" || missing="$missing 设置首页缺分类 $cid"
+done
 grep -q '服务器运维' <<< "$CATS" && missing="$missing 分类里仍有独立「服务器运维」"
 grep -qF 'SETTINGS_CATEGORIES' <<< "$HOME_PAGE" || missing="$missing 设置首页没消费 SETTINGS_CATEGORIES"
 grep -qF 'HostSettingsPage(vm, st, hostId' <<< "$CONN_PAGE" || missing="$missing 连接与配对页没接主机详情"
@@ -1531,8 +1546,9 @@ hsr1_body() {
 }
 missing=""
 # a) 首页恰四项、无独立「服务器运维」；独立运维页/常量全仓 0 命中
+# dispatch-r5 A1：新增全局「插件」分类 ⇒ 四类变五类（三层与「无独立服务器运维」口径不变）。
 n59_cats=$(grep -c 'SettingsCategory(SETTINGS_SECTION_' <<< "$CATS")
-[ "${n59_cats:-0}" -eq 4 ] || missing="$missing SETTINGS_CATEGORIES 不是四项(${n59_cats:-0})"
+[ "${n59_cats:-0}" -eq 5 ] || missing="$missing SETTINGS_CATEGORIES 不是五项(${n59_cats:-0})"
 grep -q '服务器运维' <<< "$CATS" && missing="$missing 分类里仍有「服务器运维」"
 grep -rqF 'SETTINGS_SECTION_ADMIN' "$HUB_SRC" "$HUB_TESTS" && missing="$missing SETTINGS_SECTION_ADMIN 全仓仍有引用"
 grep -rqF 'AdminSettingsPage' "$HUB_SRC" "$HUB_TESTS" && missing="$missing AdminSettingsPage 全仓仍在"
@@ -1601,7 +1617,7 @@ grep -qF 'applyEffectiveAddress(prefs.baseUrl, silent = true)' <<< "$body" \
 grep -qF 'connect(silent = true)' <<< "$body" \
   && missing="$missing setHostTokenFor 仍直接调 connect(silent = true)（绕过生效地址唯一入口）"
 if [ -z "$missing" ]; then
-  pass "#59 设置按主机（四分类三层路由 + 运维/配对/令牌按 hostId + 非激活主机不借 apiFor/ensureApi + 配对徽标）"
+  pass "#59 设置按主机（五分类三层路由 + 运维/配对/令牌按 hostId + 非激活主机不借 apiFor/ensureApi + 配对徽标）"
 else
   fail "#59 设置按主机缺:$missing"
 fi
@@ -2442,7 +2458,8 @@ SUBAGENT_PANEL_DUMP73=$(grep -A2 'onOpenSubagents = {' "$INPUTBAR_DUMP" 2>/dev/n
 grep -qF 'panelExpanded = false' <<< "$SUBAGENT_PANEL_DUMP73" || missing="$missing 面板「子代理」点完没收起"
 grep -qF 'onOpenSubagents()' <<< "$SUBAGENT_PANEL_DUMP73" || missing="$missing 面板「子代理」没调到外层回调"
 grep -qF 'subagentBadge = st.subagentBadge,' "$UI_MAIN" || missing="$missing InputBar 调用点没把徽标传进面板"
-grep -qF 'onOpenSubagents = { vm.openSubagentList() }' "$UI_MAIN" || missing="$missing 面板「子代理」没接既有 openSubagentList()"
+# dispatch-r5 A1 把入口改成 openSubagents()（一步直达，见 #77）；意图不变：面板行仍由 VM 统一开层。
+grep -qF 'onOpenSubagents = { vm.openSubagents() }' "$UI_MAIN" || missing="$missing 面板「子代理」没接 vm.openSubagents()"
 grep -qF 'fun composerSubagentTrailing(badge: String): String?' "$COMPOSER_PANEL" || missing="$missing 缺面板尾注纯函数 composerSubagentTrailing"
 grep -qF '子代理 必须紧邻「插件」（插件区）' "$COMPOSER_PANEL_T" 2>/dev/null ||
   missing="$missing ComposerPanelTest 没断言「子代理」在插件区（顺序变更无人钉）"
@@ -2554,6 +2571,130 @@ if [ -z "$missing" ]; then
   pass "#74 子代理视图内就地切换（列表与正文同屏 + 点另一行不回父 + 切换先清旧轮询/换世代号/正文滚顶 + steer 只留禁用缝不发请求，纯函数 $n_sub74 条单测）"
 else
   fail "#74 子代理视图内就地切换缺:$missing"
+fi
+
+# ---------- #75 dispatch-r5 lane A1：插件语义归位（全局三段搬进 设置 → 插件） ----------
+#     口径（DUAL-CLIENT-ALIGN #A2，用户 2026-12-13 17:58）：主机已安装 / hub 已加载 / 客户端接入点是
+#     **全局**信息，不是本会话内容 ⇒ 宿主页面从会话级「＋」面板换成 设置 → 插件；
+#     文案、空态、旧服务端标注、数据源（st.plugins/st.pluginsError）与刷新时机（进页即 refreshExtensions）都不变。
+#     阴性控制：删掉「插件」分类 / 删掉插件页（或把三段从 PluginsBody 拿掉）⇒ 必红。
+#     取函数体（不改全文件 grep）：`PluginsBody` 才是三段的正文，`PluginsSettingsPage` 只负责路由与刷新。
+PLUGINS_PAGE75=$(awk '/^private fun PluginsSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT" 2>/dev/null)
+PLUGINS_BODY75=$(awk '/^private fun PluginsBody\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT" 2>/dev/null)
+PLUGINS_BODY75_CODE=$(printf '%s\n' "$PLUGINS_BODY75" | grep -v '^[[:space:]]*//' | grep -v '^[[:space:]]*\*')
+missing=""
+grep -qF 'internal const val SETTINGS_SECTION_PLUGINS = "plugins"' "$SETTINGS_KT" || missing="$missing 缺「插件」分类路由 id"
+grep -qF 'SettingsCategory(SETTINGS_SECTION_PLUGINS, "插件"' <<< "$CATS" || missing="$missing SETTINGS_CATEGORIES 里没有「插件」分类"
+grep -qF 'SETTINGS_SECTION_PLUGINS -> PluginsSettingsPage(vm, st)' "$SETTINGS_KT" || missing="$missing SettingsScreen 没把「插件」分类接到插件页"
+[ -n "$PLUGINS_PAGE75" ] || missing="$missing 抽不到 PluginsSettingsPage 函数体（插件二级页不存在）"
+[ -n "$PLUGINS_BODY75" ] || missing="$missing 抽不到 PluginsBody 函数体（三段正文不存在）"
+grep -qF 'SettingsPage(title = "插件"' <<< "$PLUGINS_PAGE75" || missing="$missing 插件二级页标题不是「插件」"
+grep -qF 'vm.refreshExtensions()' <<< "$PLUGINS_PAGE75" || missing="$missing 进插件页没刷 /v1/plugins（刷新时机变了）"
+grep -qF 'PluginsBody(info)' <<< "$PLUGINS_PAGE75" || missing="$missing 插件页没渲染三段正文（PluginsBody）"
+grep -qF 'st.plugins' <<< "$PLUGINS_PAGE75" || missing="$missing 插件页没吃 st.plugins（数据源变了）"
+grep -qF 'st.pluginsError' <<< "$PLUGINS_PAGE75" || missing="$missing 插件页没吃 st.pluginsError（错误优先丢了）"
+# 三段标题必须在 PluginsBody 的**代码行**里（注释里写着不算）
+for t in 'PluginSectionTitle("主机已安装（只读）")' 'PluginSectionTitle("本机 hub 已加载")' 'PluginSectionTitle("客户端接入点")'; do
+  grep -qF "$t" <<< "$PLUGINS_BODY75_CODE" || missing="$missing 插件页缺段 $t"
+done
+# 文案/空态/旧服务端标注一字不改（逐句比对原文）
+grep -qF '旧服务端：没有 /v1/plugins，主机侧插件无法浏览（只能看 hub 已加载）。' <<< "$PLUGINS_BODY75_CODE" ||
+  missing="$missing 旧服务端标注被改写"
+grep -qF 'hub 没加载任何扩展（启动参数里没有 -e）；这不等于主机上没装插件。' <<< "$PLUGINS_BODY75_CODE" ||
+  missing="$missing ② 空态文案被改写"
+grep -qF '主机未配置 pi 包或扩展（~/.pi/agent 下没有 settings 包/npm 包/本地包）。' <<< "$PLUGINS_BODY75_CODE" ||
+  missing="$missing ① 空态文案被改写"
+grep -qF '未知（旧服务端）' <<< "$PLUGINS_BODY75_CODE" || missing="$missing ① 旧服务端空态被改写"
+grep -qF '服务端未声明接入点。' <<< "$PLUGINS_BODY75_CODE" || missing="$missing ③ 空态文案被改写"
+if [ -z "$missing" ]; then
+  pass "#75 插件语义归位（全局三段在 设置 → 插件：分类/路由/进页即刷新 + 三段标题与空态/旧服务端标注逐句未改）"
+else
+  fail "#75 插件语义归位缺:$missing"
+fi
+
+# ---------- #76 dispatch-r5 lane A1：＋ 面板「插件」行只留本会话可做的事 ----------
+#     口径（DUAL-CLIENT-ALIGN #A2）：面板弹层只列插件注入的斜杠命令 + 一句指路
+#     （COMPOSER_PLUGIN_HINT = 「全局安装/加载的插件在：设置 → 插件」），**不得**再渲染
+#     主机已安装 / hub 已加载 / 客户端接入点 三段（同一信息不许同时出现在会话级与全局入口）。
+#     取样 = ComposerPluginSheet 的**函数体去注释**（注释里解释「为什么搬走」不算违规）。
+#     阴性控制：把主机安装段塞回弹层 / 把 plugins 传进面板 ⇒ 必红（见 dispatch-r5/A1.md）。
+PLUGIN_SHEET76=$(body63 ComposerPluginSheet | grep -v '^[[:space:]]*//' | grep -v '^[[:space:]]*\*')
+missing=""
+[ -n "$PLUGIN_SHEET76" ] || missing="$missing 抽不到 ComposerPluginSheet 函数体（面板插件弹层）"
+grep -qF 'fun composerPluginEntryItems(extensionCommandCount: Int): List<String>' "$COMPOSER_PANEL" ||
+  missing="$missing 缺纯函数 composerPluginEntryItems（面板插件行显示哪些段）"
+grep -qF 'const val COMPOSER_PLUGIN_HINT = "全局安装/加载的插件在：设置 → 插件"' "$COMPOSER_PANEL" ||
+  missing="$missing 缺指路句 COMPOSER_PLUGIN_HINT"
+grep -qF 'composerPluginEntryItems(extensionCommands.size)' <<< "$PLUGIN_SHEET76" ||
+  missing="$missing 弹层段序没走纯函数（另算一套）"
+grep -qF 'COMPOSER_PLUGIN_HINT' <<< "$PLUGIN_SHEET76" || missing="$missing 弹层没写指路句"
+grep -qF 'status == "extension"' <<< "$PLUGIN_SHEET76" && missing="$missing 弹层自己筛命令了（应由调用点同一份 fallbackCommands 同源传入）"
+for t in '主机已安装' '本机 hub 已加载' '客户端接入点' 'PluginsBody' 'PluginsInfo'; do
+  grep -qF "$t" <<< "$PLUGIN_SHEET76" && missing="$missing 面板插件弹层又渲染了全局段「$t」"
+done
+# 调用点：只传插件注入的命令（= 旧 fallbackCommands 同源），不再拉 /v1/plugins
+PLUGIN_CALL76=$(grep -A4 'if (showPluginSheet) {' "$UI_MAIN" 2>/dev/null)
+grep -qF 'extensionCommands = st.commands.filter { it.source == "extension" }' <<< "$PLUGIN_CALL76" ||
+  missing="$missing 面板弹层没传插件注入命令（extensionCommands）"
+grep -qF 'vm.refreshExtensions()' <<< "$PLUGIN_CALL76" && missing="$missing 打开面板插件弹层还在拉 /v1/plugins（全局数据源该只在设置页）"
+grep -qF 'onOpenPlugins = { showPluginSheet = true }' "$UI_MAIN" || missing="$missing 面板「插件」行的开合回调没接上"
+grep -qF 'ExtensionsSheet(' "$UI_MAIN" && missing="$missing 旧 ExtensionsSheet 还在（两个弹层并存）"
+# 单测：正负样本（负样本 = 面板弹层永远不含 host/hub/clients）
+for a in '正样本：有插件注入命令时只显示命令段 + 指路句' '正样本：没有插件命令时是空态 + 指路句（不画空列表）' \
+         '负样本：面板插件弹层永远不含全局三段'; do
+  grep -qF "$a" "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing ComposerPanelTest 缺「$a」用例"
+done
+grep -qF 'globalPluginSegments' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing ComposerPanelTest 没把 host/hub/clients 做成负样本"
+if [ -z "$missing" ]; then
+  pass "#76 ＋ 面板插件行（只留插件注入命令 + 「设置 → 插件」指路；弹层代码里无主机安装/hub 已加载/接入点，调用点不再拉 /v1/plugins）"
+else
+  fail "#76 ＋ 面板插件行缺:$missing"
+fi
+
+# ---------- #77 dispatch-r5 lane A1：子代理入口一步直达 ----------
+#     口径（TODO-2026-12-13 §0t）：＋ 面板「子代理」以前先开列表覆盖层、再点一行才进只读页（多一跳）。
+#     现在：先 refreshSubagentRuns()，按纯函数 subagentEntryPlan(runs) 走 —— 有能打开的 run ⇒ 直接进视图
+#     （复用 openSubagentSession，不新开第二条轮询）；一个都没有 ⇒ 才开列表覆盖层看空态。
+#     阴性控制：改回「先 subagentListOpen = true 再打算」⇒ 下面的顺序断言必红（见 dispatch-r5/A1.md）。
+ENTRY_KT77=$(awk '/^fun subagentEntryPlan\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_KT" 2>/dev/null)
+OPEN77=$(awk '/    fun openSubagents\(\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+missing=""
+grep -qF 'fun subagentEntryPlan(runs: List<SubagentRun>?): SubagentEntryPlan' "$SUBAGENT_KT" ||
+  missing="$missing 缺纯函数 subagentEntryPlan"
+grep -qF 'const val SUBAGENT_ENTRY_VIEW = "view"' "$SUBAGENT_KT" || missing="$missing 缺 SUBAGENT_ENTRY_VIEW 常量"
+grep -qF 'const val SUBAGENT_ENTRY_LIST = "list"' "$SUBAGENT_KT" || missing="$missing 缺 SUBAGENT_ENTRY_LIST 常量"
+[ -n "$ENTRY_KT77" ] || missing="$missing 抽不到 subagentEntryPlan 函数体"
+grep -qF 'firstOrNull { it.alive }' <<< "$ENTRY_KT77" || missing="$missing 没优先取 alive 的 run"
+grep -qF '!run.childSessionId.isNullOrBlank()' <<< "$ENTRY_KT77" || missing="$missing 没跳过 childSessionId 为空的 run（不可点的当入口）"
+grep -qF 'SUBAGENT_ENTRY_LIST' <<< "$ENTRY_KT77" || missing="$missing 空清单没退回列表"
+[ -n "$OPEN77" ] || missing="$missing 抽不到 VM.openSubagents 函数体"
+grep -qF 'openSubagentList' "$VM" && missing="$missing 旧的 openSubagentList 仍在（两条入口并存）"
+grep -qF 'fetchSubagentRuns(id, epoch)' <<< "$OPEN77" || missing="$missing 开面板前没先拉一次清单"
+grep -qF 'subagentEntryPlan(runs)' <<< "$OPEN77" || missing="$missing 入口没按纯函数 subagentEntryPlan 走"
+grep -qF 'openSubagentSession(run)' <<< "$OPEN77" || missing="$missing 直达路径没复用 openSubagentSession"
+grep -qF 'subagentListOpen = true' <<< "$OPEN77" || missing="$missing 空表/旧服务端时没保留列表覆盖层（空态看不见）"
+# 顺序：先 plan → 再 view 路径 → 最后才是 subagentListOpen = true（改回「先开列表」必红）
+L_PLAN77=$(grep -nF 'subagentEntryPlan(runs)' <<< "$OPEN77" | head -1 | cut -d: -f1)
+L_VIEW77=$(grep -nF 'openSubagentSession(run)' <<< "$OPEN77" | head -1 | cut -d: -f1)
+L_LIST77=$(grep -nF 'subagentListOpen = true' <<< "$OPEN77" | head -1 | cut -d: -f1)
+[ -n "$L_PLAN77" ] && [ -n "$L_LIST77" ] && [ "$L_PLAN77" -lt "$L_LIST77" ] ||
+  missing="$missing openSubagents 仍是「先置 subagentListOpen 再打算」（多一跳）"
+[ -n "$L_VIEW77" ] && [ -n "$L_LIST77" ] && [ "$L_VIEW77" -lt "$L_LIST77" ] ||
+  missing="$missing openSubagents 的直达分支在列表分支之后（先开列表 = 还是多一跳）"
+grep -qF 'onOpenSubagents = { vm.openSubagents() }' "$UI_MAIN" || missing="$missing 面板「子代理」行没接 openSubagents()"
+# 单测：alive 优先 / 无 alive 取最新 / childSessionId 空跳过 / 全空 ⇒ list / null / 坏字段不抛
+for a in '一步直达：有 alive 行就去最新那条' '一步直达：没有 alive 就取最新一条已完成' \
+         '一步直达：childSessionId 为空的行跳过' '一步直达：全空与旧服务端无 agents 都给列表' \
+         '一步直达：runId 空白的行不算可打开' '一步直达：坏入参不抛'; do
+  grep -qF "$a" "$SUBAGENT_TEST" 2>/dev/null || missing="$missing SubagentRunsTest 缺「$a」用例"
+done
+n_sub77=0
+[ -f "$SUBAGENT_TEST" ] && n_sub77=$(grep -c '@Test' "$SUBAGENT_TEST")
+[ "${n_sub77:-0}" -ge 27 ] || missing="$missing SubagentRunsTest @Test=$n_sub77<27（+7 条一步直达）"
+if [ -z "$missing" ]; then
+  pass "#77 子代理一步直达（subagentEntryPlan 纯函数 + openSubagents 先刷新再按 plan 进视图/才开列表 + 面板行接线，SubagentRunsTest $n_sub77 条）"
+else
+  fail "#77 子代理一步直达缺:$missing"
 fi
 
 rm -f "$UI_ALL"

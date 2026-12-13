@@ -1,6 +1,7 @@
 package dev.pi.hub
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -65,6 +66,53 @@ class ComposerPanelTest {
     fun `气泡文案两态`() {
         assertEquals("已切到「插队」：这句话马上加进这一轮", sendModeHint(steer = true))
         assertEquals("已切到「排队」：等这一轮说完再发", sendModeHint(steer = false))
+    }
+
+    // ---------- dispatch-r5 lane A1 / DUAL-CLIENT-ALIGN #A2：面板「插件」行只留本会话可做的事 ----------
+
+    /** 全局三段（主机已安装 / hub 已加载 / 客户端接入点）的段 id —— 会话级入口一个都不许有。 */
+    private val globalPluginSegments = listOf("host", "hub", "clients")
+
+    @Test
+    fun `正样本：有插件注入命令时只显示命令段 + 指路句`() {
+        assertEquals(
+            listOf(COMPOSER_PLUGIN_SEGMENT_COMMANDS, COMPOSER_PLUGIN_SEGMENT_HINT),
+            composerPluginEntryItems(extensionCommandCount = 3),
+        )
+        // 只有本会话可做的事：命令段永远第一个，指路句永远最后一句。
+        assertEquals(COMPOSER_PLUGIN_SEGMENT_HINT, composerPluginEntryItems(1).last())
+    }
+
+    @Test
+    fun `正样本：没有插件命令时是空态 + 指路句（不画空列表）`() {
+        assertEquals(
+            listOf(COMPOSER_PLUGIN_SEGMENT_EMPTY, COMPOSER_PLUGIN_SEGMENT_HINT),
+            composerPluginEntryItems(extensionCommandCount = 0),
+        )
+    }
+
+    @Test
+    fun `负样本：面板插件弹层永远不含全局三段（主机安装、hub 已加载、接入点）`() {
+        for (count in listOf(-1, 0, 1, 99)) {
+            val items = composerPluginEntryItems(count)
+            globalPluginSegments.forEach { seg ->
+                assertFalse("面板弹层不许出现全局段「$seg」（count=$count）", items.contains(seg))
+            }
+            // 也不许出现别的第三种段（段 id 只有这三种，UI 的 when 才不会落空）。
+            val allowed = setOf(
+                COMPOSER_PLUGIN_SEGMENT_COMMANDS,
+                COMPOSER_PLUGIN_SEGMENT_EMPTY,
+                COMPOSER_PLUGIN_SEGMENT_HINT,
+            )
+            assertTrue("段 id 越界（count=$count）：$items", allowed.containsAll(items))
+        }
+    }
+
+    @Test
+    fun `指路句指向全局设置页的插件页`() {
+        assertEquals("全局安装/加载的插件在：设置 → 插件", COMPOSER_PLUGIN_HINT)
+        assertTrue("指路句没说去设置", COMPOSER_PLUGIN_HINT.contains("设置"))
+        assertTrue("指路句没说插件页", COMPOSER_PLUGIN_HINT.contains("插件"))
     }
 
     @Test

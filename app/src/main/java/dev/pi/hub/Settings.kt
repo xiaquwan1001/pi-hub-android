@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -113,6 +115,7 @@ import androidx.compose.ui.unit.sp
 internal const val SETTINGS_SECTION_CONNECTION = "connection"
 internal const val SETTINGS_SECTION_DISPLAY = "display"
 internal const val SETTINGS_SECTION_DATA = "data"
+internal const val SETTINGS_SECTION_PLUGINS = "plugins"
 internal const val SETTINGS_SECTION_ABOUT = "about"
 
 /**
@@ -160,6 +163,9 @@ internal val SETTINGS_CATEGORIES: List<SettingsCategory> = listOf(
     SettingsCategory(SETTINGS_SECTION_CONNECTION, "连接与配对", "主机 / 地址 / 配对 / 令牌 / 重启与更新"),
     SettingsCategory(SETTINGS_SECTION_DISPLAY, "显示", "深浅色主题 / 字号 / 运行中发送方式"),
     SettingsCategory(SETTINGS_SECTION_DATA, "数据与缓存", "本地缓存与清理 / 已隐藏的工作区"),
+    // dispatch-r5 A1（DUAL-CLIENT-ALIGN #A2）：全局插件信息（三段只读：主机 / hub / 客户端）
+    // 从会话级「＋」面板搬到这一页；副标题刻意不重复三段标题原文（关键词只认插件页正文）。
+    SettingsCategory(SETTINGS_SECTION_PLUGINS, "插件", "主机侧已安装与已加载的插件"),
     SettingsCategory(SETTINGS_SECTION_ABOUT, "关于与教程", "本版更新内容 / 使用教程 / 项目地址"),
 )
 
@@ -195,6 +201,7 @@ fun SettingsScreen(vm: AppViewModel, st: UiState, addressPrefill: String = st.ad
         SETTINGS_SECTION_CONNECTION -> ConnectionSettingsPage(vm, st, addressPrefill)
         SETTINGS_SECTION_DISPLAY -> DisplaySettingsPage(vm, st)
         SETTINGS_SECTION_DATA -> DataSettingsPage(vm, st)
+        SETTINGS_SECTION_PLUGINS -> PluginsSettingsPage(vm, st)
         SETTINGS_SECTION_ABOUT -> AboutSettingsPage(vm, st)
         else -> SettingsHomePage(vm, st)
     }
@@ -1543,7 +1550,178 @@ private fun DataSettingsPage(vm: AppViewModel, st: UiState) {
     }
 }
 
-/* -------------------- 5 服务器运维（并入主机详情） -------------------- */
+/* ---------------------------- 5 插件（全局） ---------------------------- */
+
+/**
+ * 设置 → 插件（dispatch-r5 lane A1 / DUAL-CLIENT-ALIGN #A2）：**全局**三段只读语义 ——
+ * ① 主机已安装 ② 本机 hub 已加载 ③ 客户端接入点。
+ *
+ * 从会话级「＋」面板弹层原样搬来（只有宿主页面变了）：数据源仍是 `st.plugins` / `st.pluginsError`，
+ * 刷新时机仍是「进这一页就 `refreshExtensions()`」，三段标题、空态文案、旧服务端标注一字未改。
+ * 为什么搬：这三段是全局主机状态、不是本会话内容（用户 2026-12-13 17:58 口径）；会话级「＋」面板
+ * 只留本会话可做的事（插件注入的斜杠命令，见 `Ui.kt#ComposerPluginSheet`）。
+ */
+@Composable
+private fun PluginsSettingsPage(vm: AppViewModel, st: UiState) {
+    val c = LocalPiColors.current
+    val info = st.plugins
+    val err = st.pluginsError
+    // 与旧弹层同一时机：每次进来先刷一次（失败时 state 里只有错误，不复用上一次的旧列表）。
+    LaunchedEffect(Unit) { vm.refreshExtensions() }
+    SettingsPage(title = "插件", onBack = { vm.closeSettingsSection() }) {
+        when {
+            // 错误优先：拉取失败时绝不能接着显示上一次的旧列表（A4 P0-4）。
+            err != null -> {
+                Text(err, fontSize = 13.sp, color = c.danger)
+                Spacer(Modifier.height(SettingsDimens.GapRow))
+                HintText("这里只看主机侧的安装与加载；本会话可用的插件命令在输入栏「＋」→ 插件。")
+            }
+            info != null -> PluginsBody(info)
+            else -> {
+                Text("加载中…", fontSize = 13.sp, color = c.secondary)
+                Spacer(Modifier.height(SettingsDimens.GapInner))
+                Text("如果一直没出来，退出这一页再进来。", fontSize = 11.sp, color = c.secondary)
+            }
+        }
+    }
+}
+
+/** 插件页三段的正文（原 `Ui.kt#PluginsBody`，只换了宿主；文案与降级分支一字未改）。 */
+@Composable
+private fun PluginsBody(info: PluginsInfo) {
+    val c = LocalPiColors.current
+    // 旧服务端（无 /v1/plugins）必须显式标注，否则用户会误以为「主机上一个插件都没装」
+    if (info.legacy) {
+        Text(
+            "旧服务端：没有 /v1/plugins，主机侧插件无法浏览（只能看 hub 已加载）。",
+            fontSize = 11.sp,
+            color = c.warn,
+        )
+        Spacer(Modifier.height(SettingsDimens.GapRow))
+    }
+
+    /* ---- ① 主机已安装（只读） ---- */
+    PluginSectionTitle("主机已安装（只读）")
+    val host = info.host
+    if (info.legacy) {
+        Text("未知（旧服务端）", fontSize = 12.sp, color = c.secondary)
+    } else if (host.total == 0) {
+        Text("主机未配置 pi 包或扩展（~/.pi/agent 下没有 settings 包/npm 包/本地包）。", fontSize = 12.sp, color = c.secondary)
+    } else {
+        host.agentDir?.let {
+            Text(
+                "目录 " + pathDisplayLabel(it, LocalPiHome.current),
+                fontSize = 10.sp,
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(SettingsDimens.GapInner))
+        }
+        (host.settingsPackages + host.extensions + host.npmPackages + host.localPackages).forEach { e ->
+            PluginRow(name = e.name, kind = e.kind, detail = e.detail, bad = !e.exists)
+        }
+        if (host.truncated) {
+            Spacer(Modifier.height(SettingsDimens.GapInner))
+            Text("列表过长，只显示前 200 条。", fontSize = 11.sp, color = c.secondary)
+        }
+    }
+    if (host.errors.isNotEmpty()) {
+        Spacer(Modifier.height(6.dp))
+        Text("读取失败 ${host.errors.size} 项：", fontSize = 11.sp, color = c.danger)
+        host.errors.take(3).forEach {
+            Text(it, fontSize = 11.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    Spacer(Modifier.height(SettingsDimens.GapSection))
+
+    /* ---- ② 本机 hub 已加载 ---- */
+    PluginSectionTitle("本机 hub 已加载")
+    val hub = info.hub
+    if (hub.extensions.isEmpty()) {
+        Text(
+            "hub 没加载任何扩展（启动参数里没有 -e）；这不等于主机上没装插件。",
+            fontSize = 12.sp,
+            color = c.secondary,
+        )
+    } else {
+        hub.extensions.forEach { ext ->
+            PluginRow(name = ext.name, kind = if (ext.ok) "已加载" else "加载失败", detail = ext.path, bad = !ext.ok)
+            ext.error?.let {
+                Text("  $it", fontSize = 10.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    if (hub.extras.isNotEmpty()) {
+        Spacer(Modifier.height(SettingsDimens.GapInner))
+        Text("启动参数：" + hub.extras.joinToString(", "), fontSize = 11.sp, color = c.secondary)
+    }
+    if (hub.source.isNotBlank()) {
+        Text("来源：${hub.source}", fontSize = 11.sp, color = c.secondary)
+    }
+
+    Spacer(Modifier.height(SettingsDimens.GapSection))
+
+    /* ---- ③ 客户端接入点 ---- */
+    PluginSectionTitle("客户端接入点")
+    if (info.clientIntegrationPoints.isEmpty()) {
+        Text(
+            if (info.legacy) "未知（旧服务端）" else "服务端未声明接入点。",
+            fontSize = 12.sp,
+            color = c.secondary,
+        )
+    } else {
+        info.clientIntegrationPoints.forEach { p ->
+            PluginRow(name = p.name, kind = "只读", detail = p.source, bad = false)
+        }
+        Spacer(Modifier.height(SettingsDimens.GapInner))
+        Text("接入点是客户端这边已接的扩展能力，不是主机上已装的插件。", fontSize = 10.sp, color = c.secondary)
+    }
+}
+
+@Composable
+private fun PluginSectionTitle(text: String) {
+    val c = LocalPiColors.current
+    Text(
+        text,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        color = c.primary,
+        modifier = Modifier.padding(bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun PluginRow(name: String, kind: String, detail: String?, bad: Boolean) {
+    val c = LocalPiColors.current
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(if (bad) c.danger else c.success))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name,
+                    fontSize = 13.sp,
+                    color = c.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(kind, fontSize = 10.sp, color = c.secondary)
+            }
+            if (!detail.isNullOrBlank()) {
+                Text(detail, fontSize = 10.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/* -------------------- 6 服务器运维（并入主机详情） -------------------- */
 
 /**
  * 运维状态卡：版本 / 运行时长 / 监听 / 模式 / 能力 + live 会话 + 中断会话提示。
@@ -1646,7 +1824,7 @@ private fun RestartConfirmDialog(status: AdminStatus, onDismiss: () -> Unit, onC
     )
 }
 
-/* ------------------------- 6 关于与教程 ------------------------- */
+/* ------------------------- 7 关于与教程 ------------------------- */
 
 @Composable
 private fun AboutSettingsPage(vm: AppViewModel, st: UiState) {
