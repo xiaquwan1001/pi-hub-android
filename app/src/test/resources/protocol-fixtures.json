@@ -338,6 +338,30 @@
       }
     },
     {
+      "path": "errors/invalid_queue_index.json",
+      "http": 400,
+      "body": {
+        "error": "queue index 越界或不是整数",
+        "code": "invalid_queue_index"
+      }
+    },
+    {
+      "path": "errors/invalid_queue_kind.json",
+      "http": 400,
+      "body": {
+        "error": "queue kind 只接受 steering / followUp",
+        "code": "invalid_queue_kind"
+      }
+    },
+    {
+      "path": "errors/invalid_queue_text.json",
+      "http": 400,
+      "body": {
+        "error": "编辑后的文本不能为空",
+        "code": "invalid_queue_text"
+      }
+    },
+    {
       "path": "errors/invalid_root.json",
       "http": 400,
       "body": {
@@ -535,6 +559,14 @@
       "body": {
         "error": "prompt 被拒（会话已关闭或正忙）",
         "code": "prompt_rejected"
+      }
+    },
+    {
+      "path": "errors/queue_rewrite_failed.json",
+      "http": 500,
+      "body": {
+        "error": "重投排队消息失败（已尽力回滚原队列）",
+        "code": "queue_rewrite_failed"
       }
     },
     {
