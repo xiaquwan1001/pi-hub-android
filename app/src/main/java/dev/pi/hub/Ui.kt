@@ -71,7 +71,6 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Memory
@@ -4763,13 +4762,27 @@ private fun DrawerContent(
             Spacer(Modifier.width(9.dp))
             Text("Pi", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
             if (!st.sessionSelection) {
+                // settings-dot-r1（用户 2026-12-13 15:53）：连接状态点从 ⋮ 菜单里搬出来，常驻顶栏；
+                // 点它 = 看服务器状态详情（原菜单第二项的能力不丢）。
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable { showServerStatus = true }
+                        .semantics { contentDescription = "服务器状态" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(statusColor),
+                    )
+                }
                 Spacer(Modifier.weight(1f))
-                // 抽屉级操作收在三个点里（ui-r18：「服务器设置」从底部整行搬到这里，底部让给会话列表）。
-                DrawerOverflowMenu(
-                    st = st,
-                    onSettings = onSettings,
-                    onServerStatus = { showServerStatus = true },
-                )
+                // settings-dot-r1：⋮ 直接进服务器设置，不再先展开两项菜单（省一次展开）。
+                DrawerOverflowMenu(onSettings = onSettings)
             }
         }
         if (st.sessionSelection) {
@@ -5049,68 +5062,24 @@ private fun DrawerAction(label: String, icon: androidx.compose.ui.graphics.vecto
 }
 
 /**
- * 抽屉标题行右侧的 ⋮（ui-r18 T2）：用户口径——「全局三个点里的『文件』已经没有实质性功能，
- * 把底部的服务器状态设置入口移到这里」。两项：
- *   1. 服务器设置（leading = 连接状态三色点，尾部 = 主机地址）：点一下进设置页；
- *   2. 服务器状态：弹现有的状态详情（颜色含义 / token / 最近错误）。
- *「文件」入口已移除（文件浏览实现保留，但不再有抽屉入口）；附件 / 插件仍从输入栏 ＋ 面板进。
+ * 抽屉标题行右侧的 ⋮（settings-dot-r1，用户 2026-12-13 15:53：「竖向的三个点直接进入服务器设置，
+ * 省的一次展开」）：单动作按钮，点一下直接进设置页，不再弹「服务器设置 / 服务器状态」两项菜单。
+ * 原来菜单里的两件东西都有新去处：
+ *   1. 连接状态三色点（绿=已连接且不在检查 / 黄=检查中或未连上但无错 / 红=未连上且有错）
+ *      ⇒ 常驻标题行「Pi」右侧，点它弹服务器状态详情；
+ *   2. 主机地址 ⇒ 设置页里本来就有。
+ *「文件」入口早已移除（文件浏览实现保留，但不再有抽屉入口）；附件 / 插件仍从输入栏 ＋ 面板进。
  */
 @Composable
-private fun DrawerOverflowMenu(
-    st: UiState,
-    onSettings: () -> Unit,
-    onServerStatus: () -> Unit,
-) {
+private fun DrawerOverflowMenu(onSettings: () -> Unit) {
     val c = LocalPiColors.current
-    var menu by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
-            Icon(
-                Icons.Outlined.MoreVert,
-                contentDescription = "更多",
-                tint = c.secondary,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = {
-                    Column {
-                        Text("服务器设置", fontSize = 13.sp)
-                        Text(
-                            st.baseUrl.removePrefix("http://").removePrefix("https://"),
-                            fontSize = 10.sp,
-                            color = c.secondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                leadingIcon = {
-                    // 连接状态三色点：绿=已连接且不在检查；黄=检查中/未连上但无错；红=未连上且有错。
-                    Box(
-                        Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(serverStatusColor(st, c)),
-                    )
-                },
-                onClick = {
-                    menu = false
-                    onSettings()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("服务器状态", fontSize = 13.sp) },
-                leadingIcon = {
-                    Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(17.dp))
-                },
-                onClick = {
-                    menu = false
-                    onServerStatus()
-                },
-            )
-        }
+    IconButton(onClick = onSettings, modifier = Modifier.size(32.dp)) {
+        Icon(
+            Icons.Outlined.MoreVert,
+            contentDescription = "服务器设置",
+            tint = c.secondary,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

@@ -158,24 +158,32 @@ else
   fail "8 联想候选缺:$missing（PathField=$n_field<3 或组件缺失）"
 fi
 
-# 9) 抽屉标题行 ⋮ 收「服务器设置 / 服务器状态」（ui-r18 T2 改写本条的判据；mobile-r6 #2 的诉求不变：
-#    抽屉里不许有占整行的导出入口）。用户口径（2026-12-12）：「全局三个点里的『文件』已经没有实质性功能，
-#    把底部的服务器状态设置入口移到这里」。⇒ ⋮ 内必须是「服务器设置」+「服务器状态」两项，
-#    且「文件」不再出现；底部整行入口删除见 #72。
-#    本条同时守住能力不丢：会话长按菜单必须仍有「导出会话（HTML）」。
+# 9) settings-dot-r1（用户 2026-12-13 15:53：「把那个红点/绿点标识连接状态放到外面，竖向的三个点
+#    直接进入服务器设置，省的一次展开」）。取代 ui-r18 T2 的「⋮ 里两项」口径（#72 的诉求不变：
+#    抽屉里不许有占整行的服务器入口）。判据：
+#    ① 抽屉标题行（「Pi」右侧）常驻三色状态点，点它弹「服务器状态」详情；
+#    ② DrawerOverflowMenu 体内不再有下拉菜单（无 DropdownMenu / DropdownMenuItem / 菜单文字），
+#       ⋮ 的 onClick 直连 onSettings（一次点击到设置页）；
+#    ③ 能力不丢：会话长按菜单必须仍有「导出会话（HTML）」，且菜单里不再出现已失效的「文件」。
 bad_row=$(grep -cF 'DrawerAction("导出' "$UI")
 MENU_DUMP=$(mktemp)
-awk '/private fun DrawerOverflowMenu\(/,/^@Composable/' "$UI" > "$MENU_DUMP"
+awk '/private fun DrawerOverflowMenu\(/,/^}/' "$UI" > "$MENU_DUMP"
+HEADER_DUMP=$(awk '/Text\("Pi", fontSize = 17.sp/,/DrawerOverflowMenu\(/' "$UI")
 missing=""
-grep -qF '自动朗读' "$MENU_DUMP" && missing="$missing ⋮内仍有自动朗读"
-grep -qF '导出并分享' "$MENU_DUMP" && missing="$missing ⋮内仍有导出并分享"
-grep -qF 'Text("服务器设置"' "$MENU_DUMP" || missing="$missing ⋮内缺「服务器设置」入口"
-grep -qF 'Text("服务器状态"' "$MENU_DUMP" || missing="$missing ⋮内缺「服务器状态」详情入口"
-grep -qF 'serverStatusColor(st, c)' "$MENU_DUMP" || missing="$missing ⋮内服务器设置没带连接状态点"
-grep -qF 'Text("文件"' "$MENU_DUMP" && missing="$missing ⋮内仍有已失效的「文件」入口"
+grep -qF 'serverStatusColor(st, c)' "$UI" || missing="$missing 没有三色状态点函数（serverStatusColor）"
+grep -qF 'background(statusColor)' <<< "$HEADER_DUMP" || missing="$missing 标题行没有常驻连接状态点"
+grep -qF 'clickable { showServerStatus = true }' <<< "$HEADER_DUMP" || missing="$missing 状态点没接「服务器状态」详情"
+grep -qF 'contentDescription = "服务器状态"' <<< "$HEADER_DUMP" || missing="$missing 状态点缺无障碍文案「服务器状态」"
+grep -qF 'DrawerOverflowMenu(onSettings = onSettings)' <<< "$HEADER_DUMP" || missing="$missing 标题行没挂直连设置的 ⋮"
+grep -qF 'DropdownMenu(' "$MENU_DUMP" && missing="$missing ⋮ 仍是下拉菜单（应直接进服务器设置）"
+grep -qF 'DropdownMenuItem' "$MENU_DUMP" && missing="$missing ⋮ 仍有菜单项（应直接进服务器设置）"
+grep -qF 'Text("服务器设置"' "$MENU_DUMP" && missing="$missing ⋮ 仍画「服务器设置」菜单行"
+grep -qF 'Text("服务器状态"' "$MENU_DUMP" && missing="$missing ⋮ 仍画「服务器状态」菜单行"
+grep -qF 'onClick = onSettings' "$MENU_DUMP" || missing="$missing ⋮ 的 onClick 没直连 onSettings"
+grep -qF 'Text("文件"' "$MENU_DUMP" && missing="$missing ⋮ 内仍有已失效的「文件」入口"
 grep -qF '导出会话（HTML）' "$UI" || missing="$missing 会话长按菜单丢了导出会话（HTML）"
 if [ "${bad_row:-0}" -eq 0 ] && [ -z "$missing" ]; then
-  pass "9 抽屉 ⋮ = 服务器设置（状态点）+ 服务器状态（无失效「文件」入口）"
+  pass "9 抽屉标题行 = 常驻三色状态点（点开详情）+ ⋮ 直连服务器设置"
 else
   fail "9 抽屉 ⋮ 口径不符（DrawerAction导出=$bad_row 缺:$missing）"
 fi
@@ -2323,21 +2331,21 @@ else
   fail "#71 工作区排序缺:$missing"
 fi
 
-# ---------- #72 ui-r18 T2：抽屉底部服务器行删除（入口已进 ⋮） ----------
+# ---------- #72 ui-r18 T2：抽屉底部服务器行删除（入口已进标题行 ⋮） ----------
 #     用户口径：「把底部的服务器状态设置入口移动到右上角的三个点。这样底部会话栏的空间可以留出来，
-#     用于展示会话」。⇒ DrawerContent 函数体内不得再有那行（含它的无障碍文案），
-#     入口与状态点只在 DrawerOverflowMenu 里；多选操作条不受影响。
+#     用于展示会话」。⇒ DrawerContent 函数体内不得再有那行（含它的无障碍文案）；
+#     入口与状态点在标题行（⋮ 直连设置 + 常驻状态点，见 #9）；多选操作条不受影响。
 DRAWER_BODY72=$(body63 DrawerContent)
 missing=""
 [ -n "$DRAWER_BODY72" ] || missing="$missing 抽不到 DrawerContent 函数体"
 grep -qF 'contentDescription = "服务器设置"' <<< "$DRAWER_BODY72" &&
-  missing="$missing 抽屉底部仍有一整行服务器设置（应已搬进 ⋮）"
+  missing="$missing 抽屉底部仍有一整行服务器设置（入口应只在标题行 ⋮）"
 grep -qF 'Text("服务器设置"' <<< "$DRAWER_BODY72" &&
-  missing="$missing DrawerContent 体内仍画「服务器设置」文字（入口应在 DrawerOverflowMenu）"
-grep -qF 'DrawerOverflowMenu(' <<< "$DRAWER_BODY72" || missing="$missing 抽屉没挂 ⋮ 菜单"
+  missing="$missing DrawerContent 体内仍画「服务器设置」文字（入口应在标题行 ⋮）"
+grep -qF 'DrawerOverflowMenu(' <<< "$DRAWER_BODY72" || missing="$missing 抽屉没挂标题行 ⋮"
 grep -qF 'onCycleWorkspaceSort' <<< "$DRAWER_BODY72" || missing="$missing 抽屉没接排序切档"
 if [ -z "$missing" ]; then
-  pass "#72 抽屉底部服务器行已删（入口/状态点只在 ⋮，底部高度归会话列表）"
+  pass "#72 抽屉底部服务器行已删（⋮ 直连设置 + 状态点在标题行，底部高度归会话列表）"
 else
   fail "#72 抽屉底部服务器行缺:$missing"
 fi
