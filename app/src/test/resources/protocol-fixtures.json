@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "d487467c820abfcd4ec911b3611791fa9e3195003162c8452e76f57db57a394d",
+  "sha256": "2a71a547779dd77071f3348edfd115a00d3c20fecf6905bff36511dd7814ad6f",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -418,6 +418,14 @@
       }
     },
     {
+      "path": "errors/invalid_text.json",
+      "http": 400,
+      "body": {
+        "error": "text must be non-empty and at most 128 KiB",
+        "code": "invalid_text"
+      }
+    },
+    {
       "path": "errors/invalid_token.json",
       "http": 401,
       "body": {
@@ -471,6 +479,14 @@
       "body": {
         "error": "该路径不是文件",
         "code": "not_a_file"
+      }
+    },
+    {
+      "path": "errors/not_alive.json",
+      "http": 409,
+      "body": {
+        "error": "subagent run 00000201-0000-4000-8000-000000000001 is complete and cannot be steered; steering requires state running or queued",
+        "code": "not_alive"
       }
     },
     {
@@ -610,6 +626,14 @@
       }
     },
     {
+      "path": "errors/server_no_steer.json",
+      "http": 409,
+      "body": {
+        "error": "this hub cannot steer a running subagent: /v1/commands has no subagents-steer (extensions off), or the parent session is attached or not live",
+        "code": "server_no_steer"
+      }
+    },
+    {
       "path": "errors/session_closed.json",
       "http": 409,
       "body": {
@@ -698,6 +722,14 @@
       }
     },
     {
+      "path": "errors/steer_rejected.json",
+      "http": 409,
+      "body": {
+        "error": "pi did not dispatch /subagents-steer (disposition != handled)",
+        "code": "steer_rejected"
+      }
+    },
+    {
       "path": "errors/too_many_attempts.json",
       "http": 429,
       "body": {
@@ -783,6 +815,14 @@
       "body": {
         "error": "重启任务不存在",
         "code": "unknown_restart_id"
+      }
+    },
+    {
+      "path": "errors/unknown_run.json",
+      "http": 404,
+      "body": {
+        "error": "unknown subagent run 00000201-0000-4000-8000-0000000000ff for session 00000000-0000-4000-8000-0000000000aa",
+        "code": "unknown_run"
       }
     },
     {

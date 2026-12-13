@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 d487467c820abfcd4ec911b3611791fa9e3195003162c8452e76f57db57a394d）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 2a71a547779dd77071f3348edfd115a00d3c20fecf6905bff36511dd7814ad6f）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -64,7 +64,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（99 条）。 */
+    /** 契约 errors[].code（104 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -114,6 +114,7 @@ object ProtocolGenerated {
         "invalid_setting",
         "invalid_settings",
         "invalid_streaming_behavior",
+        "invalid_text",
         "invalid_token",
         "ip_not_allowed",
         "local_only",
@@ -121,6 +122,7 @@ object ProtocolGenerated {
         "no_route",
         "not_a_dir",
         "not_a_file",
+        "not_alive",
         "not_live",
         "nothing_to_export",
         "old_busy",
@@ -138,6 +140,7 @@ object ProtocolGenerated {
         "replay",
         "same_session",
         "self_update_disabled",
+        "server_no_steer",
         "session_closed",
         "session_files_disabled",
         "session_files_require_token",
@@ -149,6 +152,7 @@ object ProtocolGenerated {
         "stale_cursor",
         "stale_history_cursor",
         "stale_timestamp",
+        "steer_rejected",
         "too_many_attempts",
         "too_many_codes",
         "too_many_live",
@@ -160,6 +164,7 @@ object ProtocolGenerated {
         "unknown_pair",
         "unknown_pair_code",
         "unknown_restart_id",
+        "unknown_run",
         "unknown_session",
         "unknown_ui_request",
         "unknown_update_id",
