@@ -185,6 +185,23 @@ internal class SessionCache(context: Context, hostId: String) {
         return n
     }
 
+    /**
+     * 写完一份缓存后按 LRU 把当前主机压回 [maxBytes] 以内（history-reach-r1 A1；复核 P2b 后改为
+     * **每次写都调**）：从「最久没打开」的文件开始删，刚写完的那份（[keepId]）永远不删。返回删除个数。
+     * 缓存是可重建的派生数据（下次打开重新拉），所以超预算时删旧比留一堆大文件划算。
+     */
+    fun pruneLru(keepId: String, maxBytes: Long = CACHE_LRU_MAX_BYTES): Int {
+        val files = listFiles()
+        if (files.isEmpty()) return 0
+        val stats = files.map { CacheFileStat(it.name, it.length(), it.lastModified()) }
+        val evict = planLruEvictions(stats, maxBytes, keep = fileFor(keepId).name)
+        var n = 0
+        for (name in evict) {
+            if (runCatching { File(dir, name).delete() }.getOrDefault(false)) n++
+        }
+        return n
+    }
+
     private fun listFiles(): List<File> =
         runCatching { dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.toList() }.getOrNull()
             ?: emptyList()

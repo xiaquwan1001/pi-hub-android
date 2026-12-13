@@ -374,6 +374,58 @@ class ChatScrollBarTest {
         assertEquals(windowHeightFor(count), heights.first(), 0.0001f)
     }
 
+    // ---------- history-reach-r1 A1：块高的像素上限（比例优先） ----------
+
+    @Test
+    fun `windowHeightPx 少量刻度时被 96px 天花板压住`() {
+        // 1 条刻度 ⇒ 比例 0.55（轨 623px 时原样是 342.65px）；像素闸把它压到 96px。
+        assertEquals(96f, windowHeightPx(0.55f, 623f), 0.0001f)
+        // 1 轮的 50% 退化档同样被削（web 的 windowBoxPx 同口径）。
+        assertEquals(96f, windowHeightPx(0.5f, 623f), 0.0001f)
+        // 桌面轨 577px 也一样：小刻度数不因轨高变长而“又长又笨重”。
+        assertEquals(96f, windowHeightPx(0.55f, 577f), 0.0001f)
+    }
+
+    @Test
+    fun `windowHeightPx 比例优先且遵守像素下限`() {
+        // 长会话的比例下限 0.06 × 623 = 37.38 ⇒ 不被 96 反压（比例优先）。
+        assertEquals(37.38f, windowHeightPx(0.06f, 623f), 0.01f)
+        assertEquals(50f, windowHeightPx(0.5f, 100f), 0.0001f)
+        // 极小比例夹到 6px，不是 0（块必须看得见）。
+        assertEquals(SCROLL_BAR_WINDOW_MIN_PX, windowHeightPx(0.001f, 623f), 0.0001f)
+    }
+
+    @Test
+    fun `windowHeightPx 轨道未测得高度时不抛`() {
+        assertEquals(0f, windowHeightPx(0.55f, 0f), 0.0001f)
+        assertEquals(0f, windowHeightPx(0.55f, -12f), 0.0001f)
+    }
+
+    @Test
+    fun `windowHeightPx 块高不超轨道本身`() {
+        // P2a：上界 = min(maxPx, railPx)（与 web 的 windowBoxPx 同口径）。
+        // 轨道被挤到 5px 时，旧口径只夹 96px ⇒ 算出 5.5px 的块（比轨道还长）；现在必须 ≤ 5px。
+        assertTrue(windowHeightPx(0.55f, 5f) <= 5f)
+        assertEquals(5f, windowHeightPx(0.55f, 5f), 0.0001f)
+        assertEquals(5f, windowHeightPx(1f, 5f), 0.0001f)
+        // 轨道恰好小于 96 但大于下限：比例优先，不顶到轨道顶
+        assertEquals(36f, windowHeightPx(0.9f, 40f), 0.0001f)
+        // 下限不反超上界（coerceIn 要求 min <= max）：4px 轨道上 0.01 比例 ⇒ 4px 而不是抛异常
+        assertEquals(4f, windowHeightPx(0.01f, 4f), 0.0001f)
+    }
+
+    @Test
+    fun `windowMaxPx 在 12 刻度以内启用、超过则退回纯比例`() {
+        assertEquals(SCROLL_BAR_WINDOW_MAX_PX, windowMaxPx(1), 0.0001f)
+        assertEquals(SCROLL_BAR_WINDOW_MAX_PX, windowMaxPx(SCROLL_BAR_WINDOW_MAX_PX_TICKS), 0.0001f)
+        // ≥13 个刻度：上限不生效（+∞）⇒ 块高回到比例（0.55 × 623）
+        assertEquals(
+            0.55f * 623f,
+            windowHeightPx(0.55f, 623f, maxPx = windowMaxPx(SCROLL_BAR_WINDOW_MAX_PX_TICKS + 1)),
+            0.0001f,
+        )
+    }
+
     @Test
     fun `landingForMark 目标条目上边缘贴视口顶部`() {
         val rows = List(10) { 100f }

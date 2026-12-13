@@ -1167,6 +1167,42 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         color = c.primary, strokeWidth = 2.dp,
                     )
                 }
+                // 一键回到最早（history-reach-r1 A1）：只在「还有更早的没加载」时出现，
+                // 放在**左下**——与右侧满高的会话进度条分属两侧，互不遮手。
+                // 超门过的会话（P2c 负缓存）入口置灰：点了也不会发请求，原因写在按钮上（见下）。
+                if (st.messages.isNotEmpty() && st.historyTruncated) {
+                    val overGate = st.oldestOverGateNote
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 12.dp, bottom = 12.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = c.surfaceVariant,
+                    ) {
+                        TextButton(
+                            onClick = { vm.loadOldest() },
+                            enabled = !st.loadingOldest && !st.loadingMoreHistory && overGate == null,
+                            // web 的 `title` 在 Android 上落到无障碍描述：长按/读屏能读到为什么置灰。
+                            modifier = Modifier.semantics {
+                                contentDescription = overGate ?: "一键回到最早"
+                            },
+                        ) {
+                            if (st.loadingOldest) {
+                                CircularProgressIndicator(
+                                    Modifier.size(14.dp),
+                                    color = c.primary,
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Text(
+                                    if (overGate != null) "↑ 最早（会话过长）" else "↑ 最早",
+                                    fontSize = 12.sp,
+                                    color = if (overGate != null) c.outline else c.primary,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2045,6 +2081,9 @@ private fun MessageList(
     // 进度条手势/吸附进行中（S2/S4）：这段时间里的程序滚动不是「内容插入」，锚点循环必须重设而不是 Restore，
     // 否则 scrollToItem 刚跳到的位置会被非滚动帧的 Restore 拽回原处（真机 S4 实测 53px 回弹）。
     val barActive = remember { mutableStateOf(false) }
+    // 「回到最早」那次程序滚动进行中（history-reach-r1 A1）：与 [barActive] 同口径 ——
+    // 这段里的布局帧不得进阅读锚点 Restore（否则刚跳到最旧的落点会被拽回原处）。
+    var jumping by remember { mutableStateOf(false) }
     // 展开补偿进行中（mobile-r15 #1）：这段时间里的滚动是程序自己发的，阅读锚点与自动贴底都要跳过
     // （与 `barActive` 同口径的先例）。
     val expanding = remember { mutableStateOf(false) }
@@ -2105,6 +2144,23 @@ private fun MessageList(
         }
     }
     val reversed = remember(display) { display.asReversed() }
+    // 一键回到最早落地（history-reach-r1 A1）：ViewModel 递增 tick，这里做**一次性**滚到最旧一条。
+    // reverseLayout 下「最旧」= 最后一个展示项；滚之前先按用户上翻的口径关跟随闸，
+    // 否则下一条流式 delta 又把他拽回底部。jumping 期间锚点循环不 Restore（与进度条拖动同口径）。
+    LaunchedEffect(st.scrollToOldestTick) {
+        if (st.scrollToOldestTick <= 0) return@LaunchedEffect
+        val target = reversed.lastIndex
+        if (target < 0) return@LaunchedEffect
+        gate.onUserScroll(ScrollPos(target, 0), movedTowardsNew = false)
+        jumping = true
+        try {
+            runCatching { listState.scrollToItem(target) }
+            // 真实布局帧随后才到（高度未测得时 LazyColumn 会二次校正）：这段继续不进 Restore。
+            delay(SCROLL_BAR_ACTIVE_HOLD_MS)
+        } finally {
+            jumping = false
+        }
+    }
     // 消息 key → 所属轮 key（轮首条消息的 key）：点哪条都选中整轮
     val turnKeyByMsg = remember(st.messages) {
         val map = HashMap<Long, Long>()
@@ -2215,7 +2271,7 @@ private fun MessageList(
                     listState.firstVisibleItemIndex,
                     listState.firstVisibleItemScrollOffset,
                 ).atBottom,
-                scrolling = listState.isScrollInProgress || barActive.value || expanding.value,
+                scrolling = listState.isScrollInProgress || barActive.value || expanding.value || jumping,
             )
         }.collect { frame ->
             // 会话刚切换：上一帧的锚点属于上一个会话，必须先丢弃（否则 Restore 把旧位置带回来，#1）。

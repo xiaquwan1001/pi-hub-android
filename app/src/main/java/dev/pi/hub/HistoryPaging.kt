@@ -87,3 +87,104 @@ internal fun formatBytes(bytes: Long): String = when {
     bytes >= 1024L -> String.format("%.0f KB", bytes / 1024.0)
     else -> "$bytes B"
 }
+
+/* --------------------------- `around` 一页落地后的 sessionRaw（A1 复核 P1） --------------------------- */
+
+/**
+ * `AppViewModel.applyAroundPage` 落地后 `sessionRaw` 该取什么（纯函数，单测 [HistoryPagingTest]）。
+ *
+ * - 分页一页（`fullLoad = false`）：走 [mergeRawAround] 的合并语义 —— 按 entryId 去重，整段前置/后置，
+ *   已有条目的相对顺序一个字不动。
+ * - **全量一页**（`fullLoad = true`，`loadOldest` 的 `?limit=0`）：直接取 `page` 本身。页面就是完整历史、
+ *   已按时间升序；再走合并会出错：已加载那段是**尾部**（如 `[e324..e399]`，76 条），整页覆盖全段时
+ *   没有「比已加载区更旧」的判定可言，`placeOlder` 落成 false ⇒ `现有 + 页里较新的那截`，顺序变成
+ *   `[e324..e399, e0..e323]`。后果不只是渲染乱序：写盘后重开是乱序，且下次 `mergeNewestPage` 只认
+ *   重叠段前缀 ⇒ 400 条进、76 条出（A1 复核实测）。与 `reloadAllHistory` 的整份替换同口径。
+ *
+ * `placeOlder` 只在分页分支有意义，由调用方按「整段比已加载区更旧」判出来（见 `applyAroundPage`）。
+ */
+internal fun sessionRawAfterAround(
+    existing: List<String>,
+    page: List<String>,
+    fullLoad: Boolean,
+    placeOlder: Boolean,
+    idOf: (String) -> String? = ::rawEntryId,
+): List<String> =
+    if (fullLoad) ArrayList(page) else mergeRawAround(existing, page, placeOlder, idOf)
+
+/* --------------------------- 全量历史的体积/条数门（history-reach-r1 A1） --------------------------- */
+
+/**
+ * 一次「回到最早」拉全量（`/history?limit=0`）的**条数**上限：超门不吃这份全量，退回逐页翻。
+ * 1200 的依据见 `.pi/plans/history-reach-r1/DRAFT.md` §3.3：本机 171 个抽样会话的全量条数
+ * p99 = 886、max = 1249 ⇒ 1200 覆盖约 99%，再往上手机解析一份全量的代价就不划算了。
+ */
+internal const val FULL_MAX_ENTRIES = 1200
+
+/** 全量历史写缓存的**字节**上限（4 MiB）：DRAFT §3.3 实测 `/history?limit=0` JSON ≤4MB 占 100%。 */
+internal const val FULL_CACHE_MAX_BYTES = 4L * 1024 * 1024
+
+/**
+ * 这份内容能不能写进本地缓存（也用作「能不能一次全量放到手机上」的体积门）：
+ * 条数与序列化字节都要在门内。负数按不可写处理（调用方算错时宁可不写）。
+ */
+internal fun cacheWritable(bytes: Long, entries: Int): Boolean =
+    bytes >= 0L && entries >= 0 && bytes <= FULL_CACHE_MAX_BYTES && entries <= FULL_MAX_ENTRIES
+
+/** 原始消息 JSON 文本按 UTF-8 序列化成数组后的字节数（体积门的输入；空数组算 0）。 */
+internal fun rawPayloadBytes(raw: List<String>): Long {
+    if (raw.isEmpty()) return 0L
+    // n 条元素 + (n-1) 个逗号 + 2 个方括号；比实际响应还少算掉字段名，是**保守**的下界。
+    return raw.sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() } + raw.size + 1L
+}
+
+/**
+ * 「回到最早」超门（[cacheWritable] 不通过）时给用户的那一句话（单测钉住拼法）。
+ * 门内拒绝与内存负缓存回显共用这一处文案：命中负缓存时说明条与第一次**一字不差**。
+ */
+internal fun oldestGateNote(total: Int, bytes: Long): String =
+    "会话太长（$total 条 / ${formatBytes(bytes)}），不能一次全量放到手机上；请继续用「加载更早」逐页翻"
+
+/**「回到最早」这一次的动作：发不发 `/history?limit=0`，以及要出的说明条（null = 不发也不说）。 */
+internal data class OldestRequest(val load: Boolean, val note: String?)
+
+/**
+ * 「回到最早」的请求决策（纯函数，单测 [HistoryPagingTest]；history-reach-r1 A1 复核 P2c）。
+ *
+ * [knownNote] = 这个会话上次超门时记下的说明（内存负缓存）：**命中就不再发请求**，只把说明条再出一遍 ——
+ * 否则每点一次「↑ 最早」都要重下一份超门全量（1200 条 / 4 MiB 以上），纯属白烧带宽与服务端 CPU。
+ */
+internal fun planOldestRequest(knownNote: String?): OldestRequest =
+    if (knownNote == null) OldestRequest(load = true, note = null)
+    else OldestRequest(load = false, note = knownNote)
+
+/**
+ * 缓存 LRU 的预算（**当前主机**全部会话缓存文件合计）：超过它就从最久未用的开始删。
+ * 32 MiB ≈ 8 份满额全量缓存（[FULL_CACHE_MAX_BYTES] × 8）——DRAFT §3.3 的「10 个活跃会话
+ * ≈ 10–20MB」留了一倍余量；缓存是可重建的派生数据，删掉只让下次打开慢一截。
+ */
+internal const val CACHE_LRU_MAX_BYTES = 32L * 1024 * 1024
+
+/** 一份缓存文件的 LRU 账目（`name` = 缓存文件名，`lastUsedMs` = 文件 mtime = 最后使用时刻）。 */
+internal data class CacheFileStat(val name: String, val bytes: Long, val lastUsedMs: Long)
+
+/**
+ * LRU 淘汰计划（纯函数，单测 `HistoryPagingTest`）：总量超过 [maxBytes] 就按 `lastUsedMs` 升序
+ * 逐份删，直到回到预算内；[keep] 是刚写完的那份，永远不删（否则写完立刻被自己挤掉）。
+ */
+internal fun planLruEvictions(
+    files: List<CacheFileStat>,
+    maxBytes: Long = CACHE_LRU_MAX_BYTES,
+    keep: String? = null,
+): List<String> {
+    var total = files.sumOf { it.bytes }
+    if (total <= maxBytes) return emptyList()
+    val out = ArrayList<String>()
+    for (file in files.sortedBy { it.lastUsedMs }) {
+        if (total <= maxBytes) break
+        if (file.name == keep) continue
+        out += file.name
+        total -= file.bytes
+    }
+    return out
+}

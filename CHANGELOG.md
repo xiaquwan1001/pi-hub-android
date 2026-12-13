@@ -5,6 +5,34 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.27.3 — 2026-12-13（versionCode 53）
+
+**会话进度滑块设像素上限 / 一键回到最早 / 全量缓存体积门**
+
+用户 2026-12-13 原话：「web端进度滑块在会话轮次少的时候很长，看起来很笨重，应该设置一个最大长度。
+另外客户端没有很方便的回到最早会话开头的方式——用户只能不停地点击"加载更早"」。安卓与 web 同源同病，
+本轮把三件一起修（web 在另一条 lane）：
+
+- **块高加像素天花板**：新增 `SCROLL_BAR_WINDOW_MAX_PX = 96f` / `SCROLL_BAR_WINDOW_MIN_PX = 6f` /
+  `SCROLL_BAR_WINDOW_MAX_PX_TICKS = 12` 与纯函数 `windowHeightPx(ratio, railPx, maxPx, minPx)`（比例优先、
+  `railPx<=0` 不抛）。旧口径 `count<=6` 时块高恒为轨道 55%（手机 623px 轨 = 342px 长），现在 1–12 个
+  刻度的会话被压到 96px；`windowHeightFor` 与 `SCROLL_BAR_WINDOW_MAX_RATIO=0.55` **一个字没改**，
+  ≥13 个刻度仍退回纯比例（保住「块高 ∝ 可见范围」）。上界同时取 `min(96px, 轨道高)`（与 web 的
+  `windowBoxPx` 同口径），轨道被挤扁时块不画出轨道外。
+- **一键回到最早**：`ViewModel.loadOldest()` 走 `history?limit=0` 全量，**复用 `applyAroundPage` 的合并
+  语义**（已有条目 key 不变、不整段替换丢中间段），落地后由 `scrollToOldestTick` 一次性滚到最旧一条。
+  入口 = 消息区左下「↑ 最早」（只在 `historyTruncated` 即还有更早时出现）。体积门 `total ≤ 1200` 条 /
+  `≤ 4 MiB`，超门不吃全量、保持分页并给一行说明；超门过的会话记入**内存负缓存**（`oldestOverGate`），
+  本进程内再点不再重下全量，入口置灰并在按钮上写原因。
+  全量页落地时 `sessionRaw` 直接取页面本身（纯函数 `sessionRawAfterAround`）：整页就是完整升序历史，
+  再走「现有 + 新条目」的合并会变成 `[尾部, 头部]`（400 条进、76 条出），写盘后重开就是乱序。
+- **全量缓存上限 + LRU**：`cacheWritable(bytes, entries)`（4 MiB / 1200 条）超门时**不覆盖**已有缓存
+  （那份只有已加载页，够首屏用）；每次写缓存后都按 `planLruEvictions` 把当前主机缓存压回 32 MiB 预算
+  （不只是全量写：逐页写累起来同样会超；从最久没打开的删起，刚写的那份不删）。
+- 纯函数单测：`windowHeightPx` / `windowMaxPx`（1 刻度 55% ⇒ 96px、比例优先 37.38px、`railPx=0` 不抛、
+  块高不超轨道）与 `cacheWritable` / `rawPayloadBytes` / `planLruEvictions`（4 MiB / 1200 边界、
+  分页写也能收回）、`sessionRawAfterAround`（全量页保序）、`planOldestRequest`（负缓存命中不发请求）。
+
 ## v0.27.2 — 2026-12-13（versionCode 52）
 
 **修回归：切主机后抽屉还挂着上一台的会话列表**

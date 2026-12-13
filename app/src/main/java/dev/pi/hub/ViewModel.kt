@@ -180,6 +180,18 @@ data class UiState(
     /** 首屏只拉了最近 HISTORY_PAGE 条，还有更早的没载入（往上翻/点按钮再拉一页）。 */
     val historyTruncated: Boolean = false,
     val loadingMoreHistory: Boolean = false,
+    /** 正在拉「全部历史」做一键回到最早（`/history?limit=0`）：UI 的相关入口转圈并防重。 */
+    val loadingOldest: Boolean = false,
+    /**
+     * 「回到最早」因超门（[FULL_MAX_ENTRIES] / [FULL_CACHE_MAX_BYTES]）被拒过的说明（内存负缓存的回显，
+     * history-reach-r1 A1 复核 P2c）：非空 ⇒ UI 把入口置灰并给出原因，再点也不发 `?limit=0`。
+     */
+    val oldestOverGateNote: String? = null,
+    /**
+     * 「回到最早」已落地：每成功一次 +1。MessageList 按它做一次性滚到最旧一条
+     * （滚动位置不归 ViewModel 管：listState 只在展示层）。
+     */
+    val scrollToOldestTick: Int = 0,
     /** 当前列表来自本地缓存（还没等网络回来）：界面上不转圈，只标一行「本地缓存」。 */
     val historyFromCache: Boolean = false,
     /** 会话历史本地缓存开关 + 保留天数（0 = 不自动清理）。 */
@@ -532,6 +544,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 正在为哪个刻度拉 `history?around=`（同一目标不重复拉，拖动会连着发很多次同一个 entryId）。 */
     @Volatile
     private var loadingAroundEntry: String? = null
+
+    /**
+     * 「回到最早」的**内存负缓存**（history-reach-r1 A1 复核 P2c）：`sessionId → 超门说明`。
+     * 命中就不再发 `/history?limit=0`（那个会话已经超出 1200 条 / 4 MiB 的门，重下只会再被拒一次）。
+     * 只活在本次进程：重开 App 重新判一次（服务端内容可能已被压缩/截断），不落盘也不需要迁移。
+     * 切主机时随 `sessionRaw` 一起清（会话 id 只在单台主机内有意义）。
+     */
+    private val oldestOverGate = HashMap<String, String>()
+
     /**
      * 当前会话的已发附件索引：「用户正文键」→ 该条消息的附件（mobile-r13 #3/#4）。
      * 内存权威，跟 [SessionCache] 一起持久化；[applyEvent] 的 `user_message` 升级与历史重载都读它。
@@ -844,6 +865,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         nextKey.set(1L)
         sessionRaw = ArrayList()
         olderKeyFloor = OLDER_KEY_BASE
+        oldestOverGate.clear()
         // 列表轮询的节流时间戳也归零：新主机是「全部没见过」，不能因为上一台 5 s 内刚拉过就跳过首拉。
         lastSessionsFetchAt = 0L
         lastQuietFullFetchAt = 0L
@@ -884,6 +906,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 historyFromCache = false,
                 historyTruncated = false,
                 loadingMoreHistory = false,
+                loadingOldest = false,
+                oldestOverGateNote = null,
+                scrollToOldestTick = 0,
                 contextUsage = null,
                 serverStats = null,
                 draftRestore = null,
@@ -2266,6 +2291,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 loadingHistory = true,
                 historyTruncated = false,
                 loadingMoreHistory = false,
+                loadingOldest = false,
+                oldestOverGateNote = oldestOverGate[session.id],
+                scrollToOldestTick = 0,
                 historyFromCache = false,
                 // 刻度是**全局**的（服务端 marks）：换会话必须清掉，否则会拿上一个会话的刻度去映射
                 marks = emptyList(),
@@ -2494,8 +2522,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * `around` 一页并进已加载列表。口径与 [applyOlderPage] 一致：**已有条目的 key 一个不变**
      * （LazyColumn 不重建它们，展开态/滚动位置都不跳），新条目按 entryId 去重后按页内顺序插入。
+     *
+     * [fullLoad] = 这是一份**全量**（`?limit=0`，[loadOldest] 用）：它之后没有「更早」了，所以
+     * `historyTruncated` 以服务端的 `hasMore` 为准，不再用「补上了更旧一段 ⇒ 可能还有」的估法。
+     * 合并语义共用（绝不整段替换丢中间段）。
      */
-    private fun applyAroundPage(id: String, page: HubApi.HistoryPage) {
+    private fun applyAroundPage(id: String, page: HubApi.HistoryPage, fullLoad: Boolean = false) {
         val st = _state.value
         val parsed = attachUserAttachments(parseHistoryMessages(page.raw, 1L), sentAttachments)
         // 已加载区是「从尾部往前的连续一段」⇒ 它的全局起点可由 `total - 已加载条数` 估出来。
@@ -2513,8 +2545,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             nextKey = { nextKey.getAndIncrement() },
         )
         if (plan.added == 0) return
-        val hasMore = if (plan.extendsOlder) page.hasOlder ?: st.historyTruncated else st.historyTruncated
-        sessionRaw = ArrayList(mergeRawAround(sessionRaw, page.raw, placeOlder))
+        val hasMore = when {
+            fullLoad -> page.hasMore
+            plan.extendsOlder -> page.hasOlder ?: st.historyTruncated
+            else -> st.historyTruncated
+        }
+        sessionRaw = ArrayList(sessionRawAfterAround(sessionRaw, page.raw, fullLoad, placeOlder))
         _state.update {
             it.copy(
                 messages = plan.messages,
@@ -2522,19 +2558,84 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 historyFromCache = false,
             )
         }
-        saveCache(id, sessionRaw, hasMore, sessionRaw.size)
+        saveCache(id, sessionRaw, hasMore, sessionRaw.size, full = fullLoad)
+    }
+
+    /**
+     * 一键回到最早（history-reach-r1 A1）：一次 `?limit=0` 把整段历史拉下来，走 [applyAroundPage] 的
+     * **合并**语义（已有条目的 key 一个不变，不整段替换、不丢中间段），落地后由 UI 的
+     * [UiState.scrollToOldestTick] 滚到最旧一条。
+     *
+     * 体积门 [FULL_MAX_ENTRIES] / [FULL_CACHE_MAX_BYTES]（[cacheWritable]）：超门就不吃这份全量，
+     * 保持现有分页状态并给一行说明（用户仍可逐页「加载更早」，只是不一次拉到手机上）。
+     */
+    fun loadOldest() {
+        val id = _state.value.currentId ?: return
+        val st = _state.value
+        if (st.loadingOldest || st.loadingMoreHistory) return
+        // 负缓存命中（P2c）：这个会话上次已经超门，不再发 `/history?limit=0`，只把说明条再出一遍。
+        // UI 侧同时把入口置灰（[UiState.oldestOverGateNote]），这里兼底护住其他调用方。
+        val decision = planOldestRequest(oldestOverGate[id])
+        if (!decision.load) {
+            _state.update { it.copy(oldestOverGateNote = decision.note) }
+            decision.note?.let(::warn)
+            return
+        }
+        _state.update { it.copy(loadingOldest = true) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().historyPage(id, limit = 0) }
+            }
+            // 世代/会话换过：这份全量属于上一个会话，整轮丢弃（但要把转圈归位）。
+            if (_state.value.currentId != id) {
+                _state.update { it.copy(loadingOldest = false) }
+                return@launch
+            }
+            val page = result.getOrNull()
+            if (page == null) {
+                _state.update { it.copy(loadingOldest = false) }
+                warn("回到最早失败：${result.exceptionOrNull()?.message ?: "未知错误"}")
+                return@launch
+            }
+            val total = maxOf(page.total, page.raw.size)
+            val bytes = rawPayloadBytes(page.raw)
+            if (!cacheWritable(bytes, total)) {
+                // 记进内存负缓存：本进程内再点「↑ 最早」直接出说明条，不重下这份超门全量（P2c）。
+                val note = oldestGateNote(total, bytes)
+                oldestOverGate[id] = note
+                _state.update { it.copy(loadingOldest = false, oldestOverGateNote = note) }
+                warn(note)
+                return@launch
+            }
+            applyAroundPage(id, page, fullLoad = true)
+            _state.update {
+                it.copy(
+                    loadingOldest = false,
+                    scrollToOldestTick = it.scrollToOldestTick + 1,
+                    // 全量落地后没有更早的了；`applyAroundPage` 在「一条都没新增」时早退，这里兜住。
+                    historyTruncated = if (page.hasMore) it.historyTruncated else false,
+                )
+            }
+        }
     }
 
     /* --------------------------- 会话本地缓存 --------------------------- */
 
     /** 写缓存（开关关掉就什么都不做）；IO 上写，写完刷新用量。附件索引一并写。 */
-    private fun saveCache(id: String, raw: List<String>, hasMore: Boolean, total: Int) {
+    private fun saveCache(id: String, raw: List<String>, hasMore: Boolean, total: Int, full: Boolean = false) {
         if (!_state.value.cacheEnabled) return
         val attachments = sentAttachments
         if (raw.isEmpty() && attachments.isEmpty()) return
+        // 全量的体积/条数门（history-reach-r1 A1）：超门**不覆盖**已有缓存（那份只有已加载页，
+        // 够首屏用），绝不用一份 5MB 的正文把旧文件顶掉。
+        if (full && !cacheWritable(rawPayloadBytes(raw), raw.size)) return
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 runCatching { historyCache.save(id, raw, hasMore, total, attachments) }
+                // 每次写完都按 LRU 压回预算（§HistoryPaging#CACHE_LRU_MAX_BYTES）——**不只全量写**：
+                // 逐页写单份很小，但一份份累起来照样能把 32 MiB 预算超出去（P2b 复核）。
+                // 删只删「最久没打开」的，刚写完的这份（keep = id）永远不删。
+                runCatching { historyCache.pruneLru(id) }
             }
             refreshCacheStats()
         }
@@ -2606,6 +2707,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 currentId = null, currentTitle = "", messages = emptyList(),
                 streaming = false, statusText = null, error = null, loadingHistory = false,
                 historyFromCache = false, historyTruncated = false, loadingMoreHistory = false,
+                loadingOldest = false, scrollToOldestTick = 0, oldestOverGateNote = null,
                 showSettings = false, activeCwd = cwd,
                 contextUsage = null, serverStats = null, draftRestore = null,
                 sessionSelection = false, selectedSessionIds = emptySet(),

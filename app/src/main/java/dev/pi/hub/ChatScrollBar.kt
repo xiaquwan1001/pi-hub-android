@@ -103,6 +103,17 @@ internal const val SCROLL_BAR_ESTIMATED_ROW_PX = 200f
 internal const val SCROLL_BAR_WINDOW_MIN_RATIO = 0.06f
 internal const val SCROLL_BAR_WINDOW_MAX_RATIO = 0.55f
 
+/**
+ * 窗口块的**像素**上限/下限（history-reach-r1 A1，与 web 的 `PROGRESS_WINDOW_MAX_PX` 同口径）：
+ * 比例只决定「相对长短」，实际高度还要过一道像素闸 —— 否则 `count <= 6` 时块高恒为轨道 55%，
+ * 两三条刻度的短会话上就是半屏长的一条（用户 2026-12-13 反馈「又长又笨重」）。
+ */
+internal const val SCROLL_BAR_WINDOW_MAX_PX = 96f
+internal const val SCROLL_BAR_WINDOW_MIN_PX = 6f
+
+/** 刻度数超过它就不再压像素上限（长会话仍按比例，保住「块 = 可见范围」的语义）。 */
+internal const val SCROLL_BAR_WINDOW_MAX_PX_TICKS = 12
+
 /** 滑块长度按「一屏大致能装几个检查点」折算：长度 = 本值 / 检查点个数（再夹到 MIN..MAX）。 */
 internal const val SCROLL_BAR_VIEWPORT_TICKS = 6f
 
@@ -116,6 +127,35 @@ internal const val SCROLL_BAR_VIEWPORT_TICKS = 6f
 internal fun windowHeightFor(count: Int): Float =
     if (count <= 0) SCROLL_BAR_WINDOW_MIN_RATIO
     else (SCROLL_BAR_VIEWPORT_TICKS / count).coerceIn(SCROLL_BAR_WINDOW_MIN_RATIO, SCROLL_BAR_WINDOW_MAX_RATIO)
+
+/**
+ * 像素上限按刻度数取舍（history-reach-r1 A1）：`count <= SCROLL_BAR_WINDOW_MAX_PX_TICKS` 才有 96px 的
+ * 天花板；更长的会话退回纯比例（`+∞` = 不压），保证「块高 ∝ 可见范围」不被像素闸破坏。
+ */
+internal fun windowMaxPx(tickCount: Int, maxPx: Float = SCROLL_BAR_WINDOW_MAX_PX): Float =
+    if (tickCount <= SCROLL_BAR_WINDOW_MAX_PX_TICKS) maxPx else Float.POSITIVE_INFINITY
+
+/**
+ * 窗口块的实际像素高度（history-reach-r1 A1）：比例优先 —— `ratio * railPx` 落在
+ * `[minPx, maxPx]` 区间里就原样用（长会话的比例下限不被 96 反压），只有越界才夹。
+ *
+ * 上界还必须是**轨道本身**（`min(maxPx, railPx)`，与 web 的 `windowBoxPx` 同口径）：
+ * `railPx=5` 这种轨道被挤扁的帧上，只夹 96px 会算出比轨道还长的块（画出轨道外）。
+ * 下限同理不能反超上界（[Float.coerceIn] 要求 min <= max）。
+ *
+ * `railPx <= 0`（还没测得轨道高度 / 轨道被挤没）返回 0，不抛：画图前的那一帧必须安全。
+ */
+internal fun windowHeightPx(
+    ratio: Float,
+    railPx: Float,
+    maxPx: Float = SCROLL_BAR_WINDOW_MAX_PX,
+    minPx: Float = SCROLL_BAR_WINDOW_MIN_PX,
+): Float {
+    if (railPx <= 0f) return 0f
+    val proportional = (ratio.coerceAtLeast(0f) * railPx)
+    val upper = minOf(maxPx, railPx)
+    return proportional.coerceIn(minOf(minPx, upper), upper)
+}
 
 /** 降级标识（服务端 marks 不可用）那枚超小点的半径（dp）。 */
 internal const val SCROLL_BAR_DEGRADED_DOT_DP = 1.5f
@@ -679,7 +719,8 @@ internal fun ChatScrollBar(
         val tickHeightPx = with(density) { SCROLL_BAR_TICK_HEIGHT_DP.dp.toPx() }
         val aiTickWidthPx = with(density) { SCROLL_BAR_AI_TICK_WIDTH_DP.dp.toPx() }
         val degradedDotPx = with(density) { SCROLL_BAR_DEGRADED_DOT_DP.dp.toPx() }
-        val windowMinPx = with(density) { 6.dp.toPx() }
+        val windowMinPx = with(density) { SCROLL_BAR_WINDOW_MIN_PX.dp.toPx() }
+        val blockMaxPx = windowMaxPx(tickCount, with(density) { SCROLL_BAR_WINDOW_MAX_PX.dp.toPx() })
         val trackTopPx = padPx
         val visible = frame
         val window = visible.window
@@ -776,9 +817,16 @@ internal fun ChatScrollBar(
                     }
                 }
                 if (contentPx > 0f || !degraded) {
-                    val blockTop = trackTopPx + window.topRatio * trackHeight
-                    val blockHeight = (window.heightRatio * trackHeight)
-                        .coerceIn(windowMinPx, trackHeight)
+                    // 块高：比例先过像素闸（96px 上限 / 6px 下限，≥13 个刻度退回纯比例）。
+                    val blockHeight = windowHeightPx(
+                        ratio = window.heightRatio,
+                        railPx = trackHeight,
+                        maxPx = blockMaxPx,
+                        minPx = windowMinPx,
+                    ).coerceAtMost(trackHeight)
+                    // 块顶再夹一次：到底时不许把块画到轨道外面（与 web 的 `windowBoxPx` 同口径）。
+                    val blockTop = (trackTopPx + window.topRatio * trackHeight)
+                        .coerceIn(trackTopPx, trackTopPx + (trackHeight - blockHeight).coerceAtLeast(0f))
                     drawRoundRect(
                         color = if (active) {
                             scheme.primary.copy(alpha = 0.85f)

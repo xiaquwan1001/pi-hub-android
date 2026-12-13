@@ -160,4 +160,161 @@ class HistoryPagingTest {
         assertEquals("2 KB", formatBytes(2048))
         assertEquals("1.5 MB", formatBytes((1.5 * 1024 * 1024).toLong()))
     }
+
+    // ---------- history-reach-r1 A1 复核 P1：全量页落地后的 sessionRaw ----------
+
+    /** 400 条升序历史（e0..e399）与「已载入尾部 76 条」的夹具（复核实测的断点）。 */
+    private fun fullHistory(n: Int = 400) = List(n) { raw("e$it") }
+
+    @Test
+    fun sessionRawAfterAroundFullLoadKeepsPageOrder() {
+        // 重现复核现场：先逐页翻到尾部 76 条（e324..e399），再点「↑ 最早」拉全量（e0..e399）。
+        val full = fullHistory()
+        val existing = full.takeLast(76)
+        val after = sessionRawAfterAround(existing, full, fullLoad = true, placeOlder = false)
+        // 全量页直接取页面本身：400 条都在、首条是 e0（顺序 = 时间升序）。
+        assertEquals(full, after)
+        assertEquals(400, after.size)
+        assertEquals(idOf(raw("e0")), idOf(after.first()))
+        assertEquals(idOf(raw("e399")), idOf(after.last()))
+        // 旧口径（mergeRawAround 走 placeOlder=false）= `existing + fresh` ⇒ 顺序变成
+        // [e324..e399, e0..e323]（断点在 index 76）。这一行就是本测试守的回归。
+        val buggy = mergeRawAround(existing, full, placeOlder = false, idOf = ::idOf)
+        assertEquals(400, buggy.size)
+        assertEquals(idOf(raw("e324")), idOf(buggy.first()))
+        assertNotEquals(after, buggy)
+    }
+
+    @Test
+    fun sessionRawAfterAroundFullLoadWinsOverPlaceOlder() {
+        // 全量页与 placeOlder 无关：即使调用方按「(空已载入区) 整段前置」传 true，也必须是 page 本身。
+        val full = fullHistory(10)
+        assertEquals(full, sessionRawAfterAround(emptyList(), full, fullLoad = true, placeOlder = true))
+        assertEquals(full, sessionRawAfterAround(emptyList(), full, fullLoad = true, placeOlder = false))
+    }
+
+    @Test
+    fun sessionRawAfterAroundPagedKeepsMergeSemantics() {
+        // 分页一页（fullLoad=false）：仍是 mergeRawAround 的去重 + 前置/后置语义，不是整段替换。
+        val existing = listOf(raw("e8"), raw("e9"))
+        val page = listOf(raw("e8"), raw("e9"), raw("e10"))
+        // 跳到比已载入区新的位置 ⇒ 后置：existing + 新条目
+        assertEquals(
+            listOf(raw("e8"), raw("e9"), raw("e10")),
+            sessionRawAfterAround(existing, page, fullLoad = false, placeOlder = false, idOf = ::idOf),
+        )
+        // 整段更旧 ⇒ 前置：新条目 + existing，已有顺序不动
+        val older = listOf(raw("e6"), raw("e7"))
+        assertEquals(
+            listOf(raw("e6"), raw("e7"), raw("e8"), raw("e9")),
+            sessionRawAfterAround(existing, older, fullLoad = false, placeOlder = true, idOf = ::idOf),
+        )
+        // 整页重复 ⇒ 保持原样（不重复插入）
+        assertEquals(existing, sessionRawAfterAround(existing, existing, fullLoad = false, placeOlder = false, idOf = ::idOf))
+    }
+
+    // ---------- history-reach-r1 A1 复核 P2c：超门负缓存 ----------
+
+    @Test
+    fun oldestRequestIsSkippedWhenNegativeCached() {
+        // 没有记录：真要拉（load=true，不出说明条）
+        assertEquals(OldestRequest(load = true, note = null), planOldestRequest(null))
+        // 命中负缓存：不发请求，说明条与第一次一字不差
+        val note = oldestGateNote(total = FULL_MAX_ENTRIES + 1, bytes = 5L * 1024 * 1024)
+        val decision = planOldestRequest(note)
+        assertFalse(decision.load)
+        assertEquals(note, decision.note)
+        assertEquals(note, planOldestRequest(note).note)
+        // 文案带条数与字节数（用户能看出是哪个门）：1201 条 / 5.0 MB
+        assertTrue(note.contains("1201"))
+        assertTrue(note.contains("5.0 MB"))
+    }
+
+    // ---------- history-reach-r1 A1：全量缓存的字节/条数门与 LRU ----------
+
+    @Test
+    fun cacheWritableAcceptsInsideBothCaps() {
+        assertTrue(cacheWritable(bytes = 0L, entries = 0))
+        assertTrue(cacheWritable(bytes = FULL_CACHE_MAX_BYTES, entries = FULL_MAX_ENTRIES))
+        assertTrue(cacheWritable(bytes = 1L * 1024 * 1024, entries = 400))
+    }
+
+    @Test
+    fun cacheWritableRejectsOverByteOrEntryCap() {
+        // 边界：±1 就要拒（门是「<=」）
+        assertTrue(cacheWritable(bytes = FULL_CACHE_MAX_BYTES, entries = 1))
+        assertFalse(cacheWritable(bytes = FULL_CACHE_MAX_BYTES + 1, entries = 1))
+        assertTrue(cacheWritable(bytes = 1L, entries = FULL_MAX_ENTRIES))
+        assertFalse(cacheWritable(bytes = 1L, entries = FULL_MAX_ENTRIES + 1))
+        // 调用方算错（负数）宁可不可写
+        assertFalse(cacheWritable(bytes = -1L, entries = 10))
+        assertFalse(cacheWritable(bytes = 10L, entries = -1))
+    }
+
+    @Test
+    fun fullHistoryGateMatchesTheDocumentedCaps() {
+        // 4 MiB / 1200 条（DRAFT §3.3 的读数口径）——两个常量就是门的唯一真源
+        assertEquals(4L * 1024 * 1024, FULL_CACHE_MAX_BYTES)
+        assertEquals(1200, FULL_MAX_ENTRIES)
+    }
+
+    @Test
+    fun rawPayloadBytesCountsUtf8PlusSeparators() {
+        assertEquals(0L, rawPayloadBytes(emptyList()))
+        // 空数组只有方括号：n 条元素 + (n-1) 逗号 + 2 括号
+        val two = listOf("{\"a\":1}", "{\"b\":2}")
+        val expected = two.sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() } + two.size + 1
+        assertEquals(expected, rawPayloadBytes(two))
+        // 中文按 UTF-8 字节（而不是字符数）算
+        assertTrue(rawPayloadBytes(listOf("早")) > rawPayloadBytes(listOf("a")))
+    }
+
+    @Test
+    fun lruEvictsOldestFirstAndKeepsTheFreshOne() {
+        val mib = 1024L * 1024
+        val files = listOf(
+            CacheFileStat("oldest.json", 2 * mib, lastUsedMs = 1L),
+            CacheFileStat("middle.json", 2 * mib, lastUsedMs = 2L),
+            CacheFileStat("fresh.json", 2 * mib, lastUsedMs = 3L),
+        )
+        // 预算 5 MiB：总量 6 MiB ⇒ 删最久的那份就回到 4 MiB
+        assertEquals(listOf("oldest.json"), planLruEvictions(files, maxBytes = 5 * mib))
+        // 刚好等于预算：不删
+        assertEquals(emptyList<String>(), planLruEvictions(files, maxBytes = 6 * mib))
+        // 刚写完的那份永远不删（即使它最旧）：宁先删其他份也要保住 keep
+        assertEquals(
+            listOf("middle.json"),
+            planLruEvictions(files, maxBytes = 4 * mib, keep = "oldest.json"),
+        )
+    }
+
+    @Test
+    fun lruEmptyWhenUnderBudget() {
+        val files = listOf(CacheFileStat("a.json", 100L, 1L))
+        assertEquals(emptyList<String>(), planLruEvictions(files, maxBytes = CACHE_LRU_MAX_BYTES))
+        assertEquals(emptyList<String>(), planLruEvictions(emptyList(), maxBytes = 0L))
+    }
+
+    @Test
+    fun lruReclaimsPagedWritesToo() {
+        // P2b：逐页写单份只有几百 KB（远不到 4 MiB 的全量门），但一份份累起来照样能把 32 MiB
+        // 预算超出去 —— 所以 saveCache 每次写完都 prune，这个断言钉住「分页写也能被收回」。
+        val pagedBytes = 400L * 1024 // 一份分页缓存（≈ 首屏 + 几次「加载更早」）
+        val files = List(90) { i -> CacheFileStat("s$i.json", pagedBytes, lastUsedMs = i.toLong()) }
+        val total = 90L * pagedBytes
+        assertTrue("夹具必须超预算：$total", total > CACHE_LRU_MAX_BYTES)
+        val evict = planLruEvictions(files, keep = "s89.json")
+        // 从最久没打开的删起，删到回预算内即停（不删 keep）
+        assertTrue(evict.isNotEmpty())
+        assertTrue(evict.none { it == "s89.json" })
+        val left = total - evict.size * pagedBytes
+        assertTrue("删完必须回到预算内：$left", left <= CACHE_LRU_MAX_BYTES)
+        // 不过删：再多留一份就又会超（minimal eviction）
+        assertTrue(
+            "只删到刚好入预算：$left + $pagedBytes",
+            left + pagedBytes > CACHE_LRU_MAX_BYTES,
+        )
+        // 按 lastUsedMs 升序删：evict 是 s0、s1… 这样的前缀
+        assertEquals(List(evict.size) { "s$it.json" }, evict)
+    }
 }
