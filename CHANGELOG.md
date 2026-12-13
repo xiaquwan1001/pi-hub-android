@@ -5,6 +5,18 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.31.0 — 2026-12-13（versionCode 58）
+
+**子代理视图内就地切换（a→b 不用先回父）+ steer 预留缝**
+
+用户原话（2026-12-13）：「对于一个会话的子代理，现在已经有只读面板了，但是没有子代理间的切换功能：从subagent a到b，必须先返回父，然后进入b。考虑利用侧边栏会话列表那样的布局，让子代理能列表能选择和切换。并为后续subagent的steer接口接线。」
+
+- 只读视图改为**列表 + 正文同屏**：页头 52dp → 只读提示 → 页头下一行可横滑 `LazyRow`（行 168×44dp，label 13sp + `状态 · agent · N 步` 10sp，选中行 `surfaceVariant` 底 + 3dp 主色竖条，在跑 12dp 转圈，`childSessionId` 缺失置灰并标「子会话未落盘」）→ 正文。全部在同一个 Column 纵流里，**不进覆盖层** ⇒ 不再遮挡标题/AI 工作状态。
+- 点另一行 = 就地换正文：先 `stopSubagentPoll()`（全文件只有一个轮询启动点 ⇒ 结构上不可能双轮询），再换世代号（晚到旧回包丢弃），正文滚顶；`currentId`/父会话流与草稿不动。
+- steer：只留**可见但禁用**的入口（文案「服务端未接线」）；纯函数 `subagentSteerPlan({capabilities, runId, text})` 无能力位时回 `server_no_steer`，**不发任何请求**。
+- 判据：`SubagentRunsTest` 11 → **24 条**（全仓 716 tests / 0 failures）；`check-ui.sh` 新增 **#74**（同屏/不回父/先清旧轮询+换世代/正文滚顶/steer 不发请求），阴性控制：把切换改回 `closeSubagentSession()+openSubagentSession()` ⇒ 红。
+- **待真机**：列表横滑 + 切换两态截图。
+
 ## v0.30.0 — 2026-12-13（versionCode 57）
 
 **子代理入口从会话顶栏搬进「＋」面板插件区（用户 2026-12-13 17:58 报）**

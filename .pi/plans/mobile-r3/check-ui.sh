@@ -55,6 +55,13 @@
 #   subagent-panel-entry-r1 按用户 2026-12-13 17:58 截图为 #73 改口径（编号/意图不变，条数不变）：
 #   子代理入口 = 「＋」面板插件区「子代理」行（开既有 SubagentListOverlay）+ 抽屉会话行徽标，
 #   详情顶栏 ChatTopBar 体内不得再出现徽标/文字/入口（阴性控制：塞回顶栏 ⇒ 红，见 subagent-panel-entry-r1.md）。
+# dispatch-r4 lane A3 的 #74（子代理视图内 a→b **就地**切换：页头下纵流里一行横滑列表 + 点另一行不关层
+#   （switch 体内不得出现 close/openSubagentSession）+ 切换先 stopSubagentPoll 再换世代号（旧回包不许画进新行）
+#   + 正文 LaunchedEffect(view.token) 滚顶 + steer 只留「可见但禁用」的缝（SubagentUi 无网络调用、Api 无 /steer）
+#   + SubagentRunsTest ≥20 条）= 82 条断言，最大编号 74。
+#   阴性控制（实测见 subagent-switch-r1.md）：a) 切换改回 closeSubagentSession()+openSubagentSession()；
+#   b) 只调 openSubagentSession(run)（双轮询）；c) Api 新造 /steer；d) 列表叠到页头/正文之后；
+#   e) steer 入口放开 enabled —— 五组注入均实测必红。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -2458,6 +2465,95 @@ if [ -z "$missing" ]; then
   pass "#73 子代理可见性（详情顶栏无徽标 + ＋ 面板插件区「子代理」行开既有列表 + 会话行徽标保留 + 只读页只发 GET history / 2 s 轮询 / 不开 SSE / 无写入口，纯函数 $n_sub 条单测）"
 else
   fail "#73 子代理可见性缺:$missing"
+fi
+
+# ---------- #74 dispatch-r4 lane A3：子代理视图内 a→b 就地切换 + steer 缝 ----------
+#     用户口径（2026-12-13）：从 subagent a 到 b 必须回父再进 b，太绕；要照侧边栏会话列表那样能列表能切换，
+#     并为后续 subagent steer 接线留缝。契约见 PLAN dispatch-r4 §2（共同规格）+ §3（steer 缝）。
+#     判据：① 列表与正文**同屏**（页头下的纵流里一行横滑 LazyRow，不遮标题/AI 状态）；
+#       ② 点第二行 = 就地换正文：switch 体内**不得**出现 closeSubagentSession/openSubagentSession（= 回父再进）；
+#       ③ 切换先 cancel 旧轮询 + 换世代号（旧回包不许画进新行）+ 正文滚回顶部；
+#       ④ steer 只留缝：SubagentUi.kt 里一个请求都不发，Api 不新造端点，纯函数能力位缺失 ⇒ server_no_steer；
+#       ⑤ 纯函数 + SubagentRunsTest ≥20 条（含空清单 / 旧服务端无 agents / childSessionId 缺失 / readOnly 缺省 /
+#          坏入参 / 能力位缺失）。
+#     阴性控制（每条谓词都处在「改回坏写法必红」的位置）：
+#       a) 把 switchSubagentSession 体改成 `closeSubagentSession(); openSubagentSession(run)` ⇒ ②③ 必红（同层出现空档）；
+#       b) 把 switchSubagentSession 体改成 `openSubagentSession(run)`（不先停旧轮询）⇒ ③ 必红（双轮询）；
+#       c) 把 steer 入口接上 `subagentSteerPlan(...)` 发的真请求（或 Api 加 `/steer`）⇒ ④ 必红；
+#       d) 把列表搬出纵流（叠在页头上）⇒ ① 的「列表在页头之后、正文之前」顺序断言必红。
+missing=""
+SUBAGENT_VM_SWITCH=$(awk '/    fun switchSubagentSession\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+[ -n "$SUBAGENT_VM_SWITCH" ] || missing="$missing 抽不到 VM.switchSubagentSession 函数体（就地切换入口）"
+grep -qF 'fun switchSubagentSession(run: SubagentRun)' "$VM" || missing="$missing VM 缺 switchSubagentSession"
+grep -qF 'subagentChildSwitchPlan(' <<< "$SUBAGENT_VM_SWITCH" || missing="$missing 切换没走纯函数 subagentChildSwitchPlan"
+grep -qF 'closeSubagentSession(' <<< "$SUBAGENT_VM_SWITCH" && missing="$missing 切换竟是「先关再开」（必须回父再进，用户要的就是这步）"
+grep -qF 'openSubagentSession(' <<< "$SUBAGENT_VM_SWITCH" && missing="$missing 切换又调了 openSubagentSession（同层换行不该走打开路径）"
+grep -qF 'currentId =' <<< "$SUBAGENT_VM_SWITCH" && missing="$missing 切换动了 currentId（父会话的流/草稿会被打断）"
+grep -qF 'showSubagentChild(' <<< "$SUBAGENT_VM_SWITCH" || missing="$missing 切换没走 showSubagentChild（打开/切换不同一条路）"
+SHOW_BODY74=$(awk '/    private fun showSubagentChild\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+[ -n "$SHOW_BODY74" ] || missing="$missing 抽不到 VM.showSubagentChild 函数体"
+grep -qF 'stopSubagentPoll()' <<< "$SHOW_BODY74" || missing="$missing 换行前没停旧轮询（双轮询）"
+grep -qF 'subagentViewToken = token' <<< "$SHOW_BODY74" || missing="$missing 换行没重置世代号（旧回包会画进新行）"
+grep -qF 'subagentPollJob = viewModelScope.launch { pollSubagentChild(childId, parent, token) }' <<< "$SHOW_BODY74" ||
+  missing="$missing 换行后没起（恰好）一条带世代号的轮询"
+grep -qF 'private var subagentViewToken = 0L' "$VM" || missing="$missing VM 缺世代号 subagentViewToken"
+grep -qF 'private suspend fun pollSubagentChild(childId: String, parent: String, token: Long)' "$VM" ||
+  missing="$missing pollSubagentChild 不带世代号"
+POLL_BODY74=$(awk '/    private suspend fun pollSubagentChild\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+grep -qF 'token != subagentViewToken' <<< "$POLL_BODY74" || missing="$missing 轮询循环没比世代号（旧回包不丢）"
+CLOSE_BODY74=$(awk '/    fun closeSubagentSession\(\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+grep -qF 'stopSubagentPoll()' <<< "$CLOSE_BODY74" || missing="$missing 退出视图没清轮询"
+# ① UI：列表与正文同屏（页头 → 只读提示 → 横滑列表 → 正文，全在同一个 Column 纵流里）
+CHILD_UI74=$(awk '/^internal fun SubagentChildScreen\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
+[ -n "$CHILD_UI74" ] || missing="$missing 抽不到 SubagentChildScreen 函数体"
+grep -qF 'runs: List<SubagentRun>,' <<< "$CHILD_UI74" || missing="$missing 只读页没吃子代理清单（没法同屏列表）"
+grep -qF 'onSwitch: (SubagentRun) -> Unit,' <<< "$CHILD_UI74" || missing="$missing 只读页没接「切到另一行」回调"
+grep -qF 'SubagentSwitchStrip(' <<< "$CHILD_UI74" || missing="$missing 只读页没挂可切换列表"
+# 列表必须落在纵流里、且在正文 Box 之前（叠在页头上 = A2 的老问题：遮标题/AI 状态）
+STRIP_LINE=$(grep -n 'SubagentSwitchStrip(' "$SUBAGENT_UI" | grep -v 'private fun' | head -1 | cut -d: -f1)
+BODY_LINE=$(awk '/^internal fun SubagentChildScreen\(/{b=1} b && /Box\(Modifier.fillMaxWidth\(\).weight\(1f\)\)/{print NR; exit}' "$SUBAGENT_UI" 2>/dev/null)
+[ -n "$STRIP_LINE" ] && [ -n "$BODY_LINE" ] && [ "$STRIP_LINE" -lt "$BODY_LINE" ] ||
+  missing="$missing 可切换列表没在正文之前（叠层会遮标题/AI 状态）"
+grep -qF 'Box(Modifier.fillMaxWidth().weight(1f))' <<< "$CHILD_UI74" || missing="$missing 正文没占剩余高度（列表抢了正文空间）"
+STRIP_BODY74=$(awk '/^private fun SubagentSwitchStrip\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
+grep -qF 'LazyRow(' <<< "$STRIP_BODY74" || missing="$missing 列表不是一行横滑（LazyRow）"
+grep -qF 'subagentRowPick(run, selectedRunId)' <<< "$STRIP_BODY74" || missing="$missing 列表行状态没走纯函数（选中/可切/置灰）"
+grep -qF '没有可切换的子代理' <<< "$STRIP_BODY74" || missing="$missing 列表空态（旧服务端无 agents[]）没文案"
+ROW_BODY74=$(awk '/^private fun SubagentSwitchRow\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
+grep -qF 'subagentMetaText(run)' <<< "$ROW_BODY74" || missing="$missing 行副标题不是「状态 · agent · N 步」口径"
+grep -qF 'subagentRowBlockedReason(run)' <<< "$ROW_BODY74" || missing="$missing 置灰行没给原因"
+grep -qF 'run.alive' <<< "$ROW_BODY74" || missing="$missing 在跑的行没给标记"
+grep -qF 'LaunchedEffect(view.token)' <<< "$CHILD_UI74" || missing="$missing 换行后正文没滚回顶部（绑定世代号）"
+grep -qF 'listState.scrollToItem(0)' <<< "$CHILD_UI74" || missing="$missing 换行后正文没滚回顶部"
+grep -qF 'onSwitch = { run -> vm.switchSubagentSession(run) }' "$UI_MAIN" ||
+  missing="$missing MainScreen 没把列表点击接到 switchSubagentSession（点了还回父）"
+grep -qF 'contentDescription = "返回父会话"' "$SUBAGENT_UI" || missing="$missing 退出入口不是「返回父会话」"
+# ④ steer 缝：纯函数在 SubagentRuns.kt，UI 只放禁用入口；两端都不许发假请求
+RULE_KT="$SUBAGENT_KT"
+grep -qF 'fun subagentSteerPlan(capabilities: List<String>?, runId: String?, text: String?)' "$RULE_KT" ||
+  missing="$missing 缺 subagentSteerPlan（steer 缝）"
+grep -qF 'const val SUBAGENT_NO_STEER_REASON = "server_no_steer"' "$RULE_KT" || missing="$missing 缺 server_no_steer 理由常量"
+grep -qF 'const val SUBAGENT_STEER_CAPABILITY = "subagent-steer"' "$RULE_KT" || missing="$missing 缺能力位常量"
+STEER_BODY74=$(awk '/^fun subagentSteerPlan\(/{b=1} b{print} b && /^}$/{exit}' "$RULE_KT" 2>/dev/null)
+grep -qF 'SUBAGENT_STEER_CAPABILITY !in caps' <<< "$STEER_BODY74" || missing="$missing 能力位缺失时没退回 server_no_steer"
+grep -qF 'enabled = false' "$SUBAGENT_UI" || missing="$missing steer 入口没禁用（应「可见但禁用」）"
+grep -qF 'SUBAGENT_STEER_DISABLED_TEXT' "$SUBAGENT_UI" || missing="$missing steer 入口没写「服务端未接线」"
+for n in 'ensureApi(' 'historyPage(' '.post(' 'runCatching' 'viewModelScope'; do
+  grep -qF "$n" "$SUBAGENT_UI" && missing="$missing SubagentUi.kt 里竟有网络/请求调用「$n」（steer 不许发假请求）"
+done
+grep -qF '/steer' "$API73" && missing="$missing Api.kt 新造了 steer 端点调用（服务端未接线）"
+# ⑤ 单测：空清单 / 旧服务端无 agents / childSessionId 缺失 / readOnly 缺省 / 坏入参 / 能力位缺失
+for a in '空清单（含旧服务端无 agents）' 'childSessionId 缺失的行不可切' '坏入参不抛且一律不切' \
+         '能力位缺失返回 server_no_steer' '能力位为空或多余坏值' '切换仿真' 'readOnly 缺省'; do
+  grep -qF "$a" "$SUBAGENT_TEST" 2>/dev/null || missing="$missing SubagentRunsTest 缺「$a」用例"
+done
+n_sub74=0
+[ -f "$SUBAGENT_TEST" ] && n_sub74=$(grep -c '@Test' "$SUBAGENT_TEST")
+[ "${n_sub74:-0}" -ge 20 ] || missing="$missing SubagentRunsTest @Test=$n_sub74<20"
+if [ -z "$missing" ]; then
+  pass "#74 子代理视图内就地切换（列表与正文同屏 + 点另一行不回父 + 切换先清旧轮询/换世代号/正文滚顶 + steer 只留禁用缝不发请求，纯函数 $n_sub74 条单测）"
+else
+  fail "#74 子代理视图内就地切换缺:$missing"
 fi
 
 rm -f "$UI_ALL"

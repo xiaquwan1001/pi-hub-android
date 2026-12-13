@@ -16,9 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,7 +29,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -162,14 +167,23 @@ private fun SubagentRunRow(run: SubagentRun, onOpen: () -> Unit) {
 }
 
 /**
- * 子代理**只读**会话页：页头（标题 / meta / [SUBAGENT_READ_ONLY_NOTE]）+ 正文。
+ * 子代理**只读**会话页：页头（返回父会话 / 标题 / meta / steer 缝）+ 可切换列表 + 正文。
+ *
+ * dispatch-r4 lane A3：从 subagent a 换到 b **不再回父再进** —— 页头下面一行可横滑的列表（行形状照抽屉
+ * 会话行：label + `状态 · agent · N 步`，当前行高亮、在跑的给转圈），点另一行只换正文。
+ * 列表在**纵向流**里（不盖住页头），所以标题/AI 工作状态不会被遮（上一轮 A2 的教训）。
  *
  * 只读的三层保证（与 web `web/subagent.js` 一致）：① 结构上没有输入区/发送键/停止键/排队区
  * ② VM 只发 `GET /history`（子会话写路径服务端 409，客户端连试都不试）
  * ③ 页头常驻「只读：子代理会话」，告诉用户续跑要走父会话的 `subagent_resume`。
  */
 @Composable
-internal fun SubagentChildScreen(view: SubagentChildView, onClose: () -> Unit) {
+internal fun SubagentChildScreen(
+    view: SubagentChildView,
+    runs: List<SubagentRun>,
+    onSwitch: (SubagentRun) -> Unit,
+    onClose: () -> Unit,
+) {
     val c = LocalPiColors.current
     BackHandler { onClose() }
     Surface(Modifier.fillMaxSize(), color = c.background) {
@@ -184,7 +198,7 @@ internal fun SubagentChildScreen(view: SubagentChildView, onClose: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Outlined.Close, contentDescription = "关闭只读会话", tint = c.onBackground)
+                    Icon(Icons.Outlined.ArrowBack, contentDescription = "返回父会话", tint = c.onBackground)
                 }
                 Column(
                     Modifier.weight(1f),
@@ -207,7 +221,7 @@ internal fun SubagentChildScreen(view: SubagentChildView, onClose: () -> Unit) {
                         )
                     }
                 }
-                Spacer(Modifier.width(48.dp))
+                SubagentSteerStub()
             }
             if (view.note.isNotBlank()) {
                 Text(
@@ -221,6 +235,11 @@ internal fun SubagentChildScreen(view: SubagentChildView, onClose: () -> Unit) {
                         .semantics { contentDescription = view.note },
                 )
             }
+            SubagentSwitchStrip(
+                runs = runs,
+                selectedRunId = subagentSelectedRunId(runs, view.runId),
+                onSwitch = onSwitch,
+            )
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when {
                     view.messages.isEmpty() && view.loading -> CircularProgressIndicator(
@@ -235,18 +254,143 @@ internal fun SubagentChildScreen(view: SubagentChildView, onClose: () -> Unit) {
                         color = c.secondary,
                         modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
                     )
-                    else -> LazyColumn(
-                        Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(view.messages, key = { it.key }) { msg -> SubagentChildMessage(msg) }
+                    else -> {
+                        // 换到另一行 = 换世代号 ⇒ 正文滚回顶部（滚动位置是**上一行**的，不能继承）
+                        val listState = rememberLazyListState()
+                        LaunchedEffect(view.token) { listState.scrollToItem(0) }
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(view.messages, key = { it.key }) { msg -> SubagentChildMessage(msg) }
+                        }
                     }
                 }
             }
         }
     }
 }
+
+/**
+ * 视图内的可切换列表（dispatch-r4 §2.1）：页头/只读提示下面**一行横滑**，行高 44dp（≥ 40dp 点击区）。
+ *
+ * 只有这三态：正文就是它（高亮）→ 点不动；能开子会话 → 点 = 就地换正文；`childSessionId` 缺失 ⇒ 置灰
+ * 并在副标题后面写原因（[subagentRowBlockedReason]），不是「点了再报错」。
+ */
+@Composable
+private fun SubagentSwitchStrip(
+    runs: List<SubagentRun>,
+    selectedRunId: String?,
+    onSwitch: (SubagentRun) -> Unit,
+) {
+    val c = LocalPiColors.current
+    if (runs.isEmpty()) {
+        Text(
+            "没有可切换的子代理（旧服务端没有 agents[]，或这个会话还没派出子代理）。",
+            fontSize = 11.sp,
+            color = c.secondary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(c.surface)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .semantics { contentDescription = "子代理列表为空" },
+        )
+        return
+    }
+    LazyRow(
+        Modifier.fillMaxWidth().background(c.surface),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        // runId 可能为空（旧服务端缺字段）⇒ 用位置兜底，保证 key 唯一（LazyList 撞 key 会抛）
+        items(count = runs.size, key = { "sub-run-" + runs[it].runId.ifBlank { "idx-$it" } }) { index ->
+            val run = runs[index]
+            SubagentSwitchRow(
+                run = run,
+                pick = subagentRowPick(run, selectedRunId),
+                onClick = { onSwitch(run) },
+            )
+        }
+    }
+}
+
+/** 列表一行：label + `状态 · agent · N 步`（选中态高亮 + 左侧竖条；在跑的给 12dp 转圈）。 */
+@Composable
+private fun SubagentSwitchRow(run: SubagentRun, pick: SubagentRowPick, onClick: () -> Unit) {
+    val c = LocalPiColors.current
+    val selected = pick == SubagentRowPick.SELECTED
+    val blocked = pick == SubagentRowPick.BLOCKED
+    val meta = buildString {
+        append(subagentMetaText(run))
+        val reason = subagentRowBlockedReason(run)
+        if (reason.isNotEmpty()) append(" · ").append(reason)
+    }
+    Row(
+        Modifier
+            .height(44.dp)
+            .width(168.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) c.surfaceVariant else c.background)
+            .then(if (blocked) Modifier else Modifier.clickable(onClick = onClick))
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .semantics { contentDescription = "子代理 ${run.label}（$meta）" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 选中标记：3dp 竖条（不占文字宽度，也不依赖抽屉那套圆点语义）
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(if (selected) c.primary else androidx.compose.ui.graphics.Color.Transparent),
+        )
+        Spacer(Modifier.width(7.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                run.label,
+                fontSize = 13.sp,
+                color = if (blocked) c.secondary else c.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(1.dp))
+            Text(
+                meta,
+                fontSize = 10.sp,
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (run.alive) {
+            Spacer(Modifier.width(6.dp))
+            CircularProgressIndicator(Modifier.size(12.dp), color = c.primary, strokeWidth = 1.5.dp)
+        }
+    }
+}
+
+/**
+ * steer 缝（PLAN dispatch-r4 §3.2）：服务端**没有** `POST /v1/subagents/:runId/steer` —— 这里只放一个
+ * **可见但禁用**的入口，把原因写在脸上（[SUBAGENT_STEER_DISABLED_TEXT]）。本轮 UI 一个请求都不发：
+ * 将来的唯一出口是 [subagentSteerPlan]（能力位缺失就 `server_no_steer`）。
+ */
+@Composable
+private fun SubagentSteerStub() {
+    val c = LocalPiColors.current
+    TextButton(
+        onClick = {},
+        enabled = false,
+        modifier = Modifier.semantics { contentDescription = "steer：$SUBAGENT_STEER_DISABLED_TEXT" },
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("steer", fontSize = 12.sp, color = c.outline, maxLines = 1)
+            Text(SUBAGENT_STEER_DISABLED_TEXT, fontSize = 9.sp, color = c.outline, maxLines = 1)
+        }
+    }
+}
+
 
 /** 只读正文的一行：角色标签 + 文本（assistant 走 Markdown，与主聊天同一渲染器；不挂工具操作）。 */
 @Composable

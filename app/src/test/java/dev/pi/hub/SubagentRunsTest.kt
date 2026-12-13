@@ -117,4 +117,167 @@ class SubagentRunsTest {
         val noAgent = subagentRowOf("r", "执行体", null, "complete", 0, "c", false)
         assertEquals("已完成 · 0 步", subagentMetaText(noAgent))
     }
+
+    // ---------- dispatch-r4 lane A3：视图内 a→b 就地切换 ----------
+
+    private fun rows() = listOf(
+        run(runId = "a", label = "甲", childSessionId = "child-a"),
+        run(runId = "b", label = "乙", childSessionId = "child-b", alive = false),
+        run(runId = "c", label = "丙", childSessionId = null),
+    )
+
+    @Test
+    fun `列表三态：当前行选中 可开子会话行可切 子会话缺失行置灰并给原因`() {
+        val three = rows()
+        assertEquals(SubagentRowPick.SELECTED, subagentRowPick(three[0], "a"))
+        assertEquals(SubagentRowPick.SWITCHABLE, subagentRowPick(three[1], "a"))
+        assertEquals(SubagentRowPick.BLOCKED, subagentRowPick(three[2], "a"))
+        assertEquals("", subagentRowBlockedReason(three[1]))
+        assertEquals("子会话未落盘", subagentRowBlockedReason(three[2]))
+        // 选中态只在清单里还找得到那一行时成立（清单换了就谁也不高亮，不猜第 0 行）
+        assertEquals("a", subagentSelectedRunId(three, "a"))
+        assertNull(subagentSelectedRunId(three, "gone"))
+        assertNull(subagentSelectedRunId(three, null))
+    }
+
+    @Test
+    fun `切换计划：a→b 给新世代号并指明新子会话`() {
+        val plan = subagentChildSwitchPlan(rows(), "b", "a", previousToken = 7L)
+        assertTrue(plan != null)
+        assertEquals("b", plan!!.runId)
+        assertEquals("child-b", plan.childSessionId)
+        assertEquals(8L, plan.token) // 旧 token 7 → 新 8，旧响应晚到会被世代号挡掉
+    }
+
+    @Test
+    fun `切换计划：点当前行返回 null（不重启轮询）`() {
+        assertNull(subagentChildSwitchPlan(rows(), "a", "a", previousToken = 3L))
+    }
+
+    @Test
+    fun `切换计划：空清单（含旧服务端无 agents）返回 null`() {
+        assertNull(subagentChildSwitchPlan(emptyList(), "b", "a", previousToken = 1L))
+        assertNull(subagentChildSwitchPlan(emptyList(), null, null, previousToken = 0L))
+    }
+
+    @Test
+    fun `切换计划：childSessionId 缺失的行不可切`() {
+        assertNull(subagentChildSwitchPlan(rows(), "c", "a", previousToken = 2L))
+        val blank = listOf(run(runId = "d", childSessionId = "   "))
+        assertNull(subagentChildSwitchPlan(blank, "d", "a", previousToken = 2L))
+    }
+
+    @Test
+    fun `切换计划：坏入参不抛且一律不切`() {
+        val three = rows()
+        assertNull(subagentChildSwitchPlan(three, null, "a", previousToken = 0L))
+        assertNull(subagentChildSwitchPlan(three, "   ", "a", previousToken = 0L))
+        assertNull(subagentChildSwitchPlan(three, "不存在的行", "a", previousToken = 0L))
+    }
+
+    @Test
+    fun `世代号只增：负数与溢出都回到 1`() {
+        assertEquals(1L, nextSubagentToken(0L))
+        assertEquals(2L, nextSubagentToken(1L))
+        assertEquals(1L, nextSubagentToken(-5L))
+        assertEquals(1L, nextSubagentToken(Long.MAX_VALUE))
+        assertTrue(nextSubagentToken(42L) > 42L)
+    }
+
+    // ---------- dispatch-r4 lane A3：steer 接线的预留缝 ----------
+
+    @Test
+    fun `steer：能力位缺失返回 server_no_steer`() {
+        assertEquals("server_no_steer", SUBAGENT_NO_STEER_REASON)
+        val plan = subagentSteerPlan(null, "run-1", "继续跑")
+        assertFalse(plan.ok)
+        assertEquals(SUBAGENT_NO_STEER_REASON, plan.reason)
+        assertEquals("", plan.path)
+        assertEquals("", plan.body)
+    }
+
+    @Test
+    fun `steer：能力位为空或多余坏值仍返回 server_no_steer`() {
+        assertFalse(subagentSteerPlan(emptyList(), "run-1", "继续跑").ok)
+        val bad = listOf("", "  ", "subagent-steer-v2", "SUBAGENT_RESUME")
+        assertEquals(SUBAGENT_NO_STEER_REASON, subagentSteerPlan(bad, "run-1", "继续跑").reason)
+    }
+
+    @Test
+    fun `steer：能力位含位才给 POST 计划`() {
+        val plan = subagentSteerPlan(listOf("subagent-resume", "subagent-steer"), "run-9", " 换个思路 ")
+        assertTrue(plan.ok)
+        assertEquals("POST", plan.method)
+        assertEquals("/v1/subagents/run-9/steer", plan.path)
+        assertEquals("{\"text\":\"换个思路\"}", plan.body)
+        assertEquals("", plan.reason)
+        // 能力位大小写/空白不影响判定
+        assertTrue(subagentSteerPlan(listOf(" Subagent-Steer "), "run-9", "x").ok)
+    }
+
+    @Test
+    fun `steer：坏入参先于能力位拦（空 runId 或空正文）`() {
+        assertEquals("bad_run_id", subagentSteerPlan(listOf("subagent-steer"), null, "x").reason)
+        assertEquals("bad_run_id", subagentSteerPlan(listOf("subagent-steer"), "  ", "x").reason)
+        assertEquals("empty_text", subagentSteerPlan(listOf("subagent-steer"), "run-1", "   ").reason)
+        assertEquals("empty_text", subagentSteerPlan(listOf("subagent-steer"), "run-1", null).reason)
+    }
+
+    @Test
+    fun `steer：正文里的引号换行被转义（不拼坏 JSON）`() {
+        val plan = subagentSteerPlan(listOf("subagent-steer"), "r", "a\"b\nc\\d")
+        assertTrue(plan.ok)
+        assertEquals("{\"text\":\"a\\\"b\\nc\\\\d\"}", plan.body)
+    }
+
+    /**
+     * 切换仿真（dispatch-r4 §4 机检口径的 JVM 版）：把 VM `showSubagentChild` 里那三件可观测的事
+     * （`stopSubagentPoll()` / `subagentViewToken = token` / 起**一条**新循环）搬成一个计数器，
+     * 真实的 `subagentChildSwitchPlan` / `nextSubagentToken` 当唯一决策源。
+     */
+    @Test
+    fun `切换仿真：旧定时器被清 新请求只发 1 次 旧回包被世代号挡掉`() {
+        class PollSim {
+            /** 活着（没被 cancel）的轮询循环：token → 它已经发过的请求数。 */
+            val live = mutableMapOf<Long, Int>()
+            var generation = 0L
+            var cancelCount = 0
+
+            fun open(token: Long) {
+                generation = token
+                live[token] = 1 // 新循环的第一发 = 一次 GET /history
+            }
+
+            fun switch(plan: SubagentChildSwitchPlan?) {
+                if (plan == null) return
+                cancelCount += live.size // stopSubagentPoll()：旧循环全部 cancel
+                live.clear()
+                open(plan.token)
+            }
+
+            /** 回包落地前的闸门：VM 里的 `token != subagentViewToken` + `childSessionId` 比对。 */
+            fun accepts(token: Long, childId: String, currentChildId: String): Boolean =
+                token == generation && childId == currentChildId
+        }
+
+        val sim = PollSim()
+        sim.open(nextSubagentToken(0L))
+        assertEquals(1, sim.live.size) // 打开 a：一条轮询
+
+        val plan = subagentChildSwitchPlan(rows(), "b", "a", previousToken = sim.generation)
+        sim.switch(plan)
+
+        assertEquals(1, sim.cancelCount) // 旧定时器被清（恰好一条）
+        assertEquals(1, sim.live.size) // 仍然只有一条在跑（没有双轮询）
+        assertEquals(2L, plan!!.token)
+        assertEquals(1, sim.live[plan.token]) // child-b 的 history 只发了一次
+        // a 的循环（token 1）晚到的回包不许画进 b 的正文
+        assertFalse(sim.accepts(token = 1L, childId = "child-a", currentChildId = "child-b"))
+        assertTrue(sim.accepts(token = 2L, childId = "child-b", currentChildId = "child-b"))
+        // 再点一次当前行（b）⇒ 不重启轮询，也不多发请求
+        assertNull(subagentChildSwitchPlan(rows(), "b", "b", previousToken = sim.generation))
+        sim.switch(subagentChildSwitchPlan(rows(), "b", "b", previousToken = sim.generation))
+        assertEquals(1, sim.cancelCount)
+        assertEquals(1, sim.live[plan.token])
+    }
 }

@@ -1244,8 +1244,14 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             )
         }
         // 子代理只读会话页：全屏覆盖，与主聊天（`#messages` 等价物）/刻度完全隔离。
+        // dispatch-r4 lane A3：页内列表点另一行 = 就地换正文（不关层、不回父会话）。
         st.subagentView?.let { view ->
-            SubagentChildScreen(view = view, onClose = { vm.closeSubagentSession() })
+            SubagentChildScreen(
+                view = view,
+                runs = st.subagentRuns,
+                onSwitch = { run -> vm.switchSubagentSession(run) },
+                onClose = { vm.closeSubagentSession() },
+            )
         }
     }
 

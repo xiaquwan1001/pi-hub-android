@@ -497,6 +497,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var leaseJob: Job? = null
     /** 子代理只读会话页的 2 s 轮询（关层/父会话换了/run 跑完就 cancel）；**不是** SSE 那条 Job。 */
     private var subagentPollJob: Job? = null
+    /** 只读页正文的世代号（dispatch-r4 lane A3）：打开/切换/关闭都 +1，旧回包晚到一律丢。 */
+    private var subagentViewToken = 0L
     /** claim 请求在途时保存的 Job（防连点）；`null` = 当前没有配对请求。 */
     private var pairingJob: Job? = null
     private var sseReady = CompletableDeferred<Unit>()
@@ -2467,7 +2469,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openSubagentSession(run: SubagentRun) {
         val childId = run.childSessionId?.takeIf { it.isNotBlank() } ?: return
         val parent = _state.value.currentId ?: return
+        showSubagentChild(run, childId, parent, nextSubagentToken(subagentViewToken))
+        // 视图内列表要能点：进来时再补拉一次清单（行状态/在跑标记是活的）
+        refreshSubagentRuns()
+    }
+
+    /**
+     * 视图内列表点另一行 = **就地换正文**（dispatch-r4 lane A3）：同一层覆盖层不关不重进。
+     *
+     * 判据全在 [subagentChildSwitchPlan] 里（空清单 / 不可点行 / 点当前行 ⇒ `null` = 什么都不做，
+     * 既不重发请求也不重启轮询）。换的时候：停旧轮询（不留双轮询）→ 换新世代号（旧回包晚到不许
+     * 画进新行）→ 按新 run 画正文。**不**动 `currentId` / 父会话草稿与流。
+     */
+    fun switchSubagentSession(run: SubagentRun) {
+        val parent = _state.value.currentId ?: return
+        val selected = _state.value.subagentView?.runId
+        val plan = subagentChildSwitchPlan(
+            runs = _state.value.subagentRuns,
+            runId = run.runId,
+            selectedRunId = selected,
+            previousToken = subagentViewToken,
+        ) ?: return
+        showSubagentChild(run, plan.childSessionId, parent, plan.token)
+    }
+
+    /** 打开/切换共用的一条路：停旧轮询 → 落新世代号 → 换正文 → 起**一条**新轮询。 */
+    private fun showSubagentChild(run: SubagentRun, childId: String, parent: String, token: Long) {
         stopSubagentPoll()
+        subagentViewToken = token
         _state.update {
             it.copy(
                 subagentListOpen = false,
@@ -2479,15 +2508,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     alive = run.alive,
                     // 旧 hub 的子会话 detail 可能缺 `readOnly` 字段 ⇒ 缺省（null）仍按只读。
                     note = subagentReadOnlyNote(readOnly = null),
+                    runId = run.runId,
+                    token = token,
                 ),
             )
         }
-        subagentPollJob = viewModelScope.launch { pollSubagentChild(childId, parent) }
+        subagentPollJob = viewModelScope.launch { pollSubagentChild(childId, parent, token) }
     }
 
     /** 关掉只读页：停轮询、丢正文（下次打开重新拉；与 web `closeChildSession` 同口径）。 */
     fun closeSubagentSession() {
         stopSubagentPoll()
+        // 关也换世代：万一还有一条没被 cancel 掉的协程在飞，它的回包也不能写回任何一层
+        subagentViewToken = nextSubagentToken(subagentViewToken)
         _state.update { it.copy(subagentView = null) }
     }
 
@@ -2499,17 +2532,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 只读页的取数循环：先拉一次，之后**仅当** run 还活着才每 2 s 再拉（[subagentPollIntervalMs]）。
      * 内容没变就不写 state（指纹 [subagentHistorySignature]）：每 2 s 整块重画会把用户正读的正文掀掉。
+     * 每一步都先比世代号 [token]：切到另一行之后，上一行迟到的回包一律丢（不许画进新行）。
      */
-    private suspend fun pollSubagentChild(childId: String, parent: String) {
+    private suspend fun pollSubagentChild(childId: String, parent: String, token: Long) {
         val epoch = hostEpoch
         var signature: String? = null
         while (true) {
+            if (token != subagentViewToken) return
             val view = _state.value.subagentView ?: return
             if (!subagentChildAttached(view.childSessionId == childId, parent, _state.value.currentId)) return
             val page = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().historyPage(childId, limit = SUBAGENT_HISTORY_LIMIT) }
             }
-            if (epoch != hostEpoch) return
+            if (epoch != hostEpoch || token != subagentViewToken) return
             val now = _state.value.subagentView ?: return
             if (now.childSessionId != childId || now.parentSessionId != parent) return
             page.onSuccess { p ->

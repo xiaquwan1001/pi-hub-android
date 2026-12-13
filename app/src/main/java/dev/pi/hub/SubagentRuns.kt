@@ -66,6 +66,13 @@ data class SubagentChildView(
     val messages: List<ChatMessage> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
+    /** 正文画的是哪一行（视图内列表的选中态 = 这个 runId；dispatch-r4 lane A3）。 */
+    val runId: String = "",
+    /**
+     * 这一层正文的世代号：打开/切换/关闭都 +1（见 [nextSubagentToken]）。
+     * 旧世代晚到的 history 回包一律丢弃，不许画进新行；UI 也拿它当「滚回顶部」的触发键。
+     */
+    val token: Long = 0L,
 )
 
 /** `agents[]` 一项 → [SubagentRun]（纯函数：所有降级都在这里，调用方不做判空）。 */
@@ -158,6 +165,130 @@ fun subagentPollIntervalMs(attached: Boolean, alive: Boolean): Long? =
  */
 fun subagentHistorySignature(raw: List<String>): String =
     if (raw.isEmpty()) "0:" else "${raw.size}:${raw.last()}"
+
+// ---------- dispatch-r4 lane A3：子代理视图内 a→b 就地切换 ----------
+
+/**
+ * 视图内一行能不能点（PLAN dispatch-r4 §2.1 的列表三态）：
+ * 正文就是这一行 ⇒ [SELECTED]（点它不动、也不重启轮询）；能开子会话 ⇒ [SWITCHABLE]；其余 [BLOCKED]。
+ */
+enum class SubagentRowPick { SELECTED, SWITCHABLE, BLOCKED }
+
+fun subagentRowPick(run: SubagentRun, selectedRunId: String?): SubagentRowPick {
+    val selected = selectedRunId?.trim().orEmpty()
+    if (selected.isNotEmpty() && run.runId == selected) return SubagentRowPick.SELECTED
+    return if (subagentRowOpenable(run)) SubagentRowPick.SWITCHABLE else SubagentRowPick.BLOCKED
+}
+
+/** 列表里哪一行是选中态：显式选中的**还在清单里**才算（清单换了就谁也不高亮，不猜第 0 行）。 */
+fun subagentSelectedRunId(runs: List<SubagentRun>, selectedRunId: String?): String? {
+    val id = selectedRunId?.trim().orEmpty()
+    if (id.isEmpty()) return null
+    return id.takeIf { runs.any { run -> run.runId == id } }
+}
+
+/** 置灰行的原因（可点的行返回空串，UI 据此不挂尾巴）。 */
+fun subagentRowBlockedReason(run: SubagentRun): String =
+    if (subagentRowOpenable(run)) "" else "子会话未落盘"
+
+/** 一次「就地换正文」的执行单：换到哪一行 + 新世代号（取消旧轮询是调用方的固定动作）。 */
+data class SubagentChildSwitchPlan(
+    val runId: String,
+    val childSessionId: String,
+    val token: Long,
+)
+
+/**
+ * 列表点一行 → 就地换正文的计划（dispatch-r4 §2.2）。`null` = **什么都不做**（不重进视图、不重启轮询）：
+ *
+ * - 清单为空（含旧服务端没有 `agents[]`）：没有可切换的行；
+ * - `runId` 空白 / 不在清单里 / 这一行的 `childSessionId` 缺失（解析不到子会话文件）：不可切；
+ * - 点的就是当前选中的那一行：不重启轮询（否则每点一下都多发一次 history）。
+ *
+ * 给非 `null` 时调用方必须：`stopSubagentPoll()` → `subagentViewToken = plan.token` → 换正文。
+ * 世代号只增（[nextSubagentToken]），旧回包的 `takeIf { token == subagentViewToken }` 就永远不过。
+ */
+fun subagentChildSwitchPlan(
+    runs: List<SubagentRun>,
+    runId: String?,
+    selectedRunId: String?,
+    previousToken: Long,
+): SubagentChildSwitchPlan? {
+    if (runs.isEmpty()) return null
+    val id = runId?.trim().orEmpty()
+    if (id.isEmpty()) return null
+    if (id == selectedRunId?.trim()) return null
+    val row = runs.firstOrNull { it.runId == id } ?: return null
+    val child = row.childSessionId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return SubagentChildSwitchPlan(runId = id, childSessionId = child, token = nextSubagentToken(previousToken))
+}
+
+/** 世代号递增：负数/`Long.MAX_VALUE` 溢出都回到 1（绝不与旧世代相同，旧回包不会被认成新回包）。 */
+fun nextSubagentToken(previousToken: Long): Long {
+    val next = previousToken + 1L
+    return if (next <= 0L) 1L else next
+}
+
+// ---------- dispatch-r4 lane A3：steer 接线的预留缝（服务端未接线） ----------
+
+/** 服务端能力位（后续 lane 在 `/v1/health` 或 `/v1/subagents` 的 `caps` 里声明它）。 */
+const val SUBAGENT_STEER_CAPABILITY = "subagent-steer"
+
+/** 建议契约的路径前缀（PLAN dispatch-r4 §3.3）：`POST /v1/subagents/:runId/steer {text}` → 202。 */
+const val SUBAGENT_STEER_PATH_PREFIX = "/v1/subagents"
+
+/** 能力位缺失时的拒绝理由（纯函数与 UI 文案共用同一拼写）。 */
+const val SUBAGENT_NO_STEER_REASON = "server_no_steer"
+
+/** UI 上那个可见但禁用的 steer 入口的说明文案。 */
+const val SUBAGENT_STEER_DISABLED_TEXT = "服务端未接线"
+
+/** steer 请求计划：`ok = true` 才有 [method]/[path]/[body]，否则只看 [reason]。 */
+data class SubagentSteerPlan(
+    val ok: Boolean,
+    val method: String = "",
+    val path: String = "",
+    val body: String = "",
+    val reason: String = "",
+)
+
+/**
+ * `{capabilities, runId, text}` → steer 请求计划（dispatch-r4 §3.1）。**本轮不发任何请求**：
+ * 这是将来接线的唯一出口，只有服务端在能力位里声明了 [SUBAGENT_STEER_CAPABILITY] 才会给出带 path 的 plan，
+ * 否则一律 `ok = false, reason = "server_no_steer"`（客户端不猜端点、不伪造语义）。
+ */
+fun subagentSteerPlan(capabilities: List<String>?, runId: String?, text: String?): SubagentSteerPlan {
+    val id = runId?.trim().orEmpty()
+    val body = text?.trim().orEmpty()
+    if (id.isEmpty()) return SubagentSteerPlan(ok = false, reason = "bad_run_id")
+    if (body.isEmpty()) return SubagentSteerPlan(ok = false, reason = "empty_text")
+    val caps = capabilities.orEmpty().map { it.trim().lowercase() }
+    if (SUBAGENT_STEER_CAPABILITY !in caps) {
+        return SubagentSteerPlan(ok = false, reason = SUBAGENT_NO_STEER_REASON)
+    }
+    return SubagentSteerPlan(
+        ok = true,
+        method = "POST",
+        path = "$SUBAGENT_STEER_PATH_PREFIX/$id/steer",
+        body = "{\"text\":${subagentJsonString(body)}}",
+    )
+}
+
+/** 最小 JSON 字符串转义（纯函数：单测不碰 org.json 的真桩，见文件头注释）。 */
+private fun subagentJsonString(text: String): String = buildString(text.length + 8) {
+    append('"')
+    for (ch in text) {
+        when (ch) {
+            '"' -> append("\\\"")
+            '\\' -> append("\\\\")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (ch < ' ') append("\\u" + ch.code.toString(16).padStart(4, '0')) else append(ch)
+        }
+    }
+    append('"')
+}
 
 /** `GET /v1/subagents?...&agents=1` 的 `agents[]` → 行清单（坏元素跳过，不抛）。 */
 fun subagentRuns(agents: JSONArray?): List<SubagentRun> {
