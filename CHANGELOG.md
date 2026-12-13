@@ -5,6 +5,18 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.33.0 — 2026-12-13（versionCode 60）
+
+**子代理 steer 真接线（服务端 v0.43.0 起可用）**
+
+用户 2026-12-13 18:5x：「为后续 subagent 的 steer 接口接线」。上一版只留了「可见但禁用」的缝，这版接上真端点。
+
+- `GET /v1/subagents` 的 `caps[]` 含 `subagent-steer` ⇒ 子代理页头出现单行输入框 + 「发送」；不含（旧服务端 / attach 父会话 / 主机扩展关闭）⇒ 保持 disabled + 「服务端未接线」。
+- 发送 = **只发一次** `POST /v1/subagents/<runId>/steer {session, text}`（`Api.kt#steerSubagent`），
+  按五码给行内提示：`202` 已发送并清空输入 / `409 not_alive` 已结束不能插话 / `409 server_no_steer` 退回 disabled / `400 invalid_text` 内容不能为空 / `404 unknown_run` 找不到 run / 其他带状态码。
+- 红线不变：子代理页不开 SSE、不切父会话 `currentId`、不写父会话草稿；steer 输入只属于这一层（换行/关层即丢）。
+- 判据：`SubagentRunsTest` 41 条（caps 三形状 × 五码文案表 + 端点拼写 + 防连点）；`check-ui.sh` 新增 **#78/#79/#80**（caps 门控 / 调用点 `onSteerSend` 接线 / 真发一次 POST 且不开 SSE）+ 阴性控制；全仓单测 **737 / 0 failures**，`check-ui` 92 PASS。
+
 ## v0.32.0 — 2026-12-13（versionCode 59）
 
 **插件语义归位（全局 → 设置→插件）+ 子代理入口一步直达**
