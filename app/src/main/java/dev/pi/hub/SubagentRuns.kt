@@ -30,6 +30,16 @@ const val SUBAGENT_READ_ONLY_NOTE = "只读：子代理会话"
 /** `state` 缺失/非字符串时的降级值（服务端 `runState()` 也把不认识的值降级成它）。 */
 const val SUBAGENT_STATE_UNKNOWN = "unknown"
 
+/**
+ * `GET /v1/subagents?...&agents=1` 的一份快照：`agents[]` 的行清单 + `caps[]` 能力位（dispatch-r6 §2.2）。
+ * 两者必须同源一次读出 —— steer 入口的可用性只由这份 `caps` 决定。
+ */
+data class SubagentListing(
+    val runs: List<SubagentRun> = emptyList(),
+    /** 旧服务端缺 `caps` 字段 ⇒ 空表（⇒ steer 入口 disabled）。 */
+    val caps: List<String> = emptyList(),
+)
+
 /** `agents[]` 的一项 = 面板一行 + 徽标计数的一票。 */
 data class SubagentRun(
     val runId: String,
@@ -68,6 +78,15 @@ data class SubagentChildView(
     val error: String? = null,
     /** 正文画的是哪一行（视图内列表的选中态 = 这个 runId；dispatch-r4 lane A3）。 */
     val runId: String = "",
+    /**
+     * steer 输入框内容（dispatch-r6 A2）：**只属于这一层** —— 绝不写父会话草稿（`drafts`/`draftRestore`）。
+     * 换行/关层就随这一层一起丢（新一行从空开始，不把上一行的插话带到这一行）。
+     */
+    val steerDraft: String = "",
+    /** steer 行内提示（[subagentSteerReply] 的文案；空串 = 不挂）。 */
+    val steerHint: String = "",
+    /** 正在发（防连点重发）：真发期间禁用输入框与发送键，回包后一律回 false。 */
+    val steerSending: Boolean = false,
     /**
      * 这一层正文的世代号：打开/切换/关闭都 +1（见 [nextSubagentToken]）。
      * 旧世代晚到的 history 回包一律丢弃，不许画进新行；UI 也拿它当「滚回顶部」的触发键。
@@ -258,65 +277,119 @@ fun nextSubagentToken(previousToken: Long): Long {
     return if (next <= 0L) 1L else next
 }
 
-// ---------- dispatch-r4 lane A3：steer 接线的预留缝（服务端未接线） ----------
+// ---------- dispatch-r4 lane A3 的缝 + dispatch-r6 lane A2 的启用：子代理 steer ----------
 
-/** 服务端能力位（后续 lane 在 `/v1/health` 或 `/v1/subagents` 的 `caps` 里声明它）。 */
+/** 服务端能力位（`GET /v1/subagents` 响应的 `caps[]`，dispatch-r6 §2.2）。 */
 const val SUBAGENT_STEER_CAPABILITY = "subagent-steer"
 
-/** 建议契约的路径前缀（PLAN dispatch-r4 §3.3）：`POST /v1/subagents/:runId/steer {text}` → 202。 */
+/** 端点路径前缀（dispatch-r6 §2.1）：`POST /v1/subagents/:runId/steer {session, text}` → 202。 */
 const val SUBAGENT_STEER_PATH_PREFIX = "/v1/subagents"
 
-/** 能力位缺失时的拒绝理由（纯函数与 UI 文案共用同一拼写）。 */
+/** 能力位缺失时的拒绝理由（纯函数与 UI 文案共用同一拼写；= 服务端 409 `server_no_steer` 的 `error.code`）。 */
 const val SUBAGENT_NO_STEER_REASON = "server_no_steer"
 
-/** UI 上那个可见但禁用的 steer 入口的说明文案。 */
+/** 入口禁用时的说明文案（旧服务端 / attach 父会话 / 扩展关闭，dispatch-r6 §2.3）。 */
 const val SUBAGENT_STEER_DISABLED_TEXT = "服务端未接线"
 
-/** steer 请求计划：`ok = true` 才有 [method]/[path]/[body]，否则只看 [reason]。 */
+/** caps 含位时的输入框占位与发送键文案（dispatch-r6 §2.3，与 web `subagent.js` 同口径）。 */
+const val SUBAGENT_STEER_PLACEHOLDER = "给这个子代理补一句（本轮插话）"
+const val SUBAGENT_STEER_SEND_TEXT = "发送"
+
+/** steer 五种结局的行内文案（dispatch-r6 §2.3 逐条对齐，web 端同一句话）。 */
+const val SUBAGENT_STEER_SENT_TEXT = "已发送（服务端已接受）"
+const val SUBAGENT_STEER_NOT_ALIVE_TEXT = "这个子代理已经结束了（不能插话）"
+const val SUBAGENT_STEER_INVALID_TEXT_TEXT = "内容不能为空"
+const val SUBAGENT_STEER_UNKNOWN_RUN_TEXT = "找不到这个子代理 run"
+const val SUBAGENT_STEER_NETWORK_TEXT = "发送失败（网络错误）"
+
+/** steer 端点路径（**唯一拼写**：计划与 `Api.kt#steerSubagent` 都用它，不许各写一份）。 */
+fun subagentSteerPath(runId: String): String = "$SUBAGENT_STEER_PATH_PREFIX/$runId/steer"
+
+/** `caps[]` 里是否声明了 [SUBAGENT_STEER_CAPABILITY]（缺字段 / 空数组 / 坏值 ⇒ false）。 */
+fun subagentSteerAvailable(caps: List<String>?): Boolean =
+    caps.orEmpty().any { it.trim().equals(SUBAGENT_STEER_CAPABILITY, ignoreCase = true) }
+
+/** steer 请求计划：`ok = true` 才有 [method]/[path]，否则只看 [reason]。 */
 data class SubagentSteerPlan(
     val ok: Boolean,
     val method: String = "",
     val path: String = "",
-    val body: String = "",
     val reason: String = "",
 )
 
 /**
- * `{capabilities, runId, text}` → steer 请求计划（dispatch-r4 §3.1）。**本轮不发任何请求**：
- * 这是将来接线的唯一出口，只有服务端在能力位里声明了 [SUBAGENT_STEER_CAPABILITY] 才会给出带 path 的 plan，
- * 否则一律 `ok = false, reason = "server_no_steer"`（客户端不猜端点、不伪造语义）。
+ * `{capabilities, runId, session, text}` → steer 请求计划（dispatch-r6 §2.1/§2.2 的唯一闸门）。
+ *
+ * 只有服务端在 `caps` 里声明了 [SUBAGENT_STEER_CAPABILITY] 才给带 path 的 plan，否则一律
+ * `ok = false, reason = "server_no_steer"`（客户端不猜端点）。body 的序列化归 `Api.kt#steerSubagent`
+ * （org.json 负责转义，纯函数里不再手拼 JSON）。
  */
-fun subagentSteerPlan(capabilities: List<String>?, runId: String?, text: String?): SubagentSteerPlan {
+fun subagentSteerPlan(
+    capabilities: List<String>?,
+    runId: String?,
+    sessionId: String?,
+    text: String?,
+): SubagentSteerPlan {
     val id = runId?.trim().orEmpty()
-    val body = text?.trim().orEmpty()
     if (id.isEmpty()) return SubagentSteerPlan(ok = false, reason = "bad_run_id")
-    if (body.isEmpty()) return SubagentSteerPlan(ok = false, reason = "empty_text")
-    val caps = capabilities.orEmpty().map { it.trim().lowercase() }
-    if (SUBAGENT_STEER_CAPABILITY !in caps) {
+    if (sessionId?.trim().isNullOrEmpty()) return SubagentSteerPlan(ok = false, reason = "bad_session_id")
+    if (text?.trim().isNullOrEmpty()) return SubagentSteerPlan(ok = false, reason = "empty_text")
+    if (!subagentSteerAvailable(capabilities)) {
         return SubagentSteerPlan(ok = false, reason = SUBAGENT_NO_STEER_REASON)
     }
-    return SubagentSteerPlan(
-        ok = true,
-        method = "POST",
-        path = "$SUBAGENT_STEER_PATH_PREFIX/$id/steer",
-        body = "{\"text\":${subagentJsonString(body)}}",
-    )
+    return SubagentSteerPlan(ok = true, method = "POST", path = subagentSteerPath(id))
 }
 
-/** 最小 JSON 字符串转义（纯函数：单测不碰 org.json 的真桩，见文件头注释）。 */
-private fun subagentJsonString(text: String): String = buildString(text.length + 8) {
-    append('"')
-    for (ch in text) {
-        when (ch) {
-            '"' -> append("\\\"")
-            '\\' -> append("\\\\")
-            '\n' -> append("\\n")
-            '\r' -> append("\\r")
-            '\t' -> append("\\t")
-            else -> if (ch < ' ') append("\\u" + ch.code.toString(16).padStart(4, '0')) else append(ch)
-        }
+/**
+ * steer 入口的可用性与文案（dispatch-r6 §2.3）：`caps` 含位 ⇒ 可用（单行输入 +「发送」）；
+ * 不含 / 旧服务端缺字段 ⇒ 保持 disabled 外观，占位与发送键都不给，说明文案仍是 [SUBAGENT_STEER_DISABLED_TEXT]。
+ */
+data class SubagentSteerUiState(
+    val enabled: Boolean,
+    val placeholder: String = "",
+    val sendLabel: String = "",
+    val note: String = "",
+)
+
+fun subagentSteerUi(caps: List<String>?): SubagentSteerUiState =
+    if (subagentSteerAvailable(caps)) {
+        SubagentSteerUiState(
+            enabled = true,
+            placeholder = SUBAGENT_STEER_PLACEHOLDER,
+            sendLabel = SUBAGENT_STEER_SEND_TEXT,
+        )
+    } else {
+        SubagentSteerUiState(enabled = false, note = SUBAGENT_STEER_DISABLED_TEXT)
     }
-    append('"')
+
+/**
+ * 一次 steer 回执的处置：行内文案 + 是否清空输入 + 是否把能力位丢掉（409 `server_no_steer` ⇒ 入口退回 disabled）。
+ */
+data class SubagentSteerReply(
+    val text: String,
+    val clearInput: Boolean = false,
+    val dropCapability: Boolean = false,
+)
+
+/**
+ * HTTP 状态码（+ `error.code`）→ 行内文案（dispatch-r6 §2.3 的五个码 + 兜底带码）。**纯函数**：
+ * `202` 已发送并清空输入 / `409 not_alive` / `409 server_no_steer`（退回 disabled）/ `400 invalid_text` /
+ * `404 unknown_run` / 其它带状态码与 `error.code`。[HubHttpException] 的 `code` 是 HTTP 状态、
+ * `errorCode` 是 `error.code`；非 HTTP 失败（断网）传 `status = 0` 走网络错误文案。
+ */
+fun subagentSteerReply(status: Int, errorCode: String? = null): SubagentSteerReply {
+    val code = errorCode?.trim().orEmpty()
+    return when {
+        status in 200..299 -> SubagentSteerReply(SUBAGENT_STEER_SENT_TEXT, clearInput = true)
+        status == 409 && code == SUBAGENT_NO_STEER_REASON ->
+            SubagentSteerReply(SUBAGENT_STEER_DISABLED_TEXT, dropCapability = true)
+        status == 409 && code == "not_alive" -> SubagentSteerReply(SUBAGENT_STEER_NOT_ALIVE_TEXT)
+        status == 400 && code == "invalid_text" -> SubagentSteerReply(SUBAGENT_STEER_INVALID_TEXT_TEXT)
+        status == 404 && code == "unknown_run" -> SubagentSteerReply(SUBAGENT_STEER_UNKNOWN_RUN_TEXT)
+        status <= 0 -> SubagentSteerReply(SUBAGENT_STEER_NETWORK_TEXT)
+        code.isEmpty() -> SubagentSteerReply("发送失败（HTTP $status）")
+        else -> SubagentSteerReply("发送失败（HTTP $status $code）")
+    }
 }
 
 /** `GET /v1/subagents?...&agents=1` 的 `agents[]` → 行清单（坏元素跳过，不抛）。 */
@@ -334,6 +407,16 @@ fun subagentRuns(agents: JSONArray?): List<SubagentRun> {
             childSessionId = o.textOrNull("childSessionId"),
             alive = if (o.has("alive") && !o.isNull("alive")) o.optBoolean("alive", false) else null,
         )
+    }
+    return out
+}
+
+/** `GET /v1/subagents` 响应的 `caps[]`（dispatch-r6 §2.2）：缺字段 / 非字符串 / 空白元素一律跳过。 */
+fun subagentCaps(caps: JSONArray?): List<String> {
+    if (caps == null) return emptyList()
+    val out = ArrayList<String>(caps.length())
+    for (i in 0 until caps.length()) {
+        caps.optString(i).trim().takeIf { it.isNotEmpty() }?.let { out += it }
     }
     return out
 }

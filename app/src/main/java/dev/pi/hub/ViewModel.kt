@@ -323,6 +323,11 @@ data class UiState(
     val subagentRuns: List<SubagentRun> = emptyList(),
     /** 子代理徽标文案（`子代理 N 个（在跑 k）`，空串 = 不挂）；只由 [subagentBadgeText] 产出。 */
     val subagentBadge: String = "",
+    /**
+     * `/v1/subagents` 同一份快照里的 `caps[]`（dispatch-r6 lane A2）：含 `subagent-steer` 才允许插话。
+     * 旧服务端缺字段 ⇒ 空表（入口 disabled）；收到 `409 server_no_steer` 就清空（入口退回 disabled）。
+     */
+    val subagentCaps: List<String> = emptyList(),
     /** 子代理列表面板（全屏覆盖层）是否打开。 */
     val subagentListOpen: Boolean = false,
     /** 打开着的子代理**只读**会话页（null = 没开）；与主聊天 `messages`/`marks` 完全隔离。 */
@@ -915,6 +920,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 子代理清单/面板/只读页都属于上一台主机：切主机就整批作废（不把 A 的子代理画到 B 上）。
                 subagentRuns = emptyList(),
                 subagentBadge = "",
+                subagentCaps = emptyList(),
                 subagentListOpen = false,
                 subagentView = null,
                 streaming = false,
@@ -2341,6 +2347,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 子代理清单/面板/只读页都属于上一个会话：可能还在 2 s 轮询，一并收掉。
                 subagentRuns = emptyList(),
                 subagentBadge = "",
+                subagentCaps = emptyList(),
                 subagentListOpen = false,
                 subagentView = null,
                 showSettings = false,
@@ -2450,11 +2457,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 别把 A 会话的清单盖到 B 上）。
      */
     private suspend fun fetchSubagentRuns(id: String, epoch: Int): List<SubagentRun>? {
-        val runs = withContext(Dispatchers.IO) {
-            runCatching { ensureApi().subagents(id) }.getOrDefault(emptyList())
+        val listing = withContext(Dispatchers.IO) {
+            runCatching { ensureApi().subagents(id) }.getOrNull()
         }
         if (epoch != hostEpoch || _state.value.currentId != id) return null
-        _state.update { it.copy(subagentRuns = runs, subagentBadge = subagentBadgeText(runs)) }
+        val runs = listing?.runs ?: emptyList()
+        _state.update {
+            it.copy(
+                subagentRuns = runs,
+                subagentBadge = subagentBadgeText(runs),
+                // 清单与能力位同一份快照：缺 caps（旧服务端）⇒ 空表 ⇒ steer 入口 disabled。
+                subagentCaps = listing?.caps ?: emptyList(),
+            )
+        }
         return runs
     }
 
@@ -2551,6 +2566,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun stopSubagentPoll() {
         subagentPollJob?.cancel()
         subagentPollJob = null
+    }
+
+    /** steer 输入框改动：只落在子代理层（[SubagentChildView.steerDraft]），**不碰**父会话草稿。 */
+    fun setSubagentSteerDraft(text: String) {
+        _state.update { st -> st.copy(subagentView = st.subagentView?.copy(steerDraft = text)) }
+    }
+
+    /**
+     * 发一次子代理插话（dispatch-r6 lane A2，PLAN §2.1/§2.3）：**只发一次** `POST /v1/subagents/<runId>/steer`。
+     *
+     * 闸门是纯函数 [subagentSteerPlan]（没能力位 ⇒ 根本不发）；回包统一映射成 [SubagentSteerReply]：
+     * `202` ⇒ 行内「已发送」并清空输入；`409 server_no_steer` ⇒ 丢掉能力位（入口退回 disabled）；
+     * `409 not_alive` / `400 invalid_text` / `404 unknown_run` / 其它带码 ⇒ 只写行内提示，草稿不动。
+     * 红线照旧（上一批 A2）：不开 SSE、不切 [UiState.currentId]、不碰父会话 `messages`/草稿/队列。
+     */
+    fun sendSubagentSteer() {
+        val parent = _state.value.currentId ?: return
+        val view = _state.value.subagentView ?: return
+        if (view.parentSessionId != parent) return
+        if (view.steerSending) return // 防连点：一发在飞就丢后续点击（绝不多发一条）
+        val plan = subagentSteerPlan(_state.value.subagentCaps, view.runId, parent, view.steerDraft)
+        if (!plan.ok) {
+            val hint = when (plan.reason) {
+                "empty_text" -> SUBAGENT_STEER_INVALID_TEXT_TEXT
+                SUBAGENT_NO_STEER_REASON -> SUBAGENT_STEER_DISABLED_TEXT
+                else -> SUBAGENT_STEER_UNKNOWN_RUN_TEXT
+            }
+            _state.update { st -> st.copy(subagentView = st.subagentView?.copy(steerHint = hint)) }
+            return
+        }
+        val epoch = hostEpoch
+        val runId = view.runId
+        val text = view.steerDraft
+        _state.update { st ->
+            st.copy(subagentView = st.subagentView?.copy(steerSending = true, steerHint = ""))
+        }
+        viewModelScope.launch {
+            val reply = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().steerSubagent(runId, parent, text) }.fold(
+                    onSuccess = { SubagentSteerReply(SUBAGENT_STEER_SENT_TEXT, clearInput = true) },
+                    onFailure = { err ->
+                        if (err is HubHttpException) subagentSteerReply(err.code, err.errorCode)
+                        else subagentSteerReply(0)
+                    },
+                )
+            }
+            if (epoch != hostEpoch) return@launch
+            _state.update { st ->
+                st.copy(
+                    subagentCaps = if (reply.dropCapability) emptyList() else st.subagentCaps,
+                    subagentView = st.subagentView?.takeIf { it.runId == runId }?.let { v ->
+                        v.copy(
+                            steerSending = false,
+                            steerDraft = if (reply.clearInput) "" else v.steerDraft,
+                            steerHint = reply.text,
+                        )
+                    } ?: st.subagentView,
+                )
+            }
+        }
     }
 
     /**
@@ -2937,6 +3012,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 peekNote = "",
                 subagentRuns = emptyList(),
                 subagentBadge = "",
+                subagentCaps = emptyList(),
                 subagentListOpen = false,
                 subagentView = null,
                 streaming = false, statusText = null, error = null, loadingHistory = false,

@@ -72,6 +72,17 @@
 #   同轮按实装改写三处**已存在**的谓词（意图不变）：#55/#59 的「设置首页四分类」→ 五分类（多一个全局
 #   「插件」分类，主机相关的四类逐个仍在）；#73 的面板子代理入口锚点 openSubagentList() → openSubagents()。
 #   = 89 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 77。
+# dispatch-r6 lane A2 的 #78/#79/#80（子代理 steer 启用，PLAN dispatch-r6 §2.1/§2.2/§2.3）：#78 caps 三形状
+#   （缺字段 / 空数组 / 不含位 ⇒ disabled 且文案「服务端未接线」，含位 ⇒ 单行 + 「发送」）+ 调用点传
+#   caps/onSteerDraft/onSteerSend；#79 VM 真发一次 `POST /v1/subagents/<runId>/steer`（caps 闸门 + 防连点 +
+#   五码文案 + 非轮询 + 不碰父会话/不开 SSE）；#80 上述纯函数与五码文案的单测在册。
+#   同轮按实装改写两处**已存在**的谓词（意图不变，编号不变）：#73 的「只读页无写入口」—— steer 行是唯一例外，
+#   且只准 `onSend = onSteerSend` 这一种接法（子代理页自己发请求仍必红）；#74 的 ④「steer 只留缝」—— 改为
+#   「缝已启用但闸门/路径单拼写/UI 不发请求仍在」。
+#   阴性控制（实测见 dispatch-r6/A2.md）：a) subagentSteerUi 恒 enabled ⇒ #78 红；b) 删 VM 的
+#   `if (view.steerSending) return` ⇒ #79 红；c) Api 手拼 `"/v1/subagents/$runId/steer"` ⇒ #74/#79 红；
+#   d) 调用点不传 caps ⇒ #78 红；e) 删「404 unknown_run」用例 ⇒ #80 红；f) 发送路径塞 `while (true)` ⇒ #79 红。
+#   = 92 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 80。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -2467,9 +2478,15 @@ grep -qF 'SubagentListOverlay(' "$UI_MAIN" || missing="$missing MainScreen 没�
 grep -qF 'SubagentChildScreen(' "$UI_MAIN" || missing="$missing MainScreen 没挂只读会话页"
 CHILD_UI73=$(awk '/^internal fun SubagentChildScreen\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
 [ -n "$CHILD_UI73" ] || missing="$missing 抽不到 SubagentChildScreen 函数体"
-for n in 'InputBar(' 'onSend' 'onStop' 'abort(' 'queue' 'prompt('; do
+for n in 'InputBar(' 'onStop' 'abort(' 'queue' 'prompt(' 'sendMessage('; do
   grep -qF "$n" <<< "$CHILD_UI73" && missing="$missing 只读页里竟有写入口「$n」"
 done
+# dispatch-r6 lane A2 起的**唯一例外**：steer 插话行 —— 它打的是父会话级
+# `POST /v1/subagents/:runId/steer`（不是子会话写路径），且只把动作转交给 VM（onSteerSend）。
+# 准许的接法只有 `onSend = onSteerSend` 这一种：自己发请求 / 直接给子会话拼 prompt ⇒ 红。
+n_send73=$(grep -F 'onSend' <<< "$CHILD_UI73" | grep -vcF 'onSend = onSteerSend')
+grep -qF 'onSend = onSteerSend' <<< "$CHILD_UI73" || missing="$missing steer 行没把发送动作交给 VM（onSteerSend）"
+[ "${n_send73:-0}" -eq 0 ] || missing="$missing 只读页还有别的 onSend 接法 $n_send73 处（只准转交 onSteerSend）"
 grep -qF 'view.note' <<< "$CHILD_UI73" || missing="$missing 只读页没挂「只读：子代理会话」提示"
 # 单测在册（含坏入参/childSessionId 缺失/readOnly 缺省/stepCount 负值）
 for a in '坏入参' 'childSessionId 缺失' 'readOnly 缺省' 'stepCount 负值'; do
@@ -2490,13 +2507,14 @@ fi
 #     判据：① 列表与正文**同屏**（页头下的纵流里一行横滑 LazyRow，不遮标题/AI 状态）；
 #       ② 点第二行 = 就地换正文：switch 体内**不得**出现 closeSubagentSession/openSubagentSession（= 回父再进）；
 #       ③ 切换先 cancel 旧轮询 + 换世代号（旧回包不许画进新行）+ 正文滚回顶部；
-#       ④ steer 只留缝：SubagentUi.kt 里一个请求都不发，Api 不新造端点，纯函数能力位缺失 ⇒ server_no_steer；
+#       ④ steer 沿纯函数缝启用（dispatch-r6 A2 授权改口径）：能力位闸门仍在（caps 缺失 ⇒ server_no_steer），
+#          路径只有 subagentSteerPath 一处拼写，SubagentUi.kt 自己一请求都不发（请求只从 VM 出）。
 #       ⑤ 纯函数 + SubagentRunsTest ≥20 条（含空清单 / 旧服务端无 agents / childSessionId 缺失 / readOnly 缺省 /
 #          坏入参 / 能力位缺失）。
 #     阴性控制（每条谓词都处在「改回坏写法必红」的位置）：
 #       a) 把 switchSubagentSession 体改成 `closeSubagentSession(); openSubagentSession(run)` ⇒ ②③ 必红（同层出现空档）；
 #       b) 把 switchSubagentSession 体改成 `openSubagentSession(run)`（不先停旧轮询）⇒ ③ 必红（双轮询）；
-#       c) 把 steer 入口接上 `subagentSteerPlan(...)` 发的真请求（或 Api 加 `/steer`）⇒ ④ 必红；
+#       c) 把 Api 的 subagentSteerPath(runId) 换成手拼字符串（或把 plan 的 path 自己拼）⇒ ④ 必红；
 #       d) 把列表搬出纵流（叠在页头上）⇒ ① 的「列表在页头之后、正文之前」顺序断言必红。
 missing=""
 SUBAGENT_VM_SWITCH=$(awk '/    fun switchSubagentSession\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
@@ -2545,20 +2563,29 @@ grep -qF 'listState.scrollToItem(0)' <<< "$CHILD_UI74" || missing="$missing 换�
 grep -qF 'onSwitch = { run -> vm.switchSubagentSession(run) }' "$UI_MAIN" ||
   missing="$missing MainScreen 没把列表点击接到 switchSubagentSession（点了还回父）"
 grep -qF 'contentDescription = "返回父会话"' "$SUBAGENT_UI" || missing="$missing 退出入口不是「返回父会话」"
-# ④ steer 缝：纯函数在 SubagentRuns.kt，UI 只放禁用入口；两端都不许发假请求
+# ④ steer：dispatch-r6 lane A2 起**已启用**（摊开在 caps 上）—— 旧口径「Api 不许有 /steer、入口恒禁用」推翻：
+#     现在要求 ① 纯函数 subagentSteerPlan 多一道 session 闸（caps 缺失仍退回 server_no_steer）；
+#     ② 路径只有一处拼写（subagentSteerPath），Api 不另拼；③ UI 按 caps 决定可用性、禁用时仍写「服务端未接线」，
+#     且 SubagentUi.kt 自己一个请求都不发（请求只从 VM 出）。
+#     阴性控制（从 r6 起）：把 Api 里的 subagentSteerPath(runId) 换成手拼字符串 ⇒ ④ 必红；
+#     把 subagentSteerUi 改成恒 enabled（不看 caps）⇒ #78 必红。
 RULE_KT="$SUBAGENT_KT"
-grep -qF 'fun subagentSteerPlan(capabilities: List<String>?, runId: String?, text: String?)' "$RULE_KT" ||
-  missing="$missing 缺 subagentSteerPlan（steer 缝）"
+grep -qF 'fun subagentSteerPlan(' "$RULE_KT" ||
+  missing="$missing 缺 subagentSteerPlan（steer 闸门）"
+grep -qF '    sessionId: String?,' "$RULE_KT" || missing="$missing subagentSteerPlan 没吃 session（§2.1 body 缺参）"
 grep -qF 'const val SUBAGENT_NO_STEER_REASON = "server_no_steer"' "$RULE_KT" || missing="$missing 缺 server_no_steer 理由常量"
 grep -qF 'const val SUBAGENT_STEER_CAPABILITY = "subagent-steer"' "$RULE_KT" || missing="$missing 缺能力位常量"
 STEER_BODY74=$(awk '/^fun subagentSteerPlan\(/{b=1} b{print} b && /^}$/{exit}' "$RULE_KT" 2>/dev/null)
-grep -qF 'SUBAGENT_STEER_CAPABILITY !in caps' <<< "$STEER_BODY74" || missing="$missing 能力位缺失时没退回 server_no_steer"
-grep -qF 'enabled = false' "$SUBAGENT_UI" || missing="$missing steer 入口没禁用（应「可见但禁用」）"
-grep -qF 'SUBAGENT_STEER_DISABLED_TEXT' "$SUBAGENT_UI" || missing="$missing steer 入口没写「服务端未接线」"
+grep -qF '!subagentSteerAvailable(capabilities)' <<< "$STEER_BODY74" || missing="$missing 能力位缺失时没退回 server_no_steer"
+grep -qF 'subagentSteerPath(id)' <<< "$STEER_BODY74" || missing="$missing plan 的 path 没走 subagentSteerPath（另拼一份路径）"
+grep -qE 'body = "\{' <<< "$STEER_BODY74" && missing="$missing plan 又手拼 body JSON（序列化该归 Api/org.json）"
+grep -qF 'subagentSteerUi(caps)' "$SUBAGENT_UI" || missing="$missing steer 行没吃纯函数 subagentSteerUi（可用性另算一套）"
+grep -qF 'ui.note' "$SUBAGENT_UI" || missing="$missing steer 入口禁用时没把文案（ui.note = 服务端未接线）写在脸上"
+grep -qF 'subagentSteerPath(runId)' "$API73" || missing="$missing Api.kt 没走 subagentSteerPath(runId)（路径拼写分叉）"
 for n in 'ensureApi(' 'historyPage(' '.post(' 'runCatching' 'viewModelScope'; do
-  grep -qF "$n" "$SUBAGENT_UI" && missing="$missing SubagentUi.kt 里竟有网络/请求调用「$n」（steer 不许发假请求）"
+  grep -qF "$n" "$SUBAGENT_UI" && missing="$missing SubagentUi.kt 里竟有网络/请求调用「$n」（steer 请求只许从 VM 发）"
 done
-grep -qF '/steer' "$API73" && missing="$missing Api.kt 新造了 steer 端点调用（服务端未接线）"
+grep -qF 'subagentSteerPath(runId)' "$API73" || missing="$missing Api.kt 没走 subagentSteerPath(runId)（路径拼写分叉）"
 # ⑤ 单测：空清单 / 旧服务端无 agents / childSessionId 缺失 / readOnly 缺省 / 坏入参 / 能力位缺失
 for a in '空清单（含旧服务端无 agents）' 'childSessionId 缺失的行不可切' '坏入参不抛且一律不切' \
          '能力位缺失返回 server_no_steer' '能力位为空或多余坏值' '切换仿真' 'readOnly 缺省'; do
@@ -2695,6 +2722,134 @@ if [ -z "$missing" ]; then
   pass "#77 子代理一步直达（subagentEntryPlan 纯函数 + openSubagents 先刷新再按 plan 进视图/才开列表 + 面板行接线，SubagentRunsTest $n_sub77 条）"
 else
   fail "#77 子代理一步直达缺:$missing"
+fi
+
+# ---------- #78 dispatch-r6 lane A2：子代理页 steer 只在 caps 含位时可用 ----------
+#     口径（PLAN dispatch-r6 §2.2/§2.3）：`GET /v1/subagents` 的 `caps[]` 含 `subagent-steer` ⇒ 单行输入 +「发送」；
+#     缺字段 / 空数组 / 不含位（旧服务端、attach 父会话、扩展关闭）⇒ 保持 disabled 外观，说明文案仍是「服务端未接线」。
+#     取样 = 纯函数 subagentSteerUi / 纯函数 subagentSteerAvailable / SubagentSteerBar 函数体 / Ui.kt 调用点。
+#     阴性控制：把 `enabled` 改成恒 true（不看 caps）⇒ 红；SubagentSteerUiState 的 disabled 分支删掉 note ⇒ 红。
+STEER_UI78=$(awk '/^fun subagentSteerUi\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_KT" 2>/dev/null)
+STEER_AVAIL78=$(awk '/^fun subagentSteerAvailable\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_KT" 2>/dev/null)
+STEER_BAR78=$(awk '/^private fun SubagentSteerBar\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
+STEER_CALL78=$(grep -A9 'SubagentChildScreen(' "$UI_MAIN" 2>/dev/null)
+missing=""
+grep -qF 'const val SUBAGENT_STEER_CAPABILITY = "subagent-steer"' "$SUBAGENT_KT" || missing="$missing 缺能力位常量 subagent-steer"
+grep -qF 'const val SUBAGENT_STEER_PLACEHOLDER = "给这个子代理补一句（本轮插话）"' "$SUBAGENT_KT" ||
+  missing="$missing 缺占位文案（§2.3 原句）"
+grep -qF 'const val SUBAGENT_STEER_SEND_TEXT = "发送"' "$SUBAGENT_KT" || missing="$missing 缺发送键文案「发送」"
+grep -qF 'const val SUBAGENT_STEER_DISABLED_TEXT = "服务端未接线"' "$SUBAGENT_KT" || missing="$missing 禁用文案被改写"
+[ -n "$STEER_AVAIL78" ] || missing="$missing 抽不到纯函数 subagentSteerAvailable（caps 解析）"
+grep -qF 'equals(SUBAGENT_STEER_CAPABILITY' <<< "$STEER_AVAIL78" || missing="$missing subagentSteerAvailable 没逐位比对能力位（含位判定变了）"
+grep -qF 'caps.orEmpty()' <<< "$STEER_AVAIL78" || missing="$missing subagentSteerAvailable 没把 caps 缺字段/空数组当空表"
+[ -n "$STEER_UI78" ] || missing="$missing 抽不到纯函数 subagentSteerUi（caps → 可用性）"
+grep -qF 'subagentSteerAvailable(caps)' <<< "$STEER_UI78" || missing="$missing subagentSteerUi 没按能力位判可用性"
+grep -qF 'enabled = true' <<< "$STEER_UI78" || missing="$missing subagentSteerUi 没有可用分支"
+grep -qF 'enabled = false' <<< "$STEER_UI78" || missing="$missing subagentSteerUi 没有禁用分支（caps 缺 ⇒ 必须 disabled）"
+grep -qF 'note = SUBAGENT_STEER_DISABLED_TEXT' <<< "$STEER_UI78" || missing="$missing 禁用分支没写「服务端未接线」"
+[ -n "$STEER_BAR78" ] || missing="$missing 抽不到 SubagentSteerBar 函数体（steer 行）"
+grep -qF 'enabled = ui.enabled && !sending' <<< "$STEER_BAR78" || missing="$missing 输入框没按 caps 可用性 + sending 禁用"
+grep -qF 'val canSend = ui.enabled && !sending && draft.isNotBlank()' <<< "$STEER_BAR78" ||
+  missing="$missing 发送键没按 caps 可用性 + sending + 非空 判定"
+grep -qF 'singleLine = true' <<< "$STEER_BAR78" || missing="$missing steer 输入框不是单行（§2.3）"
+grep -qF 'ui.placeholder' <<< "$STEER_BAR78" || missing="$missing 占位没走纯函数给的文案（另写一套）"
+grep -qF 'ui.sendLabel' <<< "$STEER_BAR78" || missing="$missing 发送键文案没走纯函数（另写一套）"
+grep -qF 'SubagentSteerStub' "$SUBAGENT_UI" && missing="$missing 旧的禁用桩 SubagentSteerStub 还在（两个入口并存）"
+# 子代理页：一个网络调用都没有（请求只从 VM 发）
+for n in 'ensureApi(' 'HubApi' 'execute(' 'steerSubagent(' 'startSse' 'EventSource' 'SSE'; do
+  grep -qF "$n" "$SUBAGENT_UI" && missing="$missing 子代理页自己发请求了（$n）"
+done
+# 调用点：caps 与两个 lambda 都从 MainScreen 传进去（唯一调用点，别处不许直连 vm）
+grep -qF 'caps = st.subagentCaps' <<< "$STEER_CALL78" || missing="$missing 调用点没传 caps = st.subagentCaps（入口可用性凭空算）"
+grep -qF 'onSteerDraft = { vm.setSubagentSteerDraft(it) }' <<< "$STEER_CALL78" || missing="$missing 调用点没接 onSteerDraft"
+grep -qF 'onSteerSend = { vm.sendSubagentSteer() }' <<< "$STEER_CALL78" || missing="$missing 调用点没接 onSteerSend"
+n_steer_call78=$(grep -cF 'SubagentChildScreen(' "$UI_MAIN")
+[ "${n_steer_call78:-0}" -eq 1 ] || missing="$missing SubagentChildScreen 调用点有 $n_steer_call78 处（应只有 MainScreen 一处）"
+if [ -z "$missing" ]; then
+  pass "#78 子代理页 steer 按 caps 开关（纯函数 subagentSteerUi：缺字段/空数组/不含位 ⇒ disabled「服务端未接线」，含位 ⇒ 单行 + 「发送」；调用点传 caps/onSteerDraft/onSteerSend）"
+else
+  fail "#78 子代理页 steer 按 caps 开关缺:$missing"
+fi
+
+# ---------- #79 dispatch-r6 lane A2：ViewModel 真发 POST /v1/subagents/<runId>/steer 且只发一次 ----------
+#     口径（PLAN §2.1）：点发送 ⇒ 一次 `POST /v1/subagents/<runId>/steer`（body {session, text}），**不重试、不轮询**；
+#     闸门仍是纯函数 subagentSteerPlan（caps 不含位 ⇒ 根本不发）；回包按 subagentSteerReply 落提示。
+#     红线（上一批 A2）：子代理页不开 SSE、不切父会话 currentId、不碰父会话草稿。
+#     阴性控制：把 `if (view.steerSending) return` 删掉 ⇒ 防连点断言红；把 steerSubagent 改成 startSse 轮询 ⇒ 红。
+STEER_SEND79=$(awk '/^    fun sendSubagentSteer\(\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+STEER_DRAFT79=$(awk '/^    fun setSubagentSteerDraft\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+STEER_API79=$(grep -A7 'fun steerSubagent(' "$API" 2>/dev/null)
+STEER_PATH79=$(awk '/^fun subagentSteerPath\(/{print; exit}' "$SUBAGENT_KT" 2>/dev/null)
+missing=""
+[ -n "$STEER_PATH79" ] || missing="$missing 抽不到 subagentSteerPath（路径拼写唯一真源）"
+grep -qF 'fun subagentSteerPath(runId: String): String = "$SUBAGENT_STEER_PATH_PREFIX/$runId/steer"' <<< "$STEER_PATH79" ||
+  missing="$missing subagentSteerPath 拼错（应为 \$SUBAGENT_STEER_PATH_PREFIX/runId/steer）"
+grep -qF 'const val SUBAGENT_STEER_PATH_PREFIX = "/v1/subagents"' "$SUBAGENT_KT" || missing="$missing 路径前缀不是 /v1/subagents"
+[ -n "$STEER_API79" ] || missing="$missing Api.kt 没有 steerSubagent（客户端根本没发请求）"
+grep -qF 'subagentSteerPath(runId)' <<< "$STEER_API79" || missing="$missing steerSubagent 没走 subagentSteerPath（另拼一份路径）"
+grep -qF '"POST"' <<< "$STEER_API79" || missing="$missing steerSubagent 不是 POST"
+grep -qF '.put("session", sessionId).put("text", text)' <<< "$STEER_API79" || missing="$missing steerSubagent 没带 {session, text}（§2.1 body）"
+n_exec79=$(grep -cF 'execute(' <<< "$STEER_API79")
+[ "${n_exec79:-0}" -eq 1 ] || missing="$missing steerSubagent 的 execute( 出现 $n_exec79 次（必须只发一次，不重试）"
+[ -n "$STEER_SEND79" ] || missing="$missing 抽不到 VM.sendSubagentSteer 函数体"
+grep -qF 'if (view.steerSending) return' <<< "$STEER_SEND79" || missing="$missing 缺防连点闸（sending 中还会再发一条）"
+grep -qF 'subagentSteerPlan(_state.value.subagentCaps' <<< "$STEER_SEND79" || missing="$missing 发送前没走能力位闸门 subagentSteerPlan"
+grep -qF 'ensureApi().steerSubagent(runId, parent, text)' <<< "$STEER_SEND79" || missing="$missing 没有真发 steerSubagent（还是空转）"
+grep -qF 'steerSending = true' <<< "$STEER_SEND79" || missing="$missing 发送中没置 steerSending（UI 无从禁用）"
+grep -qF 'subagentSteerReply(' <<< "$STEER_SEND79" || missing="$missing 回包没走纯函数 subagentSteerReply（文案另写一套）"
+grep -qF 'reply.clearInput' <<< "$STEER_SEND79" || missing="$missing 202 后没清空输入框"
+grep -qF 'reply.dropCapability' <<< "$STEER_SEND79" || missing="$missing 409 server_no_steer 后没丢掉能力位（入口退不回 disabled）"
+grep -qF 'steerSending = false' <<< "$STEER_SEND79" || missing="$missing 回包后没复位 steerSending（会永久卡住）"
+# 只发一次 = 非轮询：发送路径里没有循环/延时/定时器
+for n in 'while (' 'delay(' 'repeat(' 'ScheduledExecutor' 'Timer(' 'startSse' 'startSubagentPoll'; do
+  grep -qF "$n" <<< "$STEER_SEND79" && missing="$missing 发送路径里有 $n（会重发/轮询，不是一次请求）"
+done
+# 红线：不碰父会话（currentId / 草稿 / 消息 / 队列）
+for n in 'currentId =' 'setDraft(' 'draftRestore' 'messages =' 'queue' 'startSse'; do
+  grep -qF "$n" <<< "$STEER_SEND79" && missing="$missing 发送路径碰了父会话状态（$n）"
+done
+[ -n "$STEER_DRAFT79" ] || missing="$missing 抽不到 VM.setSubagentSteerDraft 函数体"
+grep -qF 'steerDraft = text' <<< "$STEER_DRAFT79" || missing="$missing 草稿没落在子代理层 steerDraft"
+for n in 'setDraft(' 'draftRestore' '"drafts"'; do
+  grep -qF "$n" <<< "$STEER_DRAFT79" && missing="$missing steer 草稿写进父会话草稿了（$n）"
+done
+# caps 同源：清单与能力位一次读出（缺 caps ⇒ 空表 ⇒ disabled）
+grep -qF 'caps = subagentCaps(obj.optJSONArray("caps"))' "$API" || missing="$missing Api.subagents 没解析 caps[]"
+grep -qF 'subagentCaps = listing?.caps ?: emptyList()' "$VM" || missing="$missing VM 没把 caps 落进 state（入口无从判断）"
+grep -qF 'fun subagentCaps(caps: JSONArray?): List<String>' "$SUBAGENT_KT" || missing="$missing 缺纯函数 subagentCaps（caps 解析）"
+if [ -z "$missing" ]; then
+  pass "#79 ViewModel 真发 POST /v1/subagents/<runId>/steer（单次、非轮询、不重试；caps 闸门 + 防连点 + 五码文案 + 不碰父会话与 SSE）"
+else
+  fail "#79 ViewModel 真发 steer 缺:$missing"
+fi
+
+# ---------- #80 dispatch-r6 lane A2：steer 纯函数与五码文案的单测在册 ----------
+#     判据（PLAN §3 的 A2 条）：caps 三形状（缺字段 / 空数组 / 含位）× 五码文案 + 路径拼写 + 防连点。
+#     阴性控制：删掉 subagentSteerReply 的 not_alive 分支 ⇒ 「409 not_alive」用例红；删 sending 闸 ⇒ 防连点用例红。
+missing=""
+for a in 'steer UI：caps 缺字段保持 disabled 且文案是服务端未接线' \
+         'steer UI：caps 空数组同样保持 disabled' \
+         'steer UI：caps 含位才可用并给占位与发送键文案' \
+         'steer 文案：202 已发送且清空输入' \
+         'steer 文案：409 not_alive 说这个子代理已经结束了' \
+         'steer 文案：409 server_no_steer 退回 disabled' \
+         'steer 文案：400 invalid_text 内容不能为空' \
+         'steer 文案：404 unknown_run 找不到这个子代理 run' \
+         'steer 文案：其它码与断网兜底带状态码' \
+         'steer 路径：唯一拼写 POST 斜杠 v1 斜杠 subagents 斜杠 runId 斜杠 steer' \
+         'steer 防连点：sending 期间连点只发一次 POST'; do
+  grep -qF "$a" "$SUBAGENT_TEST" 2>/dev/null || missing="$missing SubagentRunsTest 缺「$a」用例"
+done
+for t in '已发送（服务端已接受）' '这个子代理已经结束了（不能插话）' '内容不能为空' '找不到这个子代理 run'; do
+  grep -qF "$t" "$SUBAGENT_TEST" 2>/dev/null || missing="$missing 五码文案表缺「$t」"
+done
+n_sub80=0
+[ -f "$SUBAGENT_TEST" ] && n_sub80=$(grep -c '@Test' "$SUBAGENT_TEST")
+[ "${n_sub80:-0}" -ge 41 ] || missing="$missing SubagentRunsTest @Test=$n_sub80<41（+10 条 steer 启用）"
+if [ -z "$missing" ]; then
+  pass "#80 steer 单测在册（caps 三形状 × 五码文案 + 路径拼写 + 防连点，SubagentRunsTest $n_sub80 条）"
+else
+  fail "#80 steer 单测在册缺:$missing"
 fi
 
 rm -f "$UI_ALL"

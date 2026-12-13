@@ -1249,7 +1249,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             SubagentChildScreen(
                 view = view,
                 runs = st.subagentRuns,
+                caps = st.subagentCaps,
                 onSwitch = { run -> vm.switchSubagentSession(run) },
+                onSteerDraft = { vm.setSubagentSteerDraft(it) },
+                onSteerSend = { vm.sendSubagentSteer() },
                 onClose = { vm.closeSubagentSession() },
             )
         }

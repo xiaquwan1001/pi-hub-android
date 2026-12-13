@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -173,15 +174,19 @@ private fun SubagentRunRow(run: SubagentRun, onOpen: () -> Unit) {
  * 会话行：label + `状态 · agent · N 步`，当前行高亮、在跑的给转圈），点另一行只换正文。
  * 列表在**纵向流**里（不盖住页头），所以标题/AI 工作状态不会被遮（上一轮 A2 的教训）。
  *
- * 只读的三层保证（与 web `web/subagent.js` 一致）：① 结构上没有输入区/发送键/停止键/排队区
- * ② VM 只发 `GET /history`（子会话写路径服务端 409，客户端连试都不试）
+ * 只读的三层保证（与 web `web/subagent.js` 一致）：① 结构上没有输入区/发送键/停止键/排队区（唯一例外是
+ * 父会话级的 steer 插话行 [SubagentSteerBar]，但它打的是 `POST /v1/subagents/:runId/steer`，**不是**子会话的写路径）
+ * ② VM 只对子会话发 `GET /history`（子会话写路径服务端 409，客户端连试都不试）
  * ③ 页头常驻「只读：子代理会话」，告诉用户续跑要走父会话的 `subagent_resume`。
  */
 @Composable
 internal fun SubagentChildScreen(
     view: SubagentChildView,
     runs: List<SubagentRun>,
+    caps: List<String>,
     onSwitch: (SubagentRun) -> Unit,
+    onSteerDraft: (String) -> Unit,
+    onSteerSend: () -> Unit,
     onClose: () -> Unit,
 ) {
     val c = LocalPiColors.current
@@ -221,7 +226,6 @@ internal fun SubagentChildScreen(
                         )
                     }
                 }
-                SubagentSteerStub()
             }
             if (view.note.isNotBlank()) {
                 Text(
@@ -239,6 +243,14 @@ internal fun SubagentChildScreen(
                 runs = runs,
                 selectedRunId = subagentSelectedRunId(runs, view.runId),
                 onSwitch = onSwitch,
+            )
+            SubagentSteerBar(
+                ui = subagentSteerUi(caps),
+                draft = view.steerDraft,
+                hint = view.steerHint,
+                sending = view.steerSending,
+                onDraft = onSteerDraft,
+                onSend = onSteerSend,
             )
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when {
@@ -372,21 +384,75 @@ private fun SubagentSwitchRow(run: SubagentRun, pick: SubagentRowPick, onClick: 
 }
 
 /**
- * steer 缝（PLAN dispatch-r4 §3.2）：服务端**没有** `POST /v1/subagents/:runId/steer` —— 这里只放一个
- * **可见但禁用**的入口，把原因写在脸上（[SUBAGENT_STEER_DISABLED_TEXT]）。本轮 UI 一个请求都不发：
- * 将来的唯一出口是 [subagentSteerPlan]（能力位缺失就 `server_no_steer`）。
+ * steer 行（dispatch-r6 lane A2，PLAN §2.3）：单行输入 +「发送」。
+ *
+ * `caps` 含 `subagent-steer` ⇒ 可用（单行、占位「给这个子代理补一句（本轮插话）」、按钮「发送」）；
+ * 不含（旧服务端 / attach 父会话 / 扩展关闭）⇒ 保持 disabled 外观，占位就是「服务端未接线」。
+ * 这里一个请求都不发：点发送只是把活交给 VM（`sendSubagentSteer`），状态码 → 文案在
+ * 纯函数 [subagentSteerReply] 里。
  */
 @Composable
-private fun SubagentSteerStub() {
+private fun SubagentSteerBar(
+    ui: SubagentSteerUiState,
+    draft: String,
+    hint: String,
+    sending: Boolean,
+    onDraft: (String) -> Unit,
+    onSend: () -> Unit,
+) {
     val c = LocalPiColors.current
-    TextButton(
-        onClick = {},
-        enabled = false,
-        modifier = Modifier.semantics { contentDescription = "steer：$SUBAGENT_STEER_DISABLED_TEXT" },
+    val canSend = ui.enabled && !sending && draft.isNotBlank()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(c.surface)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("steer", fontSize = 12.sp, color = c.outline, maxLines = 1)
-            Text(SUBAGENT_STEER_DISABLED_TEXT, fontSize = 9.sp, color = c.outline, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = onDraft,
+                enabled = ui.enabled && !sending,
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        ui.placeholder.ifEmpty { ui.note },
+                        fontSize = 12.sp,
+                        color = c.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = "steer 输入框" },
+            )
+            Spacer(Modifier.width(8.dp))
+            TextButton(
+                onClick = onSend,
+                enabled = canSend,
+                modifier = Modifier.semantics {
+                    contentDescription = "steer：" + (if (ui.enabled) ui.sendLabel else ui.note)
+                },
+            ) {
+                Text(
+                    ui.sendLabel.ifEmpty { SUBAGENT_STEER_SEND_TEXT },
+                    fontSize = 13.sp,
+                    color = if (canSend) c.primary else c.outline,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (hint.isNotBlank()) {
+            Text(
+                hint,
+                fontSize = 11.sp,
+                color = c.secondary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp)
+                    .semantics { contentDescription = hint },
+            )
         }
     }
 }

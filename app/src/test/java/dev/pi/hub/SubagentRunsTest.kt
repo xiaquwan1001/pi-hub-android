@@ -184,52 +184,178 @@ class SubagentRunsTest {
         assertTrue(nextSubagentToken(42L) > 42L)
     }
 
-    // ---------- dispatch-r4 lane A3：steer 接线的预留缝 ----------
+    // ---------- dispatch-r6 lane A2：steer 启用（caps 三形状 × 五码文案 + 路径拼写 + 防连点） ----------
 
     @Test
     fun `steer：能力位缺失返回 server_no_steer`() {
         assertEquals("server_no_steer", SUBAGENT_NO_STEER_REASON)
-        val plan = subagentSteerPlan(null, "run-1", "继续跑")
+        val plan = subagentSteerPlan(null, "run-1", "sess-1", "继续跑")
         assertFalse(plan.ok)
         assertEquals(SUBAGENT_NO_STEER_REASON, plan.reason)
         assertEquals("", plan.path)
-        assertEquals("", plan.body)
     }
 
     @Test
     fun `steer：能力位为空或多余坏值仍返回 server_no_steer`() {
-        assertFalse(subagentSteerPlan(emptyList(), "run-1", "继续跑").ok)
+        assertFalse(subagentSteerPlan(emptyList(), "run-1", "sess-1", "继续跑").ok)
         val bad = listOf("", "  ", "subagent-steer-v2", "SUBAGENT_RESUME")
-        assertEquals(SUBAGENT_NO_STEER_REASON, subagentSteerPlan(bad, "run-1", "继续跑").reason)
+        assertEquals(SUBAGENT_NO_STEER_REASON, subagentSteerPlan(bad, "run-1", "sess-1", "继续跑").reason)
     }
 
     @Test
     fun `steer：能力位含位才给 POST 计划`() {
-        val plan = subagentSteerPlan(listOf("subagent-resume", "subagent-steer"), "run-9", " 换个思路 ")
+        val plan = subagentSteerPlan(listOf("subagent-resume", "subagent-steer"), "run-9", "sess-1", " 换个思路 ")
         assertTrue(plan.ok)
         assertEquals("POST", plan.method)
         assertEquals("/v1/subagents/run-9/steer", plan.path)
-        assertEquals("{\"text\":\"换个思路\"}", plan.body)
         assertEquals("", plan.reason)
         // 能力位大小写/空白不影响判定
-        assertTrue(subagentSteerPlan(listOf(" Subagent-Steer "), "run-9", "x").ok)
+        assertTrue(subagentSteerPlan(listOf(" Subagent-Steer "), "run-9", "sess-1", "x").ok)
     }
 
     @Test
-    fun `steer：坏入参先于能力位拦（空 runId 或空正文）`() {
-        assertEquals("bad_run_id", subagentSteerPlan(listOf("subagent-steer"), null, "x").reason)
-        assertEquals("bad_run_id", subagentSteerPlan(listOf("subagent-steer"), "  ", "x").reason)
-        assertEquals("empty_text", subagentSteerPlan(listOf("subagent-steer"), "run-1", "   ").reason)
-        assertEquals("empty_text", subagentSteerPlan(listOf("subagent-steer"), "run-1", null).reason)
+    fun `steer：坏入参先于能力位拦（空 runId、空 session、空正文）`() {
+        assertEquals("bad_run_id", subagentSteerPlan(listOf("subagent-steer"), null, "sess-1", "x").reason)
+        assertEquals("bad_run_id", subagentSteerPlan(listOf("subagent-steer"), "  ", "sess-1", "x").reason)
+        assertEquals(
+            "bad_session_id",
+            subagentSteerPlan(listOf("subagent-steer"), "run-1", "  ", "x").reason,
+        )
+        assertEquals("empty_text", subagentSteerPlan(listOf("subagent-steer"), "run-1", "sess-1", "   ").reason)
+        assertEquals("empty_text", subagentSteerPlan(listOf("subagent-steer"), "run-1", "sess-1", null).reason)
+    }
+
+    /** 路径只有一处拼写（`Api.kt#steerSubagent` 用的就是它）；旧的 `plan.body` 手拼 JSON 已删。 */
+    @Test
+    fun `steer 路径：唯一拼写 POST 斜杠 v1 斜杠 subagents 斜杠 runId 斜杠 steer`() {
+        assertEquals("/v1/subagents", SUBAGENT_STEER_PATH_PREFIX)
+        assertEquals("/v1/subagents/run-1/steer", subagentSteerPath("run-1"))
+        assertEquals(subagentSteerPath("abc"), subagentSteerPlan(listOf("subagent-steer"), "abc", "s", "t").path)
+    }
+
+    // caps 三形状（缺字段 = null / 空数组 / 含位）⇒ 入口可用性
+    @Test
+    fun `steer UI：caps 缺字段保持 disabled 且文案是服务端未接线`() {
+        assertFalse(subagentSteerAvailable(null))
+        val ui = subagentSteerUi(null)
+        assertFalse(ui.enabled)
+        assertEquals(SUBAGENT_STEER_DISABLED_TEXT, ui.note)
+        assertEquals("", ui.placeholder)
+        assertEquals("", ui.sendLabel)
     }
 
     @Test
-    fun `steer：正文里的引号换行被转义（不拼坏 JSON）`() {
-        val plan = subagentSteerPlan(listOf("subagent-steer"), "r", "a\"b\nc\\d")
-        assertTrue(plan.ok)
-        assertEquals("{\"text\":\"a\\\"b\\nc\\\\d\"}", plan.body)
+    fun `steer UI：caps 空数组同样保持 disabled`() {
+        assertFalse(subagentSteerAvailable(emptyList()))
+        val ui = subagentSteerUi(emptyList())
+        assertFalse(ui.enabled)
+        assertEquals("服务端未接线", ui.note)
+        // 有别的能力位但没有 subagent-steer ⇒ 仍 disabled（不按「数组非空」放行）
+        assertFalse(subagentSteerUi(listOf("subagent-resume", "subagent-list")).enabled)
     }
 
+    @Test
+    fun `steer UI：caps 含位才可用并给占位与发送键文案`() {
+        val caps = listOf("subagent-resume", SUBAGENT_STEER_CAPABILITY)
+        assertTrue(subagentSteerAvailable(caps))
+        val ui = subagentSteerUi(caps)
+        assertTrue(ui.enabled)
+        assertEquals("给这个子代理补一句（本轮插话）", ui.placeholder)
+        assertEquals("发送", ui.sendLabel)
+        assertEquals("", ui.note)
+    }
+
+    // HTTP 状态（+ error.code）⇒ 行内文案（§2.3 五个码 + 兜底）
+    @Test
+    fun `steer 文案：202 已发送且清空输入`() {
+        for (status in listOf(200, 202, 204)) {
+            val reply = subagentSteerReply(status)
+            assertEquals("已发送（服务端已接受）", reply.text)
+            assertTrue(reply.clearInput)
+            assertFalse(reply.dropCapability)
+        }
+    }
+
+    @Test
+    fun `steer 文案：409 not_alive 说这个子代理已经结束了`() {
+        val reply = subagentSteerReply(409, "not_alive")
+        assertEquals("这个子代理已经结束了（不能插话）", reply.text)
+        assertFalse(reply.clearInput) // 草稿留着，用户可复制
+        assertFalse(reply.dropCapability)
+    }
+
+    @Test
+    fun `steer 文案：409 server_no_steer 退回 disabled`() {
+        val reply = subagentSteerReply(409, SUBAGENT_NO_STEER_REASON)
+        assertEquals(SUBAGENT_STEER_DISABLED_TEXT, reply.text)
+        assertTrue(reply.dropCapability) // VM 拿到后清空 caps ⇒ 入口退回 disabled
+        assertFalse(reply.clearInput)
+    }
+
+    @Test
+    fun `steer 文案：400 invalid_text 内容不能为空`() {
+        assertEquals("内容不能为空", subagentSteerReply(400, "invalid_text").text)
+    }
+
+    @Test
+    fun `steer 文案：404 unknown_run 找不到这个子代理 run`() {
+        assertEquals("找不到这个子代理 run", subagentSteerReply(404, "unknown_run").text)
+    }
+
+    @Test
+    fun `steer 文案：其它码与断网兜底带状态码`() {
+        assertEquals("发送失败（HTTP 500）", subagentSteerReply(500).text)
+        assertEquals("发送失败（HTTP 502 upstream_error）", subagentSteerReply(502, "upstream_error").text)
+        assertEquals("发送失败（网络错误）", subagentSteerReply(0).text)
+        // 五个码的文案互不相同（表不许退化成一句通用话）
+        val five = listOf(
+            subagentSteerReply(202).text,
+            subagentSteerReply(409, "not_alive").text,
+            subagentSteerReply(409, SUBAGENT_NO_STEER_REASON).text,
+            subagentSteerReply(400, "invalid_text").text,
+            subagentSteerReply(404, "unknown_run").text,
+        )
+        assertEquals(five.size, five.toSet().size)
+    }
+
+    /**
+     * 防连点仿真：照 `AppViewModel#sendSubagentSteer` 的**两道闸**顺序（`steerSending` 早退 →
+     * [subagentSteerPlan] 闸门）搬成一个计数器，纯函数当唯一决策源。
+     */
+    @Test
+    fun `steer 防连点：sending 期间连点只发一次 POST`() {
+        class SteerSim(private val caps: List<String>?) {
+            var sending = false
+            val posts = mutableListOf<String>()
+
+            fun tap(draft: String): Boolean {
+                if (sending) return false
+                val plan = subagentSteerPlan(caps, "run-1", "sess-1", draft)
+                if (!plan.ok) return false
+                sending = true
+                posts += "${plan.method} ${plan.path}"
+                return true
+            }
+
+            fun land() {
+                sending = false
+            }
+        }
+
+        val sim = SteerSim(listOf(SUBAGENT_STEER_CAPABILITY))
+        assertTrue(sim.tap("再补一句"))
+        assertFalse(sim.tap("再补一句")) // 连点第二下：在飞，丢掉
+        assertFalse(sim.tap("第三下"))
+        assertEquals(1, sim.posts.size)
+        assertEquals("POST ${subagentSteerPath("run-1")}", sim.posts[0])
+        sim.land()
+        assertTrue(sim.tap("下一句")) // 回包之后才允许下一条
+        assertEquals(2, sim.posts.size)
+
+        val off = SteerSim(null) // 没能力位：点了也不发（不猜端点）
+        assertFalse(off.tap("再补一句"))
+        assertTrue(off.posts.isEmpty())
+    }
 
     // ---------- dispatch-r5 lane A1：「＋」面板「子代理」一步直达（TODO-2026-12-13 §0t） ----------
 
