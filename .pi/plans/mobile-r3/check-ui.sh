@@ -49,9 +49,12 @@
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；ui-r16 R5 再把 #40/#41/#42 改成「默认一行 + ＋ 浮标」形状，意图（低频功能进面板、顺序有纯函数单测）
 #   与编号不变；#1-#39 与 #43-#49 的谓词一字未动。）
-# dispatch-r2 lane A1 的 #73（子代理可见性：SubagentRuns.kt 纯函数 + 会话行/详情徽标「子代理 N 个（在跑 k）」
+# dispatch-r2 lane A1 的 #73（子代理可见性：SubagentRuns.kt 纯函数 + 会话行徽标「子代理 N 个（在跑 k）」
 #   + 列表面板 + 只读会话页（只发 GET history / 2 s 轮询 / **不开 SSE** / 不切 currentId）+ SubagentRunsTest ≥8 条）
 #   = 81 条断言，最大编号 73（阴性控制：把只读页改成 startSse ⇒ 红，见 subagent-page-r1.md）。
+#   subagent-panel-entry-r1 按用户 2026-12-13 17:58 截图为 #73 改口径（编号/意图不变，条数不变）：
+#   子代理入口 = 「＋」面板插件区「子代理」行（开既有 SubagentListOverlay）+ 抽屉会话行徽标，
+#   详情顶栏 ChatTopBar 体内不得再出现徽标/文字/入口（阴性控制：塞回顶栏 ⇒ 红，见 subagent-panel-entry-r1.md）。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -1104,14 +1107,14 @@ else
   fail "#49 固定 UI 缺:$missing"
 fi
 
-# ---------- #50 composer-panel-r1 C-2：＋ 面板五项存在且被 UI 真消费 ----------
+# ---------- #50 composer-panel-r1 C-2：＋ 面板八项存在且被 UI 真消费 ----------
 #     ui-r17 T2（用户口径：「功能按钮里面添加一个查看计费和上下文的」）**追加锚点**（意图不变，编号不变）：
 #     面板多一项「用量」（排在附件之后），复用已存在的 UsageDialog（showUsage），只加入口不新造弹窗。
 COMPOSER_PANEL_T="$REPO/app/src/test/java/dev/pi/hub/ComposerPanelTest.kt"
 missing=""
 [ -f "$COMPOSER_PANEL" ] || missing="$missing 缺 ComposerPanel.kt"
 grep -qF 'fun composerPanelItems(): List<String>' "$COMPOSER_PANEL" || missing="$missing 缺 composerPanelItems()"
-grep -qF '"图片", "文件", "用量", "排队", "推理强度", "模型", "插件"' "$COMPOSER_PANEL" || missing="$missing 七项/顺序不符（图片·文件·用量·排队·推理强度·模型·插件）"
+grep -qF '"图片", "文件", "用量", "排队", "推理强度", "模型", "子代理", "插件"' "$COMPOSER_PANEL" || missing="$missing 八项/顺序不符（图片·文件·用量·排队·推理强度·模型·子代理·插件）"
 grep -qF 'composerPanelItems().forEach' "$UI_MAIN" || missing="$missing UI 没按纯函数顺序渲染面板（死函数）"
 grep -qF 'private fun ComposerPanel(' "$UI_MAIN" || missing="$missing 缺 ComposerPanel 实现"
 # ui-r16 R5 改写：＋ 从动作列格子变成输入框上方的面板开关，开合仍是同一个 panelExpanded。
@@ -1126,7 +1129,7 @@ grep -qF 'onOpenUsage = {' "$INPUTBAR_DUMP" || missing="$missing InputBar 没把
 grep -qF 'onOpenUsage = { vm.showUsage() }' "$UI_MAIN" || missing="$missing 调用点没接既有 vm.showUsage()（会变成新造弹窗）"
 grep -qF 'private fun UsageDialog(' "$UI_MAIN" || missing="$missing 复用的 UsageDialog 不见了"
 if [ -z "$missing" ]; then
-  pass "#50 ＋ 面板七项（图片/文件/用量/排队/推理强度/模型/插件）存在且被 UI 顺序消费（＋用量入口复用 UsageDialog）"
+  pass "#50 ＋ 面板八项（图片/文件/用量/排队/推理强度/模型/子代理/插件）存在且被 UI 顺序消费（＋用量入口复用 UsageDialog）"
 else
   fail "#50 ＋ 面板缺:$missing"
 fi
@@ -2353,12 +2356,16 @@ else
   fail "#72 抽屉底部服务器行缺:$missing"
 fi
 
-# ---------- #73 dispatch-r2 lane A1：子代理可见性（徽标 + 列表 + 只读会话页） ----------
+# ---------- #73 dispatch-r2 lane A1：子代理可见性（面板入口 + 列表 + 只读会话页） ----------
 #     契约（hub v0.36.0，web `model.js#subagentRow` / `web/subagent.js` 同口径）：`agents[]` 带
 #     `childSessionId`/`stepCount`；子会话 `readOnly:true`，写路径 409 `read_only_session`。
 #     判据：① 徽标文案 + 缺字段降级 ② 列表/只读页只发 GET history、2 s 轮询、**不开 SSE**、不切 currentId
-#     ③ 只读页结构上没有输入栏/发送/停止/排队 ④ 纯函数 + SubagentRunsTest ≥8 条。
-#     阴性控制：`pollSubagentChild` 体内出现 `startSse`（或 `openSubagentSession` 切 currentId）⇒ 红。
+#     ③ 只读页结构上没有输入栏/发送/停止/排队 ④ 纯函数 + SubagentRunsTest ≥8 条
+#     ⑤（subagent-panel-entry-r1 改口径）子代理入口 = 「＋」面板插件区一行 + 抽屉会话行徽标，
+#       **详情顶栏 ChatTopBar 体内一个字都不许有**（用户 2026-12-13 17:58 截图：徽标遮挡标题/AI 工作状态）。
+#     阴性控制：① `pollSubagentChild` 体内出现 `startSse`（或 `openSubagentSession` 切 currentId）⇒ 红；
+#     ② 把徽标塞回 ChatTopBar（或让 ChatTopBar 重新吃 subagentBadge）⇒ 红；③ 删掉面板「子代理」行 /
+#       把「子代理」挪出插件区（ComposerPanelTest 顺序断言 + 面板行 anchor）⇒ 红。
 SUBAGENT_KT="$REPO/app/src/main/java/dev/pi/hub/SubagentRuns.kt"
 SUBAGENT_UI="$REPO/app/src/main/java/dev/pi/hub/SubagentUi.kt"
 SUBAGENT_TEST="$HUB_TESTS/SubagentRunsTest.kt"
@@ -2402,11 +2409,36 @@ grep -qF 'subagentPollIntervalMs(' <<< "$POLL_BODY73" || missing="$missing 轮�
 grep -qF 'subagentHistorySignature(' <<< "$POLL_BODY73" || missing="$missing 轮询没做内容指纹（每 2 s 整块重画）"
 grep -qF 'st.copy(messages' <<< "$POLL_BODY73" &&
   missing="$missing 只读页写了主聊天的 messages（串了主会话）"
-# UI：徽标（详情 + 会话行）+ 列表面板 + 只读页（无写入入口）
-grep -qF 'subagentBadge: String = "",' "$UI_MAIN" || missing="$missing ChatTopBar 没挂子代理徽标参数"
-grep -qF 'onOpenSubagents = { vm.openSubagentList() }' "$UI_MAIN" || missing="$missing 徽标没接打开动作"
+# UI（subagent-panel-entry-r1 改口径：用户 2026-12-13 17:58 截图——详情顶栏的徽标遮挡标题 + AI 工作状态）：
+#     ① 详情顶栏 ChatTopBar **体内**不得出现子代理徽标/文字/入口（阴性控制：把徽标塞回 ChatTopBar ⇒ 红）；
+#     ② 入口搬进「＋」面板「子代理」行（插件区，紧邻「插件」），点它开**既有** SubagentListOverlay；
+#     ③ 抽屉会话行徽标保留（不遮挡内容，且是唯一发现性提示）。
+# 只看代码行（注释里解释了「这里为什么没有徽标」，不能算作徽标还在）。
+TOPBAR_BODY73=$(body63 ChatTopBar | grep -v '^[[:space:]]*//' | grep -v '^[[:space:]]*\*')
+[ -n "$TOPBAR_BODY73" ] || missing="$missing 抽不到 ChatTopBar 函数体"
+grep -qF 'subagentBadge' <<< "$TOPBAR_BODY73" && missing="$missing 详情顶栏又挂了子代理徽标（遮挡标题/AI 工作状态）"
+grep -qF '子代理' <<< "$TOPBAR_BODY73" && missing="$missing 详情顶栏体内出现「子代理」文字/胶囊"
+grep -qF 'onOpenSubagents' <<< "$TOPBAR_BODY73" && missing="$missing 详情顶栏仍接子代理入口"
 grep -qF 'subagentBadge = if (s.id == st.currentId) st.subagentBadge else ""' "$UI_MAIN" ||
-  missing="$missing 会话行没挂子代理徽标"
+  missing="$missing 会话行没挂子代理徽标（抽屉的唯一发现性提示）"
+PANEL_BODY73=$(body63 ComposerPanel)
+[ -n "$PANEL_BODY73" ] || missing="$missing 抽不到 ComposerPanel 函数体"
+grep -qF '"子代理" -> ComposerPanelRow(' <<< "$PANEL_BODY73" || missing="$missing ＋ 面板没有「子代理」行"
+grep -qF 'trailing = composerSubagentTrailing(subagentBadge)' <<< "$PANEL_BODY73" ||
+  missing="$missing 面板「子代理」行尾巴没走纯函数（0 个会画出「子代理 0 个」）"
+grep -qF 'onClick = onOpenSubagents,' <<< "$PANEL_BODY73" || missing="$missing 面板「子代理」行没接打开动作"
+grep -qF 'subagentBadge: String,' <<< "$PANEL_BODY73" || missing="$missing ComposerPanel 没吃徽标文案"
+# 面板行 → InputBar 回调（点完收起）→ 调用点走既有 vm.openSubagentList()（复用列表覆盖层，不新写 UI）
+grep -qF 'subagentBadge = subagentBadge,' "$INPUTBAR_DUMP" || missing="$missing InputBar 没把徽标传进 ＋ 面板"
+SUBAGENT_PANEL_DUMP73=$(grep -A2 'onOpenSubagents = {' "$INPUTBAR_DUMP" 2>/dev/null)
+[ -n "$SUBAGENT_PANEL_DUMP73" ] || missing="$missing InputBar 没接面板「子代理」行动作"
+grep -qF 'panelExpanded = false' <<< "$SUBAGENT_PANEL_DUMP73" || missing="$missing 面板「子代理」点完没收起"
+grep -qF 'onOpenSubagents()' <<< "$SUBAGENT_PANEL_DUMP73" || missing="$missing 面板「子代理」没调到外层回调"
+grep -qF 'subagentBadge = st.subagentBadge,' "$UI_MAIN" || missing="$missing InputBar 调用点没把徽标传进面板"
+grep -qF 'onOpenSubagents = { vm.openSubagentList() }' "$UI_MAIN" || missing="$missing 面板「子代理」没接既有 openSubagentList()"
+grep -qF 'fun composerSubagentTrailing(badge: String): String?' "$COMPOSER_PANEL" || missing="$missing 缺面板尾注纯函数 composerSubagentTrailing"
+grep -qF '子代理 必须紧邻「插件」（插件区）' "$COMPOSER_PANEL_T" 2>/dev/null ||
+  missing="$missing ComposerPanelTest 没断言「子代理」在插件区（顺序变更无人钉）"
 grep -qF 'SubagentListOverlay(' "$UI_MAIN" || missing="$missing MainScreen 没挂子代理列表面板"
 grep -qF 'SubagentChildScreen(' "$UI_MAIN" || missing="$missing MainScreen 没挂只读会话页"
 CHILD_UI73=$(awk '/^internal fun SubagentChildScreen\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
@@ -2423,7 +2455,7 @@ n_sub=0
 [ -f "$SUBAGENT_TEST" ] && n_sub=$(grep -c '@Test' "$SUBAGENT_TEST")
 [ "${n_sub:-0}" -ge 8 ] || missing="$missing SubagentRunsTest @Test=$n_sub<8"
 if [ -z "$missing" ]; then
-  pass "#73 子代理可见性（徽标/列表/只读页：只发 GET history + 2 s 轮询 + 不开 SSE + 无写入口，纯函数 $n_sub 条单测）"
+  pass "#73 子代理可见性（详情顶栏无徽标 + ＋ 面板插件区「子代理」行开既有列表 + 会话行徽标保留 + 只读页只发 GET history / 2 s 轮询 / 不开 SSE / 无写入口，纯函数 $n_sub 条单测）"
 else
   fail "#73 子代理可见性缺:$missing"
 fi

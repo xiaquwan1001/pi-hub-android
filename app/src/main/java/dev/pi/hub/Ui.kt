@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ArrowBack
@@ -1057,9 +1058,6 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         // slow-upstream-r1：`streaming` 期间状态文字为空时兜底显示「思考中…」——
                         // 上游慢/事件还没到的那段不能再渲染成 idle（用户 2026-12-08 的第二个口径）。
                         statusText = topBarStatusText(st.statusText, st.streaming),
-                        // 子代理徽标（dispatch-r2 lane A1）：空串 = 这会话没有子代理，不占位。
-                        subagentBadge = st.subagentBadge,
-                        onOpenSubagents = { vm.openSubagentList() },
                         autoRead = st.autoRead,
                         onToggleAutoRead = { vm.toggleAutoRead() },
                         onMenu = { scope.launch { drawerState.open() } },
@@ -1119,6 +1117,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                             showExtensionsSheet = true
                         },
                         onOpenUsage = { vm.showUsage() },
+                        subagentBadge = st.subagentBadge,
+                        onOpenSubagents = { vm.openSubagentList() },
                         queueSteering = st.queueSteering,
                         queueFollowUp = st.queueFollowUp,
                         onQueueRemove = { kind, index -> vm.queueRemove(kind, index) },
@@ -1496,13 +1496,6 @@ private fun ChatTopBar(
     onOpenSession: ((String) -> Unit)? = null,
     /** 会话内状态（思考中… / 正在连接…）：标题下方 10sp 一行，只吃剩余竖向空间，不新增栏高。 */
     statusText: String? = null,
-    /**
-     * 子代理徽标文案（dispatch-r2 lane A1，`子代理 N 个（在跑 k）`；空串 = 本会话没有子代理
-     * ⇒ 不占位置）。只由 [subagentBadgeText] 产出，缺字段/旧服务端已降级成空串。
-     */
-    subagentBadge: String = "",
-    /** 点徽标 = 打开子代理列表面板。 */
-    onOpenSubagents: () -> Unit = {},
     autoRead: Boolean,
     onToggleAutoRead: () -> Unit,
     onMenu: () -> Unit,
@@ -1596,21 +1589,9 @@ private fun ChatTopBar(
                     }
                 }
             }
-            if (subagentBadge.isNotBlank()) {
-                Text(
-                    subagentBadge,
-                    modifier = Modifier
-                        .padding(end = 2.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenSubagents)
-                        .background(c.userBubble)
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                        .semantics { contentDescription = "子代理：$subagentBadge" },
-                    fontSize = 10.sp,
-                    color = c.primary,
-                    maxLines = 1,
-                )
-            }
+            // 这里**没有**子代理徽标：它是插件能力，入口在「＋」面板的「子代理」行
+            // （subagent-panel-entry-r1：用户 2026-12-13 17:58 截图——顶栏徽标把标题和
+            // 「思考中…」状态挤掉了；详情顶栏只留 菜单/标题/自动朗读/新对话）。
             IconButton(onClick = onToggleAutoRead) {
                 Icon(
                     if (autoRead) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
@@ -3992,6 +3973,13 @@ private fun InputBar(
     onOpenModelSheet: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenUsage: () -> Unit,
+    /**
+     * 子代理徽标文案（dispatch-r2 lane A1，`子代理 N 个（在跑 k）`；空串 = 本会话没有子代理）。
+     * subagent-panel-entry-r1：只做「＋」面板「子代理」行的尾注（详情顶栏不再画它）。
+     */
+    subagentBadge: String,
+    /** 点「＋」面板的「子代理」行 = 打开既有子代理列表覆盖层。 */
+    onOpenSubagents: () -> Unit,
     queueSteering: List<String>,
     queueFollowUp: List<String>,
     onQueueRemove: (String, Int) -> Unit,
@@ -4108,6 +4096,11 @@ private fun InputBar(
                 onOpenUsage = {
                     panelExpanded = false
                     onOpenUsage()
+                },
+                subagentBadge = subagentBadge,
+                onOpenSubagents = {
+                    panelExpanded = false
+                    onOpenSubagents()
                 },
                 queued = queued,
                 onQueueRemove = onQueueRemove,
@@ -4361,10 +4354,10 @@ internal fun sendModeDesc(steer: Boolean): String = "运行中发送方式：" +
 private val COMPOSER_PANEL_ROW = 40.dp
 
 /**
- * 输入框上方展开的「＋」面板：五项顺序逐字来自 [composerPanelItems]，点一项执行原动作后收起（由调用方收）。
+ * 输入框上方展开的「＋」面板：顺序逐字来自 [composerPanelItems]，点一项执行原动作后收起（由调用方收）。
  *
  * 附件两项走系统选择器；推理强度是面板内单行 chips（[thinkingLevels] + [reasoningLabel]，与旧 chip 同表）；
- * 模型 / 插件沿用既有弹层入口（C-2：低频功能不再常驻）。
+ * 模型 / 子代理 / 插件沿用既有弹层入口（C-2：低频功能不再常驻）。
  */
 @Composable
 private fun ComposerPanel(
@@ -4377,6 +4370,8 @@ private fun ComposerPanel(
     onOpenModelSheet: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenUsage: () -> Unit,
+    subagentBadge: String,
+    onOpenSubagents: () -> Unit,
     queued: List<QueuedMessage>,
     onQueueRemove: (String, Int) -> Unit,
     onQueueEdit: (String, Int, String) -> Unit,
@@ -4421,6 +4416,14 @@ private fun ComposerPanel(
                     // 空态（新会话还没选/还没拿到模型）不画重复的「模型」：右侧只在真有名字时给尾部
                     trailing = currentModel?.takeIf { it.isNotBlank() }?.let { modelChipLabel(it) },
                     onClick = onOpenModelSheet,
+                )
+                // subagent-panel-entry-r1：子代理是插件能力，入口跟「插件」同区。
+                // 尾巴 = 既有徽标文案去掉「子代理 」前缀（[composerSubagentTrailing]）；0 个 → null，行仍可点。
+                "子代理" -> ComposerPanelRow(
+                    icon = Icons.Outlined.AccountTree,
+                    label = item,
+                    trailing = composerSubagentTrailing(subagentBadge),
+                    onClick = onOpenSubagents,
                 )
                 else -> ComposerPanelRow(Icons.Outlined.Build, item, onClick = onOpenExtensions)
             }
