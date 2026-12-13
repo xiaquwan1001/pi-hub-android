@@ -5,6 +5,27 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.29.0 — 2026-12-13（versionCode 56）
+
+**子代理可见性：徽标 + 列表 + 只读会话页（dispatch-r2 lane A1）**
+
+服务端从 hub v0.36.0 起就回了 `agents[]` 的 `childSessionId`/`stepCount`，子会话 detail 带 `readOnly:true`，
+写路径回 `409 read_only_session`；客户端之前零实现，子代理对手机上完全不可感知。本版补齐：
+
+- **徽标**：`SubagentRuns.kt#subagentBadgeText` ⇒「子代理 N 个（在跑 k）」，k = `alive` 计数（与服务端 `active` 同源）；
+  详情页 `ChatTopBar`（可点开列表）与当前会话行 `SessionRow` 都显示；旧服务端没有 `agents[]` ⇒ 徽标隐藏。
+- **列表面板**：`SubagentUi.kt#SubagentListOverlay`，每行 `label` + `状态 · agent · N 步`；
+  `childSessionId` 为空的行不可点（不是「点了再报错」）。
+- **只读会话页**：只发 `GET /v1/sessions/<child>/history?limit=100`，`alive` 才每 2 s 轮询；
+  **不** `startSse`、**不**改 `currentId`、**不**写主聊天 `messages`/`marks`（与 web `web/subagent.js` 同口径）；
+  结构上没有 `InputBar`/发送/停止/排队，页头常驻「只读：子代理会话」。
+- **降级**（全在纯函数里，UI 不做判空）：`stepCount` 缺失/负数/非数字 ⇒ 0；`childSessionId` 缺失/空白 ⇒ 不可点；
+  `state` 坏值 ⇒ 「状态未知」；`label` 空 ⇒ `agent` ⇒ 短 runId ⇒ 「子代理」；`readOnly` 缺省 ⇒ 仍按只读。
+- **判据**：`SubagentRunsTest` **11 条**（`tests=11 failures=0 errors=0`）；`mobile-r3/check-ui.sh` 新增 **#73**
+  （只发 GET history + 2 s 轮询 + 不开 SSE + 无写入口），阴性控制：只读页改开 `startSse` ⇒ 红；只读页里塞 `InputBar` ⇒ 红。
+- 同时跟协议生成物（`ProtocolGenerated.kt`/`protocol.lock.json`/`protocol-fixtures.json`）到 hub 0.39.0 的契约。
+- **待真机**：徽标/列表/只读页三态截图（本轮设备被占、`adb devices` 为空，未取租约）。
+
 ## v0.28.1 — 2026-12-13（versionCode 55）
 
 **抽屉顶栏化简：连接状态点搬出来常驻，⋮ 直接进服务器设置**

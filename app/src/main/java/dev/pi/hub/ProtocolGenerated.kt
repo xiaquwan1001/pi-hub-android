@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 23e3d989705dfa9ac4c13160e5c750fe460279e13b8eff394d80aa7e7f8c7cbc）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 d487467c820abfcd4ec911b3611791fa9e3195003162c8452e76f57db57a394d）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**

@@ -1292,6 +1292,17 @@ class HubApi(@Volatile var cfg: HubConfig) {
      */
     fun sessionDetail(id: String): JSONObject = execute(req("/v1/sessions/$id"))
 
+    /**
+     * `GET /v1/subagents?session=<id>&agents=1&limit=N`（hub v0.36.0 只增字段 `agents[]`）：
+     * 本会话子代理的清单 —— 徽标计数与面板行是**同一份快照**（不在客户端另算）。
+     * 解析与降级在 [subagentRuns]（纯函数）；旧服务端没有 `agents` ⇒ 空表（徽标隐藏）。
+     */
+    fun subagents(id: String, limit: Int = SUBAGENT_PANEL_LIMIT): List<SubagentRun> {
+        val sid = URLEncoder.encode(id, "UTF-8")
+        val obj = execute(req("/v1/subagents?session=$sid&agents=1&limit=$limit"))
+        return subagentRuns(obj.optJSONArray("agents"))
+    }
+
     /** `POST /v1/sessions/:id/lease`：只续服务端活动时间，绝不 spawn；live=false 表示已被回收。 */
     fun lease(id: String): LeaseState {
         val obj = execute(req("/v1/sessions/$id/lease", "POST", JSONObject()))

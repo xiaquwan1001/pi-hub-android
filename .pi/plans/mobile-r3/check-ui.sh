@@ -49,6 +49,9 @@
 # （composer-panel-r1 把 #40/#41/#42 按新输入栏形状（常驻两格 + ＋ 面板 + icon-only 模式键）改写，
 #   条数不变；ui-r16 R5 再把 #40/#41/#42 改成「默认一行 + ＋ 浮标」形状，意图（低频功能进面板、顺序有纯函数单测）
 #   与编号不变；#1-#39 与 #43-#49 的谓词一字未动。）
+# dispatch-r2 lane A1 的 #73（子代理可见性：SubagentRuns.kt 纯函数 + 会话行/详情徽标「子代理 N 个（在跑 k）」
+#   + 列表面板 + 只读会话页（只发 GET history / 2 s 轮询 / **不开 SSE** / 不切 currentId）+ SubagentRunsTest ≥8 条）
+#   = 81 条断言，最大编号 73（阴性控制：把只读页改成 startSse ⇒ 红，见 subagent-page-r1.md）。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -2348,6 +2351,81 @@ if [ -z "$missing" ]; then
   pass "#72 抽屉底部服务器行已删（⋮ 直连设置 + 状态点在标题行，底部高度归会话列表）"
 else
   fail "#72 抽屉底部服务器行缺:$missing"
+fi
+
+# ---------- #73 dispatch-r2 lane A1：子代理可见性（徽标 + 列表 + 只读会话页） ----------
+#     契约（hub v0.36.0，web `model.js#subagentRow` / `web/subagent.js` 同口径）：`agents[]` 带
+#     `childSessionId`/`stepCount`；子会话 `readOnly:true`，写路径 409 `read_only_session`。
+#     判据：① 徽标文案 + 缺字段降级 ② 列表/只读页只发 GET history、2 s 轮询、**不开 SSE**、不切 currentId
+#     ③ 只读页结构上没有输入栏/发送/停止/排队 ④ 纯函数 + SubagentRunsTest ≥8 条。
+#     阴性控制：`pollSubagentChild` 体内出现 `startSse`（或 `openSubagentSession` 切 currentId）⇒ 红。
+SUBAGENT_KT="$REPO/app/src/main/java/dev/pi/hub/SubagentRuns.kt"
+SUBAGENT_UI="$REPO/app/src/main/java/dev/pi/hub/SubagentUi.kt"
+SUBAGENT_TEST="$HUB_TESTS/SubagentRunsTest.kt"
+missing=""
+[ -f "$SUBAGENT_KT" ] || missing="$missing 缺 SubagentRuns.kt（判据没抽离）"
+[ -f "$SUBAGENT_UI" ] || missing="$missing 缺 SubagentUi.kt（徽标/列表/只读页 UI）"
+[ -f "$SUBAGENT_TEST" ] || missing="$missing 缺 SubagentRunsTest.kt"
+grep -qF 'const val SUBAGENT_READ_ONLY_NOTE = "只读：子代理会话"' "$SUBAGENT_KT" 2>/dev/null || missing="$missing 缺只读提示常量（criterion ③）"
+grep -qF 'const val SUBAGENT_POLL_MS = 2000L' "$SUBAGENT_KT" 2>/dev/null || missing="$missing 轮询间隔不是 2 s"
+grep -qF 'fun subagentBadgeText(runs: List<SubagentRun>): String' "$SUBAGENT_KT" 2>/dev/null || missing="$missing 缺徽标纯函数 subagentBadgeText"
+BADGE_BODY73=$(awk '/^fun subagentBadgeText\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_KT" 2>/dev/null)
+grep -qF '在跑' <<< "$BADGE_BODY73" || missing="$missing 徽标文案缺「在跑」"
+grep -qF '子代理 ' <<< "$BADGE_BODY73" || missing="$missing 徽标文案缺「子代理 N 个」"
+grep -qF 'runs.count { it.alive }' <<< "$BADGE_BODY73" || missing="$missing 在跑计数没按 alive（与服务端 active 判据不同源）"
+ROW_BODY73=$(awk '/^fun subagentRowOf\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_KT" 2>/dev/null)
+grep -qF 'stepCount = (stepCount ?: 0).coerceAtLeast(0)' <<< "$ROW_BODY73" || missing="$missing stepCount 负值/缺失没降级成 0（criterion ①）"
+grep -qF 'childSessionId?.trim()?.takeIf { it.isNotEmpty() }' <<< "$ROW_BODY73" || missing="$missing childSessionId 缺失/空白没降级成 null"
+grep -qF 'fun subagentReadOnlyNote(readOnly: Boolean? = null)' "$SUBAGENT_KT" 2>/dev/null || missing="$missing 缺 readOnly 缺省判据"
+grep -qF 'fun subagentPollIntervalMs(attached: Boolean, alive: Boolean): Long?' "$SUBAGENT_KT" 2>/dev/null || missing="$missing 缺轮询开关判据"
+grep -qF 'fun subagentHistorySignature(raw: List<String>): String' "$SUBAGENT_KT" 2>/dev/null || missing="$missing 缺历史指纹（每 2 s 整块重画）"
+# Api：真打 /v1/subagents?agents=1
+API73="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+grep -qF '/v1/subagents?session=' "$API73" || missing="$missing Api 没真打 /v1/subagents?session="
+grep -qF 'agents=1' "$API73" || missing="$missing Api 没带 agents=1（拿不到清单）"
+grep -qF 'fun subagents(id: String' "$API73" || missing="$missing Api 缺 subagents()"
+# VM：状态 + 入口 + 只读页循环（不得开 SSE / 不得切 currentId）
+grep -qF 'val subagentRuns: List<SubagentRun>' "$VM" || missing="$missing UiState 缺 subagentRuns"
+grep -qF 'val subagentBadge: String' "$VM" || missing="$missing UiState 缺 subagentBadge"
+grep -qF 'val subagentView: SubagentChildView?' "$VM" || missing="$missing UiState 缺 subagentView（只读页）"
+grep -qF 'subagentBadge = subagentBadgeText(runs)' "$VM" || missing="$missing 徽标没走纯函数（另算一套）"
+grep -qF 'fun openSubagentSession(run: SubagentRun)' "$VM" || missing="$missing VM 缺 openSubagentSession"
+grep -qF 'fun closeSubagentSession()' "$VM" || missing="$missing VM 缺 closeSubagentSession"
+OPEN_BODY73=$(awk '/    fun openSubagentSession\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+grep -qF 'startSse' <<< "$OPEN_BODY73" && missing="$missing 打开只读页时接了 SSE（子会话不开流）"
+grep -qF 'currentId =' <<< "$OPEN_BODY73" && missing="$missing 打开只读页切了 currentId（= 主会话被换了）"
+POLL_BODY73=$(awk '/    private suspend fun pollSubagentChild\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+[ -n "$POLL_BODY73" ] || missing="$missing 抽不到 pollSubagentChild 函数体"
+grep -qF 'historyPage(childId' <<< "$POLL_BODY73" || missing="$missing 只读页不是拉 history"
+grep -qF 'startSse' <<< "$POLL_BODY73" && missing="$missing 只读页开了 SSE（阴性控制：子会话只能 2 s 轮询 history）"
+grep -qF 'subagentPollIntervalMs(' <<< "$POLL_BODY73" || missing="$missing 轮询开关没走纯函数"
+grep -qF 'subagentHistorySignature(' <<< "$POLL_BODY73" || missing="$missing 轮询没做内容指纹（每 2 s 整块重画）"
+grep -qF 'st.copy(messages' <<< "$POLL_BODY73" &&
+  missing="$missing 只读页写了主聊天的 messages（串了主会话）"
+# UI：徽标（详情 + 会话行）+ 列表面板 + 只读页（无写入入口）
+grep -qF 'subagentBadge: String = "",' "$UI_MAIN" || missing="$missing ChatTopBar 没挂子代理徽标参数"
+grep -qF 'onOpenSubagents = { vm.openSubagentList() }' "$UI_MAIN" || missing="$missing 徽标没接打开动作"
+grep -qF 'subagentBadge = if (s.id == st.currentId) st.subagentBadge else ""' "$UI_MAIN" ||
+  missing="$missing 会话行没挂子代理徽标"
+grep -qF 'SubagentListOverlay(' "$UI_MAIN" || missing="$missing MainScreen 没挂子代理列表面板"
+grep -qF 'SubagentChildScreen(' "$UI_MAIN" || missing="$missing MainScreen 没挂只读会话页"
+CHILD_UI73=$(awk '/^internal fun SubagentChildScreen\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
+[ -n "$CHILD_UI73" ] || missing="$missing 抽不到 SubagentChildScreen 函数体"
+for n in 'InputBar(' 'onSend' 'onStop' 'abort(' 'queue' 'prompt('; do
+  grep -qF "$n" <<< "$CHILD_UI73" && missing="$missing 只读页里竟有写入口「$n」"
+done
+grep -qF 'view.note' <<< "$CHILD_UI73" || missing="$missing 只读页没挂「只读：子代理会话」提示"
+# 单测在册（含坏入参/childSessionId 缺失/readOnly 缺省/stepCount 负值）
+for a in '坏入参' 'childSessionId 缺失' 'readOnly 缺省' 'stepCount 负值'; do
+  grep -qF "$a" "$SUBAGENT_TEST" 2>/dev/null || missing="$missing SubagentRunsTest 缺「$a」用例"
+done
+n_sub=0
+[ -f "$SUBAGENT_TEST" ] && n_sub=$(grep -c '@Test' "$SUBAGENT_TEST")
+[ "${n_sub:-0}" -ge 8 ] || missing="$missing SubagentRunsTest @Test=$n_sub<8"
+if [ -z "$missing" ]; then
+  pass "#73 子代理可见性（徽标/列表/只读页：只发 GET history + 2 s 轮询 + 不开 SSE + 无写入口，纯函数 $n_sub 条单测）"
+else
+  fail "#73 子代理可见性缺:$missing"
 fi
 
 rm -f "$UI_ALL"

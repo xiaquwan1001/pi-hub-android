@@ -316,6 +316,17 @@ data class UiState(
      * 「桌面正在写 · 实时跟随（只读）」/「只读（另一处打开）· 发送即接管」。空串 = 不挂提示（会话自己就是写者）。
      */
     val peekNote: String = "",
+    /**
+     * 当前会话的子代理清单（dispatch-r2 lane A1）：`GET /v1/subagents?...&agents=1` 的 `agents[]`
+     * 解析结果，切会话/切主机/新会话都清空。面板行与徽标读的同一份。
+     */
+    val subagentRuns: List<SubagentRun> = emptyList(),
+    /** 子代理徽标文案（`子代理 N 个（在跑 k）`，空串 = 不挂）；只由 [subagentBadgeText] 产出。 */
+    val subagentBadge: String = "",
+    /** 子代理列表面板（全屏覆盖层）是否打开。 */
+    val subagentListOpen: Boolean = false,
+    /** 打开着的子代理**只读**会话页（null = 没开）；与主聊天 `messages`/`marks` 完全隔离。 */
+    val subagentView: SubagentChildView? = null,
     /** 点了折叠的 user 条目键（`entryId ?: 消息 key`，见 [collapseKeyOf]）；切会话/新建清空。 */
     val collapsedUserKeys: Set<String> = emptySet(),
     /** 本地已读时间戳（会话 id → epoch millis）：抽屉三态图标的「完成未读」绿点据此判定。 */
@@ -484,6 +495,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var pathListingSeq = 0
     private var pathListingJob: Job? = null
     private var leaseJob: Job? = null
+    /** 子代理只读会话页的 2 s 轮询（关层/父会话换了/run 跑完就 cancel）；**不是** SSE 那条 Job。 */
+    private var subagentPollJob: Job? = null
     /** claim 请求在途时保存的 Job（防连点）；`null` = 当前没有配对请求。 */
     private var pairingJob: Job? = null
     private var sseReady = CompletableDeferred<Unit>()
@@ -872,6 +885,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         api = null
         stopSse()
         stopLeaseLoop()
+        stopSubagentPoll()
         clearUiRequests()
         resetPendingDeltas()
         lastSeq = 0L
@@ -896,6 +910,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 currentTitle = "",
                 messages = emptyList(),
                 peekNote = "",
+                // 子代理清单/面板/只读页都属于上一台主机：切主机就整批作废（不把 A 的子代理画到 B 上）。
+                subagentRuns = emptyList(),
+                subagentBadge = "",
+                subagentListOpen = false,
+                subagentView = null,
                 streaming = false,
                 statusText = null,
                 error = null,
@@ -2291,6 +2310,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         stopSse()
         stopLeaseLoop()
         // peek-mode-r1：「发送即接管」的标记属于上一个会话，打开新会话时清零
+        stopSubagentPoll()
         claimedLive = null
         clearUiRequests()
         resetPendingDeltas()
@@ -2316,6 +2336,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 marksTruncated = false,
                 error = null,
                 peekNote = "",
+                // 子代理清单/面板/只读页都属于上一个会话：可能还在 2 s 轮询，一并收掉。
+                subagentRuns = emptyList(),
+                subagentBadge = "",
+                subagentListOpen = false,
+                subagentView = null,
                 showSettings = false,
                 activeCwd = cwd ?: it.activeCwd,
                 serverStats = null,
@@ -2337,6 +2362,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshThinking(session.id)
         refreshStats(session.id)
         refreshMarks(session.id)
+        // 子代理可见性（dispatch-r2 lane A1）：徽标/面板的数据源，与历史并行拉，失败不影响聊天。
+        refreshSubagentRuns()
         refreshCommands()
         maybePruneCache()
         sessionRaw = ArrayList()
@@ -2401,6 +2428,116 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (claimedLive == session.id) return@launch
             _state.update { it.copy(peekNote = peek.note) }
             if (peek.follow) startSse(session.id) else stopSse()
+        }
+    }
+
+    /**
+     * 子代理可见性（dispatch-r2 lane A1）：拉当前会话的子代理清单（徽标与面板行是同一份快照）。
+     * 失败 / 旧服务端没有 `agents[]` ⇒ 静默降级成空表（徽标隐藏），不弹错误：这只是辅助信息。
+     */
+    fun refreshSubagentRuns() {
+        val id = _state.value.currentId ?: return
+        val epoch = hostEpoch
+        viewModelScope.launch {
+            val runs = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().subagents(id) }.getOrDefault(emptyList())
+            }
+            if (epoch != hostEpoch || _state.value.currentId != id) return@launch
+            _state.update { it.copy(subagentRuns = runs, subagentBadge = subagentBadgeText(runs)) }
+        }
+    }
+
+    /** 打开子代理列表面板（全屏覆盖层）：打开时再补拉一次清单，面板里的状态是活的。 */
+    fun openSubagentList() {
+        if (_state.value.currentId == null) return
+        _state.update { it.copy(subagentListOpen = true) }
+        refreshSubagentRuns()
+    }
+
+    fun closeSubagentList() {
+        _state.update { it.copy(subagentListOpen = false) }
+    }
+
+    /**
+     * 打开子代理**只读**会话页（criterion ②③）：只发 `GET /v1/sessions/<child>/history`。
+     * **不**连 SSE（子会话写路径服务端一律 409 `read_only_session`，客户端连试都不试）、
+     * **不**切 [UiState.currentId]（= `state.sessionId` 那条路）、**不**碰主聊天的 `messages` / 刻度。
+     * run 还活着才每 2 s 轮询一次（[subagentPollIntervalMs]），跑完了只拉第一屏。
+     */
+    fun openSubagentSession(run: SubagentRun) {
+        val childId = run.childSessionId?.takeIf { it.isNotBlank() } ?: return
+        val parent = _state.value.currentId ?: return
+        stopSubagentPoll()
+        _state.update {
+            it.copy(
+                subagentListOpen = false,
+                subagentView = SubagentChildView(
+                    childSessionId = childId,
+                    parentSessionId = parent,
+                    title = run.label,
+                    meta = subagentMetaText(run),
+                    alive = run.alive,
+                    // 旧 hub 的子会话 detail 可能缺 `readOnly` 字段 ⇒ 缺省（null）仍按只读。
+                    note = subagentReadOnlyNote(readOnly = null),
+                ),
+            )
+        }
+        subagentPollJob = viewModelScope.launch { pollSubagentChild(childId, parent) }
+    }
+
+    /** 关掉只读页：停轮询、丢正文（下次打开重新拉；与 web `closeChildSession` 同口径）。 */
+    fun closeSubagentSession() {
+        stopSubagentPoll()
+        _state.update { it.copy(subagentView = null) }
+    }
+
+    private fun stopSubagentPoll() {
+        subagentPollJob?.cancel()
+        subagentPollJob = null
+    }
+
+    /**
+     * 只读页的取数循环：先拉一次，之后**仅当** run 还活着才每 2 s 再拉（[subagentPollIntervalMs]）。
+     * 内容没变就不写 state（指纹 [subagentHistorySignature]）：每 2 s 整块重画会把用户正读的正文掀掉。
+     */
+    private suspend fun pollSubagentChild(childId: String, parent: String) {
+        val epoch = hostEpoch
+        var signature: String? = null
+        while (true) {
+            val view = _state.value.subagentView ?: return
+            if (!subagentChildAttached(view.childSessionId == childId, parent, _state.value.currentId)) return
+            val page = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().historyPage(childId, limit = SUBAGENT_HISTORY_LIMIT) }
+            }
+            if (epoch != hostEpoch) return
+            val now = _state.value.subagentView ?: return
+            if (now.childSessionId != childId || now.parentSessionId != parent) return
+            page.onSuccess { p ->
+                val sig = subagentHistorySignature(p.raw)
+                if (sig != signature) {
+                    signature = sig
+                    val messages = parseHistoryMessages(p.raw, 1L)
+                    _state.update { st ->
+                        st.copy(
+                            subagentView = st.subagentView
+                                ?.takeIf { it.childSessionId == childId }
+                                ?.copy(messages = messages, loading = false, error = null)
+                                ?: st.subagentView,
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _state.update { st ->
+                    st.copy(
+                        subagentView = st.subagentView
+                            ?.takeIf { it.childSessionId == childId }
+                            ?.copy(loading = false, error = err.message ?: "未知错误")
+                            ?: st.subagentView,
+                    )
+                }
+            }
+            val interval = subagentPollIntervalMs(attached = true, alive = view.alive) ?: return
+            delay(interval)
         }
     }
 
@@ -2726,6 +2863,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.activeCwd = cwd
         stopSse()
         stopLeaseLoop()
+        stopSubagentPoll()
         clearUiRequests()
         resetPendingDeltas()
         lastSeq = 0L
@@ -2738,6 +2876,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 currentId = null, currentTitle = "", messages = emptyList(),
                 peekNote = "",
+                subagentRuns = emptyList(),
+                subagentBadge = "",
+                subagentListOpen = false,
+                subagentView = null,
                 streaming = false, statusText = null, error = null, loadingHistory = false,
                 historyFromCache = false, historyTruncated = false, loadingMoreHistory = false,
                 loadingOldest = false, scrollToOldestTick = 0, oldestOverGateNote = null,

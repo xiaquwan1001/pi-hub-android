@@ -1057,6 +1057,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         // slow-upstream-r1：`streaming` 期间状态文字为空时兜底显示「思考中…」——
                         // 上游慢/事件还没到的那段不能再渲染成 idle（用户 2026-12-08 的第二个口径）。
                         statusText = topBarStatusText(st.statusText, st.streaming),
+                        // 子代理徽标（dispatch-r2 lane A1）：空串 = 这会话没有子代理，不占位。
+                        subagentBadge = st.subagentBadge,
+                        onOpenSubagents = { vm.openSubagentList() },
                         autoRead = st.autoRead,
                         onToggleAutoRead = { vm.toggleAutoRead() },
                         onMenu = { scope.launch { drawerState.open() } },
@@ -1228,6 +1231,21 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 onDeleteSessions = { vm.deleteSelectedSessions() },
                 onClose = { vm.closeExpandedWorkspace() },
             )
+        }
+
+        // 子代理列表面板（dispatch-r2 lane A1）：点徽标/会话行打开，点一行进只读会话页。
+        if (st.subagentListOpen) {
+            SubagentListOverlay(
+                badge = st.subagentBadge,
+                runs = st.subagentRuns,
+                onOpenRun = { run -> vm.openSubagentSession(run) },
+                onRefresh = { vm.refreshSubagentRuns() },
+                onClose = { vm.closeSubagentList() },
+            )
+        }
+        // 子代理只读会话页：全屏覆盖，与主聊天（`#messages` 等价物）/刻度完全隔离。
+        st.subagentView?.let { view ->
+            SubagentChildScreen(view = view, onClose = { vm.closeSubagentSession() })
         }
     }
 
@@ -1478,6 +1496,13 @@ private fun ChatTopBar(
     onOpenSession: ((String) -> Unit)? = null,
     /** 会话内状态（思考中… / 正在连接…）：标题下方 10sp 一行，只吃剩余竖向空间，不新增栏高。 */
     statusText: String? = null,
+    /**
+     * 子代理徽标文案（dispatch-r2 lane A1，`子代理 N 个（在跑 k）`；空串 = 本会话没有子代理
+     * ⇒ 不占位置）。只由 [subagentBadgeText] 产出，缺字段/旧服务端已降级成空串。
+     */
+    subagentBadge: String = "",
+    /** 点徽标 = 打开子代理列表面板。 */
+    onOpenSubagents: () -> Unit = {},
     autoRead: Boolean,
     onToggleAutoRead: () -> Unit,
     onMenu: () -> Unit,
@@ -1570,6 +1595,21 @@ private fun ChatTopBar(
                         }
                     }
                 }
+            }
+            if (subagentBadge.isNotBlank()) {
+                Text(
+                    subagentBadge,
+                    modifier = Modifier
+                        .padding(end = 2.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenSubagents)
+                        .background(c.userBubble)
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                        .semantics { contentDescription = "子代理：$subagentBadge" },
+                    fontSize = 10.sp,
+                    color = c.primary,
+                    maxLines = 1,
+                )
             }
             IconButton(onClick = onToggleAutoRead) {
                 Icon(
@@ -4911,6 +4951,7 @@ private fun DrawerContent(
                                     lineageChips = lineageChips(s) { pid -> sessionById[pid]?.title },
                                     onOpenLineage = onOpenSessionById,
                                     isNew = st.recentlyAdded[s.id]?.let { badgeNowMs - it < NEW_SESSION_BADGE_MS } == true,
+                                    subagentBadge = if (s.id == st.currentId) st.subagentBadge else "",
                                     onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
                                     onLongClick = { anchor -> onSessionMenu(s, anchor) },
                                 )
@@ -5740,6 +5781,11 @@ private fun SessionRow(
     selected: Boolean = false,
     /** 血缘徽标（源侧在前、目标侧在后，PLAN r6-compat §3）；空 = 这行没父也没子。 */
     lineageChips: List<LineageChip> = emptyList(),
+    /**
+     * 子代理徽标（dispatch-r2 lane A1，`子代理 N 个（在跑 k）`）；空串 = 不挂。
+     * 只对**当前会话**有值（清单是按会话拉的，不在抽屉里为每一行再打一次 `/v1/subagents`）。
+     */
+    subagentBadge: String = "",
     /** 点徽标跳到父/子会话（接现有 [dev.pi.hub.ViewModel.openSessionById] 路径）。 */
     onOpenLineage: ((String) -> Unit)? = null,
     /** `session_added` 刚插进来的行：30 s 内打 `new` 徐标。 */
@@ -5834,6 +5880,22 @@ private fun SessionRow(
                         LineageChipView(chip = chip, onOpen = onOpenLineage)
                     }
                 }
+            }
+            // 子代理徽标（dispatch-r2 lane A1）：与抽屉同密度的小 tag，不抢标题/时间的眼。
+            if (subagentBadge.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subagentBadge,
+                    fontSize = 10.sp,
+                    color = c.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(c.userBubble)
+                        .padding(horizontal = 4.dp)
+                        .semantics { contentDescription = subagentBadge },
+                )
             }
             // title 现在已经由 preview 派生（未命名会话显示首条发言）⇒ 没名字时不要再在副行重复一句；
             // 有名字时才用 preview 当副行（r10 R1：截断让旧守卫 it != title 恒真）。
@@ -6011,6 +6073,7 @@ private fun WorkspaceSessionsOverlay(
                         selected = s.id in st.selectedSessionIds,
                         lineageChips = lineageChips(s) { pid -> sessionById[pid]?.title },
                         onOpenLineage = onOpenSessionById,
+                        subagentBadge = if (s.id == st.currentId) st.subagentBadge else "",
                         onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
                         onLongClick = { anchor -> onSessionMenu(s, anchor) },
                     )
