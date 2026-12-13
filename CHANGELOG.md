@@ -5,6 +5,18 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.32.0 — 2026-12-13（versionCode 59）
+
+**插件语义归位（全局 → 设置→插件）+ 子代理入口一步直达**
+
+用户 2026-12-13 17:58：「这个展开功能里面的插件列出的是主机上安装的插件，后续这里的语义也需要调整。因为他不是会话包含的内容，不应该从这个入口来看，全局主机安装以及生效的插件」。
+
+- **全局插件信息搬到「设置 → 插件」**：主机已安装 / 本机 hub 已加载 / 客户端接入点三段从输入栏「＋」面板弹层搬到设置二级页（文案与空态/旧服务端标注**一字不改**，数据源与刷新时机不变，进页刷一次）。
+- **「＋」面板插件行只留本会话可做的事**：插件注入的斜杠命令（`/v1/commands` 里 `source == "extension"`，与旧 `fallbackCommands` 同源）+ 指路句「全局安装/加载的插件在：设置 → 插件」；面板项数仍是 8 项（`composerPanelItems()` 未动）。纯函数 `composerPluginEntryItems()`：有命令 ⇒ `["commands","hint"]`，无 ⇒ `["empty","hint"]`（**永不**含 `host`/`hub`/`clients`）。
+- **子代理入口一步直达**：「＋」面板「子代理」以前先开列表面板再多点一次；现纯函数 `subagentEntryPlan(runs)`：有 `childSessionId` 的 run ⇒ 直接进只读视图（优先最新 alive，否则最新一条），一个都没有 ⇒ 列表面板空态。列表覆盖层保留（视图内返回 / 空态都走它）。
+- 判据：`HostSettingsTest` 分类数断言 4 → 5（父授权）；`ComposerPanelTest` + `composerPluginEntryItems` 正负样本；`SubagentRunsTest` + `subagentEntryPlan` 6 条；`check-ui.sh` 新增 **#75/#76/#77**（设置有插件页并渲染三段 / 面板弹层正文不得再出现全局段 / `openSubagents` 走视图且不先置 `subagentListOpen`），各配阴性控制；全仓单测 **727 / 0 failures**，`check-ui` 89 PASS / fails=0。
+- 复核：独立 reviewer 同一 gate 重跑 + 自造变异（主机段塞回弹层 ⇒ #76 红；`openSubagents` 先置 listOpen ⇒ #77 红）全部必红，verdict PASS。
+
 ## v0.31.0 — 2026-12-13（versionCode 58）
 
 **子代理视图内就地切换（a→b 不用先回父）+ steer 预留缝**
