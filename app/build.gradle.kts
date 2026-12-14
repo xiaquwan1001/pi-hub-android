@@ -32,8 +32,8 @@ android {
         applicationId = "dev.pi.hub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 63
-        versionName = "0.36.0"
+        versionCode = 64
+        versionName = "0.37.0"
     }
 
     signingConfigs {
@@ -54,7 +54,12 @@ android {
             signingConfig = signingConfigs.findByName("release")
         }
         debug {
-            applicationIdSuffix = ""
+            // 默认与 release 同 applicationId（历史上如此，同签名的 `adb install -r` 才能覆盖）。
+            // 本机若已装**CI 签名**的 release 包（签名不同 ⇒ 覆盖必失败），要装带取证日志的 debug 包且不动
+            // 已装数据时，用：
+            //   ./gradlew :app:assembleDebug -Ppihub.debugSuffix=.debug
+            // 这样包名变 `dev.pi.hub.debug`，与旧包共存（旧包数据不动；代价是得为新包重新配一次主机）。
+            applicationIdSuffix = providers.gradleProperty("pihub.debugSuffix").orNull ?: ""
         }
     }
 

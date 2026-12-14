@@ -110,6 +110,15 @@
 #   `currentId` 早退之后 ⇒ 本判据的顺序断言红；c) 在 `dropDeletedSessionRow` 里加一句 `stopSse(`
 #   ⇒ 本判据的「只摘行」断言红。
 #   = 99 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 87。
+# dispatch-r11 lane H1 的 #88（双主机工作区串台：工作区 prefs 按主机分域 + 反向校验兜底）：
+#   `workspaces`/`knownCwds`/`hiddenWorkspaces` 读写都走 `.<hostId>`（`PrefsKeys.scoped` + `shouldReadLegacy`，
+#   只在单主机时回落 legacy 全局键；判空用「键是否存在」—— 删光工作区不许把 legacy 读回来）；
+#   `orderWorkspaces` 只接线：体内调 `reverseWorkspaceCheck`（HostScope.kt 纯函数）并传 `serverWorkspacesSupported`
+#   （只在 `/v1/workspaces` 真回 200 时为真，404/断网/刷新失败为 false，`selectHost` 归零）；custom 与 activeCwd 不裁。
+#   阴性控制（实测见 dispatch-r11/H1.md）：a) 去掉可信证据面守卫 ⇒ 本判据的守卫断言 + 单测「serverOk=false…不裁」红；
+#   b) 连 custom 一起裁 ⇒ 本判据的 `it in custom` 断言 + 单测「custom 保存项…不裁」红；
+#   c) 键改回全局 ⇒ 本判据的分域键断言红。
+#   = 100 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 88。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -3175,6 +3184,108 @@ if [ -z "$missing" ]; then
   pass "#87 全局会话帧（isGlobalSessionFrame）在 currentId 早退之前、flush 屏障之后分流 session_deleted（行 $EV_LINE87 < 早退 $EARLY_LINE87，屏障 $FLUSH_LINE87），dropDeletedSessionRow 只摘行不碰流"
 else
   fail "#87 session_deleted 全局分流缺:$missing"
+fi
+
+# ---------- #88 dispatch-r11 lane H1：工作区 prefs 按主机分域 + 反向校验兜底 ----------
+#   缺陷（实测 dispatch-r11/H1.md）：`prefs.workspaces` / `prefs.knownCwds` / `prefs.hiddenWorkspaces` 都是
+#   **全局键**（Api.kt），切主机后上一台的路径仍灌进 `orderWorkspaces` 的候选集 ⇒ 抽屉里出现另一台主机的
+#   工作区；切主机归零清单 `HostSwitch.kt#HOST_SCOPED_RESETS` 只清 UiState，清不到 prefs。
+#   口径（PLAN dispatch-r11 §2「反向校验守卫」冻结）：prefs 三键改 `.<hostId>`（`PrefsKeys.scoped` +
+#   `shouldReadLegacy`，只在单主机时回落 legacy 全局键；判空用「键是否存在」而不是空值 —— 删光工作区不许
+#   把 legacy 读回来）；`orderWorkspaces` 体内调 `reverseWorkspaceCheck`（HostScope.kt 纯函数）并传
+#   `serverWorkspacesSupported`（只在 `/v1/workspaces` 真回 200 时为真，404/断网/刷新失败为 false），
+#   该标志在 `selectHost` 归零；custom 与 activeCwd 不裁。
+#   阴性控制（实测见 dispatch-r11/H1.md）：a) 去掉可信证据面守卫 ⇒ 本判据 + WorkspaceHostScopeTest
+#   「serverOk=false 时别机的弱证据一律不裁」红；b) 连 custom 一起裁 ⇒ 本判据 + 单测「custom 保存项…不裁」红；
+#   c) 键改回全局（`p.getString("workspaces")`）⇒ 本判据的分域键断言红。
+WS_HOST88="$REPO/app/src/main/java/dev/pi/hub/HostScope.kt"
+HOST_SWITCH88="$REPO/app/src/main/java/dev/pi/hub/HostSwitch.kt"
+prop_body88() { awk -v p="var $1" 'index($0,p){b=1} b && /^$/{exit} b' "$API"; }
+fn_body_between88() { awk -v n="$1" -v x="$2" 'index($0,"fun " n "("){b=1} b{print} b && index($0,"fun " x "("){exit}' "$3"; }
+missing=""
+# ① 三个属性：读写都走分域（getter = 分域读侧 helper，setter = identityKey），且不残留全局键字面量
+for base in workspaces hiddenWorkspaces knownCwds; do
+  body=$(prop_body88 "$base")
+  if [ -z "$body" ]; then missing="$missing 抽不到 Api.$base 属性体"; continue; fi
+  grep -qF "identityKey(\"$base\")" <<< "$body" ||
+    missing="$missing Api.$base setter 没走 identityKey（键改回全局 ⇒ 双主机继续串台）"
+  if ! grep -qF "get() = scopedLines(\"$base\")" <<< "$body"; then
+    grep -qF "get() = scopedPathSet(\"$base\")" <<< "$body" ||
+      missing="$missing Api.$base getter 没走分域读侧 helper（scopedLines/scopedPathSet）"
+  fi
+  for bad in "p.getString(\"$base\"" "p.getStringSet(\"$base\"" "putString(\"$base\"" "putStringSet(\"$base\""; do
+    grep -qF "$bad" <<< "$body" && missing="$missing Api.$base 还有全局键读写：$bad"
+  done
+done
+# ② 读侧 helper：shouldReadLegacy 回落 + 判空用键存在性（contains）
+while read -r nm88 nx88; do
+  body=$(fn_body_between88 "$nm88" "$nx88" "$API")
+  if [ -z "$body" ]; then missing="$missing 抽不到 Api.$nm88（prefs 分域读侧丢了）"; continue; fi
+  grep -qF 'PrefsKeys.shouldReadLegacy(' <<< "$body" ||
+    missing="$missing Api.$nm88 缺 shouldReadLegacy（单主机 legacy 回落口径）"
+  grep -qF 'p.contains(' <<< "$body" ||
+    missing="$missing Api.$nm88 判空没用键存在性（删光工作区会把 legacy 读回来）"
+done <<< "scopedLines scopedPathSet
+scopedPathSet hostScopedLong"
+# ③ orderWorkspaces 只接线：体内调反向校验纯函数并传可信证据面标志
+ORDER_WS88=$(awk 'index($0,"fun orderWorkspaces("){b=1} b{print} b && index($0,"fun workspaceSessionIds("){exit}' "$VM")
+if [ -z "$ORDER_WS88" ]; then
+  missing="$missing 抽不到 VM.orderWorkspaces 函数体"
+else
+  grep -qF 'reverseWorkspaceCheck(' <<< "$ORDER_WS88" ||
+    missing="$missing orderWorkspaces 没调反向校验纯函数（候选集不设防）"
+  grep -qF 'serverWorkspacesSupported = serverWorkspacesSupported' <<< "$ORDER_WS88" ||
+    missing="$missing orderWorkspaces 没把 serverWorkspacesSupported 传下去（守卫失效）"
+fi
+# ④ 纯函数本体：两道守卫 + custom 不裁
+REV88=$(awk 'index($0,"fun reverseWorkspaceCheck("){b=1} b{print} b && /^}$/{exit}' "$WS_HOST88" 2>/dev/null)
+if [ -z "$REV88" ]; then
+  missing="$missing HostScope.kt 抽不到 reverseWorkspaceCheck（反向校验没有可测出口）"
+else
+  grep -qF 'if (!serverWorkspacesSupported) return candidates' <<< "$REV88" ||
+    missing="$missing reverseWorkspaceCheck 缺「404/离线一律不裁」守卫"
+  grep -qF 'if (sessionCwds.isEmpty() && serverCwds.isEmpty()) return candidates' <<< "$REV88" ||
+    missing="$missing reverseWorkspaceCheck 缺「本机没有可信证据面不裁」守卫"
+  grep -qF 'it in custom' <<< "$REV88" ||
+    missing="$missing reverseWorkspaceCheck 会把 custom 保存项一起裁（手建未聊的工作区会消失）"
+fi
+# ⑤ 可信证据面的来源与归零
+grep -qF 'WorkspacesPage(emptyList(), supported = false)' "$API" ||
+  missing="$missing Api.workspaces 的 404 分支没把 supported 置 false（老服务端会被当成证据面）"
+grep -qF 'WorkspacesPage(out, supported = true)' "$API" ||
+  missing="$missing Api.workspaces 成功分支没把 supported 置 true"
+grep -qF '"serverWorkspacesSupported = false"' "$HOST_SWITCH88" ||
+  missing="$missing HostSwitch.kt#HOST_SCOPED_RESETS 没登记 serverWorkspacesSupported"
+SELECT_HOST88=$(vm_fn_body selectHost)
+if [ -z "$SELECT_HOST88" ]; then
+  missing="$missing 抽不到 selectHost 函数体"
+else
+  grep -qF 'serverWorkspacesSupported = false' <<< "$SELECT_HOST88" ||
+    missing="$missing selectHost 没归零 serverWorkspacesSupported（上一台的回过 200 会拿去裁新主机）"
+fi
+# ⑥ 单测矩阵在册
+HOST_SCOPE_TEST88="$HUB_TESTS/WorkspaceHostScopeTest.kt"
+[ -f "$HOST_SCOPE_TEST88" ] || missing="$missing 缺单测 WorkspaceHostScopeTest.kt"
+for a in 'serverOk=false 时别机的弱证据一律不裁' 'serverOk=true 且本机有证据时裁掉别机的弱证据' \
+         'serverOk=true 但本机没有可信证据面时不裁' 'custom 保存项没有会话也不裁' \
+         'shouldReadLegacy 只在单主机且本机键缺失时回落' '三个工作区键都带 hostId 后缀'; do
+  grep -qF "$a" "$HOST_SCOPE_TEST88" 2>/dev/null || missing="$missing 单测缺「$a」用例"
+done
+# ⑦ 追加锚点（复核 P1）：legacy 全局键 → 首个主机分域键的一次性迁移必须在场
+#    不加的话，加第二台主机后第一台的老工作区/knownCwds/隐藏项永久看不到（升级即丢数据）。
+for nm88 in scopedLines scopedPathSet; do
+  body=$(fn_body_between88 "$nm88" "$(echo scopedLines scopedPathSet | awk -v k="$nm88" '{for(i=1;i<NF;i++) if($i==k){print $(i+1)}}')" "$API")
+  grep -qF 'shouldMigrateLegacy(' <<< "$body" ||
+    missing="$missing Api.$nm88 缺 legacy→首个主机迁移（加第二台主机后老工作区会丢）"
+done
+grep -qF 'fun shouldMigrateLegacy(' "$REPO/app/src/main/java/dev/pi/hub/PrefsKeys.kt" ||
+  missing="$missing PrefsKeys 缺 shouldMigrateLegacy 纯函数"
+grep -qF '首个主机、本机键缺失、legacy 有值时才迁移' "$HUB_TESTS/PrefsKeyTest.kt" 2>/dev/null ||
+  missing="$missing PrefsKeyTest 缺迁移判定用例"
+if [ -z "$missing" ]; then
+  pass "#88 工作区按主机分域（prefs 三键 .<hostId> + 单主机回落 legacy）+ 反向校验守卫（serverWorkspacesSupported 门控，custom/activeCwd 不裁，切主机归零；WorkspaceHostScopeTest 6 组矩阵）"
+else
+  fail "#88 工作区主机归属缺:$missing"
 fi
 
 rm -f "$UI_ALL"

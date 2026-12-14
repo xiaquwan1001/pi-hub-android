@@ -25,6 +25,9 @@ internal val HOST_SCOPED_RESETS: List<String> = listOf(
     "sessionsFull = false",
     // 服务端工作区汇总与合并后的分组表（组头会话数/live 绿点都是上一台的口径）
     "serverWorkspaces = emptyList()",
+    // 反向校验的可信证据面（dispatch-r11 H1）：留着上一台的 true，新主机的弱证据就会被按
+    // 「上一台 /v1/workspaces 回过 200」去裁剪
+    "serverWorkspacesSupported = false",
     "workspaces = emptyList()",
     // 上一台在途的列表请求（P2-a：不清则抽屉永远转圈）
     "sessionsLoading = false",

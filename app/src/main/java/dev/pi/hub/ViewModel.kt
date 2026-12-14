@@ -226,6 +226,12 @@ data class UiState(
      * 老服务端没这个路由 ⇒ 空表，UI 退化成「只有本地见过的工作区」（与升级前一致）。
      */
     val serverWorkspaces: List<ServerWorkspace> = emptyList(),
+    /**
+     * 本机 `/v1/workspaces` 是否真回过 200（dispatch-r11 H1）：404 / 断网 / 刷新失败一律 false。
+     * 只给 `orderWorkspaces` 的反向校验当「可信证据面」守卫用 —— false 时一份都不裁
+     * （老服务端上按空表裁会把用户的工作区全删掉）。切主机时归零（`HostSwitch.kt`）。
+     */
+    val serverWorkspacesSupported: Boolean = false,
     /** 用户显式隐藏的工作区（归一化后的绝对路径）；设置页可逐条「取消隐藏」。 */
     val hiddenWorkspaces: List<String> = emptyList(),
     val activeCwd: String = "",
@@ -649,6 +655,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val a = HubApi(prefs.config()).also { api = it }
                     val health = a.health()
                     val page = a.sessions(limit = SESSIONS_PAGE)
+                    // 404 ⇒ supported=false，反向校验不裁；断网/5xx ⇒ 抛，整块按 onFailure 降级。
+                    val ws = runCatching { a.workspaces() }
+                        .getOrElse { WorkspacesPage(emptyList(), supported = false) }
                     ConnectData(
                         sessions = page.items,
                         sessionsTotal = page.total,
@@ -658,8 +667,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         serverVersion = health.optString("version").takeIf { it.isNotBlank() },
                         protocolVersion = a.protocolVersion(health),
                         // 新服务端：抽屉/新建候选靠它把「手机没打开过但主机上活跃」的工作区带进来。
-                        // 旧服务端 404 已在 HubApi.workspaces() 里退化成空表，失败也只静默降级。
-                        serverWorkspaces = runCatching { a.workspaces() }.getOrDefault(emptyList()),
+                        // 旧服务端 404 已在 HubApi.workspaces() 里退化成空表（supported=false），失败也只静默降级。
+                        serverWorkspaces = ws.workspaces,
+                        serverWorkspacesSupported = ws.supported,
                     )
                 }
             }
@@ -675,7 +685,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         thinkingLevel = data.thinking?.level ?: it.thinkingLevel,
                         thinkingLevels = data.thinking?.levels ?: it.thinkingLevels,
                         serverWorkspaces = data.serverWorkspaces,
-                        workspaces = mergeWorkspaces(data.sessions, prefs.workspaces, data.serverWorkspaces),
+                        serverWorkspacesSupported = data.serverWorkspacesSupported,
+                        workspaces = mergeWorkspaces(
+                            data.sessions,
+                            prefs.workspaces,
+                            data.serverWorkspaces,
+                            supported = data.serverWorkspacesSupported,
+                        ),
                         activeCwd = prefs.activeCwd,
                         baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
                         appInfo = it.appInfo.copy(serverVersion = data.serverVersion),
@@ -955,6 +971,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 sessionsTotal = 0,
                 sessionsFull = false,
                 serverWorkspaces = emptyList(),
+                // 反向校验的可信证据面同样属于上一台（dispatch-r11 H1）：不清会把 B 的弱证据按 A 的
+                // 「/v1/workspaces 回过 200」去裁。
+                serverWorkspacesSupported = false,
                 workspaces = emptyList(),
                 loadingHistory = false,
                 historyFromCache = false,
@@ -2183,7 +2202,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * `GET /v1/workspaces`（PLAN workspace-search-r1 §2.2）：只更新服务端工作区，不碰会话列表。
      *
      * 60 s 节流：这个接口要全盘扫一遍会话文件，抽屉打开 / 回前台这类 `force` 刷新不该每次都打。
-     * 失败静默（老服务端 404 已在 [HubApi.workspaces] 里退化成空表，断网/5xx 只当作本回没拿到）。
+     * 失败静默（老服务端 404 已在 [HubApi.workspaces] 里退化成空表且 `supported=false`；
+     * 断网/5xx 只当作本回没拿到，并把 `serverWorkspacesSupported` 也回 false ⇒ 反向校验不裁）。
      */
     private fun refreshServerWorkspaces() {
         if (!prefs.hasConfig()) return
@@ -2192,19 +2212,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         lastWorkspacesFetchAt = now
         val epoch = hostEpoch
         viewModelScope.launch {
-            val list = withContext(Dispatchers.IO) {
+            val page = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().workspaces() }.getOrNull()
-            } ?: return@launch
+            }
             // 旧主机的服务端工作区不能写进新主机（P2-c），且早退也要把抽屉的 sessionsLoading 归位
             // （H-2 / P2-a）：本函数由 refreshSessions 的 force 分支发出，属于同一轮抽屉刷新。
             if (epoch != hostEpoch) {
                 _state.update { it.copy(sessionsLoading = false) }
                 return@launch
             }
+            if (page == null) {
+                // 本回没拿到（断网/5xx）：保留上一轮列表，但明确「证据面不可信」⇒ 一份都不裁。
+                _state.update { it.copy(serverWorkspacesSupported = false) }
+                return@launch
+            }
             _state.update {
                 it.copy(
-                    serverWorkspaces = list,
-                    workspaces = mergeWorkspaces(it.sessions, prefs.workspaces, list),
+                    serverWorkspaces = page.workspaces,
+                    serverWorkspacesSupported = page.supported,
+                    workspaces = mergeWorkspaces(
+                        it.sessions,
+                        prefs.workspaces,
+                        page.workspaces,
+                        supported = page.supported,
+                    ),
                 )
             }
         }
@@ -4703,6 +4734,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 旧连接（已被 stopSse 取消）的迟到帧整帧丢弃：它既不属于当前会话，也不该碰当前缓冲。
         if (sseSession !== session) return
         val type = e.optString("type")
+        // dispatch-r11 dup 取证（2026-12-14）：逐帧一行，debug 包才打。采：`adb logcat -s PIHUB_FRAME`。
+        // 目的：分辨「同一 message 建了两次」与「两条不同 message 正文一样」——两者修法不同。
+        // 关：`adb shell setprop debug.pihub.frames 0`。
+        if (frameDebugEnabled()) frameLog(e, type, applied = false)
         // 新会话广播是**全局**事件（不是本会话的增量）：在「当前会话」判定之前处理，
         // 否则它会被下面的 early-return 吃掉，抽屉里就看不到 handoff/fork 刚派生出的那一条。
         if (type == "session_added") {
@@ -4807,6 +4842,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 // 全文已落 messages，草稿使命结束。
                 _draft.value = null
+                // 取证：只给「正文帧」打应用后的复盘行（同正文条数 / 末条 assistant 身份）
+                if (frameDebugEnabled()) frameLog(e, type, applied = true)
             }
 
             "tool_call", "tool_start" -> {
@@ -5142,6 +5179,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val perfDebug: Boolean
         get() = (getApplication<Application>().applicationInfo.flags and
             android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    /**
+     * 帧级取证日志开关（dispatch-r11 dup）：debug 包默认开，`debug.pihub.frames=0` 可关。
+     * 与 [perfDebug] 同形（都不是 release 可观测项）。
+     */
+    private fun frameDebugEnabled(): Boolean {
+        if (!perfDebug) return false
+        return runCatching {
+            val cls = Class.forName("android.os.SystemProperties")
+            val get = cls.getMethod("get", String::class.java, String::class.java)
+            (get.invoke(null, "debug.pihub.frames", "1") as String) != "0"
+        }.getOrDefault(true)
+    }
+
+    /**
+     * 一行一帧：身份字段 + （applied 时）应用后的同正文条数与末条 assistant 状态。
+     *
+     * 关键字段：`turnIndex/messageIndex/blockIndex` 是服务端给的 UI 身份（`pi-session.mjs` 与 attach 侧都发），
+     * `seq` 在 data 层不一定有（SSE 的 `id:` 行才带，解析层未透传）⇒ 真实值缺失时打 -1，不编。
+     */
+    private fun frameLog(ev: JSONObject, type: String, applied: Boolean) {
+        runCatching {
+            val text = ev.optString("text")
+            val delta = ev.optString("delta")
+            val body = if (text.isNotBlank()) text else delta
+            val tag = "t=${ev.optInt("turnIndex", -1)} m=${ev.optInt("messageIndex", -1)}" +
+                " b=${ev.optInt("blockIndex", -1)} seq=${ev.optInt("seq", -1)}" +
+                " replay=${eFlag(ev, "replay")} len=${body.length}"
+            if (!applied) {
+                android.util.Log.d("PIHUB_FRAME", "<- $type $tag")
+                return@runCatching
+            }
+            val msgs = _state.value.messages
+            val dup = if (body.isBlank()) 0 else msgs.count { it.role == "assistant" && it.text == body }
+            val last = msgs.lastOrNull { it.role == "assistant" }
+            android.util.Log.d(
+                "PIHUB_FRAME",
+                "=> $type $tag | msgs=${msgs.size} lastKey=${last?.key ?: -1}" +
+                    " lastStreaming=${last?.streaming} sameText=$dup" +
+                    " draftKey=${_draft.value?.key ?: -1}",
+            )
+        }
+    }
+
+    private fun eFlag(ev: JSONObject, name: String): String =
+        if (ev.optBoolean(name)) "1" else "0"
 
     /** 合批间隔（ms），可由 `adb shell setprop debug.pihub.deltaflush <ms>` 覆盖；<=0 关闭合批。 */
     private fun deltaFlushMs(): Long = runCatching {
@@ -5665,6 +5748,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         saved: List<String>,
         server: List<ServerWorkspace> = _state.value.serverWorkspaces,
         home: String? = _state.value.home,
+        // 复核 P2-2（dispatch-r11 H1）：`_state.value.serverWorkspacesSupported` 在本函数被调用的那一拍还是**旧值**
+        // （`it.copy(supported = 新, workspaces = mergeWorkspaces(...))` 的参数先求值）⇒ 必须由调用方把新值传进来。
+        supported: Boolean = _state.value.serverWorkspacesSupported,
     ): List<Workspace> {
         // 分页后首页只有 50 条会话：历史上见过的 cwd 也算候选，否则老工作区会从侧边栏消失；
         // 排序与隐藏过滤都在纯函数里（F3：组内最新会话全局降序，新 cwd 自然前移）。
@@ -5679,6 +5765,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             serverCwds = server.map { it.path },
             serverLastUsed = server.associate { it.path to it.lastUsedMs },
             home = home,
+            serverWorkspacesSupported = supported,
         )
     }
 
@@ -6019,6 +6106,8 @@ private data class ConnectData(
     val protocolVersion: Int = ProtocolGenerated.VERSION,
     /** `/v1/workspaces` 的聚合结果（旧服务端 404 ⇒ 空表，UI 退化为只靠本地线索）。 */
     val serverWorkspaces: List<ServerWorkspace> = emptyList(),
+    /** 本机 `/v1/workspaces` 是否真回了 200（反向校验的可信证据面守卫，见 [reverseWorkspaceCheck]）。 */
+    val serverWorkspacesSupported: Boolean = false,
 )
 
 fun workspaceName(path: String): String {
@@ -6038,6 +6127,10 @@ fun workspaceName(path: String): String {
  *
  * 每行的 [Workspace.lastUsedMs] 就是这个已解析的时间：抽屉拿它分「最近 / 7 天 / 30 天」，
  * 都不用再猜（未知保持 0 ⇒ 归 RECENT）。
+ *
+ * [serverWorkspacesSupported] = 本机 `/v1/workspaces` 真回过 200：只有它为真时才对弱证据做
+ * 「本机归属确认」（[reverseWorkspaceCheck]，dispatch-r11 H1）；默认 false = 不裁，
+ * 老服务端 404 / 离线 / 刷新失败一律退回旧行为（宁可多显示，不可误删）。
  */
 internal fun orderWorkspaces(
     sessions: List<SessionItem>,
@@ -6048,6 +6141,7 @@ internal fun orderWorkspaces(
     serverCwds: List<String> = emptyList(),
     serverLastUsed: Map<String, Long> = emptyMap(),
     home: String? = null,
+    serverWorkspacesSupported: Boolean = false,
 ): List<Workspace> {
     // 归一化后再比：`/w`、`/w/`、`/w/./` 是同一个工作区（F-1）；
     // mobile-r14 #9 再把 `~/w` 用 home 展开（canonical）——否则同一目录会出现两行。
@@ -6084,10 +6178,17 @@ internal fun orderWorkspaces(
         return if (local > 0L) local else serverUsed[path] ?: 0L
     }
     val custom = savedNorm.toSet()
-    val candidates = (savedNorm + knownNorm + sessionCwds + serverNorm + listOf(activeNorm))
-        .filter { it.isNotBlank() }
-        .distinct()
-        .filterNot { it in hiddenNorm }
+    val candidates = reverseWorkspaceCheck(
+        candidates = (savedNorm + knownNorm + sessionCwds + serverNorm + listOf(activeNorm))
+            .filter { it.isNotBlank() }
+            .distinct()
+            .filterNot { it in hiddenNorm },
+        custom = custom,
+        sessionCwds = sessionCwds.toSet(),
+        serverCwds = serverNorm.toSet(),
+        activeCwd = activeNorm,
+        serverWorkspacesSupported = serverWorkspacesSupported,
+    )
     // 先取一次 lastUsed 再排（drawer-jank-r1 H1：selector 预取，避免比较阶段反复查表）。
     return candidates.map { it to lastUsed(it) }
         .sortedByDescending { it.second }

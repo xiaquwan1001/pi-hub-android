@@ -5,6 +5,26 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.37.0 — 2026-12-14（versionCode 64）
+
+**工作区 prefs 按主机分域 + 反向校验**（dispatch-r11 lane H1，源自用户 11:30 截图第 4 条「双主机仍显示另一台的工作区」）
+
+- **三个键分域**：`workspaces` / `knownCwds` / `hiddenWorkspaces` 改 `<base>.<hostId>`（`Api.kt#scopedLines`/`scopedPathSet`，
+  与身份键同一把尺子 `PrefsKeys.scoped`）；判空用 `SharedPreferences.contains` 而**不是**值是否为空串
+  （用户删光工作区写的就是空串，按值判空会把 legacy 那份回落回来，删掉的又复活）。
+- **单主机回落 legacy**：`PrefsKeys.shouldReadLegacy` 要求「有主机 + 本机键缺失 + 总共只有一台」才回落（多主机时不回落，防串台）。
+- **legacy → 首台主机的一次性迁移**：`PrefsKeys.shouldMigrateLegacy` + 两个读函数里幂等拷贝（本机键不存在 + legacy 键存在才搬，
+  legacy 不删）—— 不搬的话，加第二台主机后第一台升级前的老工作区/已隐藏项**永久看不到**（H1 复核 P1）。
+- **反向校验**：`HostScope.kt#reverseWorkspaceCheck` 只裁「本机毫无证据」的弱证据行；两道守卫不改口径 ——
+  `serverWorkspacesSupported=false`（404/断网/刷新失败）**一律不裁**，本机 session 与 server cwds 都空时也不裁；
+  `Workspace.custom == true` 不裁；`activeCwd`/`prefs.cwd` 不参与裁剪。切主机时 `serverWorkspacesSupported` 归零（`HostSwitch.kt`）。
+- 判据：`:app:testDebugUnitTest` **776 / 0 / 0 / 0**（`WorkspaceHostScopeTest` 10 条 + `PrefsKeyTest` 迁移判定）；
+  `check-ui.sh` **100 PASS**（新 **#88**：预键带 hostId、两道守卫、custom 例外、切主机归零、单测矩阵在册）；
+  `scripts/gate.sh --fast` `FAIL=0 SKIP=0`。三条阴性控制各自 check-ui + 单测双红、复原字节一致。
+  复核：独立 reviewer **OK with notes**（P1 迁移已补，P2 见 `pi-hub-android/.pi/plans/dispatch-r11/H1-REVIEW.md`）。
+- 已知代价：单主机→双主机那一瞬间，若升级前存的是「一个会话都没有的手建工作区」，仍需等 `rememberCwds` 或用户重写一次
+  （迁移只搬一次，已落盘后不再重复；残留风险见 `pi-hub-android/.pi/plans/dispatch-r11/H1.md` §5）。
+
 ## v0.36.0 — 2026-12-14（versionCode 63）
 
 **非当前会话的 `session_deleted` 不再被 `currentId` 早退吞掉**（dispatch-r10 lane A1，源自 dispatch-r8 复核 P2-1）

@@ -194,6 +194,12 @@ data class ServerWorkspace(
     val lastUsedMs: Long,
 )
 
+/**
+ * `/v1/workspaces` 的一次返回（dispatch-r11 H1）。[supported] 区分「这台主机真回了 200」与
+ * 「老服务端 404」——后者的空表与「主机上真没有工作区」长得一样，拿它当裁剪依据会误删用户的工作区。
+ */
+data class WorkspacesPage(val workspaces: List<ServerWorkspace>, val supported: Boolean)
+
 /** `/v1/workspace?path=<dir>&list=1` 的一级条目（PLAN mobile-r6 §5：`name` 不带路径）。 */
 data class PathEntry(val name: String, val isDir: Boolean)
 
@@ -1004,18 +1010,18 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
     /**
      * `GET /v1/workspaces`：服务端按归一化 cwd 聚合的工作区（会话数 / live / 最后使用）。
-     * 老服务端没有这个路由（404）⇒ 返回空表而不抛：UI 退化成「只有本地见过的工作区」，与升级前一致。
-     * 其他失败（断网 / 5xx / 鉴权）照常抛 IOException，由调用方静默降级。
+     * 老服务端没有这个路由（404）⇒ 返回空表而不抛（`supported = false`：UI 退化成「只有本地见过的工作区」，
+     * 与升级前一致）。其他失败（断网 / 5xx / 鉴权）照常抛 IOException，由调用方静默降级。
      */
-    fun workspaces(limit: Int? = null): List<ServerWorkspace> {
+    fun workspaces(limit: Int? = null): WorkspacesPage {
         val path = if (limit == null) "/v1/workspaces" else "/v1/workspaces?limit=$limit"
         val obj = try {
             execute(req(path))
         } catch (e: HubHttpException) {
-            if (e.code == 404) return emptyList()
+            if (e.code == 404) return WorkspacesPage(emptyList(), supported = false)
             throw e
         }
-        val arr = obj.optJSONArray("workspaces") ?: return emptyList()
+        val arr = obj.optJSONArray("workspaces") ?: return WorkspacesPage(emptyList(), supported = true)
         val out = ArrayList<ServerWorkspace>(arr.length())
         for (i in 0 until arr.length()) {
             val w = arr.optJSONObject(i) ?: continue
@@ -1030,7 +1036,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                     ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L,
             )
         }
-        return out
+        return WorkspacesPage(out, supported = true)
     }
 
     /**
@@ -2319,6 +2325,46 @@ class Prefs(context: Context) {
         return p.getString(base, "") ?: ""
     }
 
+    /**
+     * 按主机分域的多行路径键（dispatch-r11 H1）：`<base>.<hostId>`，值 `\n` 分隔（同 `workspaces`/`knownCwds` 旧格式）。
+     *
+     * 读侧只在「本主机这条键**不存在**」+「总共只有一台主机」时回落 legacy 全局键（[PrefsKeys.shouldReadLegacy]）；
+     * 判空用 [SharedPreferences.contains] 而不是「值是否为空串」——用户删光工作区时写的就是空串，
+     * 按值判空会把 legacy 里那份老数据回落回来，删掉的工作区又复活（`workspaceDeletePlan` 的语义会被打破）。
+     */
+    private fun scopedLines(base: String): List<String> {
+        val (hostId, hostCount) = hostScope()
+        val scopedKey = PrefsKeys.scoped(base, hostId)
+        // H1 复核 P1：首个主机在首次读取时把 legacy 全局键搬一份过来（幂等；legacy 不删）。
+        // 不搬的话，加第二台主机后 `shouldReadLegacy` 不再回落 ⇒ 第一台的老工作区/knownCwds 永久看不到。
+        if (!p.contains(scopedKey) && p.contains(base) &&
+            PrefsKeys.shouldMigrateLegacy(hostId, hostId != null && hostId == hosts.firstOrNull()?.id, false, true)
+        ) {
+            p.edit().putString(scopedKey, p.getString(base, "") ?: "").apply()
+        }
+        val scoped = p.getString(scopedKey, "") ?: ""
+        val raw = if (PrefsKeys.shouldReadLegacy(hostId, !p.contains(scopedKey), hostCount)) {
+            p.getString(base, "") ?: ""
+        } else {
+            scoped
+        }
+        return raw.split("\n").filter { it.isNotBlank() }
+    }
+
+    /** 同 [scopedLines]，`StringSet` 版（`hiddenWorkspaces`）。写法与 [scopedLines] 对齐，不依赖 `toSet()` 的细节。 */
+    private fun scopedPathSet(base: String): Set<String> {
+        val (hostId, hostCount) = hostScope()
+        val scopedKey = PrefsKeys.scoped(base, hostId)
+        // 同 [scopedLines] 的迁移（P1）：这里搬的是 StringSet 形态，不能拿 getString 探。
+        if (!p.contains(scopedKey) && p.contains(base) &&
+            PrefsKeys.shouldMigrateLegacy(hostId, hostId != null && hostId == hosts.firstOrNull()?.id, false, true)
+        ) {
+            p.edit().putStringSet(scopedKey, p.getStringSet(base, emptySet()) ?: emptySet()).apply()
+        }
+        val legacy = PrefsKeys.shouldReadLegacy(hostId, !p.contains(scopedKey), hostCount)
+        return (p.getStringSet(if (legacy) base else scopedKey, emptySet()) ?: emptySet()).toSet()
+    }
+
     /** 同 [hostScopedString]，Long 版：0 视为「该主机没这个值」⇒ 单主机时回落 legacy。 */
     private fun hostScopedLong(hostId: String, base: String): Long {
         val scoped = p.getLong(PrefsKeys.scoped(base, hostId), 0L)
@@ -2417,22 +2463,23 @@ class Prefs(context: Context) {
     var activeCwd: String
         get() = p.getString("activeCwd", cwd) ?: cwd
         set(v) = p.edit().putString("activeCwd", v).apply()
+    /** 用户保存的工作区路径（按主机分域：键 `workspaces.<hostId>`；见 [scopedLines]）。 */
     var workspaces: List<String>
-        get() = p.getString("workspaces", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
-        set(v) = p.edit().putString("workspaces", v.joinToString("\n")).apply()
+        get() = scopedLines("workspaces")
+        set(v) = p.edit().putString(identityKey("workspaces"), v.joinToString("\n")).apply()
 
-    /** 从侧边栏「隐藏」的工作区路径（含从 cwd 派生出来的非自定义工作区）。 */
+    /** 从侧边栏「隐藏」的工作区路径（含从 cwd 派生出来的非自定义工作区；键 `hiddenWorkspaces.<hostId>`）。 */
     var hiddenWorkspaces: Set<String>
-        get() = p.getStringSet("hiddenWorkspaces", emptySet())?.toSet() ?: emptySet()
-        set(v) = p.edit().putStringSet("hiddenWorkspaces", v.toSet()).apply()
+        get() = scopedPathSet("hiddenWorkspaces")
+        set(v) = p.edit().putStringSet(identityKey("hiddenWorkspaces"), v.toSet()).apply()
 
     /**
      * 见过的会话 cwd（最近使用倒序，上限 24）。抽屉改成分页后首页只有 50 条会话，
      * 靠这份缓存保证「只有老会话的工作区」不会从侧边栏消失。
      */
     var knownCwds: List<String>
-        get() = p.getString("knownCwds", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
-        set(v) = p.edit().putString("knownCwds", v.distinct().take(24).joinToString("\n")).apply()
+        get() = scopedLines("knownCwds")
+        set(v) = p.edit().putString(identityKey("knownCwds"), v.distinct().take(24).joinToString("\n")).apply()
 
     /** 最近使用过的工作目录（主界面「工作目录」下拉，最近使用倒序，上限 8）。 */
     var recentCwds: List<String>
