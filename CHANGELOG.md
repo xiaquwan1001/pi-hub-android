@@ -5,6 +5,18 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.39.0 — 2026-12-14（versionCode 66）
+
+**分叉锚点修复（fork-anchor-r1）**：用户 15:52 报「编辑按钮不是原地调用 tree 到会话，而是从第一次对话开头直接分叉」。
+
+- 根因：`forkFromMessage` 的 `userIndex` 是在**已载入窗口**里数的（分页截断后 ≠ 会话内全局下标），
+  且从不发 `entryId`；服务端据此取到会话第一条提问（web 侧同批修复）。
+- 修法：新纯函数 `ForkAnchor.kt#forkAnchorPlan`（`clone` > 非空 `entryId` > **仅完整历史时的** `userIndex` > 拒绝）；
+  `ViewModel#forkFromMessage` 改走它：目标之后最近一条 user 消息带 `entryId` ⇒ 只发 `entryId`；
+  `historyTruncated` 且无 `entryId` ⇒ **不发请求**并提示「历史未完整加载，无法定位分叉点」。
+- 单测 **794/0/0/0**（`ForkAnchorTest` 6 例）；阴对「截断时仍返回 ByUserIndex」实测红后字节级复原。
+- 生成物随契约（新增 `fork_anchor_unresolved` 错误码）重生：`ProtocolGenerated.kt` / `protocol-fixtures.json` / `protocol.lock.json`。
+
 ## v0.38.0 — 2026-12-14（versionCode 65）
 
 **意图抽象 `I-1`/`I-5` + 客户端协议自足判据**（client-intent-r1；用户 13:5x：「AI 展开工作状态中收起的意图」）
