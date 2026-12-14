@@ -82,7 +82,16 @@
 #   阴性控制（实测见 dispatch-r6/A2.md）：a) subagentSteerUi 恒 enabled ⇒ #78 红；b) 删 VM 的
 #   `if (view.steerSending) return` ⇒ #79 红；c) Api 手拼 `"/v1/subagents/$runId/steer"` ⇒ #74/#79 红；
 #   d) 调用点不传 caps ⇒ #78 红；e) 删「404 unknown_run」用例 ⇒ #80 红；f) 发送路径塞 `while (true)` ⇒ #79 红。
-#   = 92 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 80。
+#   = 在此之前 92 条 PASS 行（最大编号 80）；本批新增下述三条后共 95 条。
+# dispatch-r7 lane A1 的 #81/#82/#83（PLAN dispatch-r7 §2.2，服务端 closed 帧 + /state 兜底）：
+#   #81 SSE `closed` 帧有分支（onSessionClosed 记账 + 主动 cancel，服务端**不关流**，实测读数见 A1.md）
+#   + **不**重连/不退避；#82 每次流结束只打一发 `GET /v1/sessions/:id/state`（5 s 超时、404=真删、
+#   live 分档、closed+deleted 也走复核而非直接摘行）；#83 裁决纯函数 StreamEnd.kt + 摘行 + StreamEndTest 13 条。
+#   阴性控制（实测见 dispatch-r7/A1.md）：a) 删掉 `"closed" -> …` 这一行 ⇒ #81 红；
+#   b) onSessionClosed 里改调 startSse(id) ⇒ #81 的「不重连」断言红；c) closedFrameDecision 把
+#   VerifyDeleted 改成直接 Deleted（去掉 /state 复核）⇒ #82 复核断言 + #83 纯函数断言 + StreamEndTest
+#   「closed deleted 先复核再定案」用例红。
+#   = 95 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 83。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -2850,6 +2859,103 @@ if [ -z "$missing" ]; then
   pass "#80 steer 单测在册（caps 三形状 × 五码文案 + 路径拼写 + 防连点，SubagentRunsTest $n_sub80 条）"
 else
   fail "#80 steer 单测在册缺:$missing"
+fi
+
+# ---------- #81 dispatch-r7 lane A1：SSE `closed` 帧有分支 + 主动 cancel（服务端不关流） ----------
+#     背景（实测，见 .pi/plans/dispatch-r7/A1.md）：服务端 emit `closed` 之后**不关流**（closed 帧之后
+#     `: ping` 照发），所以客户端必须自己收；原来的 `when (type)` 没有 closed 分支 ⇒ 帧被静默丢弃。
+#     谓词：applyEvent 的 `when (type)` 里有 closed 分支且落在 onSessionClosed；该函数记账 + cancel Call，
+#     并且**不**重连（不许出现 startSse / 退避 delay / lease 续期）。
+#     阴性控制（实测见 A1.md）：a) 删掉 `"closed" -> …` 这一行 ⇒ 本判据红；b) 在 onSessionClosed 里改调
+#     startSse(id) ⇒ 「不重连」断言红。
+APPLY_EVENT81=$(awk '/private fun applyEvent\(session: SseSession, e: JSONObject\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+CLOSED_FN81=$(awk '/private fun onSessionClosed\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+missing=""
+[ -n "$APPLY_EVENT81" ] || missing="$missing 抽不到 VM.applyEvent 函数体"
+grep -qF '"closed" -> onSessionClosed(session, e.optString("reason"))' <<< "$APPLY_EVENT81" ||
+  missing="$missing applyEvent 的 when(type) 没有 closed 分支（帧仍被静默丢弃）"
+[ -n "$CLOSED_FN81" ] || missing="$missing 抽不到 VM.onSessionClosed 函数体"
+grep -qF 'session.closedReason = reason' <<< "$CLOSED_FN81" || missing="$missing onSessionClosed 没记账 reason（收尾分支无从裁决）"
+grep -qF 'session.call?.cancel()' <<< "$CLOSED_FN81" || missing="$missing onSessionClosed 没主动 cancel Call（服务端不关流，会一直挂着）"
+for n in 'startSse(' 'delay(' 'while (' 'repeat(' 'startLeaseLoop(' 'sseBackoffMs('; do
+  grep -qF "$n" <<< "$CLOSED_FN81" && missing="$missing onSessionClosed 里出现 $n（closed 之后不许重连/退避）"
+done
+if [ -z "$missing" ]; then
+  pass "#81 SSE closed 帧有分支（onSessionClosed 记账 + 主动 cancel，且不重连/不退避）"
+else
+  fail "#81 SSE closed 帧分支缺:$missing"
+fi
+
+# ---------- #82 dispatch-r7 lane A1：流结束后打一次 GET /v1/sessions/:id/state ----------
+#     口径（PLAN §2.2）：每次流结束**只打一次**，不轮询、不重试；响应 {state,live} 只读不改；
+#     live:false ⇒ 不重连；live:true ⇒ 允许一次重连；请求失败/超时 ⇒ 保留现状。
+#     阴性控制（实测见 A1.md）：把 probeSessionState 改成循环重试 ⇒ 本判据的「非轮询」断言红。
+PROBE_FN82=$(awk '/private suspend fun probeSessionState\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+STATE_API82=$(grep -A2 'fun state(id: String): SessionState' "$API" 2>/dev/null)
+missing=""
+[ -n "$PROBE_FN82" ] || missing="$missing 抽不到 VM.probeSessionState 函数体"
+grep -qF 'ensureApi().state(id)' <<< "$PROBE_FN82" || missing="$missing probeSessionState 没打 /state"
+grep -qF 'STREAM_END_PROBE_TIMEOUT_MS' <<< "$PROBE_FN82" || missing="$missing /state 没有超时上限（失败/超时口径缺）"
+grep -qF 'code == 404' <<< "$PROBE_FN82" || missing="$missing /state 的 404 没单独认（unknown_session = 真删）"
+grep -qF 'SessionStateProbe.Missing' <<< "$PROBE_FN82" || missing="$missing 404 没落成 SessionStateProbe.Missing"
+grep -qF 'SessionStateProbe.Live' <<< "$PROBE_FN82" && grep -qF 'SessionStateProbe.Idle' <<< "$PROBE_FN82" ||
+  missing="$missing live:true / live:false 没分开落档"
+for n in 'delay(' 'while (' 'repeat(' 'ScheduledExecutor' 'Timer(' 'startSse('; do
+  grep -qF "$n" <<< "$PROBE_FN82" && missing="$missing probeSessionState 里出现 $n（复查不许轮询/重试/重连）"
+done
+n_probe82=$(grep -cF 'probeSessionState(id)' "$VM")
+[ "${n_probe82:-0}" -eq 2 ] || missing="$missing probeSessionState 调用点 $n_probe82 处（应为 2：closed 复核 + EOF 各一次）"
+[ -n "$STATE_API82" ] || missing="$missing Api.kt 没有 state(id)（客户端根本没打 /state）"
+grep -qF '"/v1/sessions/$id/state"' <<< "$STATE_API82" || missing="$missing Api.state 路径不是 /v1/sessions/\$id/state"
+grep -qF 'optBoolean("live", false)' <<< "$STATE_API82" || missing="$missing Api.state 没读 live"
+n_exec82=$(grep -cF 'execute(' <<< "$STATE_API82")
+[ "${n_exec82:-0}" -eq 1 ] || missing="$missing Api.state 的 execute( 出现 $n_exec82 次（必须只发一次）"
+# 裁决表接线：closed 路径要复核，deleted 只由复核结论给出（不许 reason 直接当删除）
+grep -qF 'deletedProbeDecision(probeSessionState(id))' "$VM" || missing="$missing closed+deleted 没走 /state 复核（stop 会被误判成删除）"
+grep -qF 'streamEndProbeDecision(probeSessionState(id))' "$VM" || missing="$missing 流结束没走 streamEndProbeDecision（EOF 分不清会话没了与网络断）"
+if [ -z "$missing" ]; then
+  pass "#82 流结束打一次 GET /v1/sessions/:id/state（超时 5 s、404=真删、live 分档、单次非轮询；closed+deleted 走复核）"
+else
+  fail "#82 /state 兜底缺:$missing"
+fi
+
+# ---------- #83 dispatch-r7 lane A1：裁决纯函数 + 摘行 + 单测在册 ----------
+#     判据（PLAN §3 A1 额外）：裁决表 4 行 × 至少 1 例（含 closed/deleted 不重连、EOF+live:false 不重连）；
+#     文案只用一份常量；真删摘行复用 insertNewSessions/orderEntries（顺序表也要跟着掉）。
+#     阴性控制（实测见 A1.md）：c) 把 closedFrameDecision 的 VerifyDeleted 改成直接 Deleted（去掉复核）⇒
+#     「不直接判删」用例与 #82 的复核断言红。
+STREAMEND_KT83="$REPO/app/src/main/java/dev/pi/hub/StreamEnd.kt"
+STREAMEND_TEST83="$HUB_TESTS/StreamEndTest.kt"
+APPLY_END83=$(awk '/private fun applyStreamEnd\(session: SseSession, id: String, action: StreamEndAction\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+DROP_FN83=$(awk '/private fun dropDeletedSession\(session: SseSession, id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+missing=""
+[ -f "$STREAMEND_KT83" ] || missing="$missing 缺 StreamEnd.kt"
+for f in 'internal fun closedFrameDecision(reason: String)' 'internal fun deletedProbeDecision(probe: SessionStateProbe)'          'internal fun streamEndProbeDecision(probe: SessionStateProbe)'          'internal fun removeSessionRow(sessions: List<SessionItem>, id: String)' 'internal enum class StreamEndAction'          'internal sealed interface SessionStateProbe'; do
+  grep -qF "$f" "$STREAMEND_KT83" 2>/dev/null || missing="$missing StreamEnd.kt 缺 $f"
+done
+grep -qF 'if (reason == CLOSED_REASON_DELETED) StreamEndAction.VerifyDeleted else StreamEndAction.Ended' "$STREAMEND_KT83" 2>/dev/null ||
+  missing="$missing closedFrameDecision 没把 deleted 落成 VerifyDeleted（reason 被直接当删除）"
+grep -qF 'SessionStateProbe.Idle, SessionStateProbe.Failed -> StreamEndAction.Ended' "$STREAMEND_KT83" 2>/dev/null ||
+  missing="$missing deletedProbeDecision 没把 stop/失败落成 Ended"
+[ -n "$APPLY_END83" ] || missing="$missing 抽不到 VM.applyStreamEnd 函数体"
+for n in 'STREAM_END_TEXT_ENDED' 'PEEK_NOTE_IDLE' 'dropDeletedSession(session, id)'; do
+  grep -qF "$n" <<< "$APPLY_END83" || missing="$missing applyStreamEnd 没接 $n"
+done
+[ -n "$DROP_FN83" ] || missing="$missing 抽不到 VM.dropDeletedSession 函数体"
+for n in 'removeSessionRow(st.sessions, id)' 'insertNewSessions(st.sessionOrder, orderEntries(next))'          'sessionsTotal = (st.sessionsTotal - 1).coerceAtLeast(0)' 'STREAM_END_TEXT_DELETED' 'BannerLevel.INFO'; do
+  grep -qF "$n" <<< "$DROP_FN83" || missing="$missing dropDeletedSession 缺 $n"
+done
+grep -qF 'BannerLevel.ERROR' <<< "$DROP_FN83" && missing="$missing 真删弹了 ERROR 横幅（§2.1 要求不弹错误）"
+for a in 'closed deleted 先复核再定案' 'closed 其它 reason 均已结束且不重连' '复核 404 判真删且不重连'          '复核 live false 只当 stop 不摘行' '复核失败按已结束' '复核 live true 允许一次重连'          'EOF live false 不重连' 'EOF live true 允许一次重连' 'EOF 404 判真删' 'EOF 请求失败保留现状'          '摘行命中删除该行' '摘行不命中返回同一实例' '文案常量固定'; do
+  grep -qF "$a" "$STREAMEND_TEST83" 2>/dev/null || missing="$missing StreamEndTest 缺「$a」用例"
+done
+n_se83=0
+[ -f "$STREAMEND_TEST83" ] && n_se83=$(grep -c '@Test' "$STREAMEND_TEST83")
+[ "${n_se83:-0}" -ge 13 ] || missing="$missing StreamEndTest @Test=$n_se83<13（裁决表 4 行 × 至少 1 例 + 摘行 + 文案）"
+if [ -z "$missing" ]; then
+  pass "#83 流结束裁决纯函数 + 摘行 + 单测在册（StreamEnd.kt / StreamEndTest $n_se83 条，closed 与 EOF 都不误重连）"
+else
+  fail "#83 流结束裁决缺:$missing"
 fi
 
 rm -f "$UI_ALL"

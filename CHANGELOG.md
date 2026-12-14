@@ -5,6 +5,28 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.34.0 — 2026-12-14（versionCode 61）
+
+**流结束语义：`closed` 帧 + `GET /v1/sessions/:id/state` 兜底**（dispatch-r7 lane A1）
+
+用户 2026-12-14 派单：服务端早就 emit `{type:"closed",reason}`，安卓整帧丢掉 ⇒ 分不清「会话被停/删」与「网络断」。
+
+- **`closed` 帧有分支了**：服务端**不关流**（实测：closed 帧 +2.5 s 到达后 `: ping` 仍在 +15 s 到达）⇒
+  收到后主动 cancel 该会话的 SSE 读循环；`streaming=false`、停重试、**不**显示「连接断开」。
+- **`/state` 兜底**：读循环自己结束（EOF/IOException）时，**每次流结束只打一次**
+  `GET /v1/sessions/:id/state`（5 s 超时，非 live 不 spawn）：`live:false` ⇒ 「会话未运行（发送即启动）」不重连；
+  `live:true` ⇒ 允许一次重连（沿用现有退避）；请求失败 ⇒ 保留现状。
+- **`reason:"deleted"` 先复核再定案**（裁决记录见 `.pi/plans/dispatch-r7/PLAN.md §2.2`）：服务端
+  `live.stop("deleted")` 在 `delete=1` 判断之前，普通 `stop` 也发这个 reason ⇒ `404 unknown_session` 才算真删
+  （摘行 + 「这个会话已被删除」），能读到就按「已结束」处理，保留行、不重连。
+- **裁决层抽成纯函数** `StreamEnd.kt`（`closedFrameDecision` / `deletedProbeDecision` / `streamEndProbeDecision`），
+  单测 `StreamEndTest` **13 条**。
+- 判据：全仓 `:app:testDebugUnitTest` **750 / 0 / 0**（真跑 `--rerun-tasks`）；`check-ui.sh` **95 PASS**
+  （新增 #81 `closed` 分支 + 主动 cancel + 不重连、#82 单发 `/state` 与 404=真删分档、#83 纯函数 + 摘行 + 单测在册），
+  `fails=0 skips=0`；`scripts/gate.sh --fast` `FAIL=0 SKIP=0`。阴性控制三组实测必红（删 `closed` 分支 /
+  cancel 改 `startSse` / 去掉 `/state` 复核）。
+- 协议声明：`closed` 与 `session-state` 的 `clients` 补 `android`（服务端 v0.44.0 同批）；`ProtocolGenerated.kt` 已重生。
+
 ## v0.33.0 — 2026-12-13（versionCode 60）
 
 **子代理 steer 真接线（服务端 v0.43.0 起可用）**

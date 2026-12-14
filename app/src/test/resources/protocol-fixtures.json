@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "2a71a547779dd77071f3348edfd115a00d3c20fecf6905bff36511dd7814ad6f",
+  "sha256": "b332c791d99247f8e9aa11cc9205820ab835975cfa59062cfc07ca80002cf93a",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -1130,6 +1130,16 @@
         },
         "parentSessionId": "sess_p",
         "reason": "fork"
+      }
+    },
+    {
+      "path": "sse/session_deleted.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "session_deleted",
+        "id": "sess_01h",
+        "reason": "delete"
       }
     },
     {

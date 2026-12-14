@@ -272,6 +272,9 @@ data class ExportResult(val path: String, val size: Long)
 
 data class LeaseState(val live: Boolean, val status: String?)
 
+/** `GET /v1/sessions/:id/state` 的读数（PLAN dispatch-r7 §2.2）：`live=false` = 会话文件在、进程没跑。 */
+data class SessionState(val live: Boolean)
+
 /** `GET /v1/extensions`：本实例真正加载的扩展。 */
 data class HubExtension(val path: String, val ok: Boolean, val error: String?) {
     val name: String
@@ -1321,6 +1324,17 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 JSONObject().put("session", sessionId).put("text", text),
             )
         )
+
+    /**
+     * `GET /v1/sessions/:id/state`（PLAN dispatch-r7 §2.2）：只读判「这条会话还在不在跑」，
+     * **非 live 不 spawn**。响应 `{state,live}` 只读不改 —— 这里只取 `live`，`state` 是服务端快照，
+     * 客户端不用它改任何本地状态（`live:false` 只表示会话文件在、进程没跑）。
+     *
+     * `404 unknown_session`（磁盘上也找不到了）由 [HubHttpException] 带出，调用方按「真删」处理。
+     * 每次流结束只发一次：不重试、不轮询。
+     */
+    fun state(id: String): SessionState =
+        SessionState(live = execute(req("/v1/sessions/$id/state")).optBoolean("live", false))
 
     /** `POST /v1/sessions/:id/lease`：只续服务端活动时间，绝不 spawn；live=false 表示已被回收。 */
     fun lease(id: String): LeaseState {

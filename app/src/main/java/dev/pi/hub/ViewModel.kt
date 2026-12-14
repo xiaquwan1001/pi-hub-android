@@ -88,6 +88,13 @@ private class SseSession(val id: String) {
     /** gap 帧只触发一次全量重拉（同一连接可能连续收到多帧 gap）。 */
     val gapReload = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /**
+     * 服务端 `closed` 帧的 reason（null = 本次订阅没收到过）。收到后这一轮订阅不再重连：
+     * 收尾动作在 `startSse` 的「同一次流结束」分支里统一收束（PLAN dispatch-r7 §2.2）。
+     */
+    @Volatile
+    var closedReason: String? = null
+
     val lock = Any()
     val pendingText = StringBuilder()
     val pendingThinking = StringBuilder()
@@ -3133,6 +3140,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 session.call = null
                 if (lastSeq > 0) since = lastSeq
                 if (!isActive || _state.value.currentId != id) break
+                // 服务端 `closed` 帧（PLAN dispatch-r7 §2.2）：它**不关流**，是上面 onSessionClosed 自己
+                // cancel 的。这条会话已经结束，不能进退避重连，也不该报「连不上」。
+                val closedReason = session.closedReason
+                if (closedReason != null) {
+                    // 这一帧只结算一次：复核结论为「还活着 ⇒ 重连」时，别拿旧 reason 在下一轮再判一遍。
+                    session.closedReason = null
+                    val pending = closedFrameDecision(closedReason)
+                    // reason=deleted 还要复核：服务端 stop 路径也发这个 reason（见 StreamEnd.kt）。
+                    val action = if (pending == StreamEndAction.VerifyDeleted) {
+                        deletedProbeDecision(probeSessionState(id))
+                    } else {
+                        pending
+                    }
+                    applyStreamEnd(session, id, action)
+                    if (action != StreamEndAction.Reconnect) break
+                } else {
+                    // 读循环自己结束（EOF / IOException）：打**一次** `/state` 分清「会话没在跑」与「网络断」。
+                    val action = streamEndProbeDecision(probeSessionState(id))
+                    applyStreamEnd(session, id, action)
+                    if (action == StreamEndAction.Idle || action == StreamEndAction.Deleted) break
+                }
                 // 断线：未答的扩展对话框一律作废（卡片不清会一直盖着已不存在的请求）
                 clearUiRequests()
                 // 断开期间续租约，别让服务端 10 min 空闲回收把长任务杀掉
@@ -3146,6 +3174,99 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     break
                 }
                 delay(sseBackoffMs(fails))
+            }
+        }
+    }
+
+    /**
+     * SSE `closed`（PLAN dispatch-r7 §2.2）：只记账 + 主动 cancel 本次 Call。
+     *
+     * 实测：服务端发完 `closed` **不关流**（临时 hub 上 closed 之后 `: ping` 照发，读数见
+     * `.pi/plans/dispatch-r7/A1.md`）⇒ 不主动收就一直挂着（判死计时照刷），界面永远停在「正在回答…」。
+     * 真正的收尾在 [startSse] 的「同一次流结束」分支里做（reason=deleted 还要先打一次 `/state` 复核）。
+     */
+    private fun onSessionClosed(session: SseSession, reason: String) {
+        session.closedReason = reason
+        session.call?.cancel()
+    }
+
+    /**
+     * 一次 `/state` 读数（PLAN dispatch-r7 §2.2）：**只在一次流结束时打一次**，不轮询、不重试。
+     * 超时按失败算（读数不可信 ⇒ 调用方保留现状，不拿半截结论去改 UI）。
+     */
+    private suspend fun probeSessionState(id: String): SessionStateProbe =
+        withTimeoutOrNull(STREAM_END_PROBE_TIMEOUT_MS) {
+            withContext(Dispatchers.IO) { runCatching { ensureApi().state(id) } }.fold(
+                onSuccess = { if (it.live) SessionStateProbe.Live else SessionStateProbe.Idle },
+                onFailure = { err ->
+                    if ((err as? HubHttpException)?.code == 404) SessionStateProbe.Missing else SessionStateProbe.Failed
+                },
+            )
+        } ?: SessionStateProbe.Failed
+
+    /**
+     * 一条流结束后的收尾（动作来自 StreamEnd.kt 的纯函数）：只改状态/提示，**不**重连、**不**发新请求。
+     * [StreamEndAction.Reconnect] / [StreamEndAction.Unknown] 什么都不改：退避重连由 [startSse] 现有循环接手。
+     */
+    private fun applyStreamEnd(session: SseSession, id: String, action: StreamEndAction) {
+        when (action) {
+            // 只是被停（会话文件还在）：保留行、顶栏「已结束」；**不**显示「连接断开」也不退避重连。
+            StreamEndAction.Ended -> {
+                stopLeaseLoop()
+                endSubscription(session)
+                _state.update {
+                    if (it.currentId != id) it else it.copy(streaming = false, statusText = STREAM_END_TEXT_ENDED)
+                }
+            }
+            // 会话没在跑：输入区挂「未运行 · 发送即启动」（同一语义只有这一份文案常量）。
+            StreamEndAction.Idle -> {
+                stopLeaseLoop()
+                endSubscription(session)
+                _state.update {
+                    if (it.currentId != id) it
+                    else it.copy(streaming = false, statusText = null, peekNote = PEEK_NOTE_IDLE)
+                }
+            }
+            StreamEndAction.Deleted -> dropDeletedSession(session, id)
+            StreamEndAction.VerifyDeleted, StreamEndAction.Reconnect, StreamEndAction.Unknown -> Unit
+        }
+    }
+
+    /**
+     * 本次订阅到此为止（不再重连）：把归属对象摘掉，别让 [claimLive] / 下一次 [startSse] 以为流还在
+     * （否则「发送即接管」不会重新接流，用户发出去的话就永远没有回应）。
+     * 只摘归属 + cancel Call，**不** cancel [sseJob]：本函数就跑在它里面。
+     */
+    private fun endSubscription(session: SseSession) {
+        if (sseSession === session) sseSession = null
+        session.call?.cancel()
+        session.call = null
+    }
+
+    /**
+     * 真删（`/state` 404，或 `closed`+deleted 复核确认）：抽屉摘行 + 一次性 INFO 提示；删的是当前
+     * 会话 ⇒ 回空视图（复用 [newChat]，收流/清缓冲/清子代理都在里面）。**不**弹重试/错误（PLAN §2.1）。
+     */
+    private fun dropDeletedSession(session: SseSession, id: String) {
+        val wasCurrent = _state.value.currentId == id
+        endSubscription(session)
+        _state.update { it.dropAttachmentsOfSessions(listOf(id)) }
+        if (wasCurrent) newChat()
+        stopLeaseLoop()
+        _state.update { st ->
+            val next = removeSessionRow(st.sessions, id)
+            if (next === st.sessions) {
+                st.copy(warnBanner = STREAM_END_TEXT_DELETED, warnLevel = BannerLevel.INFO)
+            } else {
+                st.copy(
+                    sessions = next,
+                    // 顺序表也吃「集合变化」：消失的 id 由 insertNewSessions 连带 ranks 一起摘掉。
+                    sessionOrder = insertNewSessions(st.sessionOrder, orderEntries(next)),
+                    sessionsTotal = (st.sessionsTotal - 1).coerceAtLeast(0),
+                    recentlyAdded = st.recentlyAdded - id,
+                    warnBanner = STREAM_END_TEXT_DELETED,
+                    warnLevel = BannerLevel.INFO,
+                )
             }
         }
     }
@@ -4640,6 +4761,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // data 心跳（每 15 s、无 `id:` 行、不占 seq）：只给判死用，不产生消息、不影响 lastSeq
             "heartbeat" -> Unit
 
+            // 服务端说这条会话结束了（停/删/回收）：它**不关流**，必须自己收；
+            // 文案与摘行由 StreamEnd.kt 的纯函数定（PLAN dispatch-r7 §2.2）。
+            "closed" -> onSessionClosed(session, e.optString("reason"))
+
             // 扩展 UI 对话框：进队列，一次只显示最上面一条
             "ui_request" -> enqueueUiRequest(e)
 
@@ -6087,6 +6212,13 @@ internal const val RECONNECT_BASE_MS = 2_000L
 internal const val RECONNECT_MAX_MS = 10_000L
 /** 连续失败上限：沿用旧口径（≈1 分钟）收口并提示「切走再回来会重试」。 */
 internal const val SSE_MAX_FAILS = 20
+
+/**
+ * 一次流结束后那发 `GET /v1/sessions/:id/state` 的上限（PLAN dispatch-r7 §2.2）。
+ * 只影响这一次读数：超时 = 读数不可信 ⇒ 保留现状（现有退避），**不**重试、**不**轮询。
+ * 沿用主客户端的 callTimeout 最长等 60 s 会把「会话没在跑」的文案拖到一分钟之后，所以单独卡 5 s。
+ */
+internal const val STREAM_END_PROBE_TIMEOUT_MS = 5_000L
 
 /** 第 [fails] 次连续失败后的等待毫秒（fails 从 1 起；封顶 [RECONNECT_MAX_MS]，2 的幂不溢出）。 */
 internal fun sseBackoffMs(fails: Int): Long {
