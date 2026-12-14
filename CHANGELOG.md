@@ -5,6 +5,14 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.39.1 — 2026-12-14（versionCode 67）
+
+**协议包 1.2.0 + CI 版本范围同步**：v0.39.0 的 master/tag CI 在 `Protocol self-sufficiency (client-side)` 步
+正确报红 —— 契约在 v0.49.0 里新增 `fork_anchor_unresolved` 后 sha 变成 `7e57272c…`，而当时 CI 装的是
+registry 上的 `pi-hub-protocol@1.1.0`（仍带旧契约）。本版：`protocol.lock.json` 的 `packageVersion` 重生为
+**1.2.0**（sha 未变），CI 步骤与 `docs/PROTOCOL-SYNC.md` 的版本范围改 `^1.2.0`。`v0.39.0` 的 tag 保留不动
+（历史不重写），其红步原因记在套件台账。
+
 ## v0.39.0 — 2026-12-14（versionCode 66）
 
 **分叉锚点修复（fork-anchor-r1）**：用户 15:52 报「编辑按钮不是原地调用 tree 到会话，而是从第一次对话开头直接分叉」。
