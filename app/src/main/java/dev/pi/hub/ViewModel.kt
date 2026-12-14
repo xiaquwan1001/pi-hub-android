@@ -3343,7 +3343,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     sessions = next,
                     // 顺序表也吃「集合变化」：消失的 id 由 insertNewSessions 连带 ranks 一起摘掉。
                     sessionOrder = insertNewSessions(st.sessionOrder, orderEntries(next)),
-                    sessionsTotal = (st.sessionsTotal - 1).coerceAtLeast(0),
+                    sessionsTotal = remainingSessionTotal(st.sessionsTotal),
                     recentlyAdded = st.recentlyAdded - id,
                     warnBanner = STREAM_END_TEXT_DELETED,
                     warnLevel = BannerLevel.INFO,
@@ -3381,7 +3381,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     sessions = next,
                     // 顺序表也吃「集合变化」：消失的 id 由 insertNewSessions 连带 ranks 一起摘掉。
                     sessionOrder = insertNewSessions(st.sessionOrder, orderEntries(next)),
-                    sessionsTotal = (st.sessionsTotal - 1).coerceAtLeast(0),
+                    sessionsTotal = remainingSessionTotal(st.sessionsTotal),
                     recentlyAdded = st.recentlyAdded - id,
                     warnBanner = STREAM_END_TEXT_DELETED,
                     warnLevel = BannerLevel.INFO,
@@ -4712,6 +4712,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 除流式增量以外的任何事件都是「屏障」：先把缓存的增量落地，保证顺序（text_end 会用全文覆盖，
         // 但也可能先来 tool_call/status 之类，不能让它跑到已收到的文本前面）。
         if (type != "text_delta" && type != "thinking_delta") flushPendingDeltas()
+        // 另一个客户端真删了一条会话也是**全局**事件：它说的是「抽屉集合变了」，与本流所在的会话无关，
+        // 必须判在下一行的「当前会话」早退**之前**（PLAN dispatch-r10 §2 A1）。旧形状把它留在 when(type)
+        // 里 ⇒ 删的不是当前会话时整帧被 apply 前的 early-return 吞掉，抽屉行只能等 20 s 列表刷新。
+        // `session_added` 已在上面单独处理（它要建行，等不了屏障），所以这里只剩删除帧。
+        if (isGlobalSessionFrame(type)) {
+            onSessionDeleted(e)
+            return
+        }
         if (_state.value.currentId != id) return
         when (type) {
             "user_message" -> {
@@ -4886,6 +4894,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
             // 另一个客户端真删了一条会话（PLAN dispatch-r7 §2.1 / dispatch-r8 A2）：摘行 + 一次性
             // INFO 提示；删的正是当前会话 ⇒ 回空视图。**不**重连、**不**弹错误横幅。
+            // 正常路径走不到这一支（上面 isGlobalSessionFrame 已提前分流，PLAN dispatch-r10 §2 A1）；
+            // 留着是兜底：全局判据被收窄时这里仍能只救「当前会话被删」这一半。
             "session_deleted" -> onSessionDeleted(e)
 
             // 扩展 UI 对话框：进队列，一次只显示最上面一条

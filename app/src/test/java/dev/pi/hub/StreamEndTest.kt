@@ -118,6 +118,25 @@ class StreamEndTest {
         assertEquals("deleted", CLOSED_REASON_DELETED)
     }
 
+    /**
+     * 14. 全局会话帧只有两类：`session_added` / `session_deleted`（PLAN dispatch-r10 §2 A1）。
+     *
+     * 这是 `applyEvent` 那个「当前会话早退之前先分流」的判据本身：把 `session_deleted` 从 true 集合里
+     * 删掉，本用例与 check-ui #87 同时红（阴性控制 a，读数见 `.pi/plans/dispatch-r10/A1.md`）。
+     * 其余帧（本会话的文本/思考增量、`user_message`、`closed`）都是**本会话**事件，必须留在早退之后。
+     */
+    @Test
+    fun `全局会话帧只有新增与删除两类`() {
+        assertTrue(isGlobalSessionFrame("session_added"))
+        assertTrue(isGlobalSessionFrame("session_deleted"))
+        for (local in listOf(
+            "text_delta", "thinking_delta", "text_end", "user_message", "closed",
+            "heartbeat", "tool_start", "tool_end", "ui_request", "ui_notify", "", "SESSION_DELETED",
+        )) {
+            assertTrue("type=$local", !isGlobalSessionFrame(local))
+        }
+    }
+
     private fun row(id: String) = SessionItem(
         id = id,
         name = null,

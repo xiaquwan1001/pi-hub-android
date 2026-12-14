@@ -101,6 +101,15 @@
 #   b) 删掉 `"session_deleted" -> onSessionDeleted(e)` ⇒ #85 红；c) `STALE_CURSOR_MAX_RELOADS` 改 2 ⇒
 #   #84 红 + EntriesTest「stale_cursor 只归零重拉一次 / withStaleCursorRetry 只发两次就放弃」红。
 #   = 98 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 86。
+# dispatch-r10 lane A1 的 #87（非当前会话的 `session_deleted` 不再被 `currentId` 早退吞掉）：`applyEvent`
+#   体内按 `isGlobalSessionFrame(type)` **在当前会话早退之前**分流（且仍在 `flushPendingDeltas()` 屏障之后），
+#   `session_added` 形状不变；`dropDeletedSessionRow` 体内无 stopSse/newChat/startSse（非当前会话被删只摘行）。
+#   谓词用 awk 抽 `applyEvent` 函数体按**行号**比较（禁全文件 grep：`when(type)` 里还留着一支兜底）。
+#   阴性控制（实测见 dispatch-r10/A1.md）：a) 从 `isGlobalSessionFrame` 的 true 集合删掉 `session_deleted`
+#   ⇒ 本判据（函数体字面量）+ StreamEndTest「全局会话帧只有新增与删除两类」红；b) 把分流挪到
+#   `currentId` 早退之后 ⇒ 本判据的顺序断言红；c) 在 `dropDeletedSessionRow` 里加一句 `stopSse(`
+#   ⇒ 本判据的「只摘行」断言红。
+#   = 99 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 87。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -2951,7 +2960,7 @@ for n in 'STREAM_END_TEXT_ENDED' 'PEEK_NOTE_IDLE' 'dropDeletedSession(session, i
   grep -qF "$n" <<< "$APPLY_END83" || missing="$missing applyStreamEnd 没接 $n"
 done
 [ -n "$DROP_FN83" ] || missing="$missing 抽不到 VM.dropDeletedSession 函数体"
-for n in 'removeSessionRow(st.sessions, id)' 'insertNewSessions(st.sessionOrder, orderEntries(next))'          'sessionsTotal = (st.sessionsTotal - 1).coerceAtLeast(0)' 'STREAM_END_TEXT_DELETED' 'BannerLevel.INFO'; do
+for n in 'removeSessionRow(st.sessions, id)' 'insertNewSessions(st.sessionOrder, orderEntries(next))'          'sessionsTotal = remainingSessionTotal(st.sessionsTotal)' 'STREAM_END_TEXT_DELETED' 'BannerLevel.INFO'; do
   grep -qF "$n" <<< "$DROP_FN83" || missing="$missing dropDeletedSession 缺 $n"
 done
 grep -qF 'BannerLevel.ERROR' <<< "$DROP_FN83" && missing="$missing 真删弹了 ERROR 横幅（§2.1 要求不弹错误）"
@@ -3043,7 +3052,7 @@ for n in 'startSse(' 'delay(' 'while (' 'repeat(' 'refreshSessions(' 'ScheduledE
 done
 [ -n "$DELETED_ROW85" ] || missing="$missing 抽不到 VM.dropDeletedSessionRow 函数体"
 for n in 'removeSessionRow(st.sessions, id)' 'insertNewSessions(st.sessionOrder, orderEntries(next))' \
-         'sessionsTotal = (st.sessionsTotal - 1).coerceAtLeast(0)' 'STREAM_END_TEXT_DELETED' 'BannerLevel.INFO'; do
+         'sessionsTotal = remainingSessionTotal(st.sessionsTotal)' 'STREAM_END_TEXT_DELETED' 'BannerLevel.INFO'; do
   grep -qF "$n" <<< "$DELETED_ROW85" || missing="$missing dropDeletedSessionRow 缺 $n"
 done
 grep -qF 'BannerLevel.ERROR' <<< "$DELETED_ROW85" && missing="$missing 收到删除帧弹了 ERROR 横幅（§2.1 要求 INFO 不弹错误）"
@@ -3101,6 +3110,71 @@ if [ -z "$missing" ]; then
   pass "#86 长会话可见的「压缩前历史」只读入口（长按菜单 + 只读 Dialog，打开拉一次 / nextSince 续页，不写不轮询）"
 else
   fail "#86 压缩前历史入口缺:$missing"
+fi
+
+# ---------- #87 dispatch-r10 lane A1：非当前会话的 session_deleted 不被 currentId 早退吞掉 ----------
+#   缺陷（实测 dispatch-r10/A1.md）：applyEvent 在 `flushPendingDeltas()` 之后紧接着
+#   `if (_state.value.currentId != id) return`，`session_deleted` 只在最后的 `when (type)` 里有分支
+#   ⇒ 「别的客户端删了我没打开的那条」整帧被吞，抽屉行只能等 20 s 列表刷新（dropDeletedSessionRow 走不到）。
+#   口径：`session_added` / `session_deleted` 是**全局**会话帧，判据 `isGlobalSessionFrame`；
+#   分流顺序 = `flushPendingDeltas()`（屏障）之后、`currentId` 早退之前；删除帧只摘行 + INFO 提示，
+#   体内不得 stopSse/newChat/startSse（不停止当前流、不 newChat、不重连）。
+#   谓词按行号比较（awk 抽函数体，禁全文件 grep）。
+#   阴性控制（实测见 dispatch-r10/A1.md）：a) true 集合删掉 session_deleted ⇒ 本判据红 + StreamEndTest 红；
+#   b) 分流挪到 early-return 之后 ⇒ 顺序断言红；c) dropDeletedSessionRow 里加 stopSse( ⇒ 只摘行断言红。
+STREAM_END_KT87="$REPO/app/src/main/java/dev/pi/hub/StreamEnd.kt"
+APPLY_EVENT87=$(awk '/private fun applyEvent\(session: SseSession, e: JSONObject\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+DELETED_ROW87=$(awk '/private fun dropDeletedSessionRow\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+GLOBAL_FN87=$(awk '/internal fun isGlobalSessionFrame\(/{b=1;c=0} b{print; c++} c>=4{exit}' "$STREAM_END_KT87" 2>/dev/null)
+missing=""
+# 行号取值不走 `grep | head`：pipefail 下 grep 命中即退出会拿 SIGPIPE(141) 把整条 pipeline 判失败。
+line_of() { awk -v pat="$1" 'index($0, pat) { print NR; exit }' <<< "$2"; }
+EV_LINE87=$(line_of 'if (isGlobalSessionFrame(type))' "$APPLY_EVENT87")
+EARLY_LINE87=$(line_of 'if (_state.value.currentId != id) return' "$APPLY_EVENT87")
+FLUSH_LINE87=$(line_of 'flushPendingDeltas()' "$APPLY_EVENT87")
+ADDED_LINE87=$(line_of 'if (type == "session_added") {' "$APPLY_EVENT87")
+[ -n "$APPLY_EVENT87" ] || missing="$missing 抽不到 VM.applyEvent 函数体"
+[ -n "$GLOBAL_FN87" ] || missing="$missing StreamEnd.kt 缺 isGlobalSessionFrame（全局帧口径没有可测出口）"
+grep -qF '"session_added"' <<< "$GLOBAL_FN87" || missing="$missing isGlobalSessionFrame 的 true 集合缺 session_added"
+grep -qF '"session_deleted"' <<< "$GLOBAL_FN87" || missing="$missing isGlobalSessionFrame 的 true 集合缺 session_deleted（真删帧不算全局 ⇒ 回到旧形状）"
+[ -n "$EV_LINE87" ] || missing="$missing applyEvent 没有按 isGlobalSessionFrame(type) 分流全局帧"
+[ -n "$EARLY_LINE87" ] || missing="$missing 抽不到 applyEvent 的 currentId 早退行"
+[ -n "$FLUSH_LINE87" ] || missing="$missing 抽不到 applyEvent 的 flushPendingDeltas 屏障行"
+[ -n "$ADDED_LINE87" ] || missing="$missing applyEvent 丢了 session_added 的全局特判"
+if [ -n "$EV_LINE87" ] && [ -n "$EARLY_LINE87" ]; then
+  [ "$EV_LINE87" -lt "$EARLY_LINE87" ] ||
+    missing="$missing 全局帧分流在 currentId 早退之后（第 $EV_LINE87 行 vs 早退第 $EARLY_LINE87 行 ⇒ 整帧被吞）"
+fi
+if [ -n "$EV_LINE87" ] && [ -n "$FLUSH_LINE87" ]; then
+  [ "$FLUSH_LINE87" -lt "$EV_LINE87" ] ||
+    missing="$missing 全局帧分流跑到了 flushPendingDeltas 屏障之前（第 $EV_LINE87 行 vs 屏障第 $FLUSH_LINE87 行）"
+fi
+if [ -n "$ADDED_LINE87" ] && [ -n "$EARLY_LINE87" ]; then
+  [ "$ADDED_LINE87" -lt "$EARLY_LINE87" ] || missing="$missing session_added 的全局特判跑到 currentId 早退之后"
+fi
+# 分流块的落点必须贴在那个 if 里（复核 P2-3）：旧写法在全函数体上 grep，把 when(type) 里的残留兜底
+# 分支也算命中 ⇒ 分流块改成调别的函数时仍会假绿。只抽「分流行 → 早退行」这一段。
+DISPATCH_BLOCK87=""
+if [ -n "$EV_LINE87" ] && [ -n "$EARLY_LINE87" ] && [ "$EV_LINE87" -lt "$EARLY_LINE87" ]; then
+  DISPATCH_BLOCK87=$(sed -n "${EV_LINE87},${EARLY_LINE87}p" <<< "$APPLY_EVENT87")
+fi
+grep -qF 'onSessionDeleted(e)' <<< "${DISPATCH_BLOCK87:-}" || missing="$missing 全局分流的落点不是 onSessionDeleted(e)"
+[ -n "$DELETED_ROW87" ] || missing="$missing 抽不到 VM.dropDeletedSessionRow 函数体"
+for n in 'stopSse(' 'newChat(' 'startSse('; do
+  grep -qF "$n" <<< "$DELETED_ROW87" && missing="$missing dropDeletedSessionRow 里出现 $n（非当前会话被删不许停流/回空视图/重连）"
+done
+for n in 'removeSessionRow(st.sessions, id)' 'STREAM_END_TEXT_DELETED' 'remainingSessionTotal(st.sessionsTotal)'; do
+  grep -qF "$n" <<< "$DELETED_ROW87" || missing="$missing dropDeletedSessionRow 缺 $n"
+done
+grep -qF '全局会话帧只有新增与删除两类' "$HUB_TESTS/StreamEndTest.kt" 2>/dev/null ||
+  missing="$missing StreamEndTest 缺「全局会话帧只有新增与删除两类」用例"
+for a in '摘行命中连带顺序表同步' '摘行计数与列表同源且停在零'; do
+  grep -qF "$a" "$HUB_TESTS/SessionDeletedTest.kt" 2>/dev/null || missing="$missing SessionDeletedTest 缺「$a」用例"
+done
+if [ -z "$missing" ]; then
+  pass "#87 全局会话帧（isGlobalSessionFrame）在 currentId 早退之前、flush 屏障之后分流 session_deleted（行 $EV_LINE87 < 早退 $EARLY_LINE87，屏障 $FLUSH_LINE87），dropDeletedSessionRow 只摘行不碰流"
+else
+  fail "#87 session_deleted 全局分流缺:$missing"
 fi
 
 rm -f "$UI_ALL"

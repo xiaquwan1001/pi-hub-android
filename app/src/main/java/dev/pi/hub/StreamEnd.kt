@@ -105,6 +105,25 @@ internal fun removeSessionRow(sessions: List<SessionItem>, id: String): List<Ses
     if (sessions.none { it.id == id }) sessions else sessions.filterNot { it.id == id }
 
 /**
+ * 帧类型是否是**全局**会话事件（PLAN dispatch-r10 §2 A1）：`session_added`（别的会话刚派生）/ `session_deleted`
+ * （别的客户端删了一条）说的都是「抽屉集合变了」，与本流所在的会话无关。
+ *
+ * 存在的理由是一个**顺序**约束：`applyEvent` 里除流式增量以外的事件之后紧接着「不是当前会话就早退」，
+ * 所以全局帧必须判在那个早退**之前**。旧形状只特判了 `session_added`，`session_deleted` 留在 `when(type)` 里 ⇒
+ * 「别的客户端删了我没打开的那条」整帧被吞，抽屉行只能等 20 s 列表刷新。
+ */
+internal fun isGlobalSessionFrame(type: String): Boolean =
+    type == "session_added" || type == "session_deleted"
+
+/**
+ * 摘掉一行后的会话总数口径（`dropDeletedSession` / `dropDeletedSessionRow` 共用）：下限 0。
+ *
+ * 两处都用过 `(st.sessionsTotal - 1).coerceAtLeast(0)` 的内联写法（dispatch-r10 A1）：内联写法在单测里
+ * 只能写成「同一条表达式再算一遍」= 恒真、零信号（复核 P2-1）⇒ 抽成纯函数，测试才真的能红。
+ */
+internal fun remainingSessionTotal(current: Int): Int = (current - 1).coerceAtLeast(0)
+
+/**
  * SSE `session_deleted` 帧要摘的会话 id（`{"type":"session_deleted","id":"…"}`，PLAN dispatch-r7 §2.1）。
  *
  * 缺字段/空串 ⇒ null（调用方直接返回）：宁可少摘一行，也不能拿空 id 去摘。

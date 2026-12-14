@@ -5,6 +5,22 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.36.0 — 2026-12-14（versionCode 63）
+
+**非当前会话的 `session_deleted` 不再被 `currentId` 早退吞掉**（dispatch-r10 lane A1，源自 dispatch-r8 复核 P2-1）
+
+- **缺陷**：`applyEvent` 在 `flushPendingDeltas()` 之后紧接着 `if (_state.value.currentId != id) return`，而
+  `session_deleted` 只写在最后的 `when (type)` 里 ⇒ 别的客户端删掉**我没打开**的那条会话时，整帧被早退吞掉，
+  `dropDeletedSessionRow`（只摘行那一半）形同死代码，抽屉行只能等 20 s 列表刷新。
+- **修复**：`StreamEnd.kt` 新增纯函数 `isGlobalSessionFrame(type)`（`session_added`/`session_deleted`）；`applyEvent`
+  在屏障之后、`currentId` 早退之前按它分流到 `onSessionDeleted`。`when (type)` 里的旧分支保留当兵底。
+- **不变式**：非当前会话被删 ⇒ 只摘行 + 一次性 INFO（`STREAM_END_TEXT_DELETED`），**不** `stopSse` / `newChat` /
+  `startSse`；当前会话被删行为与之前完全一致。摘行计数口径抽成纯函数 `remainingSessionTotal(n)`（下限 0）。
+- **判据**：单测 **763 → 766**（`StreamEndTest` +1、`SessionDeletedTest` +2）；`check-ui.sh` **#87** 新编号（awk 抽
+  `applyEvent`/`dropDeletedSessionRow` 函数体按行号比较，禁全文件 grep）：全局帧分流在早退之前、在屏障之后、
+  `session_added` 特判仍在早退之前、分流块落点限于「分流行→早退行」区间、摘行体内无停流/重连。
+- 复核：独立 reviewer **PASS**（P1=0，P2=4 → 父会话已修 3：计数恒真断言、重复用例、#87 假绿区间）。
+
 ## v0.35.0 — 2026-12-14（versionCode 62）
 
 **压缩前历史 / 被放弃分支可见（`/v1/sessions/:id/entries`）+ 消费 `session_deleted`**（dispatch-r8 lane A2）
