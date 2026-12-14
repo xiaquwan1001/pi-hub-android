@@ -3288,6 +3288,129 @@ else
   fail "#88 工作区主机归属缺:$missing"
 fi
 
+# ---------- #89 client-intent-r1 lane L-A：`↑ 最早` 落在消息区**之上**的顶部整条（意图 I-1） ----------
+#   缺陷（实测见 client-intent-r1/L-A.md）：`↑ 最早` 原来是 `Alignment.BottomStart` 浮动 pill（贴左下），
+#   与组尾「收起过程」同角 ⇒ 违反 R1（上意图贴底）+ R2（同槽两浮动）+ R3（view 级压内容）。
+#   口径（INTENT.md §1 `I-1` / PLAN §2.4）：改成消息区**之上**的一条**占位整条**（TopCenter + fillMaxWidth
+#   + 12dp 内边距，不浮动不压内容）；可见性判据（`st.messages.isNotEmpty() && st.historyTruncated`）与
+#   置灰语义（`oldestOverGateNote` / `enabled`）一字未改 —— 只改落点。
+#   谓词用 awk 抽 `MessageList` 函数体（标记行 → `LazyColumn(` 之前），禁全文件 grep。
+#   阴性控制（实测见 L-A.md）：a) 把这个块改回 `BottomStart` 浮动 ⇒ 本条红。
+ML_BODY89=$(awk 'index($0,"private fun MessageList("){b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+OLDEST89=$(awk 'index($0,"// intent:I-1"){b=1} b && index($0,"LazyColumn("){exit} b{print}' <<< "$ML_BODY89")
+missing=""
+[ -n "$ML_BODY89" ] || missing="$missing 抽不到 MessageList 函数体"
+if [ -z "$OLDEST89" ]; then
+  missing="$missing MessageList 体内找不到 // intent:I-1 标记（或标记之后没有消息列表 LazyColumn ⇒ 主机不是那个列表）"
+else
+  for bad in 'Alignment.BottomStart' 'Alignment.BottomEnd' 'Alignment.BottomCenter'; do
+    grep -qF "$bad" <<< "$OLDEST89" && missing="$missing I-1 块里还有底部锚点 $bad（上意图贴底 = 违反 R1）"
+  done
+  grep -qF '.align(' <<< "$OLDEST89" && missing="$missing I-1 块还在用 .align(...) 当浮动 pill（view 级压内容 = 违反 R3）"
+  grep -qF 'contentAlignment = Alignment.TopCenter' <<< "$OLDEST89" ||
+    missing="$missing I-1 块不是 TopCenter 的顶部整条"
+  grep -qF 'Modifier.fillMaxWidth().padding(12.dp)' <<< "$OLDEST89" ||
+    missing="$missing I-1 块不是占位整条（缺 fillMaxWidth + 12dp 内边距）"
+  grep -qF 'st.messages.isNotEmpty() && st.historyTruncated' <<< "$OLDEST89" ||
+    missing="$missing I-1 的可见性判据被改了（应仍是 st.messages.isNotEmpty() && st.historyTruncated）"
+  grep -qF 'enabled = !st.loadingOldest && !st.loadingMoreHistory && overGate == null' <<< "$OLDEST89" ||
+    missing="$missing I-1 的置灰语义被改了"
+  grep -qF 'st.oldestOverGateNote' <<< "$OLDEST89" ||
+    missing="$missing I-1 丢了超门负缓存（oldestOverGateNote 置灰原因）"
+  grep -qF '↑ 最早' <<< "$OLDEST89" || missing="$missing I-1 块里没有「↑ 最早」控件"
+fi
+# 旧左下浮动 pill 必须已整体删除：全文件的「↑ 最早」**文案字面量**只剩 MessageList 里这一行
+# （只数带引号的字面量，注释里的「↑ 最早」不算）。
+[ "$(grep -cF '"↑ 最早' "$UI_MAIN")" -eq 1 ] ||
+  missing="$missing 「↑ 最早」文案字面量出现 $(grep -cF '"↑ 最早' "$UI_MAIN") 处（应只剩 MessageList 顶部整条这一处）"
+if [ -z "$missing" ]; then
+  pass "#89 I-1「↑ 最早」= 消息区之上顶部整条（TopCenter + fillMaxWidth + 12dp，无 .align/底部锚点，不在 LazyColumn 里/不压内容；可见性判据与置灰语义未改，旧左下浮动 pill 已删）"
+else
+  fail "#89 I-1 落点缺:$missing"
+fi
+
+# ---------- #90 client-intent-r1 lane L-A：`收起本轮`（意图 I-5）bottom × start pill + 原子三步 ----------
+#   缺陷（实测见 client-intent-r1/L-A.md）：收起入口只有组头（本轮顶部）与组尾「收起过程」（本轮底部），
+#   用户读到本轮**中间**必须先翻到一端才能收。
+#   口径（INTENT.md §3 冻结 / PLAN §2.3）：可见性由纯函数 `collapseRunVisibility`（不看 streaming）裁决；
+#   点击动作**原子三步** = 取消在途逐组补偿（expandJob）→ 本轮**所有**过程组写折叠（collapsedTurns[turnKey]
+#   + expandedGroups[key]=false，与 toggleGroup 同一张表）→ 一次性 `scrollToItem(collapseRunLanding(...), 0)`
+#   回锚（只用 index 口径，不 animate）。**不是**逐组 `toggleGroup` 循环（那是 I-3 的通道，整轮重排下无意义）。
+#   阴性控制（实测见 L-A.md）：b) 用 `runGroups.forEach { toggleGroup(...) }` 代替整轮一次收起 ⇒ 本条红。
+ML_BODY90="$ML_BODY89"
+PILL90=$(awk 'index($0,"// intent:I-5"){b=1} b{print} b && index($0,"Text(\"收起本轮\""){exit}' <<< "$ML_BODY90")
+RCI90="$REPO/app/src/main/java/dev/pi/hub/RunCollapse.kt"
+RCT90="$HUB_TESTS/RunCollapseTest.kt"
+missing=""
+if [ -z "$PILL90" ]; then
+  missing="$missing MessageList 体内抽不到 // intent:I-5 的 pill 块"
+else
+  grep -qF '.align(Alignment.BottomStart)' <<< "$PILL90" ||
+    missing="$missing pill 不在 bottom × start（R1 方向 + I-5 槽位冻结）"
+  for bad in 'Alignment.TopStart' 'Alignment.TopCenter' 'Alignment.TopEnd'; do
+    grep -qF "$bad" <<< "$PILL90" && missing="$missing pill 混到顶部锚点 $bad（与 I-1 同槽 = 违反 R2）"
+  done
+  grep -qF 'if (showCollapseRun)' <<< "$PILL90" ||
+    missing="$missing pill 的显隐没走 collapseRunVisibility 的结果（showCollapseRun）"
+  grep -qF 'expandJob.value?.cancel()' <<< "$PILL90" ||
+    missing="$missing 动作第①步丢了（没取消在途的逐组补偿）"
+  grep -qF 'collapsedTurns[turnKey] = true' <<< "$PILL90" ||
+    missing="$missing 动作第②步丢了（没把本轮记成已折叠 ⇒ ProcessExpand 会再弹开）"
+  grep -qF 'expandedGroups[it.key] = false' <<< "$PILL90" ||
+    missing="$missing 动作第②步没把本轮**所有**过程组写折叠"
+  grep -qF 'collapseRunLanding(' <<< "$PILL90" ||
+    missing="$missing 动作第③步丢了回锚纯函数 collapseRunLanding（落点由列表自己决定 = R4 违反）"
+  # 复核 P1-2：只断言「调了纯函数」不够 —— 两个实参对调后 `turnLastIndex < turnFirstIndex` ⇒ 恒返回 null
+  # ⇒ 回锚静默失效而全门全绿（reviewer 变异 e 实测）。所以实参口径也要钉（§3.3 的底部端/顶部端）。
+  grep -qF 'turnFirstIndex = range.first,' <<< "$PILL90" ||
+    missing="$missing 回锚实参错：turnFirstIndex 必须是本轮在 reversed 里的**最小** index（底部/最新端 = range.first）"
+  grep -qF 'turnLastIndex = range.second,' <<< "$PILL90" ||
+    missing="$missing 回锚实参错：turnLastIndex 必须是本轮在 reversed 里的**最大** index（顶部/最旧端 = range.second）"
+  grep -qF 'scrollToItem(target, 0)' <<< "$PILL90" ||
+    missing="$missing 回锚不是一次性 scrollToItem(target, 0)"
+  grep -qF 'animateScrollToItem' <<< "$PILL90" &&
+    missing="$missing 回锚用了 animateScrollToItem（只许一次性 scrollToItem）"
+  grep -qF 'toggleGroup(' <<< "$PILL90" &&
+    missing="$missing pill 用逐组 toggleGroup 循环代替整轮一次收起（整轮重排下逐组补偿无意义）"
+  grep -qF 'contentDescription = "收起本轮过程"' <<< "$PILL90" ||
+    missing="$missing pill 缺无障碍描述「收起本轮过程」"
+  # 三步顺序：取消补偿 → 写折叠 → 回锚
+  L90_CANCEL=$(grep -n -F 'expandJob.value?.cancel()' <<< "$PILL90" | head -1 | cut -d: -f1)
+  L90_FOLD=$(grep -n -F 'collapsedTurns[turnKey] = true' <<< "$PILL90" | head -1 | cut -d: -f1)
+  L90_LAND=$(grep -n -F 'collapseRunLanding(' <<< "$PILL90" | head -1 | cut -d: -f1)
+  if [ -n "$L90_CANCEL" ] && [ -n "$L90_FOLD" ] && [ -n "$L90_LAND" ]; then
+    [ "$L90_CANCEL" -lt "$L90_FOLD" ] || missing="$missing 三步顺序错：取消补偿排到了写折叠之后"
+    [ "$L90_FOLD" -lt "$L90_LAND" ] || missing="$missing 三步顺序错：回锚排到了写折叠之前"
+  fi
+fi
+# 事件源在 MessageList 体内：可见性纯函数 + 本轮 = 最后一条 turn + 本轮 index 区间（reverseLayout 口径）
+grep -qF 'collapseRunVisibility(' <<< "$ML_BODY90" ||
+  missing="$missing MessageList 没接 collapseRunVisibility（可见性判据没有单一出口）"
+grep -qF 'buildTurns(st.messages).lastOrNull()?.first' <<< "$ML_BODY90" ||
+  missing="$missing MessageList 里没取「本轮 = 最后一条 turn」"
+grep -qF 'hits.first() to hits.last()' <<< "$ML_BODY90" ||
+  missing="$missing MessageList 里没算本轮在列表里的 index 区间（首/末 index）"
+# 纯函数本体与单测矩阵
+for fn90 in 'internal fun collapseRunVisibility(' 'internal fun collapseRunLanding('; do
+  grep -qF "$fn90" "$RCI90" 2>/dev/null || missing="$missing RunCollapse.kt 缺 $fn90"
+done
+grep -qF 'turnFirstIndex: Int,' "$RCI90" 2>/dev/null || missing="$missing collapseRunLanding 的入参不是 index 口径"
+grep -qF 'visibleItemCount: Int,' "$RCI90" 2>/dev/null || missing="$missing collapseRunLanding 缺 visibleItemCount（视口口径）"
+for bad90 in 'density' '.dp' 'heightPx' 'offsetPx'; do
+  grep -qF "$bad90" "$RCI90" 2>/dev/null && missing="$missing RunCollapse.kt 出现像素/高度估算 $bad90（只许 index 口径）"
+done
+for a90 in '视口偏本轮底部时回到底部端' '视口偏本轮顶部时回到顶部端' '两侧等距时取底部端' \
+           '整轮可见时取底部端' '没有可回锚的轮时返回 null' \
+           '本轮有展开态过程组时显示收起本轮' '本轮没有展开态过程组时隐藏收起本轮'; do
+  grep -qF "$a90" "$RCT90" 2>/dev/null || missing="$missing RunCollapseTest 缺「$a90」用例"
+done
+if [ -z "$missing" ]; then
+  pass "#90 I-5「收起本轮」= bottom × start 浮动 pill（collapseRunVisibility 裁决，不看 streaming）+ 原子三步（取消 expandJob → 本轮全部组写 collapsedTurns/expandedGroups → collapseRunLanding 一次性 scrollToItem）+ 纯函数/7 条单测在册"
+else
+  fail "#90 I-5 收起本轮缺:$missing"
+fi
+
+#   client-intent-r1 lane L-A 追加 #89/#90 后 = 102 条 PASS 行（fails=0 skips=0），最大编号 90。
 rm -f "$UI_ALL"
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1

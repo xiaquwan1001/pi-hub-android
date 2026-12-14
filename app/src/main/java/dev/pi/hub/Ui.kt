@@ -1166,45 +1166,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 }
                 if (st.loadingHistory && st.messages.isNotEmpty()) {
                     CircularProgressIndicator(
-                        Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(16.dp),
+                        // 复核 P2-1：I-1 的「↑ 最早」整条是居中占位（且 `historyTruncated` 与 `loadingHistory`
+                        // 可同时成立），这个 16dp 圈若仍 TopCenter 就会压在按钮文字同轴上 ⇒ 退到右端。
+                        Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp).size(16.dp),
                         color = c.primary, strokeWidth = 2.dp,
                     )
-                }
-                // 一键回到最早（history-reach-r1 A1）：只在「还有更早的没加载」时出现，
-                // 放在**左下**——与右侧满高的会话进度条分属两侧，互不遮手。
-                // 超门过的会话（P2c 负缓存）入口置灰：点了也不会发请求，原因写在按钮上（见下）。
-                if (st.messages.isNotEmpty() && st.historyTruncated) {
-                    val overGate = st.oldestOverGateNote
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 12.dp, bottom = 12.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        color = c.surfaceVariant,
-                    ) {
-                        TextButton(
-                            onClick = { vm.loadOldest() },
-                            enabled = !st.loadingOldest && !st.loadingMoreHistory && overGate == null,
-                            // web 的 `title` 在 Android 上落到无障碍描述：长按/读屏能读到为什么置灰。
-                            modifier = Modifier.semantics {
-                                contentDescription = overGate ?: "一键回到最早"
-                            },
-                        ) {
-                            if (st.loadingOldest) {
-                                CircularProgressIndicator(
-                                    Modifier.size(14.dp),
-                                    color = c.primary,
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                Text(
-                                    if (overGate != null) "↑ 最早（会话过长）" else "↑ 最早",
-                                    fontSize = 12.sp,
-                                    color = if (overGate != null) c.outline else c.primary,
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -2506,149 +2472,251 @@ private fun MessageList(
         }
         expandJob.value = job
     }
-    // 进度条叠层（chat-scroll-r1 S1）：列表不动，右侧 18dp 竖条接手势，正文不被挤占。
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                // S5（chat-scroll-r1）：**手势级**的用户意图闩锁 —— 内容还没加载完/根本不可滚时，
-                // 位置快照看不出「用户已经在往上翻」，两帧后的 history 贴底会把这一翻吃掉。
-                // 这里只观察不消费（不调用 consume），不干扰列表自己的滚动。
-                .pointerInput(st.currentId) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val slop = viewConfiguration.touchSlop
-                        var moved = false
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            if (abs(change.position.y - down.position.y) > slop) {
-                                moved = true
-                                break
-                            }
-                        }
-                        // 手势级意图：真动了就先关闸（位置快照在“内容还没可滚”时看不出来）。
-                        // 点击**不是**滚动意图，所以这里不再有「点一下且贴底 ⇒ 重开跟随」的分支
-                        //（R2 方案 4）——开闸只认精确贴底 + 真的滚动（`FollowGate.onUserScroll`）。
-                        if (moved) {
-                            // 新触摸接管（mobile-r15 AD3）：正在跑的展开补偿必须立刻作废，
-                            // 不许补偿自己发的 `scrollBy` 与用户手势抢这个列表。
-                            expandJob.value?.cancel()
-                            gate.onUserScroll(currentPos(), movedTowardsNew = false)
-                        }
-                    }
-                },
-            reverseLayout = true,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            items(reversed, key = { it.key }) { item ->
-                val turnKey = turnKeyByMsg[when (item) {
-                    is DisplayItem.Single -> item.msg.key
-                    // 组 key 是负数命名空间（见 ProcessGroup.key），轮 key 单独带在 group 上
-                    is DisplayItem.Process -> item.group.turnKey
-                }]
-                val onSelectTurn: (() -> Unit)? = when {
-                    turnKey == null -> null
-                    st.turnSelection -> ({ vm.toggleTurnSelection(turnKey) })
-                    else -> ({ vm.startTurnSelection(turnKey) })
-                }
-                when (item) {
-                    is DisplayItem.Single -> MessageItem(
-                        item.msg,
-                        draftFlow = vm.draft,
-                        speaking = st.speakingKey == item.msg.key,
-                        canFork = st.currentId != null && !st.streaming,
-                        selected = turnKey != null && turnKey in st.selectedTurnKeys,
-                        // 点击折叠只在不处于轮次多选时生效（多选时单击留给选中语义，不能被折叠抢走）。
-                        collapsed = collapseKeyOf(item.msg) in st.collapsedUserKeys,
-                        onToggleCollapse = if (st.turnSelection) null else ({
-                            vm.toggleUserCollapse(collapseKeyOf(item.msg))
-                        }),
-                        onSelectTurn = onSelectTurn,
-                        onShareTurn = if (turnKey != null) ({ vm.shareTurn(turnKey) }) else null,
-                        onSpeak = { vm.speakMessage(item.msg) },
-                        onFork = { vm.forkFromMessage(item.msg) },
-                        onUsage = { vm.showUsage() },
-                        tail = tailsByMsg[item.msg.key],
-                        contextWindow = contextWindow,
-                        onEditTurnUser = { text -> vm.editAndResend(tailsByMsg[item.msg.key]?.rollbackEntryId, text) },
-                        editing = st.editingMessageKey == item.msg.key,
-                        onStartEdit = { vm.startEditMessage(item.msg) },
-                        onCancelEdit = { vm.cancelEditMessage() },
-                        onSubmitEdit = { text -> vm.editAndResend(item.msg.entryId, text) },
-                        onOpenFile = { vm.openFileSheet(it) },
-                    )
-                    is DisplayItem.Process -> {
-                        val override = expandedGroups[item.group.key]
-                        val turnCollapsed = collapsedTurns[item.group.turnKey] == true
-                        val expandedNow = resolveGroupExpanded(override, turnCollapsed, item.group.active)
-                        ProcessItem(
-                            group = item.group,
-                            expandOverride = override,
-                            turnCollapsed = turnCollapsed,
-                            onToggleGroup = { key -> toggleGroup(item.group.turnKey, key, expandedNow) },
-                            onAutoExpand = autoExpandedOnce,
-                            onHeaderTop = { y -> headerTopY[item.group.key] = y },
-                            onGroupHeight = { h -> groupHeight[item.group.key] = h },
-                            draftFlow = vm.draft,
-                            onExpand = { vm.toggleExpand(it) },
-                            onOpenFile = { vm.openFileSheet(it) },
-                        )
-                    }
-                }
-            }
-            // 懒加载：首屏只拉最近 HISTORY_PAGE 条，尾部（视觉上在顶部，因为 reverseLayout）给「加载更早」。
-            // key 用 more- 前缀（check-lazy-keys.sh 白名单）；全量替换后旧条目 key 不变，滚动位置不跳。
-            // P1-4：这段历史来自本地缓存（网络还没回来）——必须让用户看见，否则分不清缓存还是最新。
-            // key 带 more- 前缀（check-lazy-keys 白名单），和「加载更早」同属列表尾部的辅助行。
-            if (st.historyFromCache) {
-                item(key = "more-cache-hint") {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                        Text("本地缓存（正在后台刷新）", fontSize = 11.sp, color = LocalPiColors.current.secondary)
-                    }
-                }
-            }
-            if (st.historyTruncated) {
-                item(key = "more-history") {
-                    // 高度**固定**：两种状态（按钮 / 转圈）换高会把可见内容挤一下（真机 B2 实测 106px），
-                    // 那就是「往上翻不均匀」的一半。40dp ≈ 按钮原本占的高度。
-                    Box(
-                        Modifier.fillMaxWidth().height(40.dp),
-                        contentAlignment = Alignment.Center,
+    // 「收起本轮」（client-intent-r1 I-5）：本轮 = 最后一条 turn。可见性只看「本轮还有没有展开态的过程组」，
+    // **不看** streaming —— 运行中也能收（收完后续新工具按 ProcessExpand 的「本轮已折叠」继承，不会自己弹开）。
+    val currentTurnKey = remember(st.messages) { buildTurns(st.messages).lastOrNull()?.first }
+    val runGroups = remember(display, currentTurnKey) {
+        val turnKey = currentTurnKey
+        if (turnKey == null) emptyList()
+        else display.filterIsInstance<DisplayItem.Process>().map { it.group }.filter { it.turnKey == turnKey }
+    }
+    // 本轮在列表里的 index 区间（**只用 index 口径**，不估高度）：reverseLayout 下列表第 0 项是最新，
+    // 所以本轮**底部/最新**端 = 该轮最小 index，**顶部/最旧**端 = 最大 index。
+    val runRange = remember(reversed, currentTurnKey) {
+        val turnKey = currentTurnKey
+        fun turnKeyOf(item: DisplayItem): Long? = when (item) {
+            is DisplayItem.Single -> turnKeyByMsg[item.msg.key]
+            is DisplayItem.Process -> item.group.turnKey
+        }
+        val hits = if (turnKey == null) emptyList() else reversed.indices.filter { turnKeyOf(reversed[it]) == turnKey }
+        if (hits.isEmpty()) null else hits.first() to hits.last()
+    }
+    val showCollapseRun = collapseRunVisibility(
+        turnHasExpandedGroup = currentTurnKey != null && runGroups.any { runGroup ->
+            resolveGroupExpanded(
+                override = expandedGroups[runGroup.key],
+                turnCollapsed = collapsedTurns[currentTurnKey] == true,
+                active = runGroup.active,
+            )
+        },
+    )
+    // 消息区之上是 I-1 的「↑ 最早」整条占位；其下是列表 + 右侧进度条叠层
+    // （chat-scroll-r1 S1）：列表不动，右侧 18dp 竖条接手势，正文不被挤占。
+    Column(Modifier.fillMaxSize()) {
+        // intent:I-1
+        // 「↑ 最早」= 消息区**之上**的一条占位整条（client-intent-r1 I-1）：意图向上 ⇒ 锚顶部边（R1），
+        // 占位而非浮动 ⇒ 不压正文（R3 层级分离）。可见性判据与置灰语义一字未改（st.historyTruncated /
+        // oldestOverGateNote）：只改落点。
+        if (st.messages.isNotEmpty() && st.historyTruncated) {
+            val overGate = st.oldestOverGateNote
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Surface(shape = RoundedCornerShape(16.dp), color = LocalPiColors.current.surfaceVariant) {
+                    TextButton(
+                        onClick = { vm.loadOldest() },
+                        enabled = !st.loadingOldest && !st.loadingMoreHistory && overGate == null,
+                        // web 的 `title` 在 Android 上落到无障碍描述：长按/读屏能读到为什么置灰。
+                        modifier = Modifier.semantics {
+                            contentDescription = overGate ?: "一键回到最早"
+                        },
                     ) {
-                        if (st.loadingMoreHistory) {
-                            CircularProgressIndicator(Modifier.size(16.dp), color = LocalPiColors.current.primary, strokeWidth = 2.dp)
+                        if (st.loadingOldest) {
+                            CircularProgressIndicator(
+                                Modifier.size(14.dp),
+                                color = LocalPiColors.current.primary,
+                                strokeWidth = 2.dp,
+                            )
                         } else {
-                            TextButton(onClick = {
-                                recordPagingAnchor()
-                                vm.loadEarlier()
-                            }) {
-                                Text("加载更早的消息", fontSize = 13.sp, color = LocalPiColors.current.primary)
-                            }
+                            Text(
+                                if (overGate != null) "↑ 最早（会话过长）" else "↑ 最早",
+                                fontSize = 12.sp,
+                                color = if (overGate != null) LocalPiColors.current.outline else LocalPiColors.current.primary,
+                            )
                         }
                     }
                 }
             }
         }
-        ChatScrollBar(
-            listState = listState,
-            items = reversed,
-            // 刻度 = 会话**全局**检查点（服务端 `/marks`，PLAN r5 §0.1）；空 = 降级到已加载区刻度。
-            marks = st.marks,
-            modifier = Modifier.align(Alignment.CenterEnd).fillMaxSize(),
-            activeState = barActive,
-            // 展开补偿期间的高度是跳变中间帧：进度条采样等它结束那一帧再落账（mobile-r15 #1）。
-            expandingState = expanding,
-            // seek 是**用户主动**（手势拖到哪个刻度），必须当场关跟随闸：否则 `following` 仍是 true，
-            // 下一条流式 delta 会把他从历史里拽回底部（AUDIT A8/S9）。seek 本身以及抬手后 300ms
-            // （`SCROLL_BAR_ACTIVE_HOLD_MS`）都在 `barActive` 里，锚点循环不会拿 Restore 抢跑。
-            onSeek = { idx -> gate.onUserScroll(ScrollPos(idx, 0), movedTowardsNew = idx == 0) },
-            // 拖到**还没加载**的刻度：按位置拉 `history?around=<entryId>`（PLAN §0.1 的「必须能触发懒加载」）。
-            onLoadAround = { entryId -> vm.loadAround(entryId) },
-        )
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    // S5（chat-scroll-r1）：**手势级**的用户意图闩锁 —— 内容还没加载完/根本不可滚时，
+                    // 位置快照看不出「用户已经在往上翻」，两帧后的 history 贴底会把这一翻吃掉。
+                    // 这里只观察不消费（不调用 consume），不干扰列表自己的滚动。
+                    .pointerInput(st.currentId) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val slop = viewConfiguration.touchSlop
+                            var moved = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                if (abs(change.position.y - down.position.y) > slop) {
+                                    moved = true
+                                    break
+                                }
+                            }
+                            // 手势级意图：真动了就先关闸（位置快照在“内容还没可滚”时看不出来）。
+                            // 点击**不是**滚动意图，所以这里不再有「点一下且贴底 ⇒ 重开跟随」的分支
+                            //（R2 方案 4）——开闸只认精确贴底 + 真的滚动（`FollowGate.onUserScroll`）。
+                            if (moved) {
+                                // 新触摸接管（mobile-r15 AD3）：正在跑的展开补偿必须立刻作废，
+                                // 不许补偿自己发的 `scrollBy` 与用户手势抢这个列表。
+                                expandJob.value?.cancel()
+                                gate.onUserScroll(currentPos(), movedTowardsNew = false)
+                            }
+                        }
+                    },
+                reverseLayout = true,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(reversed, key = { it.key }) { item ->
+                    val turnKey = turnKeyByMsg[when (item) {
+                        is DisplayItem.Single -> item.msg.key
+                        // 组 key 是负数命名空间（见 ProcessGroup.key），轮 key 单独带在 group 上
+                        is DisplayItem.Process -> item.group.turnKey
+                    }]
+                    val onSelectTurn: (() -> Unit)? = when {
+                        turnKey == null -> null
+                        st.turnSelection -> ({ vm.toggleTurnSelection(turnKey) })
+                        else -> ({ vm.startTurnSelection(turnKey) })
+                    }
+                    when (item) {
+                        is DisplayItem.Single -> MessageItem(
+                            item.msg,
+                            draftFlow = vm.draft,
+                            speaking = st.speakingKey == item.msg.key,
+                            canFork = st.currentId != null && !st.streaming,
+                            selected = turnKey != null && turnKey in st.selectedTurnKeys,
+                            // 点击折叠只在不处于轮次多选时生效（多选时单击留给选中语义，不能被折叠抢走）。
+                            collapsed = collapseKeyOf(item.msg) in st.collapsedUserKeys,
+                            onToggleCollapse = if (st.turnSelection) null else ({
+                                vm.toggleUserCollapse(collapseKeyOf(item.msg))
+                            }),
+                            onSelectTurn = onSelectTurn,
+                            onShareTurn = if (turnKey != null) ({ vm.shareTurn(turnKey) }) else null,
+                            onSpeak = { vm.speakMessage(item.msg) },
+                            onFork = { vm.forkFromMessage(item.msg) },
+                            onUsage = { vm.showUsage() },
+                            tail = tailsByMsg[item.msg.key],
+                            contextWindow = contextWindow,
+                            onEditTurnUser = { text -> vm.editAndResend(tailsByMsg[item.msg.key]?.rollbackEntryId, text) },
+                            editing = st.editingMessageKey == item.msg.key,
+                            onStartEdit = { vm.startEditMessage(item.msg) },
+                            onCancelEdit = { vm.cancelEditMessage() },
+                            onSubmitEdit = { text -> vm.editAndResend(item.msg.entryId, text) },
+                            onOpenFile = { vm.openFileSheet(it) },
+                        )
+                        is DisplayItem.Process -> {
+                            val override = expandedGroups[item.group.key]
+                            val turnCollapsed = collapsedTurns[item.group.turnKey] == true
+                            val expandedNow = resolveGroupExpanded(override, turnCollapsed, item.group.active)
+                            ProcessItem(
+                                group = item.group,
+                                expandOverride = override,
+                                turnCollapsed = turnCollapsed,
+                                onToggleGroup = { key -> toggleGroup(item.group.turnKey, key, expandedNow) },
+                                onAutoExpand = autoExpandedOnce,
+                                onHeaderTop = { y -> headerTopY[item.group.key] = y },
+                                onGroupHeight = { h -> groupHeight[item.group.key] = h },
+                                draftFlow = vm.draft,
+                                onExpand = { vm.toggleExpand(it) },
+                                onOpenFile = { vm.openFileSheet(it) },
+                            )
+                        }
+                    }
+                }
+                // 懒加载：首屏只拉最近 HISTORY_PAGE 条，尾部（视觉上在顶部，因为 reverseLayout）给「加载更早」。
+                // key 用 more- 前缀（check-lazy-keys.sh 白名单）；全量替换后旧条目 key 不变，滚动位置不跳。
+                // P1-4：这段历史来自本地缓存（网络还没回来）——必须让用户看见，否则分不清缓存还是最新。
+                // key 带 more- 前缀（check-lazy-keys 白名单），和「加载更早」同属列表尾部的辅助行。
+                if (st.historyFromCache) {
+                    item(key = "more-cache-hint") {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                            Text("本地缓存（正在后台刷新）", fontSize = 11.sp, color = LocalPiColors.current.secondary)
+                        }
+                    }
+                }
+                if (st.historyTruncated) {
+                    item(key = "more-history") {
+                        // 高度**固定**：两种状态（按钮 / 转圈）换高会把可见内容挤一下（真机 B2 实测 106px），
+                        // 那就是「往上翻不均匀」的一半。40dp ≈ 按钮原本占的高度。
+                        Box(
+                            Modifier.fillMaxWidth().height(40.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (st.loadingMoreHistory) {
+                                CircularProgressIndicator(Modifier.size(16.dp), color = LocalPiColors.current.primary, strokeWidth = 2.dp)
+                            } else {
+                                TextButton(onClick = {
+                                    recordPagingAnchor()
+                                    vm.loadEarlier()
+                                }) {
+                                    Text("加载更早的消息", fontSize = 13.sp, color = LocalPiColors.current.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ChatScrollBar(
+                listState = listState,
+                items = reversed,
+                // 刻度 = 会话**全局**检查点（服务端 `/marks`，PLAN r5 §0.1）；空 = 降级到已加载区刻度。
+                marks = st.marks,
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxSize(),
+                activeState = barActive,
+                // 展开补偿期间的高度是跳变中间帧：进度条采样等它结束那一帧再落账（mobile-r15 #1）。
+                expandingState = expanding,
+                // seek 是**用户主动**（手势拖到哪个刻度），必须当场关跟随闸：否则 `following` 仍是 true，
+                // 下一条流式 delta 会把他从历史里拽回底部（AUDIT A8/S9）。seek 本身以及抬手后 300ms
+                // （`SCROLL_BAR_ACTIVE_HOLD_MS`）都在 `barActive` 里，锚点循环不会拿 Restore 抢跑。
+                onSeek = { idx -> gate.onUserScroll(ScrollPos(idx, 0), movedTowardsNew = idx == 0) },
+                // 拖到**还没加载**的刻度：按位置拉 `history?around=<entryId>`（PLAN §0.1 的「必须能触发懒加载」）。
+                onLoadAround = { entryId -> vm.loadAround(entryId) },
+            )
+            // intent:I-5
+            // 「收起本轮」= bottom × start 浮动 pill（client-intent-r1 I-5；与 I-1 的顶部整条不同槽 ⇒ R2 独占）：
+            // 用户读到本轮**中间**时不必先翻到本轮两端。动作**原子三步**（INTENT.md §3.2）：
+            //   ① 取消在途的逐组补偿（整轮重排下逐组补偿无意义）；② 本轮**所有**过程组写折叠（复用
+            //   toggleGroup 的同一张表 expandedGroups + collapsedTurns ⇒ ProcessExpand 不会重开）；
+            //   ③ 一次性回锚（collapseRunLanding 只吃 index → scrollToItem，不 animate）。
+            if (showCollapseRun) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 12.dp, bottom = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = LocalPiColors.current.surfaceVariant,
+                ) {
+                    TextButton(
+                        onClick = {
+                            expandJob.value?.cancel()
+                            val turnKey = currentTurnKey ?: return@TextButton
+                            collapsedTurns[turnKey] = true
+                            runGroups.forEach { expandedGroups[it.key] = false }
+                            val range = runRange ?: return@TextButton
+                            val target = collapseRunLanding(
+                                turnFirstIndex = range.first,
+                                turnLastIndex = range.second,
+                                firstVisibleIndex = listState.firstVisibleItemIndex,
+                                visibleItemCount = listState.layoutInfo.visibleItemsInfo.size,
+                            ) ?: return@TextButton
+                            scope.launch { runCatching { listState.scrollToItem(target, 0) } }
+                        },
+                        modifier = Modifier.semantics { contentDescription = "收起本轮过程" },
+                    ) {
+                        Text("收起本轮", fontSize = 12.sp, color = LocalPiColors.current.primary)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -3049,6 +3117,7 @@ private fun ProcessItem(
             // 就是让条目底边下移 growth，所以「该补多少」有独立真源，不靠被钳位污染的组头位移。
             .onGloballyPositioned { onGroupHeight(it.size.height) },
     ) {
+        // intent:I-3（组内 content 级折叠：组头箭头 + 组尾「收起过程」，两处同一动作）
         Surface(
             color = c.surfaceVariant.copy(alpha = SURFACE_TINT_ALPHA),
             shape = RoundedCornerShape(12.dp),
@@ -3132,6 +3201,7 @@ private fun ProcessItem(
                     }
                 }
                 // 底部再给一个收起入口：读到底就不用往回翻（这就是「必须翻回顶部」的修复）
+                // intent:I-3
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -4887,6 +4957,7 @@ private fun DrawerContent(
                 mutableStateOf(false)
             }
             if (!hintDismissed) {
+                // intent:I-6（抽屉列表尾「加载更早/全部」，沿列表方向、非浮动）
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

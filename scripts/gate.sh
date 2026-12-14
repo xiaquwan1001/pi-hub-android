@@ -5,6 +5,7 @@
 # 断言只活在各自的门里（check-ui.sh / mobile-r13/gate.sh），这里只负责聚合与三态汇总：
 #   --fast（缺省）：bash .pi/plans/mobile-r3/check-ui.sh
 #                + bash .pi/plans/mobile-r13/gate.sh --lane all
+#                + node scripts/protocol-check.mjs（客户端协议自足；契约缺席 rc=77 ⇒ SKIP）
 #   --all：以上全部 + ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
 #
 # 为什么 77 不是绿：JAVA_HOME 未设 / ANDROID_HOME 缺失 / gradlew 不可执行时，编译单测这一步
@@ -26,7 +27,7 @@ case "${1:-}" in
   "" | --fast) MODE="fast" ;;
   --all) MODE="all" ;;
   -h | --help)
-    sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
   *)
@@ -87,6 +88,14 @@ echo "[android-gate] mode=$MODE repo=$REPO"
 
 run_gate "check-ui（mobile-r3/r6…r15 静态门）" bash .pi/plans/mobile-r3/check-ui.sh
 run_gate "mobile-r13 静态门" bash .pi/plans/mobile-r13/gate.sh --lane all
+
+# 协议自足（client-intent-r1 L1）：只看本仓的 lock/生成物/夹具，契约在场时再核三方。
+# 契约缺席时子门 rc=77 ⇒ 上面 run_gate 记 SKIP（不是 PASS）；CI 用 --require-contract 把 77 升红。
+if command -v node >/dev/null 2>&1; then
+  run_gate "protocol-check（lock / ProtocolGenerated.kt / 夹具 / 契约三方）" node scripts/protocol-check.mjs
+else
+  skip "protocol-check（node 不在 PATH：缺环境退 77 不是绿）"
+fi
 
 if [ "$MODE" = "all" ]; then
   step_gradle

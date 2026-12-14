@@ -5,6 +5,31 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.38.0 — 2026-12-14（versionCode 65）
+
+**意图抽象 `I-1`/`I-5` + 客户端协议自足判据**（client-intent-r1；用户 13:5x：「AI 展开工作状态中收起的意图」）
+
+- **`I-1` `↑ 最早` 上提到消息区之上的整条**（原为 `Alignment.BottomStart` 浮动 pill，与过程组尾部「收起过程」同角）：
+  `MessageList` 根改 `Column`，顶部一条占位条（`TopCenter` + `fillMaxWidth` + 12dp，不在 `LazyColumn` 里、不压内容）；
+  **可见性判据与置灰语义（`historyTruncated` / `oldestOverGateNote`）一字未改**。复核 P2-1：
+  `loadingHistory` 的顶中圈退到 `TopEnd`（否则与居中按钮同轴相叠）。
+- **`I-5` `收起本轮`（新的意图）**：AI 运行把过程组自动展开后，收起入口只有组头（本轮顶部）与组尾（本轮底部）
+  —— 读到中间必须先翻到一端。新增 `bottom × start` 浮动 pill「收起本轮」（与 `I-1` 不同槽，R2 独占），
+  可见性由纯函数 `collapseRunVisibility` 裁决（本轮存在展开态过程组；**不看 streaming**）；
+  点击动作**原子三步**：取消在途逐组补偿（`expandJob`）→ 本轮**所有**过程组写折叠（`collapsedTurns[turnKey]`
+  + `expandedGroups[key]=false`，与 `toggleGroup` 同一张表，后续新工具继承折叠）→ 一次性
+  `scrollToItem(collapseRunLanding(...), 0)` **回锚到本轮顶部或底部**（取离视口近的一侧，等距取底部；
+  整轮被视口包含取底部；只用 index 口径，不做像素/高度估算 —— 那是 `P2-3` 登记过的精度陷阱）。
+- **协议独立（客户端自足）**：新增零依赖 `scripts/protocol-check.mjs`（4 项：lock 自洽 / `ProtocolGenerated.kt` 头
+  sha+版本 / 夹具 sha+版本 / 契约在场时三方比对；取数顺序 `--contract` > `$PI_HUB_PROTOCOL_DIR` > `node_modules/pi-hub-protocol`
+  > 同级 `../pi-hub/protocol`，并打印 `source=arg|env|package|sibling`；退出码 0/1/77/2，`--require-contract` 时 77 升 1）。
+  接入 `scripts/gate.sh`（77 记 SKIP）与 CI（装 `pi-hub-protocol@^1.1.0` + `--require-contract`）；`docs/PROTOCOL-SYNC.md` 记升契约三步。
+- 判据：单测 **788 / 0 / 0 / 0**（`RunCollapseTest` 8 条：landing 5 + visibility 2 + 边界）；`check-ui.sh` **102 PASS**
+  （新 **#89** `I-1` 顶部整条、**#90** `I-5` 槽位/三步/回锚**实参**）；`protocol-check` 4/4 + `--selftest` 7 条；
+  `scripts/gate.sh --all` = `FAIL=0 SKIP=0`（含 assembleDebug）。阴性控制各自实测红：`BottomStart→TopStart` ⇒ #90 红；
+  逐组 `toggleGroup` ⇒ #90 红；landing 恒返底部 ⇒ 单测 3 条红；**回锚实参对调 ⇒ #90 红**（复核 P1-2 补的判据）；
+  `RunCollapseTest` 变异均字节级复原。复核：独立 reviewer **OK with notes**（P1=2/P2=4 已同轮修完）。
+
 ## v0.37.0 — 2026-12-14（versionCode 64）
 
 **工作区 prefs 按主机分域 + 反向校验**（dispatch-r11 lane H1，源自用户 11:30 截图第 4 条「双主机仍显示另一台的工作区」）

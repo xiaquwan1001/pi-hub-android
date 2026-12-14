@@ -60,6 +60,16 @@ jobs:
           path: out/app-debug.apk
           if-no-files-found: error
 
+      # 客户端协议自足（client-intent-r1 L1）：从 npm 装协议包，绿必须意味着 4 项判据真跑了。
+      # 不用同级 `../pi-hub` 仓（CI 里没有），也不许退化成 77 ⇒ `--require-contract`。
+      # 装的是**已发布包**，不是同级仓：本地 sibling 绿 ≠ registry 绿，契约一变就必须重发协议包。
+      - name: Protocol self-sufficiency (client-side)
+        run: |
+          set -euo pipefail
+          npm i --no-save --prefix "$RUNNER_TEMP/proto" pi-hub-protocol@^1.1.0
+          PI_HUB_PROTOCOL_DIR="$RUNNER_TEMP/proto/node_modules/pi-hub-protocol" \
+            node scripts/protocol-check.mjs --require-contract
+
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
