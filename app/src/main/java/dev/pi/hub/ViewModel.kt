@@ -5284,12 +5284,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // 后面还有 user 消息 → 从那条消息处分叉（保留本条回答）；
-        // 已经是最新一条 → clone 当前分支（“从这里继续”）。
+        // 已经是最新一条 → clone 当前分支（"从这里继续"）。
         val clone = index < 0 || nextUserIndex == null
+        // 分叉锚点（PLAN `fork-anchor-r1` §1）：`userIndex` 是「会话内全局第几条 user 消息」，而这里数的是
+        // **已载入窗口**里的下标——历史截断时两者不等（窗口靠前的提问会被数成 0 ⇒ 服务端取到会话第一条
+        // user 消息，用户报的「从第一次对话开头直接分叉」）。所以拿得到 `entryId` 就只发 `entryId`。
+        val nextUser = if (index >= 0) messages.drop(index + 1).firstOrNull { it.role == "user" } else null
+        val anchor = forkAnchorPlan(
+            hasEntryId = nextUser?.entryId?.isNotBlank() == true,
+            entryId = nextUser?.entryId,
+            historyTruncated = _state.value.historyTruncated,
+            userIndex = nextUserIndex,
+            clone = clone,
+        )
+        val (forkEntryId, forkUserIndex) = when (anchor) {
+            is ForkAnchor.ByEntryId -> anchor.entryId to null
+            is ForkAnchor.ByUserIndex -> null to anchor.userIndex
+            ForkAnchor.Clone -> null to null
+            ForkAnchor.RefuseHistoryTruncated -> {
+                _state.update { it.copy(error = FORK_ANCHOR_TRUNCATED_HINT) }
+                return
+            }
+            ForkAnchor.RefuseNoAnchor -> {
+                _state.update { it.copy(error = FORK_ANCHOR_MISSING_HINT) }
+                return
+            }
+        }
         _state.update { it.copy(statusText = "正在分叉…", error = null) }
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
-                runCatching { ensureApi().fork(id, null, nextUserIndex, clone) }
+                runCatching { ensureApi().fork(id, forkEntryId, forkUserIndex, clone = anchor is ForkAnchor.Clone) }
             }
             res.onSuccess { session ->
                 if (session == null) {
@@ -6060,6 +6084,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 /** 「编辑并发送」不能做时的提示：无 entryId 的老会话 / 正在生成中。 */
 internal const val EDIT_RESEND_NO_ENTRY_HINT = "这条消息不支持原地编辑（老会话没有 entryId）"
 internal const val EDIT_RESEND_STREAMING_HINT = "正在生成中，先停止再编辑发送"
+
+/**
+ * 「分叉」拿不到可信锚点时的提示（PLAN `fork-anchor-r1` §1：`userIndex` 只在历史完整时可信）。
+ *
+ * 为什么要拒绝而不是照旧发一个下标：截断历史里数出来的下标不是全局下标，服务端会据此取到
+ * **会话第一条** user 消息 ⇒ 用户看到的是一次「成功但落点错」的分叉（比报错更坏）。
+ */
+internal const val FORK_ANCHOR_TRUNCATED_HINT = "历史未完整加载，无法定位分叉点：先加载更早的历史（或从这条消息编辑发送）"
+internal const val FORK_ANCHOR_MISSING_HINT = "这一轮后面没有可作分叉锚点的提问"
 
 /**
  * r11 F1「编辑并发送」的三种去向：
