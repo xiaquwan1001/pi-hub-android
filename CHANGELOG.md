@@ -5,6 +5,27 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.35.0 — 2026-12-14（versionCode 62）
+
+**压缩前历史 / 被放弃分支可见（`/v1/sessions/:id/entries`）+ 消费 `session_deleted`**（dispatch-r8 lane A2）
+
+- **接 `/entries`**：`Api.kt#entries(id, since, limit)` → `{entries,leafId,nextSince}`；`409 stale_cursor`
+  **只归零重拉一次**（`Entries.kt#staleCursorPlan` + `STALE_CURSOR_MAX_RELOADS = 1`），再失效原样抛给调用方提示；
+  非 live 会话服务端诚实回空集（**不 spawn**），客户端也照实置空、不重试。
+- **只读入口**（父会话授权的最小 UI 改动，`Ui.kt` +97/-0、3 个 hunk）：会话长按菜单新增「压缩前历史」一项，
+  打开一个只读 Dialog（`LazyColumn` 列条目：类型标签 + 摘要/文本，空态与非 live 均有诚实空态）；打开拉一次、
+  `nextSince` 允许续页，**无轮询、无写操作**，主聊天窗口/刻度/滚动/输入栏/SSE 一概未动。
+- **消费 `session_deleted` 帧**：收到后摘行 + 刷新抽屉；若正打开着它 ⇒ 提示「这个会话已被删除」并回空视图
+  （不重连、不弹错误）。
+- 判据：`:app:testDebugUnitTest` **763 / 0 / 0 / 0**（`EntriesTest` 9、`SessionDeletedTest` 4）；`check-ui.sh`
+  **98 PASS**（新增 #84 `/entries` 接线与 stale 只重拉一次、#85 `session_deleted` 分支、#86 长按菜单 + 只读 Dialog），
+  `fails=0 skips=0`；`scripts/gate.sh --fast` `FAIL=0 SKIP=0`。阴性控制三组实测必红（删菜单行 / 删帧分支 /
+  `STALE_CURSOR_MAX_RELOADS=2`）。
+- 协议：`session-entries.clients` 与事件 `session_deleted.clients` 补 `android`（服务端 v0.45.0 同批）；
+  `ProtocolGenerated.kt` 与夹具已重生。
+- 已知局限（已记账）：`session_deleted` 帧若不属于当前打开的会话，会被 `applyEvent` 的 `currentId != id` 早退吞掉，
+  靠 20 s 列表刷新兜底。
+
 ## v0.34.0 — 2026-12-14（versionCode 61）
 
 **流结束语义：`closed` 帧 + `GET /v1/sessions/:id/state` 兜底**（dispatch-r7 lane A1）

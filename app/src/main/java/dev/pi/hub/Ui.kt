@@ -1299,6 +1299,14 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     if (st.showUsage) {
         UsageDialog(st) { vm.hideUsage() }
     }
+    // dispatch-r8 A2：「压缩前历史」（原始条目 / 被放弃分支）只读视图 —— 只在打开时拉一次。
+    st.sessionEntries?.let { entries ->
+        SessionEntriesDialog(
+            view = entries,
+            onLoadMore = { vm.loadMoreSessionEntries() },
+            onDismiss = { vm.closeSessionEntries() },
+        )
+    }
     if (showAddWorkspace) {
         AddWorkspaceDialog(
             st = st,
@@ -1327,6 +1335,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 SheetAction("分享") { vm.shareSession(target.item.id) },
                 SheetAction("删除") { deleteTarget = target.item },
                 SheetAction("压缩上下文") { vm.compactSession(target.item.id) },
+                // dispatch-r8 A2：`/history` 只给当前分支；压缩前历史与被放弃分支在这条只读视图里。
+                SheetAction("压缩前历史") { vm.openSessionEntries(target.item.id) },
                 SheetAction("多选（选择会话）") {
                     vm.startSessionSelection(target.item.id)
                 },
@@ -5463,6 +5473,93 @@ private fun StatRow(label: String, value: String) {
             modifier = Modifier.weight(1f),
             textAlign = androidx.compose.ui.text.style.TextAlign.End,
         )
+    }
+}
+
+/**
+ * 「压缩前历史」只读视图（dispatch-r8 A2）：`GET /v1/sessions/:id/entries` 的原始条目列表，
+ * 含被压缩掉的与被放弃的分支（`/history` 看不到的那些）。
+ *
+ * **只读**：不发 prompt、不改会话、不写任何东西；也不碰主聊天窗口/刻度（那份状态在 `messages` 里）。
+ * 只在打开时拉一次（`sessionEntries.loading`），后续靠用户点「加载后续条目」用 `nextSince` 续一页 ——
+ * 这里没有任何定时器/轮询。
+ */
+@Composable
+private fun SessionEntriesDialog(
+    view: SessionEntriesView,
+    onLoadMore: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = c.surface,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "压缩前历史",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.onBackground,
+                        )
+                        Text(
+                            "原始条目 ${view.entries.size} 条 · 只读（含压缩前与被放弃分支）",
+                            fontSize = 11.sp,
+                            color = c.secondary,
+                        )
+                    }
+                    TextButton(onClick = onDismiss) { Text("关闭", color = c.primary) }
+                }
+                when {
+                    view.error != null -> Text(
+                        view.error,
+                        fontSize = 13.sp,
+                        color = c.danger,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                    view.loading -> Box(
+                        Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator(Modifier.size(22.dp), color = c.primary, strokeWidth = 2.dp) }
+                    view.entries.isEmpty() -> Text(
+                        "没有可显示的原始条目：非 live 会话服务端诚实回空集（不 spawn），新会话本来也没有。",
+                        fontSize = 13.sp,
+                        color = c.secondary,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                    // 不给 key：只读、append-only 的列表（不重排、不删项、无每项状态），
+                    // 而 entry id 不属于 .pi/plans/ui-r2/check-lazy-keys.sh 的命名空间白名单。
+                    else -> LazyColumn(Modifier.weight(1f, fill = false)) {
+                        items(view.entries) { entry ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                Text(
+                                    entryTypeLabel(entry.type),
+                                    fontSize = 10.sp,
+                                    color = c.primary,
+                                )
+                                Text(
+                                    entry.preview.ifBlank { entry.id },
+                                    fontSize = 13.sp,
+                                    color = c.onBackground,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            HorizontalDivider(color = c.outline)
+                        }
+                    }
+                }
+                if (view.nextSince != null && !view.loading) {
+                    TextButton(onClick = onLoadMore, enabled = !view.loadingMore) {
+                        Text(if (view.loadingMore) "加载中…" else "加载后续条目", color = c.primary)
+                    }
+                }
+            }
+        }
     }
 }
 

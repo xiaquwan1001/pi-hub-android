@@ -92,6 +92,15 @@
 #   VerifyDeleted 改成直接 Deleted（去掉 /state 复核）⇒ #82 复核断言 + #83 纯函数断言 + StreamEndTest
 #   「closed deleted 先复核再定案」用例红。
 #   = 95 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 83。
+# dispatch-r8 lane A2 的 #84/#85/#86（PLAN dispatch-r8 §2 A2，`GET /v1/sessions/:id/entries` + `session_deleted`）：
+#   #84 Api 有真 `/v1/sessions/$id/entries` 调用点 + `409 stale_cursor` **只归零重拉一次**（Entries.kt 纯函数
+#   + EntriesTest）；#85 SSE `when (type)` 有 `session_deleted` 分支（摘行 + 刷新抽屉 + 正打开着回空视图 +
+#   文案复用 STREAM_END_TEXT_DELETED + 不重连/不弹错误）；#86 长会话可见的只读入口（抽屉会话长按
+#   「压缩前历史」+ 只读 Dialog，不出现 send/prompt/轮询）+ 两个新测试类在册。
+#   阴性控制（实测见 dispatch-r8/A2.md）：a) 删掉 Ui.kt 的 `SheetAction("压缩前历史")` ⇒ #86 红；
+#   b) 删掉 `"session_deleted" -> onSessionDeleted(e)` ⇒ #85 红；c) `STALE_CURSOR_MAX_RELOADS` 改 2 ⇒
+#   #84 红 + EntriesTest「stale_cursor 只归零重拉一次 / withStaleCursorRetry 只发两次就放弃」红。
+#   = 98 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 86。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -2956,6 +2965,142 @@ if [ -z "$missing" ]; then
   pass "#83 流结束裁决纯函数 + 摘行 + 单测在册（StreamEnd.kt / StreamEndTest $n_se83 条，closed 与 EOF 都不误重连）"
 else
   fail "#83 流结束裁决缺:$missing"
+fi
+
+# ---------- #84 dispatch-r8 lane A2：Api 有 /entries 调用点 + 409 stale_cursor 只归零重拉一次 ----------
+#     契约（pi-hub/docs/PROTOCOL.md:164）：`GET /v1/sessions/:id/entries?since=&limit=` →
+#     `{entries,leafId,nextSince}`；`since` 是 entry id 持久游标；游标对不上 → `409 {code:"stale_cursor"}`
+#     ⇒ 归零（since=null）**重拉一次**，再失效就放弃并提示（不循环、不轮询）；非 live 诚实回空集不 spawn。
+#     谓词：Api.entries 走 withStaleCursorRetry；staleCursorPlan 的上限常量 = 1；EntriesTest 在册。
+#     阴性控制（实测见 dispatch-r8/A2.md）：c) STALE_CURSOR_MAX_RELOADS 改 2 ⇒ 本判据 + EntriesTest
+#     「stale_cursor 只归零重拉一次」「withStaleCursorRetry 只发两次就放弃」红。
+ENTRIES_KT84="$REPO/app/src/main/java/dev/pi/hub/Entries.kt"
+ENTRIES_TEST84="$HUB_TESTS/EntriesTest.kt"
+ENTRIES_API84=$(awk '/fun entries\(id: String, since: String\? = null, limit: Int = ENTRIES_LIMIT_NONE\)/{b=1} b{print} b && /^        withStaleCursorRetry/{n++} n && /^    }$/{exit}' "$API" 2>/dev/null)
+missing=""
+[ -f "$ENTRIES_KT84" ] || missing="$missing 缺 Entries.kt"
+for f in 'internal fun mergeEntries(prev: SessionEntriesPage, page: SessionEntriesPage): SessionEntriesPage' \
+         'internal fun staleCursorPlan(attempts: Int, stale: Boolean): StaleCursorAction' \
+         'internal fun <T> withStaleCursorRetry(since: String?, fetch: (String?) -> T): T' \
+         'internal fun isStaleCursor(err: Throwable): Boolean' \
+         'internal const val STALE_CURSOR_MAX_RELOADS = 1' \
+         'internal fun entryTypeLabel(type: String): String' \
+         'data class SessionEntry(' 'data class SessionEntriesPage(' 'data class SessionEntriesView('; do
+  grep -qF "$f" "$ENTRIES_KT84" 2>/dev/null || missing="$missing Entries.kt 缺 $f"
+done
+grep -qF 'if (stale && attempts < STALE_CURSOR_MAX_RELOADS) StaleCursorAction.ReloadFromScratch' "$ENTRIES_KT84" 2>/dev/null ||
+  missing="$missing staleCursorPlan 没把重拉上限定成一次（staleCursorPlan 形状变了）"
+for n in 'staleCursorPlan(attempts, isStaleCursor(err)) == StaleCursorAction.GiveUp' 'attempts++' 'cursor = null'; do
+  grep -qF "$n" "$ENTRIES_KT84" 2>/dev/null || missing="$missing withStaleCursorRetry 缺 $n（归零重拉没接线）"
+done
+[ -n "$ENTRIES_API84" ] || missing="$missing 抽不到 Api.entries"
+grep -qF 'withStaleCursorRetry(since)' <<< "$ENTRIES_API84" || missing="$missing Api.entries 没走 withStaleCursorRetry（409 stale_cursor 不会归零重拉）"
+grep -qF '"/v1/sessions/$id/entries$suffix"' <<< "$ENTRIES_API84" ||
+  grep -qF '/v1/sessions/$id/entries' <<< "$ENTRIES_API84" ||
+  missing="$missing Api 没有 /v1/sessions/\$id/entries 调用点"
+ENTRIES_ONCE84=$(awk '/private fun entriesOnce\(id: String, since: String\?, limit: Int\)/{b=1} b{print} b && /^    }$/{exit}' "$API" 2>/dev/null)
+[ -n "$ENTRIES_ONCE84" ] || missing="$missing 抽不到 Api.entriesOnce"
+grep -qF '/v1/sessions/$id/entries' <<< "$ENTRIES_ONCE84" || missing="$missing entriesOnce 没打 /entries"
+n_exec84=$(grep -cF 'execute(' <<< "$ENTRIES_ONCE84")
+[ "${n_exec84:-0}" -eq 1 ] || missing="$missing Api.entriesOnce 的 execute( 出现 $n_exec84 次（一次读取只发一次请求）"
+for n in 'while (' 'delay(' 'repeat(' 'ScheduledExecutor'; do
+  grep -qF "$n" <<< "$ENTRIES_ONCE84" && missing="$missing entriesOnce 里出现 $n（读原始条目不许轮询/重试循环）"
+done
+grep -qF 'optJSONArray("entries")' <<< "$ENTRIES_ONCE84" || missing="$missing entriesOnce 没读 entries 数组"
+grep -qF 'optStringOrNull("nextSince")' <<< "$ENTRIES_ONCE84" || missing="$missing entriesOnce 没读 nextSince（游标无处落地）"
+grep -qF 'sessionEntryOf(o)' <<< "$ENTRIES_ONCE84" || missing="$missing entriesOnce 没走 sessionEntryOf 解析"
+for a in 'merge 追加新条目并推进 nextSince' '同 entryId 就地覆盖不重复追加' '同一页合并两次结果不变' \
+         '非 live 空集不丢条目也不推进游标' 'stale_cursor 只归零重拉一次' \
+         'withStaleCursorRetry 只发两次就放弃' '非游标错误一次都不重拉' '正常路径只发一次' '条目类型标签口径固定'; do
+  grep -qF "$a" "$ENTRIES_TEST84" 2>/dev/null || missing="$missing EntriesTest 缺「$a」用例"
+done
+n_entries84=0
+[ -f "$ENTRIES_TEST84" ] && n_entries84=$(grep -c '@Test' "$ENTRIES_TEST84")
+[ "${n_entries84:-0}" -ge 9 ] || missing="$missing EntriesTest @Test=$n_entries84<9"
+if [ -z "$missing" ]; then
+  pass "#84 Api 有 /v1/sessions/:id/entries 调用点（stale_cursor 只归零重拉一次，EntriesTest $n_entries84 条）"
+else
+  fail "#84 /entries 接线缺:$missing"
+fi
+
+# ---------- #85 dispatch-r8 lane A2：SSE `when (type)` 有 session_deleted 分支 ----------
+#     帧形状（PLAN dispatch-r7 §2.1 冻结）：`{"type":"session_deleted","id":"<会话 id>","reason":"delete"}`。
+#     行为：摘行 + 提示（文案复用 STREAM_END_TEXT_DELETED，INFO 不弹错误）；正打开着它 ⇒ 回空视图；
+#     **不**重连、**不**轮询、不碰别的会话的流。
+#     阴性控制（实测见 dispatch-r8/A2.md）：b) 删掉 `"session_deleted" -> onSessionDeleted(e)` ⇒ 本判据红。
+DELETED_FN85=$(awk '/private fun onSessionDeleted\(e: JSONObject\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+DELETED_ROW85=$(awk '/private fun dropDeletedSessionRow\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+missing=""
+grep -qF '"session_deleted" -> onSessionDeleted(e)' <<< "$APPLY_EVENT81" ||
+  missing="$missing applyEvent 的 when(type) 没有 session_deleted 分支（帧被静默丢弃）"
+[ -n "$DELETED_FN85" ] || missing="$missing 抽不到 VM.onSessionDeleted 函数体"
+grep -qF 'deletedFrameSessionId(e.optString("id"))' <<< "$DELETED_FN85" || missing="$missing onSessionDeleted 没校验帧 id（空 id 必须不动手）"
+grep -qF 'sseSession?.takeIf { it.id == id }' <<< "$DELETED_FN85" || missing="$missing onSessionDeleted 没判「删的是不是本流所在会话」"
+grep -qF 'dropDeletedSession(stream, id)' <<< "$DELETED_FN85" || missing="$missing 正打开的会话被删没走 dropDeletedSession（不回空视图）"
+grep -qF 'dropDeletedSessionRow(id)' <<< "$DELETED_FN85" || missing="$missing 非当前会话被删没走 dropDeletedSessionRow（抽屉不摘行）"
+for n in 'startSse(' 'delay(' 'while (' 'repeat(' 'refreshSessions(' 'ScheduledExecutor' 'Timer('; do
+  grep -qF "$n" <<< "$DELETED_FN85" && missing="$missing onSessionDeleted 里出现 $n（收到删除帧不许重连/轮询）"
+done
+[ -n "$DELETED_ROW85" ] || missing="$missing 抽不到 VM.dropDeletedSessionRow 函数体"
+for n in 'removeSessionRow(st.sessions, id)' 'insertNewSessions(st.sessionOrder, orderEntries(next))' \
+         'sessionsTotal = (st.sessionsTotal - 1).coerceAtLeast(0)' 'STREAM_END_TEXT_DELETED' 'BannerLevel.INFO'; do
+  grep -qF "$n" <<< "$DELETED_ROW85" || missing="$missing dropDeletedSessionRow 缺 $n"
+done
+grep -qF 'BannerLevel.ERROR' <<< "$DELETED_ROW85" && missing="$missing 收到删除帧弹了 ERROR 横幅（§2.1 要求 INFO 不弹错误）"
+grep -qF 'internal fun deletedFrameSessionId(id: String?): String?' "$REPO/app/src/main/java/dev/pi/hub/StreamEnd.kt" 2>/dev/null ||
+  missing="$missing StreamEnd.kt 缺 deletedFrameSessionId（帧 id 口径没有可测的出口）"
+DELETED_TEST85="$HUB_TESTS/SessionDeletedTest.kt"
+for a in 'session_deleted 帧缺 id 不动手' 'session_deleted 命中摘行' 'session_deleted 不命中返回同一实例' '已删除文案与流结束路径同一份'; do
+  grep -qF "$a" "$DELETED_TEST85" 2>/dev/null || missing="$missing SessionDeletedTest 缺「$a」用例"
+done
+n_del85=0
+[ -f "$DELETED_TEST85" ] && n_del85=$(grep -c '@Test' "$DELETED_TEST85")
+[ "${n_del85:-0}" -ge 4 ] || missing="$missing SessionDeletedTest @Test=$n_del85<4"
+if [ -z "$missing" ]; then
+  pass "#85 SSE session_deleted 分支（摘行 + 抽屉刷新 + 正打开着回空视图，INFO 文案复用、不重连；StreamEndTest 之外另有 SessionDeletedTest $n_del85 条）"
+else
+  fail "#85 session_deleted 消费缺:$missing"
+fi
+
+# ---------- #86 dispatch-r8 lane A2：长会话可见的「压缩前历史」只读入口 ----------
+#     口径（PLAN §2 A2 第 3 条 + 父会话 2026-12-14 授权）：抽屉会话长按菜单一行「压缩前历史」+
+#     一个只读 Dialog（LazyColumn 展示原始条目，含加载/空/错误态）；**只读**、打开时才拉一次、
+#     `nextSince` 续页靠用户点按钮，**不**开轮询/定时器、不碰主聊天窗口与刻度。
+#     阴性控制（实测见 dispatch-r8/A2.md）：a) 删掉 `SheetAction("压缩前历史")` 那一行 ⇒ 本判据红。
+ENTRIES_DLG86=$(awk '/^private fun SessionEntriesDialog\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+ENTRIES_OPEN86=$(awk '/fun openSessionEntries\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+ENTRIES_MORE86=$(awk '/fun loadMoreSessionEntries\(\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+missing=""
+grep -qF 'SheetAction("压缩前历史") { vm.openSessionEntries(target.item.id) }' "$UI_MAIN" ||
+  missing="$missing 会话长按菜单没有「压缩前历史」入口"
+grep -qF 'st.sessionEntries?.let { entries ->' "$UI_MAIN" || missing="$missing MainScreen 没挂只读 Dialog（有状态但没入口=死代码）"
+grep -qF 'SessionEntriesDialog(' "$UI_MAIN" || missing="$missing MainScreen 没渲染 SessionEntriesDialog"
+grep -qF 'onLoadMore = { vm.loadMoreSessionEntries() }' "$UI_MAIN" || missing="$missing Dialog 没接「加载后续条目」（nextSince 无处用）"
+grep -qF 'onDismiss = { vm.closeSessionEntries() }' "$UI_MAIN" || missing="$missing Dialog 没接关闭"
+[ -n "$ENTRIES_DLG86" ] || missing="$missing 抽不到 Ui.SessionEntriesDialog 函数体"
+grep -qF 'LazyColumn(' <<< "$ENTRIES_DLG86" || missing="$missing Dialog 没有列表（原始条目无处展示）"
+grep -qF 'view.loading' <<< "$ENTRIES_DLG86" || missing="$missing Dialog 没有加载态"
+grep -qF 'view.error != null' <<< "$ENTRIES_DLG86" || missing="$missing Dialog 没有错误态"
+grep -qF 'view.entries.isEmpty()' <<< "$ENTRIES_DLG86" || missing="$missing Dialog 没有空态"
+for n in 'prompt(' 'send(' 'abort(' 'startSse(' 'LaunchedEffect(' 'delay(' 'ScheduledExecutor' 'vm.'; do
+  grep -qF "$n" <<< "$ENTRIES_DLG86" && missing="$missing 只读 Dialog 里出现 $n（不许写操作/轮询）"
+done
+[ -n "$ENTRIES_OPEN86" ] || missing="$missing 抽不到 VM.openSessionEntries"
+grep -qF 'ensureApi().entries' "$VM" || missing="$missing VM 没有调 Api.entries（数据层没接）"
+grep -qF 'loadEntriesPage(id, since = null)' <<< "$ENTRIES_OPEN86" || missing="$missing openSessionEntries 没拉首屏"
+n_open86=$(grep -cF 'loadEntriesPage(' <<< "$ENTRIES_OPEN86")
+[ "${n_open86:-0}" -eq 1 ] || missing="$missing openSessionEntries 里 loadEntriesPage 出现 $n_open86 次（打开只许拉一次）"
+[ -n "$ENTRIES_MORE86" ] || missing="$missing 抽不到 VM.loadMoreSessionEntries"
+grep -qF 'val cursor = view.nextSince ?: return' <<< "$ENTRIES_MORE86" || missing="$missing 续页没吃 nextSince"
+grep -qF 'loadEntriesPage(view.sessionId, since = cursor)' <<< "$ENTRIES_MORE86" || missing="$missing 续页没带游标"
+for n in 'while (' 'delay(' 'repeat(' 'startSse('; do
+  grep -qF "$n" <<< "$ENTRIES_MORE86" && missing="$missing loadMoreSessionEntries 里出现 $n（续页不许轮询/重连）"
+done
+grep -qF 'mergeEntries(' "$VM" || missing="$missing VM 没用 mergeEntries 合并（同 entryId 覆盖没接线）"
+if [ -z "$missing" ]; then
+  pass "#86 长会话可见的「压缩前历史」只读入口（长按菜单 + 只读 Dialog，打开拉一次 / nextSince 续页，不写不轮询）"
+else
+  fail "#86 压缩前历史入口缺:$missing"
 fi
 
 rm -f "$UI_ALL"

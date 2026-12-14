@@ -1192,6 +1192,38 @@ class HubApi(@Volatile var cfg: HubConfig) {
         val truncated: Boolean = false,
     )
 
+    /**
+     * `GET /v1/sessions/:id/entries?since=&limit=`（dispatch-r8 A2）：**原始条目**，含压缩前历史与
+     * 被放弃分支（`/history` 只给当前分支的可见消息）。
+     *
+     * `since` = 上次的 `nextSince`（entry id 是持久游标）；`limit` 缺省 [ENTRIES_LIMIT_NONE] = 不传
+     * （服务端不截断 —— 压缩前历史在最前面，取尾部 N 条正好切掉它）。
+     * `409 stale_cursor` ⇒ [withStaleCursorRetry] 归零重拉**一次**，再失效就原样抛给调用方提示。
+     * 非 live 会话服务端诚实回空集（**不 spawn**）：这里照实返回空页，不重试、不 spawn。
+     */
+    fun entries(id: String, since: String? = null, limit: Int = ENTRIES_LIMIT_NONE): SessionEntriesPage =
+        withStaleCursorRetry(since) { cursor -> entriesOnce(id, cursor, limit) }
+
+    private fun entriesOnce(id: String, since: String?, limit: Int): SessionEntriesPage {
+        val q = buildList {
+            if (!since.isNullOrBlank()) add("since=" + URLEncoder.encode(since, "UTF-8"))
+            if (limit > 0) add("limit=$limit")
+        }
+        val suffix = if (q.isEmpty()) "" else "?" + q.joinToString("&")
+        val obj = execute(req("/v1/sessions/$id/entries" + suffix))
+        val arr = obj.optJSONArray("entries") ?: JSONArray()
+        val list = ArrayList<SessionEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            sessionEntryOf(o)?.let { list += it }
+        }
+        return SessionEntriesPage(
+            entries = list,
+            leafId = obj.optStringOrNull("leafId"),
+            nextSince = obj.optStringOrNull("nextSince"),
+        )
+    }
+
     /** 解析历史（实现在文件末尾的顶层函数里，读缓存时不需要 API 实例）。 */
     private fun parseHistoryMessages(raw: List<String>, keyStart: Long): List<ChatMessage> =
         dev.pi.hub.parseHistoryMessages(raw, keyStart)
@@ -1970,6 +2002,39 @@ private fun parseLineage(o: JSONObject?): SessionLineage? {
     )
     return lineage.takeIf { !it.isEmpty }
 }
+
+/**
+ * `get_entries` 的一条 → [SessionEntry]（dispatch-r8 A2）。没有 `id` 的记录**跳过**（游标要靠它，
+ * 服务端也不可能给出无 id 的条目），预览只做字段投影（正文首行 ≤60 字 + `…`）。
+ */
+internal fun sessionEntryOf(o: JSONObject): SessionEntry? {
+    val id = o.optString("id").takeIf { it.isNotBlank() } ?: return null
+    return SessionEntry(
+        id = id,
+        type = o.optString("type").ifBlank { "entry" },
+        preview = entryTextPreview(o),
+        raw = o.toString(),
+    )
+}
+
+/**
+ * 条目的一行摘要：`message.content` 的文本块（字符串或 `[{type:"text",text}]`）首行；
+ * 压缩摘要 / 被放弃分支摘要取 `summary` 字段；都没有 ⇒ 空串（列表只显示类型标签，不编内容）。
+ */
+private fun entryTextPreview(o: JSONObject): String {
+    val text = when (val content = o.optJSONObject("message")?.opt("content")) {
+        is String -> content
+        is JSONArray -> (0 until content.length()).mapNotNull { i ->
+            content.optJSONObject(i)?.takeIf { it.optString("type") == "text" }?.optString("text")
+        }.joinToString(" ")
+        else -> o.optString("summary")
+    }
+    val line = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return ""
+    return if (line.length > ENTRY_PREVIEW_MAX) line.take(ENTRY_PREVIEW_MAX) + "…" else line
+}
+
+/** 预览单行上限（字）：超出截断加 `…`，只读列表一行放得下。 */
+internal const val ENTRY_PREVIEW_MAX = 60
 
 /**
  * `/v1/sessions` 与 `session_added` 广播里的一行会话（形状相同，[SessionItem.lineage] 一起解析）。

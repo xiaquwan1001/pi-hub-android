@@ -202,6 +202,12 @@ data class UiState(
     val scrollToOldestTick: Int = 0,
     /** 当前列表来自本地缓存（还没等网络回来）：界面上不转圈，只标一行「本地缓存」。 */
     val historyFromCache: Boolean = false,
+    /**
+     * 「压缩前历史」只读视图（dispatch-r8 A2）：非 null = 对话框开着。打开时拉**一次**
+     * `GET /v1/sessions/:id/entries`，之后只在用户点「加载后续条目」时用 `nextSince` 续一页。
+     * **没有**轮询/定时器，也不碰主聊天的窗口、刻度与滚动位置。
+     */
+    val sessionEntries: SessionEntriesView? = null,
     /** 会话历史本地缓存开关 + 保留天数（0 = 不自动清理）。 */
     val cacheEnabled: Boolean = true,
     val cacheRetentionDays: Int = 7,
@@ -2927,6 +2933,81 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /* --------------------------- 压缩前历史（原始条目，只读） --------------------------- */
+
+    /**
+     * 打开「压缩前历史」只读视图（dispatch-r8 A2）：`GET /v1/sessions/:id/entries`，**只在打开时拉一次**。
+     *
+     * 为什么要这条路由：`/history` 只给当前分支的可见消息，被压缩掉的与被放弃的分支只有 `get_entries`
+     * 看得到（`pi-hub/docs/PROTOCOL.md:164`）。本函数**不**改 `messages` / `historyTruncated` / 刻度语义，
+     * 也不碰 SSE：主聊天那条流完全不受影响。
+     */
+    fun openSessionEntries(id: String) {
+        if (id.isBlank()) return
+        _state.update { it.copy(sessionEntries = SessionEntriesView(sessionId = id, loading = true)) }
+        loadEntriesPage(id, since = null)
+    }
+
+    /** 「加载后续条目」：用上一页的 `nextSince` 续一页（entry id 是持久游标）；没有游标就不再请求。 */
+    fun loadMoreSessionEntries() {
+        val view = _state.value.sessionEntries ?: return
+        if (view.loading || view.loadingMore) return
+        val cursor = view.nextSince ?: return
+        _state.update { it.copy(sessionEntries = view.copy(loadingMore = true)) }
+        loadEntriesPage(view.sessionId, since = cursor)
+    }
+
+    fun closeSessionEntries() {
+        _state.update { it.copy(sessionEntries = null) }
+    }
+
+    /** 一次 `entries` 读（IO 上）：归零重拉一次的口径在 [HubApi.entries] → [withStaleCursorRetry] 里。 */
+    private fun loadEntriesPage(id: String, since: String?) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().entries(id, since) }
+            }
+            _state.update { st ->
+                // 视图关了/换了会话：迟到回包整份丢弃（但它自己那份 loading 已经随视图一起没了）。
+                val view = st.sessionEntries?.takeIf { it.sessionId == id } ?: return@update st
+                result.fold(
+                    onSuccess = { page ->
+                        val merged = mergeEntries(
+                            SessionEntriesPage(view.entries, view.leafId, view.nextSince),
+                            page,
+                        )
+                        st.copy(
+                            sessionEntries = view.copy(
+                                entries = merged.entries,
+                                leafId = merged.leafId,
+                                nextSince = merged.nextSince,
+                                loading = false,
+                                loadingMore = false,
+                                error = null,
+                            )
+                        )
+                    },
+                    onFailure = { err ->
+                        st.copy(
+                            sessionEntries = view.copy(
+                                loading = false,
+                                loadingMore = false,
+                                error = entriesErrorText(err),
+                            )
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    /** 读原始条目失败的提示：游标失效**只归零重拉一次**（重拉仍失败才到这里）；404 = 会话被删。 */
+    private fun entriesErrorText(err: Throwable): String = when {
+        isStaleCursor(err) -> "这段历史又变了（游标连续失效两次），重开这个视图即可"
+        (err as? HubHttpException)?.code == 404 -> "会话已不存在（可能刚被删除）"
+        else -> "拉取原始条目失败：${err.message ?: "未知错误"}"
+    }
+
     /* --------------------------- 会话本地缓存 --------------------------- */
 
     /** 写缓存（开关关掉就什么都不做）；IO 上写，写完刷新用量。附件索引一并写。 */
@@ -3257,6 +3338,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val next = removeSessionRow(st.sessions, id)
             if (next === st.sessions) {
                 st.copy(warnBanner = STREAM_END_TEXT_DELETED, warnLevel = BannerLevel.INFO)
+            } else {
+                st.copy(
+                    sessions = next,
+                    // 顺序表也吃「集合变化」：消失的 id 由 insertNewSessions 连带 ranks 一起摘掉。
+                    sessionOrder = insertNewSessions(st.sessionOrder, orderEntries(next)),
+                    sessionsTotal = (st.sessionsTotal - 1).coerceAtLeast(0),
+                    recentlyAdded = st.recentlyAdded - id,
+                    warnBanner = STREAM_END_TEXT_DELETED,
+                    warnLevel = BannerLevel.INFO,
+                )
+            }
+        }
+    }
+
+    /**
+     * SSE `session_deleted`（PLAN dispatch-r7 §2.1，dispatch-r8 A2 消费）：别的客户端真删了会话。
+     *
+     * 两条路径，都**不**重连、**不**弹错误：
+     *   - 删的正是本流所在会话（`sseSession` 命中）⇒ 走 [dropDeletedSession]：摘行 + 回空视图 + 收流；
+     *   - 删的是别的一条（本流是另一会话）⇒ [dropDeletedSessionRow]：只摘行，不碰当前流与消息。
+     */
+    private fun onSessionDeleted(e: JSONObject) {
+        val id = deletedFrameSessionId(e.optString("id")) ?: return
+        val stream = sseSession?.takeIf { it.id == id }
+        if (stream != null) dropDeletedSession(stream, id) else dropDeletedSessionRow(id)
+    }
+
+    /**
+     * `session_deleted` 里「删的不是当前会话」的那一半：只摘行 + 一次性 INFO 提示。
+     *
+     * 与 [dropDeletedSession] 共用同一份文案常量 [STREAM_END_TEXT_DELETED]；区别只在**不**碰流、
+     * **不**调 [newChat]（别的会话被删，当前会话照旧），行不在列表里就什么都不改（不出无关提示）。
+     */
+    private fun dropDeletedSessionRow(id: String) {
+        _state.update { st ->
+            val next = removeSessionRow(st.sessions, id)
+            if (next === st.sessions) {
+                st
             } else {
                 st.copy(
                     sessions = next,
@@ -4764,6 +4883,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 服务端说这条会话结束了（停/删/回收）：它**不关流**，必须自己收；
             // 文案与摘行由 StreamEnd.kt 的纯函数定（PLAN dispatch-r7 §2.2）。
             "closed" -> onSessionClosed(session, e.optString("reason"))
+
+            // 另一个客户端真删了一条会话（PLAN dispatch-r7 §2.1 / dispatch-r8 A2）：摘行 + 一次性
+            // INFO 提示；删的正是当前会话 ⇒ 回空视图。**不**重连、**不**弹错误横幅。
+            "session_deleted" -> onSessionDeleted(e)
 
             // 扩展 UI 对话框：进队列，一次只显示最上面一条
             "ui_request" -> enqueueUiRequest(e)

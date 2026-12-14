@@ -103,3 +103,10 @@ internal fun streamEndProbeDecision(probe: SessionStateProbe): StreamEndAction =
  */
 internal fun removeSessionRow(sessions: List<SessionItem>, id: String): List<SessionItem> =
     if (sessions.none { it.id == id }) sessions else sessions.filterNot { it.id == id }
+
+/**
+ * SSE `session_deleted` 帧要摘的会话 id（`{"type":"session_deleted","id":"…"}`，PLAN dispatch-r7 §2.1）。
+ *
+ * 缺字段/空串 ⇒ null（调用方直接返回）：宁可少摘一行，也不能拿空 id 去摘。
+ */
+internal fun deletedFrameSessionId(id: String?): String? = id?.trim()?.takeIf { it.isNotEmpty() }
