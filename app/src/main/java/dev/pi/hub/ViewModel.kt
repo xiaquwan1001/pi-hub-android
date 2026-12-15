@@ -2122,6 +2122,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(error = null) }
     }
 
+    /**
+     * 抽屉「刷新会话列表」按钮（android-jump-refresh-r1 F4）：一次刷新同时拉服务端工作区与会话。
+     * 先 workspaces 再 sessions：`refreshSessions(force = true)` 内部也会发一次非 force 的
+     * `refreshServerWorkspaces()`，此时 60 s 节流刚被这里刷新 ⇒ 立刻早退，不会再打一次接口。
+     * 不改 `refreshSessions` 既有节流 / 世代校验 / 排序语义。
+     */
+    fun refreshDrawer(force: Boolean = true) {
+        refreshServerWorkspaces(force = force)
+        refreshSessions(force = force)
+    }
+
     fun refreshSessions(force: Boolean = false, quiet: Boolean = false) {
         if (!prefs.hasConfig()) return
         // 多个触发点（prompt / settled / 打开会话 / 建工作区…）会短时间连着来；

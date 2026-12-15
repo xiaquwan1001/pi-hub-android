@@ -131,6 +131,16 @@
 #   阴性控制（实测见 .pi/plans/mobile-ux-r1/A.md）：a) I-5 改回 BottomStart ⇒ #92 红；
 #   b) 删掉 Api 的 `/v1/workspaces/inactive` 路由字面量 ⇒ #91 红。
 #   = 104 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 92。
+# android-jump-refresh-r1 lane L-A 的 #93/#94（《PLAN android-jump-refresh-r1》）：
+#   #89 按 F1 改口径（意图不变、编号不变）：I-1 从顶部占位整条改为消息区顶部浮动 pill
+#   （TopCenter + top 12dp、外框不 fillMaxWidth、在 LazyColumn 之后叠加；显隐走 jumpControlsVisibility.showOldest）；
+#   #93：I-2「↓ 最新」底部浮动 pill（BottomCenter + bottom 12dp；点击 onUserScroll(ScrollPos(0,0),true) +
+#   scrollToItem(0,0)）+ LazyColumn contentPadding top/bottom ≥ 56dp + JumpControls.kt 纯函数 + JumpControlsTest
+#   8 行真值表/2 显式阴性控制；#94：ViewModel.refreshDrawer(force=true) 同时刷 workspaces+sessions + 抽屉排序行
+#   刷新 IconButton（32dp / enabled=!st.sessionsLoading / loading 转圈 / Icons.Outlined.Refresh / 「刷新会话列表」）+ 接线。
+#   阴性控制（实测见 android-jump-refresh-r1/A.md）：a) showLatest 改 true ⇒ #93 + JumpControlsTest 红；
+#   b) refreshDrawer 只留 refreshSessions 或删刷新键 ⇒ #94 红。
+#   = 106 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 94。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -3300,43 +3310,61 @@ else
   fail "#88 工作区主机归属缺:$missing"
 fi
 
-# ---------- #89 client-intent-r1 lane L-A：`↑ 最早` 落在消息区**之上**的顶部整条（意图 I-1） ----------
-#   缺陷（实测见 client-intent-r1/L-A.md）：`↑ 最早` 原来是 `Alignment.BottomStart` 浮动 pill（贴左下），
-#   与组尾「收起过程」同角 ⇒ 违反 R1（上意图贴底）+ R2（同槽两浮动）+ R3（view 级压内容）。
-#   口径（INTENT.md §1 `I-1` / PLAN §2.4）：改成消息区**之上**的一条**占位整条**（TopCenter + fillMaxWidth
-#   + 12dp 内边距，不浮动不压内容）；可见性判据（`st.messages.isNotEmpty() && st.historyTruncated`）与
-#   置灰语义（`oldestOverGateNote` / `enabled`）一字未改 —— 只改落点。
-#   谓词用 awk 抽 `MessageList` 函数体（标记行 → `LazyColumn(` 之前），禁全文件 grep。
-#   阴性控制（实测见 L-A.md）：a) 把这个块改回 `BottomStart` 浮动 ⇒ 本条红。
+# ---------- #89 android-jump-refresh-r1 F1：I-1「↑ 最早」= 消息区顶部浮动 pill（真悬浮 R3′） ----------
+#   需求（TODO-2026-12-15 §0e / PLAN F1）：原顶部占位整条把正文往下推；改成 Box 叠层里的浮动 pill：
+#   `.align(Alignment.TopCenter).padding(top = 12.dp)`、外框不 fillMaxWidth（只有胶囊吃事件）、
+#   标记块在 LazyColumn 之后（不再是外层 Column 直接子项、行容器零高）；显隐由 jumpControlsVisibility 的
+#   showOldest 决定（不再只看 historyTruncated）；vm.loadOldest / 置灰 / 超门文案语义保持。
+#   谓词用 awk 抽 MessageList 函数体（标记行 → 下一个 intent 标记），禁全文件 grep。
+#   阴性控制（实测见 android-jump-refresh-r1/A.md）：a) 把 I-1 改回 fillMaxWidth 占位整条 ⇒ 本条红。
 ML_BODY89=$(awk 'index($0,"private fun MessageList("){b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
-OLDEST89=$(awk 'index($0,"// intent:I-1"){b=1} b && index($0,"LazyColumn("){exit} b{print}' <<< "$ML_BODY89")
+OLDEST89=$(awk 'index($0,"// intent:I-1"){b=1} b && (index($0,"// intent:I-2") || index($0,"// intent:I-5")){exit} b{print}' <<< "$ML_BODY89")
 missing=""
 [ -n "$ML_BODY89" ] || missing="$missing 抽不到 MessageList 函数体"
 if [ -z "$OLDEST89" ]; then
-  missing="$missing MessageList 体内找不到 // intent:I-1 标记（或标记之后没有消息列表 LazyColumn ⇒ 主机不是那个列表）"
+  missing="$missing MessageList 体内找不到 // intent:I-1 标记块"
 else
   for bad in 'Alignment.BottomStart' 'Alignment.BottomEnd' 'Alignment.BottomCenter'; do
     grep -qF "$bad" <<< "$OLDEST89" && missing="$missing I-1 块里还有底部锚点 $bad（上意图贴底 = 违反 R1）"
   done
-  grep -qF '.align(' <<< "$OLDEST89" && missing="$missing I-1 块还在用 .align(...) 当浮动 pill（view 级压内容 = 违反 R3）"
-  grep -qF 'contentAlignment = Alignment.TopCenter' <<< "$OLDEST89" ||
-    missing="$missing I-1 块不是 TopCenter 的顶部整条"
-  grep -qF 'Modifier.fillMaxWidth().padding(12.dp)' <<< "$OLDEST89" ||
-    missing="$missing I-1 块不是占位整条（缺 fillMaxWidth + 12dp 内边距）"
-  grep -qF 'st.messages.isNotEmpty() && st.historyTruncated' <<< "$OLDEST89" ||
-    missing="$missing I-1 的可见性判据被改了（应仍是 st.messages.isNotEmpty() && st.historyTruncated）"
+  grep -qF 'Alignment.TopCenter' <<< "$OLDEST89" ||
+    missing="$missing I-1 块不是 TopCenter 顶部锚点"
+  grep -qF '.align(Alignment.TopCenter)' <<< "$OLDEST89" ||
+    missing="$missing I-1 块没走 .align(Alignment.TopCenter) 浮动落点"
+  grep -qF 'fillMaxWidth()' <<< "$OLDEST89" &&
+    missing="$missing I-1 块又用 fillMaxWidth()（外框整条会拦手势 / 占满整行）"
+  grep -qF 'Modifier.fillMaxWidth().padding(12.dp)' <<< "$OLDEST89" &&
+    missing="$missing I-1 块退回旧顶部占位整条（fillMaxWidth + 12dp）"
+  grep -qF 'st.messages.isNotEmpty() && st.historyTruncated' <<< "$OLDEST89" &&
+    missing="$missing I-1 的可见性又退回只看 st.historyTruncated（不走 jumpControlsVisibility）"
+  grep -qF 'if (jumpVisibility.showOldest)' <<< "$OLDEST89" ||
+    missing="$missing I-1 的显隐没走 jumpControlsVisibility 结果（showOldest）"
+  grep -qF 'jumpControlsVisibility(' <<< "$ML_BODY89" ||
+    missing="$missing MessageList 没调 jumpControlsVisibility（显隐判据没有单一出口）"
+  grep -qF 'vm.loadOldest()' <<< "$OLDEST89" ||
+    missing="$missing I-1 块丢了 vm.loadOldest() 点击动作"
   grep -qF 'enabled = !st.loadingOldest && !st.loadingMoreHistory && overGate == null' <<< "$OLDEST89" ||
     missing="$missing I-1 的置灰语义被改了"
   grep -qF 'st.oldestOverGateNote' <<< "$OLDEST89" ||
     missing="$missing I-1 丢了超门负缓存（oldestOverGateNote 置灰原因）"
   grep -qF '↑ 最早' <<< "$OLDEST89" || missing="$missing I-1 块里没有「↑ 最早」控件"
 fi
-# 旧左下浮动 pill 必须已整体删除：全文件的「↑ 最早」**文案字面量**只剩 MessageList 里这一行
-# （只数带引号的字面量，注释里的「↑ 最早」不算）。
+# 真悬浮：标记块必须在当前位置的列表 LazyColumn 之后（不在外层 Column 直接子项 / 不再占位）
+L89_MARK=$(grep -n -F '// intent:I-1' <<< "$ML_BODY89" | head -1 | cut -d: -f1)
+L89_LAZY=$(grep -n -F 'LazyColumn(' <<< "$ML_BODY89" | head -1 | cut -d: -f1)
+if [ -n "$L89_MARK" ] && [ -n "$L89_LAZY" ]; then
+  [ "$L89_MARK" -gt "$L89_LAZY" ] ||
+    missing="$missing I-1 标记块仍在 LazyColumn 之前（顶部占位整条未删）"
+else
+  missing="$missing 抽不到 I-1 标记或 LazyColumn 行号"
+fi
+[ "$(grep -cF '// intent:I-1' "$UI_MAIN")" -eq 1 ] ||
+  missing="$missing Ui.kt 的 // intent:I-1 标记应恰好 1 处（实测 $(grep -cF '// intent:I-1' "$UI_MAIN")）"
+# 全文件的「↑ 最早」**文案字面量**只剩 MessageList 里这一行（只数带引号的字面量，注释不算）。
 [ "$(grep -cF '"↑ 最早' "$UI_MAIN")" -eq 1 ] ||
-  missing="$missing 「↑ 最早」文案字面量出现 $(grep -cF '"↑ 最早' "$UI_MAIN") 处（应只剩 MessageList 顶部整条这一处）"
+  missing="$missing 「↑ 最早」文案字面量出现 $(grep -cF '"↑ 最早' "$UI_MAIN") 处（应只剩 MessageList 顶部浮动 pill 这一处）"
 if [ -z "$missing" ]; then
-  pass "#89 I-1「↑ 最早」= 消息区之上顶部整条（TopCenter + fillMaxWidth + 12dp，无 .align/底部锚点，不在 LazyColumn 里/不压内容；可见性判据与置灰语义未改，旧左下浮动 pill 已删）"
+  pass "#89 I-1「↑ 最早」= 消息区顶部浮动 pill（TopCenter + top 12dp，无 fillMaxWidth/底部锚点，在 LazyColumn 之后叠加；显隐由 jumpControlsVisibility.showOldest 裁决；vm.loadOldest/置灰/超门语义未改）"
 else
   fail "#89 I-1 落点缺:$missing"
 fi
@@ -3425,6 +3453,7 @@ fi
 
 #   client-intent-r1 lane L-A 追加 #89/#90 后 = 102 条 PASS 行（fails=0 skips=0），最大编号 90。
 #   mobile-ux-r1 lane L-A 追加 #91/#92 后 = 104 条 PASS 行（fails=0 skips=0），最大编号 92。
+#   android-jump-refresh-r1 lane L-A 追加 #93/#94 后 = 106 条 PASS 行（fails=0 skips=0），最大编号 94。
 API_KT91="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
 VM_KT91="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
 DR_KT91="$REPO/app/src/main/java/dev/pi/hub/DrawerRows.kt"
@@ -3538,6 +3567,152 @@ if [ -z "$missing" ]; then
 else
   fail "#92 契约 B I-5 侧边槽位缺:$missing"
 fi
+# ---------- #93 android-jump-refresh-r1 F2+F3：I-2「↓ 最新」底部浮动 pill + 纯函数显隐判据 ----------
+#   口径（PLAN §2.1/§2.2）：I-2 = Box 叠层里的 BottomCenter 浮动 pill（不 fillMaxWidth），文案「↓ 最新」，
+#   contentDescription「回到最新」；点击重开跟随闸 `onUserScroll(ScrollPos(0, 0), movedTowardsNew = true)`
+#   并一次性 `scrollToItem(0, 0)`（复用 jumping 抑制锚点 Restore）。R3′ 第③条：LazyColumn contentPadding
+#   top/bottom 均 ≥ 56dp（正文能滚出胶囊）。F3：JumpControls.kt 纯函数 + 8 行真值表 + 2 条显式阴性控制。
+#   阴性控制（实测见 android-jump-refresh-r1/A.md）：a) showLatest 改 true ⇒ 本条 + JumpControlsTest 必红。
+PILL93=$(awk 'index($0,"// intent:I-2"){b=1} b && (index($0,"// intent:I-5") || index($0,"// intent:I-1")){exit} b{print}' <<< "$ML_BODY89")
+JC93="$REPO/app/src/main/java/dev/pi/hub/JumpControls.kt"
+JCT93="$HUB_TESTS/JumpControlsTest.kt"
+missing=""
+[ -n "$ML_BODY89" ] || missing="$missing 抽不到 MessageList 函数体"
+if [ -z "$PILL93" ]; then
+  missing="$missing MessageList 体内找不到 // intent:I-2 标记块"
+else
+  grep -qF '.align(Alignment.BottomCenter)' <<< "$PILL93" ||
+    missing="$missing I-2 pill 不在 BottomCenter（下行意图必须锚底 = R1）"
+  grep -qF 'Alignment.BottomCenter' <<< "$PILL93" || missing="$missing I-2 缺 BottomCenter 锚点"
+  for bad93 in 'Alignment.TopStart' 'Alignment.TopCenter' 'Alignment.TopEnd'; do
+    grep -qF "$bad93" <<< "$PILL93" && missing="$missing I-2 块出现顶部锚点 $bad93（下意图贴顶 = 违反 R1）"
+  done
+  grep -qF 'fillMaxWidth()' <<< "$PILL93" &&
+    missing="$missing I-2 外框用了 fillMaxWidth()（只有胶囊自身可以吃事件）"
+  grep -qF 'Text("↓ 最新"' <<< "$PILL93" ||
+    missing="$missing I-2 pill 文案不是「↓ 最新」"
+  grep -qF 'contentDescription = "回到最新"' <<< "$PILL93" ||
+    missing="$missing I-2 pill 缺无障碍描述「回到最新」"
+  grep -qF 'gate.onUserScroll(ScrollPos(0, 0), movedTowardsNew = true)' <<< "$PILL93" ||
+    missing="$missing I-2 点击没有重开跟随闸 onUserScroll(ScrollPos(0, 0), movedTowardsNew = true)"
+  grep -qF 'scrollToItem(0, 0)' <<< "$PILL93" ||
+    missing="$missing I-2 点击没有一次性 scrollToItem(0, 0)"
+  grep -qF 'if (jumpVisibility.showLatest)' <<< "$PILL93" ||
+    missing="$missing I-2 显隐没走 jumpControlsVisibility 结果（showLatest）"
+fi
+[ "$(grep -cF '// intent:I-2' "$UI_MAIN")" -eq 1 ] ||
+  missing="$missing Ui.kt 的 // intent:I-2 标记应恰好 1 处（实测 $(grep -cF '// intent:I-2' "$UI_MAIN")）"
+[ "$(grep -cF '"↓ 最新' "$UI_MAIN")" -eq 1 ] ||
+  missing="$missing 「↓ 最新」文案字面量出现 $(grep -cF '"↓ 最新' "$UI_MAIN") 处（应恰好 1 处）"
+# R3′ 第③条：LazyColumn contentPadding top/bottom ≥ 56dp（解析数字，不靠字面量整串）
+CP93=$(grep -F 'contentPadding = PaddingValues(' <<< "$ML_BODY89" | head -1)
+TOP93=$(sed -n 's/.*top *= *\([0-9][0-9]*\)\.dp.*/\1/p' <<< "$CP93")
+BOT93=$(sed -n 's/.*bottom *= *\([0-9][0-9]*\)\.dp.*/\1/p' <<< "$CP93")
+if [ -z "$TOP93" ] || [ "$TOP93" -lt 56 ]; then
+  missing="$missing 消息列表 contentPadding top=${TOP93:-缺}dp（须 ≥ 56dp 让正文滚出胶囊）"
+fi
+if [ -z "$BOT93" ] || [ "$BOT93" -lt 56 ]; then
+  missing="$missing 消息列表 contentPadding bottom=${BOT93:-缺}dp（须 ≥ 56dp 让正文滚出胶囊）"
+fi
+# F3：纯函数本体（无 Android 依赖）+ 真值表/阴性控制单测在册
+if [ -f "$JC93" ]; then
+  grep -qF 'internal fun jumpControlsVisibility(' "$JC93" ||
+    missing="$missing JumpControls.kt 缺 internal fun jumpControlsVisibility("
+  for arg93 in 'hasOlder: Boolean,' 'following: Boolean,' 'atBottom: Boolean,'; do
+    grep -qF "$arg93" "$JC93" || missing="$missing JumpControls.kt 缺入参 $arg93"
+  done
+  # 判据口径也钉住（PLAN §2.1）：showLatest 只看 !following && !atBottom；showOldest = hasOlder || showLatest。
+  grep -qF 'val showLatest = !following && !atBottom' "$JC93" ||
+    missing="$missing JumpControls.kt 的 showLatest 不是 !following && !atBottom（贴底/跟随时不弹↓最新）"
+  grep -qF 'val showOldest = hasOlder || showLatest' "$JC93" ||
+    missing="$missing JumpControls.kt 的 showOldest 不是 hasOlder || showLatest"
+  for ext93 in 'import androidx' 'import android'; do
+    grep -qF "$ext93" "$JC93" && missing="$missing JumpControls.kt 引入了 Android 依赖（$ext93，应为纯函数）"
+  done
+else
+  missing="$missing 缺 JumpControls.kt"
+fi
+if [ -f "$JCT93" ]; then
+  for t93 in '无更早且跟随且贴底时两键都隐藏' '无更早且离开跟随但贴底时仍隐藏两键' \
+             '无更早且离开跟随且未贴底时两键都显示' '无更早且仍在跟随但未贴底时两键都隐藏' \
+             '有更早且跟随且贴底时只显示最早' '有更早且离开跟随且未贴底时两键都显示' \
+             '有更早且跟随但未贴底时只显示最早' '有更早且离开跟随但贴底时只显示最早' \
+             '贴底时也弹↓最新必红' '无更早且贴底时也弹↑最早必红'; do
+    grep -qF "$t93" "$JCT93" || missing="$missing JumpControlsTest 缺「$t93」用例"
+  done
+else
+  missing="$missing 缺 JumpControlsTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#93 I-2「↓ 最新」= 消息区底部浮动 pill（BottomCenter + bottom 12dp，无 fillMaxWidth/顶部锚点；点击 onUserScroll(ScrollPos(0,0),true) + scrollToItem(0,0)）+ LazyColumn contentPadding top/bottom ≥ 56dp + JumpControls 纯函数/8 行真值表/2 阴性控制单测在册"
+else
+  fail "#93 I-2 / 跳转控件缺:$missing"
+fi
+
+# ---------- #94 android-jump-refresh-r1 F4：抽屉排序行刷新键 + ViewModel.refreshDrawer ----------
+#   口径（PLAN §3）：refreshDrawer(force = true) 同时 refreshServerWorkspaces(force = force) +
+#   refreshSessions(force = force)（先 workspaces 再 sessions，避免 refreshSessions 里再发非 force 请求）；
+#   抽屉「工作区」排序行加刷新 IconButton（size 32dp、enabled = !st.sessionsLoading、loading 转圈、
+#   否则 Icons.Outlined.Refresh、contentDescription = "刷新会话列表"），MainScreen 接线
+#   onRefreshDrawer = { vm.refreshDrawer() }；排序键语义（onCycleWorkspaceSort / workspaceSortMode）未改。
+#   阴性控制（实测见 android-jump-refresh-r1/A.md）：b) refreshDrawer 只留 refreshSessions / 删刷新键 ⇒ 本条红。
+VM_KT94="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+RD94=$(awk 'index($0,"fun refreshDrawer("){b=1} b{print} b && /^    }$/{exit}' "$VM_KT94")
+SORT94=$(awk 'index($0,"onClick = onCycleWorkspaceSort"){b=1} b{print} b && index($0,"Icons.Outlined.Refresh"){exit}' "$UI_MAIN")
+missing=""
+if [ -z "$RD94" ]; then
+  missing="$missing ViewModel.kt 抽不到 fun refreshDrawer( 函数体"
+else
+  grep -qF 'fun refreshDrawer(force: Boolean = true)' "$VM_KT94" ||
+    missing="$missing refreshDrawer 默认值不是 force: Boolean = true（无参调用会退化成非强制刷新）"
+  grep -qF 'refreshServerWorkspaces(force = force)' <<< "$RD94" ||
+    missing="$missing refreshDrawer 没调 refreshServerWorkspaces(force = force)"
+  grep -qF 'refreshSessions(force = force)' <<< "$RD94" ||
+    missing="$missing refreshDrawer 没调 refreshSessions(force = force)"
+  RD94_WS=$(grep -n -F 'refreshServerWorkspaces(force = force)' <<< "$RD94" | head -1 | cut -d: -f1)
+  RD94_SES=$(grep -n -F 'refreshSessions(force = force)' <<< "$RD94" | head -1 | cut -d: -f1)
+  if [ -n "$RD94_WS" ] && [ -n "$RD94_SES" ]; then
+    [ "$RD94_WS" -lt "$RD94_SES" ] ||
+      missing="$missing refreshDrawer 顺序错：refreshServerWorkspaces 应排在 refreshSessions 之前"
+  fi
+fi
+grep -qF 'onRefreshDrawer: () -> Unit,' "$UI_MAIN" ||
+  missing="$missing DrawerContent 缺参数 onRefreshDrawer: () -> Unit"
+if [ -z "$SORT94" ]; then
+  missing="$missing Ui.kt 排序行区域抽不到（onCycleWorkspaceSort → Icons.Outlined.Refresh）"
+else
+  grep -qF 'onClick = onCycleWorkspaceSort' <<< "$SORT94" ||
+    missing="$missing 排序键 onClick = onCycleWorkspaceSort 被改"
+  grep -qF 'Icons.Outlined.SwapVert' <<< "$SORT94" ||
+    missing="$missing 排序键图标 SwapVert 被改"
+  grep -qF 'onClick = onRefreshDrawer' <<< "$SORT94" ||
+    missing="$missing 刷新键缺 onClick = onRefreshDrawer"
+  grep -qF 'enabled = !st.sessionsLoading' <<< "$SORT94" ||
+    missing="$missing 刷新键缺 enabled = !st.sessionsLoading（loading 期间禁用）"
+  grep -qF 'Modifier.size(32.dp)' <<< "$SORT94" ||
+    missing="$missing 刷新键缺 Modifier.size(32.dp)"
+  grep -qF 'contentDescription = "刷新会话列表"' <<< "$SORT94" ||
+    missing="$missing 刷新键缺 contentDescription = 刷新会话列表"
+  grep -qF 'CircularProgressIndicator' <<< "$SORT94" ||
+    missing="$missing 刷新键缺 loading 转圈分支 CircularProgressIndicator"
+  grep -qF 'Icons.Outlined.Refresh' <<< "$SORT94" ||
+    missing="$missing 刷新键缺 Icons.Outlined.Refresh 图标"
+fi
+[ "$(grep -cF 'followingUi = gate.following' "$UI_MAIN")" -ge 6 ] ||
+  missing="$missing followingUi = gate.following 同步点少于 6 处（改闸点漏同步会让跳转键显隐滞后）"
+grep -qF 'onRefreshDrawer = { vm.refreshDrawer() }' "$UI_MAIN" ||
+  missing="$missing MainScreen 没接线 onRefreshDrawer = { vm.refreshDrawer() }"
+# 排序语义未被改
+grep -qF 'val sortMode = st.workspaceSortMode' "$UI_MAIN" ||
+  missing="$missing 排序模式真源 workspaceSortMode 被改"
+grep -qF 'onClick = onCycleWorkspaceSort' "$UI_MAIN" ||
+  missing="$missing 排序键 onCycleWorkspaceSort 被改/删除"
+if [ -z "$missing" ]; then
+  pass "#94 抽屉刷新键：ViewModel.refreshDrawer(force=true) 同时 refreshServerWorkspaces + refreshSessions；DrawerContent 排序行刷新 IconButton（32dp / enabled=!st.sessionsLoading / loading 转圈 / Icons.Outlined.Refresh / 「刷新会话列表」）；MainScreen 接线；排序键语义未改"
+else
+  fail "#94 抽屉刷新键缺:$missing"
+fi
+
 rm -f "$UI_ALL"
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1

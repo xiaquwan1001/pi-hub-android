@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +34,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -269,6 +272,8 @@ internal fun SubagentChildScreen(
                     else -> {
                         // 换到另一行 = 换世代号 ⇒ 正文滚回顶部（滚动位置是**上一行**的，不能继承）
                         val listState = rememberLazyListState()
+                        // 展开态只属于这一层：按世代号重置（切子代理不继承上一行的展开态；不写 prefs、不发请求）
+                        val userExpanded = remember(view.token) { mutableStateMapOf<Long, Boolean>() }
                         LaunchedEffect(view.token) { listState.scrollToItem(0) }
                         LazyColumn(
                             state = listState,
@@ -276,7 +281,14 @@ internal fun SubagentChildScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(view.messages, key = { it.key }) { msg -> SubagentChildMessage(msg) }
+                            itemsIndexed(view.messages, key = { _, msg -> msg.key }) { index, msg ->
+                                val fold = subagentMessageFold(view.messages, index, userExpanded[msg.key])
+                                SubagentChildMessage(
+                                    msg = msg,
+                                    fold = fold,
+                                    onToggleFold = { userExpanded[msg.key] = fold.collapsed },
+                                )
+                            }
                         }
                     }
                 }
@@ -458,9 +470,19 @@ private fun SubagentSteerBar(
 }
 
 
-/** 只读正文的一行：角色标签 + 文本（assistant 走 Markdown，与主聊天同一渲染器；不挂工具操作）。 */
+/**
+ * 只读正文的一行：角色标签 + 正文（user / assistant / tool / toolResult **一律**走 [MarkdownText]，
+ * 与主会话同一渲染器，按角色给配色/字号；附件只画紧凑 chip 行，不铺开全文；不挂工具操作）。
+ *
+ * android-subagent-panel-r1：可折叠的 user 消息（首条任务默认折起）由 [fold] 决定显示有界预览还是全文；
+ * `展开`/`收起` 只切换调用方的本地 remember 状态，这里不发请求、不碰任何写入动作。
+ */
 @Composable
-private fun SubagentChildMessage(msg: ChatMessage) {
+private fun SubagentChildMessage(
+    msg: ChatMessage,
+    fold: SubagentMessageFold,
+    onToggleFold: () -> Unit,
+) {
     val c = LocalPiColors.current
     val (label, color) = when (msg.role) {
         "user" -> "用户" to c.primary
@@ -468,19 +490,93 @@ private fun SubagentChildMessage(msg: ChatMessage) {
         "tool", "toolResult" -> "工具" to c.secondary
         else -> msg.role to c.secondary
     }
+    val textColor = when (msg.role) {
+        "tool", "toolResult" -> c.secondary
+        else -> c.onBackground
+    }
+    val folded = fold.collapsible && fold.collapsed
+    val body = if (folded) fold.preview else msg.text
     Column(Modifier.fillMaxWidth()) {
         Text(label, fontSize = 10.sp, color = color, maxLines = 1)
         Spacer(Modifier.height(2.dp))
-        if (msg.role == "assistant") {
+        if (msg.attachments.isNotEmpty()) {
+            SubagentAttachmentRows(attachments = msg.attachments, collapsed = folded)
+            if (body.isNotBlank()) Spacer(Modifier.height(4.dp))
+        }
+        if (body.isNotBlank()) {
             MarkdownText(
-                text = msg.text,
+                text = body,
                 linkColor = c.primary,
                 codeBg = c.surfaceVariant,
-                color = c.onBackground,
-                streaming = msg.streaming,
+                color = textColor,
+                streaming = msg.streaming && !folded,
             )
-        } else {
-            Text(msg.text, fontSize = 14.sp, lineHeight = 20.sp, color = c.onBackground)
+        }
+        if (fold.collapsible) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onToggleFold)
+                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                    .semantics { contentDescription = fold.toggleDescription },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    fold.toggleLabel,
+                    fontSize = 12.sp,
+                    color = c.primary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 附件紧凑行：每行 = 种类（图片/文档）+ 文件名（单行省略），折叠态最多露
+ * [SUBAGENT_COLLAPSED_ATTACHMENT_ROWS] 行 + 「附件 N 个」摘要；**不**铺开文档正文。
+ */
+@Composable
+private fun SubagentAttachmentRows(attachments: List<MessageAttachment>, collapsed: Boolean) {
+    val c = LocalPiColors.current
+    val visible = subagentVisibleAttachments(attachments, collapsed)
+    val hidden = attachments.size - visible.size
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = subagentAttachmentSummary(attachments) },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        visible.forEach { chip ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(c.surfaceVariant)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(chip.kind, fontSize = 10.sp, color = c.secondary, maxLines = 1)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    chip.label,
+                    fontSize = 12.sp,
+                    color = c.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (hidden > 0) {
+            Text(
+                "还有 $hidden 个附件（展开后显示）",
+                fontSize = 11.sp,
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

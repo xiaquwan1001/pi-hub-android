@@ -87,6 +87,7 @@ step_gradle() {
 echo "[android-gate] mode=$MODE repo=$REPO"
 
 run_gate "check-ui（mobile-r3/r6…r15 静态门）" bash .pi/plans/mobile-r3/check-ui.sh
+run_gate "check-subagent-panel（子代理只读页排版/折叠）" bash .pi/plans/mobile-r3/check-subagent-panel.sh
 run_gate "mobile-r13 静态门" bash .pi/plans/mobile-r13/gate.sh --lane all
 
 # 协议自足（client-intent-r1 L1）：只看本仓的 lock/生成物/夹具，契约在场时再核三方。

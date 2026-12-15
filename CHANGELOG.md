@@ -5,6 +5,23 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.41.0 — 2026-12-15（versionCode 69）
+
+**安卓跳转双键真悬浮 + 滚动意图显隐 + 抽屉刷新键 + 子代理预览排版与首次任务折叠**（PLAN android-jump-refresh-r1 + android-subagent-panel-r1）
+
+- **I-1「↑ 最早」真悬浮**：消息区顶部占位整条改为 `TopCenter` 浮动 pill（零高叠层、不 `fillMaxWidth` 拦手势、正文可滚出胶囊）；
+  **新增 I-2「↓ 最新」**：消息区底部 `BottomCenter` 浮动 pill，点击重开跟随闸并一次性 `scrollToItem(0,0)`；
+  两键显隐由纯函数 `JumpControls.kt#jumpControlsVisibility(hasOlder, following, atBottom)` 裁决（贴底且无更早两键都藏；
+  离开跟随/上翻给「↓ 最新」；还有更早给「↑ 最早」），真源 `INTENT.md` / `docs/UI-INTENTS.md` / `check-ui-intents` 同步。
+- **抽屉刷新键**：`DrawerContent` 工作区排序行加刷新 `IconButton`（loading 转圈/禁用，不改排序语义），
+  `ViewModel.refreshDrawer(force = true)` 同时 `refreshServerWorkspaces(force=true)` + `refreshSessions(force=true)`。
+- **子代理只读页排版**：`SubagentChildMessage` 所有角色正文统一走 `MarkdownText`（不再裸露 markdown 符号）；
+  子代理首次任务 prompt（主会话派发，含附加文件/文档）**默认折叠**为 ≤4 视觉行有界预览 + 可点「展开/收起」；
+  附件渲染为紧凑 chip 行（折叠态有界）；折叠态仅本地 `remember(view.token)`，不写 prefs/不发请求，只读红线不变。
+- 判据：`check-ui.sh` **106 PASS**（#89 改写 + #93/#94 新增）；新增 `check-subagent-panel.sh` 8 PASS 并接入
+  `scripts/gate.sh --fast`；单测 `:app:testDebugUnitTest` **829 / 0 / 0 / 0**（`JumpControlsTest` 10 条 + `SubagentPanelTest` 13 条）；
+  `check-ui-intents` 真实仓与 `--selftest` rc=0；两个 plan gate `--lane all` rc=0；阴性控制逐项必红并复原。
+
 ## v0.40.0 — 2026-12-15（versionCode 68）
 
 **工作区「不活跃」标记 + 过程「收起本轮」移到左侧居中**（PLAN mobile-ux-r1 契约 A/B，android lane L-A）

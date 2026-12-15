@@ -82,6 +82,7 @@ import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Schedule
@@ -1039,6 +1040,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         scope.launch { drawerState.close() }
                     },
                     onCycleWorkspaceSort = { vm.cycleWorkspaceSortMode() },
+                    onRefreshDrawer = { vm.refreshDrawer() },
                     // drawer-jank-r1 H4：已经为 null 时不再写父级 state（每次滚动起手避免整块 MainScreen 重组）。
                     onListScroll = { if (sheetTarget != null) sheetTarget = null },
                 )
@@ -1944,6 +1946,16 @@ private fun MessageList(
     // LazyListState 本身就走 rememberSaveable（`LazyListState.Saver`）⇒ 字号/密度变更重建 Activity
     // 不会回到默认位置，这一条已由它兜住。
     val listState = rememberLazyListState()
+    // 跳转双键显隐（android-jump-refresh-r1 F3）：`FollowGate.following` 不是 Compose state，
+    // 这里镜像一份并在所有改闸点同步（滚动 collector / 手势 / onSeek / requestSnapBottom /
+    // scrollToOldest / I-2 点击），驱动 `jumpControlsVisibility` 的 `following` 入参。
+    var followingUi by remember(st.currentId) { mutableStateOf(gate.following) }
+    // 精确贴底（`ScrollPos.atBottom`）也镜像成可观察状态：`index == 0 && offset == 0`。
+    val atBottom by remember(listState) {
+        derivedStateOf {
+            ScrollPos(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset).atBottom
+        }
+    }
     // 进度条手势/吸附进行中（S2/S4）：这段时间里的程序滚动不是「内容插入」，锚点循环必须重设而不是 Restore，
     // 否则 scrollToItem 刚跳到的位置会被非滚动帧的 Restore 拽回原处（真机 S4 实测 53px 回弹）。
     val barActive = remember { mutableStateOf(false) }
@@ -1969,6 +1981,7 @@ private fun MessageList(
         if (reason == SnapReason.Follow && (!currentPos().atBottom || expanding.value)) return
         if (reason == SnapReason.ExplicitSend) gate.onExplicitSend()
         if (reason == SnapReason.FirstPlace) gate.onPlaced()
+        followingUi = gate.following
         scope.launch { runCatching { listState.scrollToItem(0) } }
     }
     // 跟随闸：只有**真实滚动帧**才改（R2 结论 2：非滚动帧开门是「被拽到底」的一半根因），
@@ -1988,6 +2001,7 @@ private fun MessageList(
                     (next.index == prev.index && next.offsetPx > prev.offsetPx)
                 val wasFollowing = gate.following
                 gate.onUserScroll(next, movedTowardsNew = !towardsOlder)
+                followingUi = gate.following
                 if (gate.following != wasFollowing) {
                     ScrollTrace.log(
                         "FOLLOW",
@@ -2018,6 +2032,7 @@ private fun MessageList(
         val target = reversed.lastIndex
         if (target < 0) return@LaunchedEffect
         gate.onUserScroll(ScrollPos(target, 0), movedTowardsNew = false)
+        followingUi = gate.following
         jumping = true
         try {
             runCatching { listState.scrollToItem(target) }
@@ -2505,45 +2520,15 @@ private fun MessageList(
             )
         },
     )
-    // 消息区之上是 I-1 的「↑ 最早」整条占位；其下是列表 + 右侧进度条叠层
-    // （chat-scroll-r1 S1）：列表不动，右侧 18dp 竖条接手势，正文不被挤占。
+    // 跳转双键显隐（android-jump-refresh-r1 F3）：hasOlder = historyTruncated，following/atBottom 用上面镜像的状态。
+    val jumpVisibility = jumpControlsVisibility(
+        hasOlder = st.historyTruncated,
+        following = followingUi,
+        atBottom = atBottom,
+    )
+    // 消息区 = 列表 + 右侧进度条 + 顶部/底部/左侧浮动 pill 叠层（chat-scroll-r1 S1 / jump-refresh-r1）：
+    // 两个跳转 pill 都是 Box 叠层子项（行容器零高），列表不动，右侧 18dp 竖条接手势，正文不被挤占。
     Column(Modifier.fillMaxSize()) {
-        // intent:I-1
-        // 「↑ 最早」= 消息区**之上**的一条占位整条（client-intent-r1 I-1）：意图向上 ⇒ 锚顶部边（R1），
-        // 占位而非浮动 ⇒ 不压正文（R3 层级分离）。可见性判据与置灰语义一字未改（st.historyTruncated /
-        // oldestOverGateNote）：只改落点。
-        if (st.messages.isNotEmpty() && st.historyTruncated) {
-            val overGate = st.oldestOverGateNote
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                Surface(shape = RoundedCornerShape(16.dp), color = LocalPiColors.current.surfaceVariant) {
-                    TextButton(
-                        onClick = { vm.loadOldest() },
-                        enabled = !st.loadingOldest && !st.loadingMoreHistory && overGate == null,
-                        // web 的 `title` 在 Android 上落到无障碍描述：长按/读屏能读到为什么置灰。
-                        modifier = Modifier.semantics {
-                            contentDescription = overGate ?: "一键回到最早"
-                        },
-                    ) {
-                        if (st.loadingOldest) {
-                            CircularProgressIndicator(
-                                Modifier.size(14.dp),
-                                color = LocalPiColors.current.primary,
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Text(
-                                if (overGate != null) "↑ 最早（会话过长）" else "↑ 最早",
-                                fontSize = 12.sp,
-                                color = if (overGate != null) LocalPiColors.current.outline else LocalPiColors.current.primary,
-                            )
-                        }
-                    }
-                }
-            }
-        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
@@ -2574,11 +2559,12 @@ private fun MessageList(
                                 // 不许补偿自己发的 `scrollBy` 与用户手势抢这个列表。
                                 expandJob.value?.cancel()
                                 gate.onUserScroll(currentPos(), movedTowardsNew = false)
+                                followingUi = gate.following
                             }
                         }
                     },
                 reverseLayout = true,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 56.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 items(reversed, key = { it.key }) { item ->
@@ -2682,13 +2668,85 @@ private fun MessageList(
                 // seek 是**用户主动**（手势拖到哪个刻度），必须当场关跟随闸：否则 `following` 仍是 true，
                 // 下一条流式 delta 会把他从历史里拽回底部（AUDIT A8/S9）。seek 本身以及抬手后 300ms
                 // （`SCROLL_BAR_ACTIVE_HOLD_MS`）都在 `barActive` 里，锚点循环不会拿 Restore 抢跑。
-                onSeek = { idx -> gate.onUserScroll(ScrollPos(idx, 0), movedTowardsNew = idx == 0) },
+                onSeek = { idx ->
+                    gate.onUserScroll(ScrollPos(idx, 0), movedTowardsNew = idx == 0)
+                    followingUi = gate.following
+                },
                 // 拖到**还没加载**的刻度：按位置拉 `history?around=<entryId>`（PLAN §0.1 的「必须能触发懒加载」）。
                 onLoadAround = { entryId -> vm.loadAround(entryId) },
             )
+            // intent:I-1
+            // 「↑ 最早」= 消息区顶部居中**浮动 pill**（client-intent-r1 I-1；真悬浮 R3′ 四条）：
+            // 零高叠层（Box 子项，不再占列表上方空间）、外框不 fillMaxWidth（只有胶囊吃事件）、
+            // 列表 contentPadding top/bottom ≥ 56dp 让正文滚出胶囊、显隐由 jumpControlsVisibility 裁决。
+            if (jumpVisibility.showOldest) {
+                val overGate = st.oldestOverGateNote
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = LocalPiColors.current.surfaceVariant,
+                ) {
+                    TextButton(
+                        onClick = { vm.loadOldest() },
+                        enabled = !st.loadingOldest && !st.loadingMoreHistory && overGate == null,
+                        // web 的 `title` 在 Android 上落到无障碍描述：长按/读屏能读到为什么置灰。
+                        modifier = Modifier.semantics {
+                            contentDescription = overGate ?: "一键回到最早"
+                        },
+                    ) {
+                        if (st.loadingOldest) {
+                            CircularProgressIndicator(
+                                Modifier.size(14.dp),
+                                color = LocalPiColors.current.primary,
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Text(
+                                if (overGate != null) "↑ 最早（会话过长）" else "↑ 最早",
+                                fontSize = 12.sp,
+                                color = if (overGate != null) LocalPiColors.current.outline else LocalPiColors.current.primary,
+                            )
+                        }
+                    }
+                }
+            }
+            // intent:I-2
+            // 「↓ 最新」= 消息区底部居中**浮动 pill**（client-intent-r1 I-2；真悬浮 R3′ 四条同 I-1）：
+            // 点击 = 重开跟随闸（贴底 + movedTowardsNew=true）并一次性 scrollToItem(0, 0)；
+            // jumping 期间锚点循环不 Restore（与 scrollToOldest 同口径）。
+            if (jumpVisibility.showLatest) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = LocalPiColors.current.surfaceVariant,
+                ) {
+                    TextButton(
+                        onClick = {
+                            gate.onUserScroll(ScrollPos(0, 0), movedTowardsNew = true)
+                            followingUi = gate.following
+                            jumping = true
+                            scope.launch {
+                                try {
+                                    runCatching { listState.scrollToItem(0, 0) }
+                                    delay(SCROLL_BAR_ACTIVE_HOLD_MS)
+                                } finally {
+                                    jumping = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.semantics { contentDescription = "回到最新" },
+                    ) {
+                        Text("↓ 最新", fontSize = 12.sp, color = LocalPiColors.current.primary)
+                    }
+                }
+            }
             // intent:I-5
             // 「收起本轮」= left × center 浮动 pill（mobile-ux-r1 契约 B / client-intent-r1 I-5；
-            // 与 I-1 的顶部整条、右侧进度条、底部跳转条都不同槽 ⇒ R2 独占）：
+            // 与 I-1 顶部 / I-2 底部浮动 pill、右侧进度条都不同槽 ⇒ R2 独占）：
             // 用户读到本轮**中间**时不必先翻到本轮两端。动作**原子三步**（INTENT.md §3.2）：
             //   ① 取消在途的逐组补偿（整轮重排下逐组补偿无意义）；② 本轮**所有**过程组写折叠（复用
             //   toggleGroup 的同一张表 expandedGroups + collapsedTurns ⇒ ProcessExpand 不会重开）；
@@ -4575,6 +4633,8 @@ private fun DrawerContent(
     onSettings: () -> Unit,
     /** 排序三档循环（ui-r18 T3）：标题行图标键 → VM 写 prefs 后回流。 */
     onCycleWorkspaceSort: () -> Unit,
+    /** 刷新会话列表（android-jump-refresh-r1 F4）：同时刷 sessions + serverWorkspaces，loading 时转圈并禁用。 */
+    onRefreshDrawer: () -> Unit,
     onListScroll: () -> Unit,
 ) {
     val c = LocalPiColors.current
@@ -4841,6 +4901,28 @@ private fun DrawerContent(
                         tint = c.secondary,
                         modifier = Modifier.size(17.dp),
                     )
+                }
+                // 刷新会话列表（android-jump-refresh-r1 F4）：不改排序键语义，只触发一次抽屉刷新；
+                // loading 时转圈并禁用，避免连点并发刷。
+                IconButton(
+                    onClick = onRefreshDrawer,
+                    enabled = !st.sessionsLoading,
+                    modifier = Modifier.size(32.dp).semantics { contentDescription = "刷新会话列表" },
+                ) {
+                    if (st.sessionsLoading) {
+                        CircularProgressIndicator(
+                            Modifier.size(17.dp),
+                            color = c.primary,
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            Icons.Outlined.Refresh,
+                            contentDescription = null,
+                            tint = c.secondary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
                 }
             }
         }
