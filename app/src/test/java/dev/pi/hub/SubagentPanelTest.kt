@@ -6,11 +6,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * android-subagent-panel-r1 P2：子代理只读页折叠判据（[SubagentPanel.kt] 纯函数）。
+ * android-subagent-panel-r1 P2 + android-subagent-ui-r1 P4：子代理只读页折叠判据（[SubagentPanel.kt] 纯函数）。
  *
  * 覆盖：首条 user（子代理任务派发）默认折叠 + 有界预览、用户展开/收起、非首条默认展开、
- * 长文本/带附件可手动折叠、附件紧凑 chip、空/越界入参不抛。
- * 两条阴性控制用例名即判据：`首条任务默认展开必红` / `没有收起入口必红`。
+ * 长文本/带附件可手动折叠、附件紧凑 chip、steer 可用不挂只读横幅、工具/工具结果折进默认折叠过程组、
+ * 工具摘要失败/耗时/兜底、空/越界入参不抛。
+ * 四条阴性控制用例名即判据：`首条任务默认展开必红` / `没有收起入口必红` /
+ * `若steer可用仍挂只读横幅必红` / `若工具输出平铺成顶层必红`。
  */
 class SubagentPanelTest {
 
@@ -18,7 +20,7 @@ class SubagentPanelTest {
         (1..lines).joinToString("\n") { "第 $it 行：附加文档内容 @echo off" }
 
     @Test
-    fun `首条任务默认折叠（有界预览≤4行）`() {
+    fun `首条任务默认折叠（有界预览≤2行）`() {
         val task = taskText(20)
         val fold = subagentUserFold(
             role = "user",
@@ -228,5 +230,118 @@ class SubagentPanelTest {
         val out = subagentMessageFold(listOf(ChatMessage(key = 1L, role = "user", text = "a")), 5, userExpanded = null)
         assertFalse(out.collapsible)
         assertFalse(subagentUserLongText(""))
+    }
+
+    @Test
+    fun `首条任务折叠预览收紧到两行`() {
+        assertEquals(2, SUBAGENT_PREVIEW_MAX_LINES)
+        assertTrue(SUBAGENT_PREVIEW_MAX_CHARS <= 120)
+        val preview = subagentFoldPreview(taskText(10))
+        assertEquals(2, preview.split("\n").size)
+        assertTrue(preview.endsWith("…"))
+    }
+
+    @Test
+    fun `若steer可用仍挂只读横幅必红`() {
+        // 阴性控制：把 subagentChildNote 改回无条件返回 note（或 UI 改回直接画 view.note）⇒ 第一条断言必红。
+        assertEquals("", subagentChildNote(SUBAGENT_READ_ONLY_NOTE, steerAvailable = true))
+        assertEquals(SUBAGENT_READ_ONLY_NOTE, subagentChildNote(SUBAGENT_READ_ONLY_NOTE, steerAvailable = false))
+        assertEquals("", subagentChildNote("", steerAvailable = false))
+        // 旧判据与常量保留（check-ui #73 锚点不删）：readOnly 缺省/true 仍给原提示，false 空串。
+        assertEquals("只读：子代理会话", SUBAGENT_READ_ONLY_NOTE)
+        assertEquals(SUBAGENT_READ_ONLY_NOTE, subagentReadOnlyNote(readOnly = null))
+        assertEquals("", subagentReadOnlyNote(readOnly = false))
+    }
+
+    @Test
+    fun `若工具输出平铺成顶层必红`() {
+        // 阴性控制：把 subagentDisplayItems 改回直返原消息平铺（或让 buildDisplayItems 不再分组）⇒ 必红。
+        val messages = listOf(
+            ChatMessage(key = 1L, role = "user", text = "任务"),
+            ChatMessage(key = 2L, role = "tool", text = "ls 输出\n第二行", toolName = "bash", toolDone = true, durationMs = 2400L),
+            ChatMessage(key = 3L, role = "toolResult", text = "失败输出", toolName = "bash", isError = true, toolDone = true),
+            ChatMessage(key = 4L, role = "assistant", text = "PLAN 正文"),
+        )
+        val items = subagentDisplayItems(messages)
+        val singles = items.filterIsInstance<DisplayItem.Single>().map { it.msg }
+        val groups = items.filterIsInstance<DisplayItem.Process>().map { it.group }
+        assertEquals(listOf("user", "assistant"), singles.map { it.role })
+        assertTrue("工具/工具结果不得平铺成顶层 Single", singles.none { it.role == "tool" || it.role == "toolResult" })
+        assertEquals(1, groups.size)
+        assertEquals(1, groups[0].toolCount)
+        assertEquals(listOf("tool", "toolResult"), groups[0].messages.map { it.role })
+        assertEquals(listOf(2L, 3L), groups[0].messages.map { it.key })
+        // 过程组默认折叠，用户显式点开才展开（UI 消费同一纯函数）。
+        assertTrue(subagentProcessCollapsed(null))
+        assertFalse(subagentProcessCollapsed(true))
+        assertTrue(subagentProcessCollapsed(false))
+    }
+
+    @Test
+    fun `仅思考assistant进过程组不丢`() {
+        val messages = listOf(
+            ChatMessage(key = 1L, role = "user", text = "任务"),
+            ChatMessage(key = 2L, role = "assistant", reasoning = "先看目录"),
+            ChatMessage(key = 3L, role = "assistant", text = "结论"),
+            ChatMessage(key = 4L, role = "assistant", text = "带思考的正文", reasoning = "再核对"),
+        )
+        val items = subagentDisplayItems(messages)
+        val singles = items.filterIsInstance<DisplayItem.Single>().map { it.msg }
+        val groups = items.filterIsInstance<DisplayItem.Process>().map { it.group }
+        assertEquals(listOf(1L, 3L, 4L), singles.map { it.key })
+        assertEquals(2, groups.size)
+        assertEquals("先看目录", groups[0].messages.single().reasoning)
+        assertEquals(1, groups[0].reasoningCount)
+        assertEquals("再核对", groups[1].messages.single().reasoning)
+        assertEquals(1, groups[1].reasoningCount)
+    }
+
+    @Test
+    fun `空或纯user不出空过程组`() {
+        assertTrue(subagentDisplayItems(emptyList()).isEmpty())
+        val onlyUser = subagentDisplayItems(listOf(ChatMessage(key = 1L, role = "user", text = "任务")))
+        assertEquals(listOf(1L), onlyUser.filterIsInstance<DisplayItem.Single>().map { it.msg.key })
+        assertTrue(onlyUser.none { it is DisplayItem.Process })
+    }
+
+    @Test
+    fun `工具摘要失败耗时与兜底`() {
+        val failed = subagentToolSummary(
+            ChatMessage(
+                key = 1L,
+                role = "tool",
+                text = "\n  ls: cannot access\n更多输出",
+                toolDone = true,
+                isError = true,
+                durationMs = 2400L,
+            )
+        )
+        assertEquals("tool", failed.name)
+        assertEquals("失败", failed.state)
+        assertEquals("2.4s", failed.duration)
+        assertEquals("ls: cannot access", failed.detail)
+        assertTrue(failed.isError)
+
+        val ok = subagentToolSummary(
+            ChatMessage(
+                key = 2L,
+                role = "tool",
+                text = "done\nline2",
+                toolName = " bash ",
+                toolDone = true,
+                durationMs = 45L,
+            )
+        )
+        assertEquals("bash", ok.name)
+        assertEquals("完成", ok.state)
+        assertEquals("45ms", ok.duration)
+        assertEquals("done", ok.detail)
+        assertFalse(ok.isError)
+
+        val running = subagentToolSummary(ChatMessage(key = 3L, role = "tool", toolName = null, toolDone = false))
+        assertEquals("tool", running.name)
+        assertEquals("执行中…", running.state)
+        assertEquals("", running.duration)
+        assertEquals("", running.detail)
     }
 }

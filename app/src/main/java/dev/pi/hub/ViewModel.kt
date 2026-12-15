@@ -5510,11 +5510,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 长按消息菜单里的「编辑并发送」入口：给了 entryId 的 user 消息才开内联编辑器。
-     * 生成中（streaming）不开，只给一句提示（排队语义不适用于 fork，见 PLAN ui-r11 §2 F1）。
+     * 生成中（streaming）不开，只给一句提示（排队语义不适用于同会话换叶，见 PLAN ui-r11 §2 F1）。
      */
     fun startEditMessage(msg: ChatMessage) {
-        val plan = editResendPlan(msg.role, msg.entryId, _state.value.streaming, forked = false)
-        if (plan.mode == EditResendMode.FORK) {
+        val plan = editResendPlan(msg.role, msg.entryId, _state.value.streaming, rewound = false)
+        if (plan.mode == EditResendMode.REWIND) {
             _state.update { it.copy(editingMessageKey = msg.key, error = null) }
         } else {
             _state.update { it.copy(warnBanner = plan.hint, warnLevel = BannerLevel.WARN) }
@@ -5526,17 +5526,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 原地编辑并发送（PLAN ui-r11 §2 F1）：在 [entryId] 上 fork 出一个新分支（**不是** clone）→
-     * 切到新会话（[openSession] 内部重建 SSE，旧流由服务端 rekey）→ 立刻把编辑后的文本发出去。
-     * 取消/404/超时都不吞输入：文本回到该会话的草稿，并给一行明确原因。
+     * 原地编辑并发送（PLAN ui-r11 §2 F1；hub-rewind-tree-r1 android lane）：
+     * 在 [entryId] 上走内置 `/tree <entryId>`（同会话原地换叶，**不** fork、不换 session id/文件）→
+     * 按服务端活动路径重载当前会话历史 → 在同一会话把编辑后的文本发出去。
+     * 失败（409 busy / 400 锚点或扩展缺失 / 网络 / 超时）都不吞输入：文本回到该会话草稿，
+     * 给一行明确原因，不发 prompt、不切会话（保留既有失败回填语义）。
      */
     fun editAndResend(entryId: String?, newText: String) {
         val typed = newText.trim()
         if (typed.isEmpty()) return
-        // 草稿键先记下：fork 失败时 currentId 还是老会话，文本才能回到用户刚才打字的那个输入框。
+        // 草稿键先记下：回滚失败时 currentId 还是这个会话，文本才能回到用户刚才打字的那个输入框。
         val draftKeyBefore = draftKey()
-        val plan = editResendPlan("user", entryId, _state.value.streaming, forked = false)
-        if (plan.mode != EditResendMode.FORK || !plan.needFork) {
+        val plan = editResendPlan("user", entryId, _state.value.streaming, rewound = false)
+        if (plan.mode != EditResendMode.REWIND || !plan.needRewind) {
             setDraft(draftKeyBefore, typed)
             _state.update {
                 it.copy(editingMessageKey = null, warnBanner = plan.hint, warnLevel = BannerLevel.WARN)
@@ -5555,22 +5557,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        _state.update { it.copy(editingMessageKey = null, statusText = "正在创建分支…", warnBanner = null) }
+        val epoch = hostEpoch
+        val targetEntryId = entryId?.trim().orEmpty()
+        _state.update { it.copy(editingMessageKey = null, statusText = "正在回到这条消息…", warnBanner = null) }
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    withTimeoutOrNull(EDIT_FORK_TIMEOUT_MS) { ensureApi().fork(id, entryId, clone = false) }
+                    withTimeoutOrNull(EDIT_REWIND_TIMEOUT_MS) {
+                        ensureApi().runNativeCommand(id, editRewindCommand(targetEntryId))
+                    }
                 }
             }
-            val session = res.getOrNull()
-            if (session == null) {
-                // null = 扩展取消或超时；404 = 老会话里这条没有 entryId，服务端不认。
-                val notSupported = (res.exceptionOrNull() as? HubHttpException)?.code == 404
-                val reason = if (notSupported) {
-                    EDIT_RESEND_NO_ENTRY_HINT
-                } else {
-                    val detail = res.exceptionOrNull()?.message
-                    if (detail.isNullOrBlank()) "分支没有建成（取消或超时）" else detail
+            val result = res.getOrNull()
+            if (result == null) {
+                // null = 超时；HubHttpException = 409 busy/unsupported、400 invalid_command_args 或网络错误。
+                val err = res.exceptionOrNull()
+                val reason = when {
+                    err is HubHttpException && err.code == 404 -> EDIT_RESEND_NO_ENTRY_HINT
+                    err is HubHttpException -> err.hint ?: err.message
+                    !err?.message.isNullOrBlank() -> err.message!!
+                    else -> "服务端没有响应（取消或超时）"
                 }
                 setDraft(draftKeyBefore, typed)
                 _state.update {
@@ -5581,11 +5587,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 return@launch
             }
-            openSession(session)
-            // 新分支已就绪：直接把编辑后的文本发出去（send 会等新的 SSE ready）。
-            // 附件属于**原会话的草稿键**（R6）：切到分支后当前键是新的会话 id，输入区本来就空，
-            // `send` 不会把它们带过去；旧会话那份附件留在原键上，用户切回去还在。
-            // （旧实现是全单份值，才需要「摘出→发送→放回」一圈，现在不需要了。）
+            // 等回包期间切了主机/会话：不能把结果落到别的会话上，文本仍回原会话草稿。
+            if (epoch != hostEpoch || _state.value.currentId != id) {
+                setDraft(draftKeyBefore, typed)
+                return@launch
+            }
+            // 同会话原地换叶：session id 不变（不 openSession），只重载当前会话历史。
+            val refreshed = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().historyPage(id, limit = 0) }
+            }
+            if (epoch != hostEpoch || _state.value.currentId != id) {
+                setDraft(draftKeyBefore, typed)
+                return@launch
+            }
+            refreshed.onSuccess { page ->
+                applyHistory(page.raw, hasMore = page.hasMore, fromCache = false)
+                saveCache(id, page.raw, page.hasMore, page.total)
+            }
+            // /tree 已成功：历史刷新失败也不能吞掉编辑后的文本，照常在当前会话发送。
             send(typed)
         }
     }
@@ -6338,8 +6357,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val EXPORT_TIMEOUT_MS = 120_000L
         /** 路径联想输入防抖：连打时只发最后一次目录列举请求。 */
         const val PATH_LISTING_DEBOUNCE_MS = 250L
-        /** 「编辑并发送」的 fork 本地兜底：超时就把文本放回草稿，不把编辑器永远挂着。 */
-        const val EDIT_FORK_TIMEOUT_MS = 30_000L
+        /** 「编辑并发送」的回滚本地兜底：超时就把文本放回草稿，不把编辑器永远挂着。 */
+        const val EDIT_REWIND_TIMEOUT_MS = 30_000L
     }
 }
 
@@ -6357,34 +6376,41 @@ internal const val FORK_ANCHOR_TRUNCATED_HINT = "历史未完整加载，无法�
 internal const val FORK_ANCHOR_MISSING_HINT = "这一轮后面没有可作分叉锚点的提问"
 
 /**
- * r11 F1「编辑并发送」的三种去向：
- * [FORK] = 可以编辑（fork 成新分支后重发）；[NOT_SUPPORTED] = 只能给提示；[DISABLED] = 生成中禁用。
+ * r11 F1「编辑并发送」的三种去向（hub-rewind-tree-r1 起改为同会话原地换叶）：
+ * [REWIND] = 可以编辑（`/tree <entryId>` 回到这条提问前再重发）；[NOT_SUPPORTED] = 只能给提示；
+ * [DISABLED] = 生成中禁用。
  */
-internal enum class EditResendMode { FORK, NOT_SUPPORTED, DISABLED }
+internal enum class EditResendMode { REWIND, NOT_SUPPORTED, DISABLED }
 
-/** [needFork] = 这条编辑还没 fork 过（false = 已经在新分支上，直接发送）；[hint] 只在不能编辑时给。 */
+/** [needRewind] = 这条编辑还没回滚过（false = 已经在目标叶上，直接发送）；[hint] 只在不能编辑时给。 */
 internal data class EditResendPlan(
     val mode: EditResendMode,
-    val needFork: Boolean,
+    val needRewind: Boolean,
     val hint: String? = null,
 )
 
 /**
- * 长按菜单/内联编辑器能不能走「fork 这条 entryId 再发送」：只对 user 消息且带 entryId 成立。
- * 生成中一律禁用（fork 会与正在跑的这轮抢同一个会话）；老会话的 live 消息没有 entryId，只能提示。
+ * 长按菜单/内联编辑器能不能走「`/tree <entryId>` 同会话换叶再发送」：只对 user 消息且带 entryId 成立。
+ * 生成中一律禁用（回滚会与正在跑的这轮抢同一个会话）；老会话的 live 消息没有 entryId，只能提示。
  */
 internal fun editResendPlan(
     role: String?,
     entryId: String?,
     streaming: Boolean,
-    forked: Boolean,
+    rewound: Boolean,
 ): EditResendPlan {
-    if (streaming) return EditResendPlan(EditResendMode.DISABLED, needFork = false, hint = EDIT_RESEND_STREAMING_HINT)
+    if (streaming) return EditResendPlan(EditResendMode.DISABLED, needRewind = false, hint = EDIT_RESEND_STREAMING_HINT)
     if (role != "user" || entryId.isNullOrBlank()) {
-        return EditResendPlan(EditResendMode.NOT_SUPPORTED, needFork = false, hint = EDIT_RESEND_NO_ENTRY_HINT)
+        return EditResendPlan(EditResendMode.NOT_SUPPORTED, needRewind = false, hint = EDIT_RESEND_NO_ENTRY_HINT)
     }
-    return EditResendPlan(EditResendMode.FORK, needFork = !forked)
+    return EditResendPlan(EditResendMode.REWIND, needRewind = !rewound)
 }
+
+/**
+ * 「编辑并发送」发给 hub 的同会话换叶命令（hub-rewind-tree-r1 §5.4 零协议变更：复用既有
+ * `POST /v1/sessions/:id/command` 的 builtin `/tree <entryId>`；不用 `/fork`，不换 session id）。
+ */
+internal fun editRewindCommand(entryId: String): String = "/tree ${entryId.trim()}"
 
 private data class ConnectData(
     val sessions: List<SessionItem>,

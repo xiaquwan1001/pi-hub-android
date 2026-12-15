@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# android-subagent-panel-r1 静态门：子代理只读页排版（P1）+ 首次任务折叠（P2）。
+# android-subagent-panel-r1 静态门：子代理只读页排版（P1）+ 首次任务折叠（P2）+ android-subagent-ui-r1 去只读横幅/过程组（P4）。
 # 用法：bash .pi/plans/mobile-r3/check-subagent-panel.sh
 # 退出码：0 全过 / 1 有 FAIL。
 #
@@ -11,6 +11,10 @@
 #      ⑥ SubagentUi.kt 有 `展开`/`收起` 可点控件（文案来自 SUBAGENT_EXPAND_TEXT / SUBAGENT_COLLAPSE_TEXT）+ 无障碍
 #         contentDescription + 本地 remember 状态，且按 view.token key 重置；
 #      ⑦ SubagentPanelTest.kt 覆盖正反用例（含阴性控制用例名「首条任务默认展开必红」「没有收起入口必红」）。
+#   P4 ⑧ steer 可用不挂「只读：子代理会话」横幅（subagentChildNote + subagentSteerAvailable(caps)）；caps 缺位保留原提示；
+#      ⑨ 正文走 subagentDisplayItems（委托 buildDisplayItems）：工具/工具结果/仅思考 assistant 折进默认折叠过程组
+#         （DisplayItem.Process + SubagentProcessGroup + SubagentToolRow），禁止 itemsIndexed(view.messages 平铺；
+#      ⑩ 单测在册（含阴性命名「若steer可用仍挂只读横幅必红」「若工具输出平铺成顶层必红」）。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -142,6 +146,116 @@ if [ -f "$SUBAGENT_TEST" ]; then
   fi
 else
   fail "P2-3 缺 $SUBAGENT_TEST"
+fi
+
+# ---------- P4：android-subagent-ui-r1（去只读横幅 + 工具/元数据折叠过程组） ----------
+# P4-1 steer 可用不挂只读横幅（纯函数 subagentChildNote + SubagentChildScreen 接线）
+if [ -f "$SUBAGENT_PANEL" ] && [ -n "$CHILD_BODY" ]; then
+  missing=""
+  grep -qF 'fun subagentChildNote(note: String, steerAvailable: Boolean): String' "$SUBAGENT_PANEL" ||
+    missing="$missing SubagentPanel.kt 缺纯函数 subagentChildNote(note, steerAvailable)"
+  grep -qF 'if (steerAvailable) "" else note' "$SUBAGENT_PANEL" ||
+    missing="$missing subagentChildNote 没在 steer 可用时返回空串（改回无条件返回 note 必红）"
+  CHILD_NC=$(sed -E 's://.*$::' <<< "$CHILD_BODY" 2>/dev/null)
+  grep -qF 'subagentChildNote(view.note, subagentSteerAvailable(caps))' <<< "$CHILD_NC" ||
+    missing="$missing SubagentChildScreen 横幅没走 subagentChildNote(view.note, subagentSteerAvailable(caps))"
+  grep -qF 'if (note.isNotBlank())' <<< "$CHILD_NC" ||
+    missing="$missing 横幅没按纯函数结果 note 决定挂不挂（改回无条件 view.note 必红）"
+  grep -qF 'contentDescription = note' <<< "$CHILD_NC" ||
+    missing="$missing 横幅无障碍文案没用纯函数结果 note"
+  grep -qF 'view.note' <<< "$CHILD_NC" || missing="$missing SubagentChildScreen 丢了 view.note 入参（check-ui #73 锚点）"
+  grep -qF 'if (view.note.isNotBlank())' <<< "$CHILD_NC" &&
+    missing="$missing SubagentChildScreen 又变成无条件挂 view.note（steer 可用仍挂只读横幅）"
+  if [ -z "$missing" ]; then
+    pass "P4-1 steer 可用时去只读横幅（subagentChildNote + subagentSteerAvailable(caps)；caps 缺位仍用原 note）"
+  else
+    fail "P4-1 只读横幅接线缺:$missing"
+  fi
+else
+  fail "P4-1 缺 $SUBAGENT_PANEL 或抽不到 SubagentChildScreen"
+fi
+
+# P4-2 工具/工具结果折进默认折叠过程组（subagentDisplayItems + DisplayItem.Process + SubagentProcessGroup）
+if [ -f "$SUBAGENT_PANEL" ] && [ -f "$SUBAGENT_UI" ]; then
+  missing=""
+  grep -qF 'fun subagentDisplayItems(' "$SUBAGENT_PANEL" ||
+    missing="$missing SubagentPanel.kt 缺纯函数 subagentDisplayItems"
+  grep -qF '= buildDisplayItems(messages, streaming)' "$SUBAGENT_PANEL" ||
+    missing="$missing subagentDisplayItems 没委托主展示层 buildDisplayItems"
+  grep -qF 'fun subagentProcessCollapsed(' "$SUBAGENT_PANEL" ||
+    missing="$missing SubagentPanel.kt 缺纯函数 subagentProcessCollapsed"
+  grep -qF 'fun subagentToolSummary(' "$SUBAGENT_PANEL" ||
+    missing="$missing SubagentPanel.kt 缺纯函数 subagentToolSummary"
+  grep -qF 'itemsIndexed(view.messages' "$SUBAGENT_UI" &&
+    missing="$missing SubagentUi.kt 又改回 itemsIndexed(view.messages 平铺（工具输出成顶层裸块）"
+  CHILD_NC=$(sed -E 's://.*$::' <<< "$CHILD_BODY" 2>/dev/null)
+  grep -qF 'subagentDisplayItems(' <<< "$CHILD_NC" ||
+    missing="$missing SubagentChildScreen 正文没走 subagentDisplayItems"
+  grep -qF 'DisplayItem.Single' <<< "$CHILD_NC" ||
+    missing="$missing SubagentChildScreen 没按 DisplayItem.Single 收正文消息"
+  grep -qF 'DisplayItem.Process' <<< "$CHILD_NC" ||
+    missing="$missing SubagentChildScreen 没按 DisplayItem.Process 分组"
+  grep -qF 'SubagentProcessGroup(' <<< "$CHILD_NC" ||
+    missing="$missing SubagentChildScreen 没挂 SubagentProcessGroup"
+  grep -qF 'subagentProcessCollapsed(' <<< "$CHILD_NC" ||
+    missing="$missing SubagentChildScreen 过程组折叠态没走 subagentProcessCollapsed（默认折叠）"
+  grep -qF 'items(' <<< "$CHILD_NC" ||
+    missing="$missing 列表没用 LazyColumn items(key=…) 渲染展示条目"
+  PROC_BODY=$(awk '/^private fun SubagentProcessGroup\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
+  PROC_NC=$(sed -E 's://.*$::' <<< "$PROC_BODY" 2>/dev/null)
+  [ -n "$PROC_NC" ] || missing="$missing 抽不到 SubagentProcessGroup 函数体"
+  grep -qF 'processHeaderLabel(group' <<< "$PROC_NC" ||
+    missing="$missing 组头没复用 processHeaderLabel/processLabel 口径"
+  grep -qF 'AnimatedVisibility(visible = expanded' <<< "$PROC_NC" ||
+    missing="$missing 组体没按展开态显隐"
+  grep -qF 'SubagentToolRow(' <<< "$PROC_NC" ||
+    missing="$missing 组内工具行没走 SubagentToolRow"
+  grep -qF 'SubagentReasoningRow(' <<< "$PROC_NC" ||
+    missing="$missing 组内思考没走 SubagentReasoningRow"
+  grep -qF 'if (false' <<< "$PROC_NC" && missing="$missing SubagentProcessGroup 出现 if (false 死代码"
+  TOOL_BODY=$(awk '/^private fun SubagentToolRow\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
+  TOOL_NC=$(sed -E 's://.*$::' <<< "$TOOL_BODY" 2>/dev/null)
+  [ -n "$TOOL_NC" ] || missing="$missing 抽不到 SubagentToolRow 函数体"
+  grep -qF 'subagentToolSummary(msg)' <<< "$TOOL_NC" ||
+    missing="$missing 工具行没走纯函数 subagentToolSummary"
+  grep -qF 'summary.name' <<< "$TOOL_NC" || missing="$missing 工具行没画工具名"
+  grep -qF 'summary.state' <<< "$TOOL_NC" || missing="$missing 工具行没画完成/失败"
+  grep -qF 'summary.duration' <<< "$TOOL_NC" || missing="$missing 工具行没画耗时"
+  grep -qF 'summary.detail' <<< "$TOOL_NC" || missing="$missing 折叠态没画首行摘要 summary.detail"
+  grep -qF 'if (expanded)' <<< "$TOOL_NC" || missing="$missing 展开态分支缺失"
+  grep -qF 'argsText' <<< "$TOOL_NC" || missing="$missing 展开态没露参数 toolArgs"
+  grep -qF 'outputText' <<< "$TOOL_NC" || missing="$missing 展开态没露输出 msg.text"
+  grep -qF 'if (false' <<< "$TOOL_NC" && missing="$missing SubagentToolRow 出现 if (false 死代码"
+  REASON_BODY=$(awk '/^private fun SubagentReasoningRow\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
+  grep -qF 'MarkdownText(' <<< "$REASON_BODY" ||
+    missing="$missing 思考行没用 MarkdownText"
+  grep -qF 'msg.reasoning' <<< "$REASON_BODY" ||
+    missing="$missing 思考行没画 reasoning"
+  if [ -z "$missing" ]; then
+    pass "P4-2 工具/工具结果/仅思考 assistant 折进默认折叠过程组（subagentDisplayItems + DisplayItem.Process + SubagentProcessGroup + SubagentToolRow）"
+  else
+    fail "P4-2 过程组折叠缺:$missing"
+  fi
+else
+  fail "P4-2 缺 $SUBAGENT_PANEL 或 $SUBAGENT_UI"
+fi
+
+# P4-3 单测在册（P4 新用例 + 两条阴性命名 + @Test 计数下限）
+if [ -f "$SUBAGENT_TEST" ]; then
+  missing=""
+  for a in '若steer可用仍挂只读横幅必红' '若工具输出平铺成顶层必红' '仅思考assistant进过程组不丢' \
+           '空或纯user不出空过程组' '工具摘要失败耗时与兜底' '首条任务折叠预览收紧到两行'; do
+    grep -qF "$a" "$SUBAGENT_TEST" || missing="$missing 缺用例「$a」"
+  done
+  n_t4=$(grep -c '@Test' "$SUBAGENT_TEST")
+  [ "${n_t4:-0}" -ge 19 ] || missing="$missing @Test=$n_t4<19"
+  if [ -z "$missing" ]; then
+    pass "P4-3 SubagentPanelTest.kt 新增 P4 单测在册（$n_t4 条 ≥19，含两条阴性命名）"
+  else
+    fail "P4-3 P4 单测缺:$missing"
+  fi
+else
+  fail "P4-3 缺 $SUBAGENT_TEST"
 fi
 
 # ---------- 只读红线：SubagentUi.kt 不发请求 / 不碰 VM / 不写 prefs ----------

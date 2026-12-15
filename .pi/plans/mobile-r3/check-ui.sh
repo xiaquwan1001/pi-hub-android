@@ -141,6 +141,17 @@
 #   阴性控制（实测见 android-jump-refresh-r1/A.md）：a) showLatest 改 true ⇒ #93 + JumpControlsTest 红；
 #   b) refreshDrawer 只留 refreshSessions 或删刷新键 ⇒ #94 红。
 #   = 106 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 94。
+#   hub-rewind-tree-r1 的 #97（安卓「编辑并发送」改走既有 `/command` 的 builtin `/tree <entryId>`：editAndResend
+#   调 runNativeCommand + editRewindCommand，不再 fork/openSession；重载当前会话历史后同会话 send；失败保留
+#   setDraft 回填 + 报错；显式 forkFromMessage/forkSession 仍走 fork；EditResendPlanTest 纯函数/源码锚点在册）
+#   = 109 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 97。
+#   search-clear-r1 的 #98（抽屉搜索框「清空搜索」一键清空按钮：UiCopy.clearSearch = "清空搜索" + 搜索框 trailing
+#   IconButton 的 contentDescription 用它（不再硬编码「清空」）+ onClick = { onSearchChange("") } + 非空才显示）
+#   = 110 条 PASS 行，最大编号 98。
+#   android-queue-badge-r1 的 #99（输入栏「排队 N」徽标改行内占位 chip：不再用 align(Alignment.TopEnd)
+#   叠在 32dp ＋ 键右上角 ⇒ 文本框与 ＋ 键之间参与 Row 布局的小胶囊，有排队才出现、无排队零占位，
+#   点击开/合 panelExpanded、contentDescription = "排队消息提醒"；面板内排队列表/撤回/编辑与输入行/模式键/
+#   取消行为不变）= 111 条 PASS 行，最大编号 99（阴性控制：改回 TopEnd 叠画 ⇒ 必红，见 android-queue-badge-r1/LANE.md）。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -544,6 +555,9 @@ grep -qF 'fun loadEarlier()' "$VM" || missing="$missing VM.loadEarlier"
 grep -qF 'before = cursor' "$VM" || missing="$missing VM 传 before 游标"
 grep -qE '(planOlderKeys|planOlderPage)\(' "$VM" || missing="$missing VM.planOlderKeys/planOlderPage"
 grep -qF 'internal fun planOlderKeys(' "$PAGING" || missing="$missing HistoryPaging.planOlderKeys"
+# 上一轮把 VM 侧锚点放宽成二选一后，补实上游：更早一页的 key 仍必须由 planOlderKeys 分配（PagingPrepend.kt 调用它）。
+PAGING_PREPEND="$REPO/app/src/main/java/dev/pi/hub/PagingPrepend.kt"
+grep -qF 'planOlderKeys(' "$PAGING_PREPEND" || missing="$missing PagingPrepend.kt 丢 planOlderKeys("
 grep -qF 'mergeNewestPage(' "$VM" || missing="$missing VM.mergeNewestPage"
 grep -qF 'internal fun mergeNewestPage(' "$PAGING" || missing="$missing HistoryPaging.mergeNewestPage"
 if [ -z "$missing" ]; then
@@ -1932,8 +1946,8 @@ grep -q 'INPUT_ACTION_PLUS' <<< "$ACTION_COLUMN_BODY" && missing="$missing Input
 # ＋ 块：从 ui-r18 入口注释到它的 contentDescription 收（整条 Modifier 链都在里面）
 PLUS_FLOAT=$(awk '/「＋」入口（ui-r18 T1）/{b=1} b{print} b && /PopupProperties\(focusable = false\)/{exit}' "$INPUTBAR_DUMP")
 [ -n "$PLUS_FLOAT" ] || missing="$missing InputBar 体内找不到 ＋ 入口块"
-# 反形状只查「＋ 键本体」（入场注释 → contentDescription = "扩展面板"）；之后的 TopEnd 是排队徽标的
-# 叠放对齐（不占新行，允许），不能拿它当「压边形状」放行。
+# 反形状只查「＋ 键本体」（入场注释 → contentDescription = "扩展面板"）；排队徽标已改行内 chip
+# （android-queue-badge-r1），不再叠在 ＋ 块内，由 #99 钉住禁 align(Alignment.TopEnd) 叠画。
 PLUS_HEAD=$(awk '/「＋」入口（ui-r18 T1）/{b=1} b{print} b && /contentDescription = "扩展面板"/{exit}' <<< "$PLUS_FLOAT")
 grep -qF 'offset(' <<< "$PLUS_HEAD" && missing="$missing ＋ 仍在用 offset 压输入框（ui-r17 T1 明确禁止）"
 grep -qF 'Alignment.TopEnd' <<< "$PLUS_HEAD" && missing="$missing ＋ 仍贴输入框角（TopEnd = 旧压边形状）"
@@ -3820,6 +3834,125 @@ if [ -z "$missing" ]; then
   pass "#96 一级横幅改「加载更早工作区（不活跃 N 个）」（dormantWorkspaceCount 复用 workspaceTier 的 DORMANT_7D/30D 档，排固定/inactive/未知时间；点击展开档位；不再走 onLoadAllSessions；WorkspaceOrderTest 在册）"
 else
   fail "#96 一级横幅缺:$missing"
+fi
+
+# ---------- #97 hub-rewind-tree-r1 安卓客户端改道：「编辑并发送」走同会话 `/tree <entryId>`（不再 fork） ----------
+#   口径（.pi/plans/hub-rewind-tree-r1/PLAN.md §1 + LANE-CA.md）：`editAndResend` 调既有
+#   `POST /v1/sessions/:id/command {text:"/tree <entryId>"}`（`runNativeCommand(id, editRewindCommand(entryId))`），
+#   成功后**不切会话 id**（无 `openSession(`），重载当前会话历史（`historyPage(id, limit = 0)` + `applyHistory(`）后
+#   在同一会话 `send(typed)`；失败（409/400/网络/超时）保留 `setDraft(draftKeyBefore, typed)` 回填 + `编辑发送失败：` 报错且不发 prompt；
+#   显式分叉 `forkFromMessage`/`forkSession` 仍走 `ensureApi().fork(`（行为不变）；EditResendPlanTest 有纯函数与源码锚点在册。
+#   阴性控制（实测见 LANE-CA.md）：把 editAndResend 的回调改回 `ensureApi().fork(` ⇒ 本条 + EditResendPlanTest 源码锚点红。
+EDIT97=$(vm_fn_body editAndResend)
+missing=""
+if [ -z "$EDIT97" ]; then
+  missing="$missing 抽不到 editAndResend 函数体"
+else
+  grep -qF 'runNativeCommand(id, editRewindCommand(targetEntryId))' <<< "$EDIT97" ||
+    missing="$missing editAndResend 没走 runNativeCommand + editRewindCommand（/tree <entryId>）"
+  grep -qF '.fork(' <<< "$EDIT97" &&
+    missing="$missing editAndResend 仍调 fork（同会话原地换叶必须走 /tree）"
+  grep -qF 'openSession(' <<< "$EDIT97" &&
+    missing="$missing editAndResend 仍切会话（回滚必须留在同一 session id）"
+  grep -qF 'historyPage(id, limit = 0)' <<< "$EDIT97" ||
+    missing="$missing editAndResend 成功后没重载当前会话历史（historyPage(id, limit = 0)）"
+  grep -qF 'applyHistory(' <<< "$EDIT97" ||
+    missing="$missing editAndResend 历史重载没落到 applyHistory"
+  grep -qF 'send(typed)' <<< "$EDIT97" ||
+    missing="$missing editAndResend 没在同一会话发编辑后的文本"
+  grep -qF 'setDraft(draftKeyBefore, typed)' <<< "$EDIT97" ||
+    missing="$missing editAndResend 失败路径没把文本回填草稿"
+  grep -qF '编辑发送失败：' <<< "$EDIT97" ||
+    missing="$missing editAndResend 失败路径没给错误提示"
+fi
+grep -qF 'internal fun editRewindCommand(entryId: String): String = "/tree ${entryId.trim()}"' "$VM" ||
+  missing="$missing ViewModel 缺 editRewindCommand（builtin /tree <entryId> 命令构造）"
+FORK_FROM97=$(vm_fn_body forkFromMessage)
+grep -qF 'ensureApi().fork(id, forkEntryId, forkUserIndex' <<< "$FORK_FROM97" ||
+  missing="$missing 显式分叉 forkFromMessage 被改动（必须仍走 fork）"
+FORK_CLONE97=$(vm_fn_body forkSession)
+grep -qF 'ensureApi().fork(id, null, null, clone = true)' <<< "$FORK_CLONE97" ||
+  missing="$missing 显式分叉 forkSession 被改动（必须仍走 fork clone）"
+ERPT97="$HUB_TESTS/EditResendPlanTest.kt"
+for t97 in 'user 且带 entryId 走同会话回滚' '编辑并发送的命令是 builtin tree 带 entryId' \
+           '源码锚点：editAndResend 调 command tree 而非 fork，且不切会话' \
+           '源码锚点：显式分叉仍走 fork（forkFromMessage 与 forkSession 不变）'; do
+  grep -qF "$t97" "$ERPT97" 2>/dev/null || missing="$missing EditResendPlanTest 缺「$t97」用例"
+done
+if [ -z "$missing" ]; then
+  pass "#97 安卓「编辑并发送」同会话回滚：editAndResend 走 runNativeCommand + editRewindCommand(/tree <entryId>)、不 fork/不 openSession、重载历史后同会话 send、失败 setDraft 回填+报错；显式 fork 不变；EditResendPlanTest 纯函数/源码锚点在册"
+else
+  fail "#97 安卓编辑并发送改道缺:$missing"
+fi
+
+# ---------- #98 search-clear-r1：抽屉搜索框「清空搜索」一键清空按钮（PLAN §1 定义） ----------
+#   口径：UiCopy.clearSearch = "清空搜索"（与 web aria-label/title 逐字一致）；搜索框 trailing 清空 IconButton
+#   改用 UiCopy.clearSearch 作 contentDescription（不再硬编码「清空」），onClick 绑定 onSearchChange("")（行为保留：
+#   清空搜索词并退出搜索态），可见判据 searchQuery.isNotEmpty()；不改 ViewModel/协议。
+#   阴性控制（实测见 .pi/plans/search-clear-r1/LANE.md）：a) contentDescription 改回硬编码「清空」⇒ 本条红；
+#   b) IconButton 不绑定 onSearchChange("") ⇒ 本条红。
+missing=""
+grep -qF 'const val clearSearch = "清空搜索"' "$UI_MAIN" ||
+  missing="$missing UiCopy 缺 clearSearch = 清空搜索"
+SEARCH_CLEAR98=$(awk '/value = searchQuery,/{b=1} b{print} b && /^                \)$/{exit}' "$UI_MAIN")
+if [ -z "$SEARCH_CLEAR98" ]; then
+  missing="$missing Ui.kt 抽不到搜索框 OutlinedTextField（value = searchQuery）"
+else
+  grep -qF 'contentDescription = UiCopy.clearSearch' <<< "$SEARCH_CLEAR98" ||
+    missing="$missing 搜索框清空 Icon 没用 UiCopy.clearSearch 作 contentDescription"
+  grep -qF 'contentDescription = "清空"' <<< "$SEARCH_CLEAR98" &&
+    missing="$missing 搜索框清空 Icon 仍硬编码 contentDescription = 清空"
+  grep -qF 'onClick = { onSearchChange("") }' <<< "$SEARCH_CLEAR98" ||
+    missing="$missing 清空 IconButton 没绑定 onClick = { onSearchChange(\"\") }"
+  grep -qF 'if (searchQuery.isNotEmpty())' <<< "$SEARCH_CLEAR98" ||
+    missing="$missing 清空按钮可见判据不是 searchQuery.isNotEmpty()"
+fi
+if [ -z "$missing" ]; then
+  pass "#98 抽屉搜索框「清空搜索」按钮：UiCopy.clearSearch 存在 + trailing IconButton 用 UiCopy.clearSearch + onClick onSearchChange(\"\") + searchQuery.isNotEmpty() 可见"
+else
+  fail "#98 抽屉搜索框清空搜索按钮缺:$missing"
+fi
+
+# ---------- #99 android-queue-badge-r1：输入栏「排队 N」徽标改行内占位 chip（不再叠画 ＋ 键右上角） ----------
+#   出处：用户 2026-12-15 20:01 截图——「排队 N」徽标以 align(Alignment.TopEnd) 叠在 32dp ＋ 键右上角（9sp），
+#   文本宽过 32dp 向右溢出，与右侧动作列（执行中停止 / 发送竖排）及展开中的关闭键重叠。
+#   口径（PLAN .pi/plans/android-queue-badge-r1 §1）：改动最小形状——参与 Row 布局的行内小胶囊（夹在文本框与
+#   ＋ 键之间，自身有边距不遮不让键），有排队才出现（其基于 queueBadgeText 返回 null 的 let ⇒ 无排队零占位），
+#   点击开/合 ＋ 面板（复用 panelExpanded），contentDescription = "排队消息提醒"；面板内排队列表/撤回/编辑与
+#   输入行/模式键/取消行为不变。旧 TopEnd 叠画形状一旦回归必红。
+#   阴性控制（实测见 .pi/plans/android-queue-badge-r1/LANE.md）：/tmp 副本把徽标改回 align(Alignment.TopEnd) 叠画
+#   ⇒ 本条红（chip 块缺 contentDescription/点击 且 出现 TopEnd + ＋ 块又含 queueBadgeText）。
+missing=""
+QUEUE_BADGE99=$(awk '/排队徽标（android-queue-badge-r1）/{b=1} b{print} b && /「＋」入口（ui-r18 T1）/{exit}' "$UI_MAIN")
+if [ -z "$QUEUE_BADGE99" ]; then
+  missing="$missing Ui.kt 找不到排队徽标 chip 块（排队徽标（android-queue-badge-r1）→「＋」入口 之间）"
+else
+  grep -qF 'queueBadgeText(queued.size)' <<< "$QUEUE_BADGE99" || missing="$missing 徽标块没消费 queueBadgeText(queued.size)"
+  grep -qF 'contentDescription = "排队消息提醒"' <<< "$QUEUE_BADGE99" || missing="$missing 徽标块缺 contentDescription = 排队消息提醒"
+  grep -qF 'panelExpanded = !panelExpanded' <<< "$QUEUE_BADGE99" || missing="$missing 徽标 chip 没接 panelExpanded 开合（点了不打开面板）"
+  grep -qF 'heightIn(min = 24.dp)' <<< "$QUEUE_BADGE99" || missing="$missing 徽标 chip 不是有自身尺寸的小胶囊"
+  grep -qF 'Alignment.TopEnd' <<< "$QUEUE_BADGE99" && missing="$missing 徽标仍用 align(Alignment.TopEnd) 叠画（会压住 ＋/停止/发送键）"
+  grep -qF '.align(' <<< "$QUEUE_BADGE99" && missing="$missing 徽标块仍用 .align( 绝对叠画（必须参与 Row 布局）"
+fi
+# 行内定位：徽标块必须在文本域之后、＋ 键之前（夹在两者之间，不是右上角叠画）
+BADGE_LINE99=$(grep -nF '排队徽标（android-queue-badge-r1）' "$INPUTBAR_DUMP" | head -1 | cut -d: -f1)
+TEXTFIELD_LINE99=$(grep -nF 'BasicTextField(' "$INPUTBAR_DUMP" | head -1 | cut -d: -f1)
+if [ -z "${BADGE_LINE99:-}" ] || [ -z "${TEXTFIELD_LINE99:-}" ] || [ -z "${PLUS_LINE:-}" ]; then
+  missing="$missing 抽不到 徽标/文本域/＋ 的行号（行内定位断言失效）"
+elif [ "$BADGE_LINE99" -le "$TEXTFIELD_LINE99" ]; then
+  missing="$missing 排队徽标不在文本域之后（不是文本框与 ＋ 键之间的行内 chip）"
+elif [ "$BADGE_LINE99" -ge "$PLUS_LINE" ]; then
+  missing="$missing 排队徽标不在 ＋ 键之前（行内 chip 应夹在文本框与 ＋ 之间）"
+fi
+# 反形状：＋ 块内不得再出现排队徽标（旧 TopEnd 叠画就在这里面）
+grep -qF 'queueBadgeText(' <<< "$PLUS_FLOAT" && missing="$missing 排队徽标仍叠在 ＋ 块里（旧 TopEnd 形状）"
+# 全文件配对规则：queueBadgeText( 附近不得再配 Alignment.TopEnd 叠画（锚点被改回叠画必红）
+QUEUE_BADGE_WINDOW99=$(awk '/queueBadgeText\(/{if (NR+8>end) end=NR+8} end && NR<=end{print}' "$UI_MAIN")
+grep -qF 'Alignment.TopEnd' <<< "$QUEUE_BADGE_WINDOW99" && missing="$missing queueBadgeText( 附近又出现 Alignment.TopEnd 叠画（禁止的旧形状）"
+if [ -z "$missing" ]; then
+  pass "#99 安卓输入栏「排队 N」改行内占位 chip（文本框与 ＋ 键之间参与 Row 布局、有排队才出现零占位、点击 panelExpanded、contentDescription=排队消息提醒、禁 align(Alignment.TopEnd) 叠画）"
+else
+  fail "#99 安卓输入栏排队徽标仍叠画/缺锚点:$missing"
 fi
 
 rm -f "$UI_ALL"

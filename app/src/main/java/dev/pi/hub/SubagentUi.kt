@@ -1,5 +1,8 @@
 package dev.pi.hub
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,12 +21,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -41,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -180,7 +188,11 @@ private fun SubagentRunRow(run: SubagentRun, onOpen: () -> Unit) {
  * 只读的三层保证（与 web `web/subagent.js` 一致）：① 结构上没有输入区/发送键/停止键/排队区（唯一例外是
  * 父会话级的 steer 插话行 [SubagentSteerBar]，但它打的是 `POST /v1/subagents/:runId/steer`，**不是**子会话的写路径）
  * ② VM 只对子会话发 `GET /history`（子会话写路径服务端 409，客户端连试都不试）
- * ③ 页头常驻「只读：子代理会话」，告诉用户续跑要走父会话的 `subagent_resume`。
+ * ③ 只读提示按 `caps` 决定：steer 可用时不挂「只读：子代理会话」横幅，caps 不含 `subagent-steer`
+ *    （旧 hub / 409 后清位）仍保留原提示（纯函数 [subagentChildNote]）。
+ *
+ * android-subagent-ui-r1：正文走主展示层 [subagentDisplayItems]（委托 `buildDisplayItems`），
+ * 工具/工具结果/仅思考 assistant 折进默认折叠的过程组 [SubagentProcessGroup]，不再平铺原始输出。
  */
 @Composable
 internal fun SubagentChildScreen(
@@ -230,16 +242,18 @@ internal fun SubagentChildScreen(
                     }
                 }
             }
-            if (view.note.isNotBlank()) {
+            // steer 可用 ⇒ 不挂只读横幅（能否插话只看 caps 能力位，不看服务端恒 true 的 readOnly）
+            val note = subagentChildNote(view.note, subagentSteerAvailable(caps))
+            if (note.isNotBlank()) {
                 Text(
-                    view.note,
+                    note,
                     fontSize = 11.sp,
                     color = c.secondary,
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(c.userBubble)
                         .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .semantics { contentDescription = view.note },
+                        .semantics { contentDescription = note },
                 )
             }
             SubagentSwitchStrip(
@@ -274,6 +288,10 @@ internal fun SubagentChildScreen(
                         val listState = rememberLazyListState()
                         // 展开态只属于这一层：按世代号重置（切子代理不继承上一行的展开态；不写 prefs、不发请求）
                         val userExpanded = remember(view.token) { mutableStateMapOf<Long, Boolean>() }
+                        val processExpanded = remember(view.token) { mutableStateMapOf<Long, Boolean>() }
+                        val toolExpanded = remember(view.token) { mutableStateMapOf<Long, Boolean>() }
+                        // 正文走主展示层分组：工具/工具结果/仅思考 assistant 折进过程组，不再平铺
+                        val items = remember(view.token, view.messages) { subagentDisplayItems(view.messages) }
                         LaunchedEffect(view.token) { listState.scrollToItem(0) }
                         LazyColumn(
                             state = listState,
@@ -281,13 +299,29 @@ internal fun SubagentChildScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            itemsIndexed(view.messages, key = { _, msg -> msg.key }) { index, msg ->
-                                val fold = subagentMessageFold(view.messages, index, userExpanded[msg.key])
-                                SubagentChildMessage(
-                                    msg = msg,
-                                    fold = fold,
-                                    onToggleFold = { userExpanded[msg.key] = fold.collapsed },
-                                )
+                            items(items, key = { item -> item.key }) { item ->
+                                when (item) {
+                                    is DisplayItem.Single -> {
+                                        val msg = item.msg
+                                        val index = view.messages.indexOfFirst { it.key == msg.key }
+                                        val fold = subagentMessageFold(view.messages, index, userExpanded[msg.key])
+                                        SubagentChildMessage(
+                                            msg = msg,
+                                            fold = fold,
+                                            onToggleFold = { userExpanded[msg.key] = fold.collapsed },
+                                        )
+                                    }
+                                    is DisplayItem.Process -> {
+                                        val collapsed = subagentProcessCollapsed(processExpanded[item.group.key])
+                                        SubagentProcessGroup(
+                                            group = item.group,
+                                            collapsed = collapsed,
+                                            toolExpanded = toolExpanded,
+                                            onToggle = { processExpanded[item.group.key] = collapsed },
+                                            onToggleTool = { key -> toolExpanded[key] = !(toolExpanded[key] ?: false) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -529,6 +563,192 @@ private fun SubagentChildMessage(
                     maxLines = 1,
                 )
             }
+        }
+    }
+}
+
+/**
+ * 过程组（android-subagent-ui-r1）：组头 = 主聊天同款口径（[processHeaderLabel] / [processLabel]）
+ * + 展开/收起，默认折叠（[subagentProcessCollapsed]）；组体缩进，工具行走 [SubagentToolRow]，
+ * 仅思考的 assistant 走紧凑 [SubagentReasoningRow]（MarkdownText）。
+ */
+@Composable
+private fun SubagentProcessGroup(
+    group: ProcessGroup,
+    collapsed: Boolean,
+    toolExpanded: Map<Long, Boolean>,
+    onToggle: () -> Unit,
+    onToggleTool: (Long) -> Unit,
+) {
+    val c = LocalPiColors.current
+    val expanded = !collapsed
+    val headerLabel = processHeaderLabel(group, userCollapsed = collapsed)
+    Column(Modifier.fillMaxWidth()) {
+        Surface(
+            color = c.surfaceVariant.copy(alpha = 0.6f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .semantics { contentDescription = if (expanded) "收起过程" else "展开过程" },
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (group.active) {
+                    CircularProgressIndicator(Modifier.size(13.dp), color = c.secondary, strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        Icons.Outlined.Psychology,
+                        contentDescription = null,
+                        tint = c.secondary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    headerLabel,
+                    fontSize = 13.sp,
+                    color = c.secondary,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = c.secondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        AnimatedVisibility(visible = expanded, enter = fadeIn(), exit = fadeOut()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, top = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                group.messages.forEach { msg ->
+                    when (msg.role) {
+                        "assistant" -> if (msg.reasoning.isNotBlank()) {
+                            SubagentReasoningRow(msg)
+                        }
+                        "tool", "toolResult" -> SubagentToolRow(
+                            msg = msg,
+                            expanded = toolExpanded[msg.key] == true,
+                            onToggle = { onToggleTool(msg.key) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 过程组内的思考行：紧凑字号 + 原有 MarkdownText（与主会话同一渲染器）。 */
+@Composable
+private fun SubagentReasoningRow(msg: ChatMessage) {
+    val c = LocalPiColors.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(c.surfaceVariant.copy(alpha = 0.6f))
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .semantics { contentDescription = "思考" },
+    ) {
+        Text("思考", fontSize = 10.sp, color = c.secondary, maxLines = 1)
+        Spacer(Modifier.height(2.dp))
+        MarkdownText(
+            text = msg.reasoning,
+            linkColor = c.primary,
+            codeBg = c.surfaceVariant,
+            color = c.secondary,
+            streaming = msg.streaming,
+        )
+    }
+}
+
+/**
+ * 过程组内的工具行：折叠态只露 `工具名 · 完成/失败 · 耗时` + 首行摘要；点击展开才露
+ * 参数（`toolArgs`）与输出（`msg.text`），失败输出染危险色；摘要数据来自纯函数 [subagentToolSummary]。
+ */
+@Composable
+private fun SubagentToolRow(msg: ChatMessage, expanded: Boolean, onToggle: () -> Unit) {
+    val c = LocalPiColors.current
+    val summary = subagentToolSummary(msg)
+    val argsText = msg.toolArgs.orEmpty()
+    val outputText = msg.text
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle)
+            .padding(start = 6.dp, end = 4.dp, top = 5.dp, bottom = 4.dp)
+            .semantics { contentDescription = "工具 ${summary.name} · ${summary.state}" },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Outlined.Build,
+                contentDescription = null,
+                tint = c.secondary,
+                modifier = Modifier.size(13.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                buildString {
+                    append(summary.name).append(" · ").append(summary.state)
+                    if (summary.duration.isNotBlank()) append(" · ").append(summary.duration)
+                },
+                fontSize = 12.sp,
+                color = if (summary.isError) c.danger else c.secondary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (expanded) "收起工具详情" else "展开工具详情",
+                tint = c.secondary,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        if (expanded) {
+            if (argsText.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text("参数", fontSize = 10.sp, color = c.secondary)
+                Text(
+                    argsText,
+                    fontSize = 12.sp,
+                    color = c.secondary,
+                    lineHeight = 17.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            if (outputText.isNotBlank()) {
+                if (argsText.isNotBlank()) Spacer(Modifier.height(4.dp))
+                Text("输出", fontSize = 10.sp, color = c.secondary)
+                Text(
+                    outputText,
+                    fontSize = 12.sp,
+                    color = if (summary.isError) c.danger else c.secondary,
+                    lineHeight = 17.sp,
+                )
+            }
+        } else if (summary.detail.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                summary.detail,
+                fontSize = 11.sp,
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 19.dp),
+            )
         }
     }
 }

@@ -3,6 +3,8 @@ package dev.pi.hub
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
@@ -25,6 +27,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
@@ -136,10 +139,8 @@ fun queryFileMeta(context: Context, uri: Uri): Pair<String, Long> {
 
 suspend fun readBytes(context: Context, uri: Uri, max: Long = 32L * 1024 * 1024): ByteArray =
     withContext(Dispatchers.IO) {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        context.contentResolver.openInputStream(uri)?.use { readBounded(it, max) }
             ?: throw IOException("无法读取文件")
-        if (bytes.size > max) throw IOException("文件超过 32 MB")
-        bytes
     }
 
 /** 相册图片：长边压到 1568px、JPEG 82，再转 base64（pi 的 ImageContent 形状）。 */
@@ -157,6 +158,14 @@ suspend fun loadImagePayload(context: Context, uri: Uri): ImagePayload = withCon
     val opts = BitmapFactory.Options().apply { inSampleSize = sample }
     var bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size, opts)
         ?: throw IOException("无法解码图片")
+    // EXIF 方向（R-5b）：相册里竖拍照片常把像素按横躺存，只靠方向 tag 还原；
+    // 用已读入内存的 raw 建流读 tag（部分 ContentProvider 同一 URI 第二次 open 会回 null），
+    // 读失败/未知方向按不变换诚实回落。
+    val orientation = runCatching {
+        ExifInterface(ByteArrayInputStream(raw))
+            .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    bitmap = applyExifOrientation(bitmap, exifOrientationTransform(orientation))
     val longSide = maxOf(bitmap.width, bitmap.height)
     if (longSide > 1568) {
         val scale = 1568f / longSide
@@ -173,6 +182,18 @@ suspend fun loadImagePayload(context: Context, uri: Uri): ImagePayload = withCon
     bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
     bitmap.recycle()
     ImagePayload(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), "image/jpeg")
+}
+
+/** 按 [ExifOrientationTransform] 旋转/翻转到新 Bitmap；中间位图及时 recycle。 */
+private fun applyExifOrientation(bitmap: Bitmap, transform: ExifOrientationTransform): Bitmap {
+    if (transform.isIdentity) return bitmap
+    val matrix = Matrix()
+    if (transform.flipHorizontal) matrix.postScale(-1f, 1f)
+    if (transform.flipVertical) matrix.postScale(1f, -1f)
+    if (transform.rotationDegrees != 0) matrix.postRotate(transform.rotationDegrees.toFloat())
+    val oriented = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    if (oriented !== bitmap) bitmap.recycle()
+    return oriented
 }
 
 suspend fun loadThumbnail(context: Context, uri: Uri, px: Int = 180): Bitmap? = withContext(Dispatchers.IO) {

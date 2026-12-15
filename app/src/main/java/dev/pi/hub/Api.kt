@@ -1034,7 +1034,10 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 与升级前一致）。其他失败（断网 / 5xx / 鉴权）照常抛 IOException，由调用方静默降级。
      */
     fun workspaces(limit: Int? = null): WorkspacesPage {
-        val path = if (limit == null) "/v1/workspaces" else "/v1/workspaces?limit=$limit"
+        // 与网页 sessions.js 的 `/v1/workspaces?limit=2000&hide_empty=1` 同口径：
+        // 默认一次拿全量工作区并隐去空工作区；显式传 limit 仍生效（不出现双 `?`）。
+        val effectiveLimit = limit ?: 2000
+        val path = "/v1/workspaces?limit=$effectiveLimit&hide_empty=1"
         val obj = try {
             execute(req(path))
         } catch (e: HubHttpException) {

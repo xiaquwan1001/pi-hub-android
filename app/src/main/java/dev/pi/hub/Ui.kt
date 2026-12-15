@@ -258,6 +258,8 @@ internal object UiCopy {
     const val cwd = EXAMPLE_PATH
     const val pairCode = "6 位配对码"
     const val searchSessions = "搜索工作区/会话…"
+    // search-clear-r1（PLAN §1）：搜索框 trailing × 的无障碍/长按文案（与 web `aria-label`/`title` 逐字一致）。
+    const val clearSearch = "清空搜索"
     const val composeMessage = "给 Pi 发送消息…"
     const val uiInput = "输入…"
     const val uiEditor = "输入文本…"
@@ -4180,8 +4182,33 @@ private fun InputBar(
                             )
                         }
                     }
+                    // 排队徽标（android-queue-badge-r1）：行内占位小胶囊，夹在文本域与 ＋ 键之间。
+                    // 旧形状叠在 32dp ＋ 键右上角（9sp「排队 N」宽过 32dp 会向右溢出），压住右侧动作列
+                    // （执行中停止 / 发送）与展开中的关闭键 ⇒ 改成参与 Row 布局的独立 chip：
+                    // 有排队才出现（无排队零占位），点击开/合 ＋ 面板看列表/撤回/编辑。
+                    queueBadgeText(queued.size)?.let { badge ->
+                        Box(
+                            Modifier
+                                .padding(end = 4.dp)
+                                .heightIn(min = 24.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(c.warn.copy(alpha = 0.14f))
+                                .border(1.dp, c.warn, RoundedCornerShape(50))
+                                .clickable { panelExpanded = !panelExpanded }
+                                .semantics { contentDescription = "排队消息提醒" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                badge,
+                                fontSize = 11.sp,
+                                color = c.warn,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
                     // 「＋」入口（ui-r18 T1）：输入框行内右侧 32dp 圆键（不额外占行），面板 Popup 悬浮其上。
-                    // 排队条数叠在它右上角（排队徽标不再单独占一行）。
+                    // 排队徽标不再叠在它上面（见前一个 chip：行内占位，不遮键）。
                     Box(Modifier.padding(end = 4.dp), contentAlignment = Alignment.Center) {
                         Box(
                             Modifier
@@ -4198,15 +4225,6 @@ private fun InputBar(
                                 contentDescription = null,
                                 tint = if (panelExpanded) c.primary else c.secondary,
                                 modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        // 有排队就点个数（用户一眼知道还有几条没发出去；面板里能撤回/编辑）。
-                        queueBadgeText(queued.size)?.let { badge ->
-                            Text(
-                                badge,
-                                fontSize = 9.sp,
-                                color = c.warn,
-                                modifier = Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp),
                             )
                         }
                         // 面板 = Popup 悬浮层：相对 ＋ 键向上浮起，不参与 Column 布局（展开不推高输入栏）。
@@ -4882,7 +4900,7 @@ private fun DrawerContent(
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { onSearchChange("") }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "清空", tint = c.secondary)
+                                Icon(Icons.Outlined.Close, contentDescription = UiCopy.clearSearch, tint = c.secondary)
                             }
                         }
                     },
