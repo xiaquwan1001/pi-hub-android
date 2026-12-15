@@ -180,6 +180,8 @@ data class Workspace(
      * 本地有会话时取组内最新会话，否则取 [ServerWorkspace.lastUsedMs]；抽屉按它分「最近 / 7 天 / 30 天」三段。
      */
     val lastUsedMs: Long = 0L,
+    /** 服务端 `/v1/workspaces` 的 `inactive`（PLAN mobile-ux-r1 契约 A）；旧服务端缺字段 = false。 */
+    val inactive: Boolean = false,
 )
 
 /**
@@ -192,6 +194,17 @@ data class ServerWorkspace(
     val sessions: Int,
     val live: Int,
     val lastUsedMs: Long,
+    /** 用户主动标记的「不活跃」（PLAN mobile-ux-r1 契约 A）；旧服务端缺字段 = false。 */
+    val inactive: Boolean = false,
+)
+
+/** `POST /v1/workspaces/inactive` 的返回（契约 A）：`ok/path/inactive/stopped/failed`。 */
+data class WorkspaceInactiveResult(
+    val ok: Boolean,
+    val path: String = "",
+    val inactive: Boolean = false,
+    val stopped: Int = 0,
+    val failed: Int = 0,
 )
 
 /**
@@ -1034,9 +1047,27 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 live = w.optInt("live", 0),
                 lastUsedMs = w.optStringOrNull("lastUsedAt")
                     ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L,
+                // 契约 A：旧服务端缺 inactive 字段 ⇒ optBoolean 回落 false（不崩、不隐藏）。
+                inactive = w.optBoolean("inactive", false),
             )
         }
         return WorkspacesPage(out, supported = true)
+    }
+
+    /**
+     * `POST /v1/workspaces/inactive`（PLAN mobile-ux-r1 契约 A）：标记 / 取消工作区不活跃。
+     * 鉴权同其它 v1 路由；返回 `ok/path/inactive/stopped/failed`。失败照常抛，由调用方提示。
+     */
+    fun setWorkspaceInactive(path: String, inactive: Boolean): WorkspaceInactiveResult {
+        val body = JSONObject().put("path", path).put("inactive", inactive)
+        val obj = execute(req("/v1/workspaces/inactive", "POST", body))
+        return WorkspaceInactiveResult(
+            ok = obj.optBoolean("ok"),
+            path = obj.optStringOrNull("path") ?: path,
+            inactive = obj.optBoolean("inactive", inactive),
+            stopped = obj.optInt("stopped", 0),
+            failed = obj.optInt("failed", 0),
+        )
     }
 
     /**

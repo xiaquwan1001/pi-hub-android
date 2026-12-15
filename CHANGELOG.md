@@ -5,6 +5,24 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## 未发布（mobile-ux-r1，待父会话 bump 版本）
+
+**工作区「不活跃」标记 + 过程「收起本轮」移到左侧居中**（PLAN mobile-ux-r1 契约 A/B，android lane L-A）
+
+- **契约 A 工作区不活跃**：`Api.kt` 读 `/v1/workspaces` 的 `inactive`（缺省 false，旧服务端缺字段不崩不隐藏），
+  新增 `POST /v1/workspaces/inactive`（同鉴权，返回 `ok/inactive/stopped`）；抽屉把 `inactive` 工作区收进
+  折叠段「已标记不活跃（N）」（默认收起、本屏态不写 prefs；搜索非空时展开且可搜到），普通分组不再重复出现；
+  工作区长按 / ⋮ 菜单加「标记为不活跃」/「取消不活跃标记」；标记后若 `activeCwd` 属于该工作区则回落并走
+  `newChat` 回新对话界面，刷新 workspaces + sessions；打开 inactive 工作区已有会话前先 POST `inactive:false`
+  （失败/超时不阻断打开）。现有 `hiddenWorkspaces` 语义不动。
+- **契约 B 过程侧边收起**：`I-5`「收起本轮」pill 从 `Alignment.BottomStart` 移到 `Alignment.CenterStart`
+  （左缘垂直居中 + start 12dp），保留 `// intent:I-5` 标记、无障碍「收起本轮过程」与文案「收起本轮」，
+  `collapseRunVisibility` / `collapseRunLanding` 原子三步逻辑不变。
+- 判据：`check-ui.sh` **104 PASS**（新 #91 契约 A、#92 契约 B；#90 按契约 B 改写槽位谓词，意图/编号不变）；
+  单测 `:app:testDebugUnitTest` **806 / 0 / 0 / 0**（新增 `WorkspaceInactiveTest` 12 条）；
+  `scripts/gate.sh --fast` = `FAIL=0 SKIP=0`。阴性控制：I-5 改回 BottomStart ⇒ #90/#92 红；
+  Api 路由改坏 ⇒ #91 红；`inactiveWorkspacePathOf` 恒 null ⇒ `WorkspaceInactiveTest` 2 条红（均字节级复原）。
+
 ## v0.39.1 — 2026-12-14（versionCode 67）
 
 **协议包 1.2.0 + CI 版本范围同步**：v0.39.0 的 master/tag CI 在 `Protocol self-sufficiency (client-side)` 步

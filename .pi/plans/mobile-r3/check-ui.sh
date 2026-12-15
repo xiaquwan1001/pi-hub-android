@@ -119,6 +119,18 @@
 #   b) 连 custom 一起裁 ⇒ 本判据的 `it in custom` 断言 + 单测「custom 保存项…不裁」红；
 #   c) 键改回全局 ⇒ 本判据的分域键断言红。
 #   = 100 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 88。
+# mobile-ux-r1 lane L-A 的 #91/#92：
+#   #91 契约 A（工作区不活跃）：Api 读 `/v1/workspaces` 的 `inactive`（缺省 false）+ POST
+#   `/v1/workspaces/inactive`；ViewModel 有 `setWorkspaceInactive`（POST → activeCwd 回落/新对话 → 刷新）
+#   + `openSession` 自动复活（先 POST inactive:false，失败/超时不阻断）；Ui 有「已标记不活跃」折叠段
+#   （默认收起，搜索展开）与「标记为不活跃」/「取消不活跃标记」菜单；hiddenWorkspaces 语义保持不动；
+#   WorkspaceInactiveTest 单测在册。同轮 #90 按 mobile-ux-r1 契约 B 改写**槽位谓词**（意图不变、编号不变）：
+#   I-5「收起本轮」从 bottom × start 改为 left × center（CenterStart + start 12dp），其余原子三步/回锚谓词一字未改。
+#   #92 契约 B：I-5 pill 在 CenterStart 且不在 BottomStart / 顶部锚点，`// intent:I-5` 标记仍在（恰好 1 处），
+#   文案/无障碍/可见性/回锚纯函数未动。
+#   阴性控制（实测见 .pi/plans/mobile-ux-r1/A.md）：a) I-5 改回 BottomStart ⇒ #92 红；
+#   b) 删掉 Api 的 `/v1/workspaces/inactive` 路由字面量 ⇒ #91 红。
+#   = 104 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 92。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -3329,9 +3341,10 @@ else
   fail "#89 I-1 落点缺:$missing"
 fi
 
-# ---------- #90 client-intent-r1 lane L-A：`收起本轮`（意图 I-5）bottom × start pill + 原子三步 ----------
+# ---------- #90 client-intent-r1 lane L-A：`收起本轮`（意图 I-5）left × center pill + 原子三步 ----------
 #   缺陷（实测见 client-intent-r1/L-A.md）：收起入口只有组头（本轮顶部）与组尾「收起过程」（本轮底部），
 #   用户读到本轮**中间**必须先翻到一端才能收。
+#   mobile-ux-r1 契约 B 改写槽位谓词（意图/编号不变）：bottom × start → left × center（CenterStart）。
 #   口径（INTENT.md §3 冻结 / PLAN §2.3）：可见性由纯函数 `collapseRunVisibility`（不看 streaming）裁决；
 #   点击动作**原子三步** = 取消在途逐组补偿（expandJob）→ 本轮**所有**过程组写折叠（collapsedTurns[turnKey]
 #   + expandedGroups[key]=false，与 toggleGroup 同一张表）→ 一次性 `scrollToItem(collapseRunLanding(...), 0)`
@@ -3345,8 +3358,8 @@ missing=""
 if [ -z "$PILL90" ]; then
   missing="$missing MessageList 体内抽不到 // intent:I-5 的 pill 块"
 else
-  grep -qF '.align(Alignment.BottomStart)' <<< "$PILL90" ||
-    missing="$missing pill 不在 bottom × start（R1 方向 + I-5 槽位冻结）"
+  grep -qF '.align(Alignment.CenterStart)' <<< "$PILL90" ||
+    missing="$missing pill 不在 left × center（mobile-ux-r1 契约 B：I-5 槽位冻结）"
   for bad in 'Alignment.TopStart' 'Alignment.TopCenter' 'Alignment.TopEnd'; do
     grep -qF "$bad" <<< "$PILL90" && missing="$missing pill 混到顶部锚点 $bad（与 I-1 同槽 = 违反 R2）"
   done
@@ -3405,12 +3418,126 @@ for a90 in '视口偏本轮底部时回到底部端' '视口偏本轮顶部时�
   grep -qF "$a90" "$RCT90" 2>/dev/null || missing="$missing RunCollapseTest 缺「$a90」用例"
 done
 if [ -z "$missing" ]; then
-  pass "#90 I-5「收起本轮」= bottom × start 浮动 pill（collapseRunVisibility 裁决，不看 streaming）+ 原子三步（取消 expandJob → 本轮全部组写 collapsedTurns/expandedGroups → collapseRunLanding 一次性 scrollToItem）+ 纯函数/7 条单测在册"
+  pass "#90 I-5「收起本轮」= left × center 浮动 pill（collapseRunVisibility 裁决，不看 streaming）+ 原子三步（取消 expandJob → 本轮全部组写 collapsedTurns/expandedGroups → collapseRunLanding 一次性 scrollToItem）+ 纯函数/7 条单测在册"
 else
   fail "#90 I-5 收起本轮缺:$missing"
 fi
 
 #   client-intent-r1 lane L-A 追加 #89/#90 后 = 102 条 PASS 行（fails=0 skips=0），最大编号 90。
+#   mobile-ux-r1 lane L-A 追加 #91/#92 后 = 104 条 PASS 行（fails=0 skips=0），最大编号 92。
+API_KT91="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+VM_KT91="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+DR_KT91="$REPO/app/src/main/java/dev/pi/hub/DrawerRows.kt"
+WI_KT91="$REPO/app/src/main/java/dev/pi/hub/WorkspaceInactive.kt"
+WT_KT91="$HUB_TESTS/WorkspaceInactiveTest.kt"
+
+# ---------- #91 mobile-ux-r1 契约 A：工作区「不活跃」标记（android 客户端） ----------
+missing=""
+grep -qF 'w.optBoolean("inactive", false)' "$API_KT91" ||
+  missing="$missing Api 解析 /v1/workspaces 没有 inactive（旧服务端缺字段应默认 false）"
+API_INACTIVE91=$(awk '/fun setWorkspaceInactive\(/{b=1} b{print} b && /^    }$/{exit}' "$API_KT91")
+if [ -n "$API_INACTIVE91" ]; then
+  grep -qF 'req("/v1/workspaces/inactive", "POST"' <<< "$API_INACTIVE91" ||
+    missing="$missing Api.setWorkspaceInactive 没发 POST /v1/workspaces/inactive"
+  grep -qF 'body = JSONObject().put("path", path).put("inactive", inactive)' <<< "$API_INACTIVE91" ||
+    missing="$missing Api.setWorkspaceInactive 请求体缺 {path, inactive}"
+  grep -qF 'optInt("stopped"' <<< "$API_INACTIVE91" ||
+    missing="$missing Api.setWorkspaceInactive 没解析响应 stopped"
+  grep -qF 'optBoolean("inactive"' <<< "$API_INACTIVE91" ||
+    missing="$missing Api.setWorkspaceInactive 没解析响应 inactive"
+else
+  missing="$missing 抽不到 Api.setWorkspaceInactive 函数体"
+fi
+grep -qF 'fun setWorkspaceInactive(' "$API_KT91" ||
+  missing="$missing Api 缺 setWorkspaceInactive"
+grep -qF 'fun setWorkspaceInactive(' "$VM_KT91" ||
+  missing="$missing ViewModel 缺 setWorkspaceInactive"
+SET_INACTIVE91=$(awk '/fun setWorkspaceInactive\(/{b=1} b{print} b && /^    }$/{exit}' "$VM_KT91")
+if [ -n "$SET_INACTIVE91" ]; then
+  grep -qF 'ensureApi().setWorkspaceInactive(' <<< "$SET_INACTIVE91" ||
+    missing="$missing setWorkspaceInactive 没调用 Api.setWorkspaceInactive（没 POST）"
+  grep -qF 'refreshServerWorkspaces(force = true)' <<< "$SET_INACTIVE91" ||
+    missing="$missing setWorkspaceInactive 没强制刷新 workspaces"
+  grep -qF 'refreshSessions(force = true)' <<< "$SET_INACTIVE91" ||
+    missing="$missing setWorkspaceInactive 没刷新 sessions"
+  grep -qF 'inactiveCwdFallback(' <<< "$SET_INACTIVE91" ||
+    missing="$missing setWorkspaceInactive 标记后没清 activeCwd 回落"
+  grep -qF 'newChat(' <<< "$SET_INACTIVE91" ||
+    missing="$missing setWorkspaceInactive 没复用切新对话路径 newChat"
+else
+  missing="$missing 抽不到 ViewModel.setWorkspaceInactive 函数体"
+fi
+OPEN91=$(awk '/fun openSession\(session: SessionItem\)/{b=1} b{print} b && /^    }$/{exit}' "$VM_KT91")
+if [ -n "$OPEN91" ]; then
+  grep -qF 'inactiveWorkspacePathOf(' <<< "$OPEN91" ||
+    missing="$missing openSession 没接自动复活判定 inactiveWorkspacePathOf"
+  grep -qF 'setWorkspaceInactive(revivePath, inactive = false)' <<< "$OPEN91" ||
+    missing="$missing openSession 打开 inactive 工作区会话前没 POST inactive:false"
+  grep -qF '!= hostEpoch' <<< "$OPEN91" ||
+    missing="$missing openSession 自动复活丢了世代校验"
+else
+  missing="$missing 抽不到 ViewModel.openSession 包装体（自动复活）"
+fi
+for fn91 in 'inactiveWorkspacePaths(' 'inactiveWorkspacePathOf(' 'inactiveCwdFallback('; do
+  grep -qF "internal fun $fn91" "$WI_KT91" 2>/dev/null ||
+    missing="$missing WorkspaceInactive.kt 缺纯函数 $fn91"
+done
+grep -qF 'InactiveHead' "$DR_KT91" ||
+  missing="$missing DrawerRows 缺 InactiveHead 折叠段"
+grep -qF 'it.workspace.inactive' "$DR_KT91" ||
+  missing="$missing DrawerRows 没有按 workspace.inactive 收进折叠段"
+grep -qF 'expanded = true' "$DR_KT91" ||
+  missing="$missing DrawerRows 搜索非空时没有展开 inactive 段"
+grep -qF '已标记不活跃' "$UI_MAIN" ||
+  missing="$missing Ui 缺「已标记不活跃」折叠段标题"
+grep -qF '标记为不活跃' "$UI_MAIN" ||
+  missing="$missing Ui 缺「标记为不活跃」菜单项"
+grep -qF '取消不活跃标记' "$UI_MAIN" ||
+  missing="$missing Ui 缺「取消不活跃标记」菜单项"
+grep -qF 'vm.setWorkspaceInactive(' "$UI_MAIN" ||
+  missing="$missing Ui 菜单没接 vm.setWorkspaceInactive"
+# hiddenWorkspaces 保持原语义不动：纯前端隐藏的读写入口仍在
+grep -qF 'fun hideWorkspace(path: String)' "$VM_KT91" &&
+  grep -qF 'fun unhideWorkspace(path: String)' "$VM_KT91" &&
+  grep -qF 'hidden = prefs.hiddenWorkspaces' "$VM_KT91" ||
+  missing="$missing 现有 hiddenWorkspaces（纯前端隐藏）逻辑被改/删了"
+for a91 in 'inactive 工作区收进折叠段且普通分组里不再出现'            'inactive 段展开后出现工作区头与会话行'            '搜索非空时 inactive 段自动展开且可搜到'            '打开已标记工作区的会话前返回需要复活的路径'            '标记不活跃后 activeCwd 回落到别的目录'            '旧服务端缺 inactive 字段时为 false 且不隐藏任何工作区'; do
+  grep -qF "$a91" "$WT_KT91" 2>/dev/null || missing="$missing WorkspaceInactiveTest 缺「$a91」用例"
+done
+if [ -z "$missing" ]; then
+  pass "#91 契约 A 工作区不活跃：Api inactive(缺省 false)+POST /v1/workspaces/inactive；VM 标记→回落 newChat→刷新 + openSession 先复活再打开；Ui 折叠段「已标记不活跃（N）」+菜单两项；hiddenWorkspaces 未动；单测在册"
+else
+  fail "#91 契约 A 工作区不活跃缺:$missing"
+fi
+
+# ---------- #92 mobile-ux-r1 契约 B：I-5「收起本轮」槽位移到 left × center ----------
+PILL92=$(awk 'index($0,"// intent:I-5"){b=1} b{print} b && index($0,"Text(\"收起本轮\""){exit}' <<< "$ML_BODY90")
+missing=""
+[ -n "$PILL92" ] || missing="$missing MessageList 体内抽不到 // intent:I-5 的 pill 块"
+if [ -n "$PILL92" ]; then
+  grep -qF '.align(Alignment.CenterStart)' <<< "$PILL92" ||
+    missing="$missing I-5 pill 不在 CenterStart（左缘垂直居中）"
+  for bad92 in 'Alignment.BottomStart' 'Alignment.BottomEnd' 'Alignment.BottomCenter'                'Alignment.TopStart' 'Alignment.TopCenter' 'Alignment.TopEnd'; do
+    grep -qF "$bad92" <<< "$PILL92" && missing="$missing I-5 pill 出现了已禁槽位 $bad92"
+  done
+  grep -qF '.padding(start = 12.dp)' <<< "$PILL92" ||
+    missing="$missing I-5 pill 缺左内边距 12dp（padding start = 12.dp）"
+  grep -qF 'Text("收起本轮"' <<< "$PILL92" ||
+    missing="$missing I-5 pill 文案「收起本轮」被改"
+  grep -qF 'contentDescription = "收起本轮过程"' <<< "$PILL92" ||
+    missing="$missing I-5 pill 无障碍「收起本轮过程」被改"
+fi
+[ "$(grep -cF '// intent:I-5' "$UI_MAIN")" -eq 1 ] ||
+  missing="$missing Ui.kt 的 // intent:I-5 标记应恰好 1 处（实测 $(grep -cF '// intent:I-5' "$UI_MAIN")）"
+grep -qF 'collapseRunVisibility(' <<< "$ML_BODY90" ||
+  missing="$missing MessageList 丢了 collapseRunVisibility 可见性判据"
+grep -qF 'collapseRunLanding(' <<< "$ML_BODY90" ||
+  missing="$missing MessageList 丢了 collapseRunLanding 回锚纯函数"
+if [ -z "$missing" ]; then
+  pass "#92 契约 B I-5：收起本轮 pill 落点 left × center（CenterStart + start 12dp，不在任何底部/顶部锚点）+ // intent:I-5 标记仍在 + 文案/无障碍/可见性/回锚未动"
+else
+  fail "#92 契约 B I-5 侧边槽位缺:$missing"
+fi
 rm -f "$UI_ALL"
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1

@@ -54,6 +54,11 @@ internal sealed class DrawerRow {
     data class TierHead(val tier: WorkspaceTier, val count: Int, val expanded: Boolean) : DrawerRow() {
         override val key: String get() = "ws-tier-${tier.name}"
     }
+
+    /** 「已标记不活跃（N）」折叠段头（PLAN mobile-ux-r1 契约 A）：默认收起，搜索非空时展开。 */
+    data class InactiveHead(val count: Int, val expanded: Boolean) : DrawerRow() {
+        override val key: String = "ws-inactive-head"
+    }
 }
 
 /**
@@ -75,6 +80,8 @@ internal fun drawerRows(
     pinnedWorkspacePaths: Collection<String>,
     activeCwd: String,
     searchBlank: Boolean,
+    /** 本屏态的「已标记不活跃」段是否展开（默认收起；不写 prefs）。 */
+    inactiveExpanded: Boolean = false,
 ): List<DrawerRow> = buildList {
     fun workspaceGroup(entry: WorkspaceGroup) {
         val ws = entry.workspace
@@ -101,6 +108,9 @@ internal fun drawerRows(
         }
     }
 
+    // 契约 A：所有 inactive==true 的工作区收进一个折叠段，普通分组里不再出现它们。
+    val inactiveGroups = orderedGroups.filter { it.workspace.inactive && it.workspace.path.isNotBlank() }
+    val inactivePaths = inactiveGroups.mapTo(HashSet()) { it.workspace.path }
     if (searching) {
         // 搜索时不分档（展开全部）：折起来会让搜到的会话看不见。
         if (workspaceMatches.isNotEmpty()) {
@@ -109,16 +119,29 @@ internal fun drawerRows(
         }
         // 命中工作区的会话组不再单独画（否则同一工作区会「顶部结果 + 组头」两遍）。
         val hitPaths = workspaceMatches.mapTo(HashSet()) { it.path }
-        orderedGroups.forEach { if (it.workspace.path !in hitPaths) workspaceGroup(it) }
+        // 搜索非空时 inactive 段展开且可被搜到（与 dormant 段同口径）。
+        val inactiveInGroups = inactiveGroups.filterNot { it.workspace.path in hitPaths }
+        if (inactiveInGroups.isNotEmpty()) {
+            add(DrawerRow.InactiveHead(inactiveInGroups.size, expanded = true))
+            inactiveInGroups.forEach { workspaceGroup(it) }
+        }
+        orderedGroups.forEach {
+            if (!it.workspace.inactive && it.workspace.path !in hitPaths) workspaceGroup(it)
+        }
     } else {
         // 置顶工作区不分档：固定的老工作区也要排在「最近」之前（P-2）。
-        pinnedGroups.forEach { workspaceGroup(it) }
-        recentGroups.forEach { workspaceGroup(it) }
+        pinnedGroups.filterNot { it.workspace.path in inactivePaths }.forEach { workspaceGroup(it) }
+        recentGroups.filterNot { it.workspace.path in inactivePaths }.forEach { workspaceGroup(it) }
         dormantSections.forEach { (tier, entries) ->
-            if (entries.isEmpty()) return@forEach
+            val shown = entries.filterNot { it.workspace.path in inactivePaths }
+            if (shown.isEmpty()) return@forEach
             val open = tier.name in expandedTiers
-            add(DrawerRow.TierHead(tier, entries.size, open))
-            if (open) entries.forEach { workspaceGroup(it) }
+            add(DrawerRow.TierHead(tier, shown.size, open))
+            if (open) shown.forEach { workspaceGroup(it) }
+        }
+        if (inactiveGroups.isNotEmpty()) {
+            add(DrawerRow.InactiveHead(inactiveGroups.size, expanded = inactiveExpanded))
+            if (inactiveExpanded) inactiveGroups.forEach { workspaceGroup(it) }
         }
     }
 }

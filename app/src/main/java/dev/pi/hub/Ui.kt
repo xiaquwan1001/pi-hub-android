@@ -1337,6 +1337,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     enabled = target.item.path.isNotBlank(),
                     leadingIcon = Icons.Outlined.PushPin,
                 ) { vm.togglePinWorkspace(target.item.path) },
+                // mobile-ux-r1 契约 A：工作区不活跃标记（长按 / ⋮ 同一菜单）。
+                SheetAction(
+                    if (target.item.inactive) "取消不活跃标记" else "标记为不活跃",
+                    enabled = target.item.path.isNotBlank(),
+                ) { vm.setWorkspaceInactive(target.item.path, !target.item.inactive) },
                 SheetAction(
                     if (target.item.custom) "从侧边栏移除" else "隐藏此工作区",
                     enabled = target.item.path.isNotBlank(),
@@ -2682,7 +2687,8 @@ private fun MessageList(
                 onLoadAround = { entryId -> vm.loadAround(entryId) },
             )
             // intent:I-5
-            // 「收起本轮」= bottom × start 浮动 pill（client-intent-r1 I-5；与 I-1 的顶部整条不同槽 ⇒ R2 独占）：
+            // 「收起本轮」= left × center 浮动 pill（mobile-ux-r1 契约 B / client-intent-r1 I-5；
+            // 与 I-1 的顶部整条、右侧进度条、底部跳转条都不同槽 ⇒ R2 独占）：
             // 用户读到本轮**中间**时不必先翻到本轮两端。动作**原子三步**（INTENT.md §3.2）：
             //   ① 取消在途的逐组补偿（整轮重排下逐组补偿无意义）；② 本轮**所有**过程组写折叠（复用
             //   toggleGroup 的同一张表 expandedGroups + collapsedTurns ⇒ ProcessExpand 不会重开）；
@@ -2690,8 +2696,8 @@ private fun MessageList(
             if (showCollapseRun) {
                 Surface(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 12.dp, bottom = 12.dp),
+                        .align(Alignment.CenterStart)
+                        .padding(start = 12.dp),
                     shape = RoundedCornerShape(16.dp),
                     color = LocalPiColors.current.surfaceVariant,
                 ) {
@@ -4628,6 +4634,8 @@ private fun DrawerContent(
     }
     // 折叠状态只活在会话里、不写 prefs（PLAN §1.4）：值 = 已展开的档位名。
     var expandedTiers by rememberSaveable { mutableStateOf(listOf<String>()) }
+    // 契约 A：「已标记不活跃」折叠段默认收起（本屏态，不写 prefs）；搜索非空时强制展开。
+    var inactiveExpanded by rememberSaveable { mutableStateOf(false) }
     val searching = searchQuery.isNotBlank()
     // 分档基准时刻：列表/顺序变化时重取一次就够（PLAN §1.6：nowMs 现取，档位边界跨过才会移动）。
     val nowMs = remember(st.sessions, st.sessionOrder) { System.currentTimeMillis() }
@@ -4650,6 +4658,7 @@ private fun DrawerContent(
     val rows = remember(
         searching, workspaceMatches, pinnedGroups, tierSections, orderedGroups, expandedTiers,
         st.collapsedWorkspaces, st.pinnedSessions, st.pinnedWorkspaces, st.activeCwd, searchQuery,
+        inactiveExpanded,
     ) {
         drawerRows(
             searching = searching,
@@ -4667,6 +4676,7 @@ private fun DrawerContent(
             pinnedWorkspacePaths = st.pinnedWorkspaces,
             activeCwd = st.activeCwd,
             searchBlank = searchQuery.isBlank(),
+            inactiveExpanded = inactiveExpanded,
         )
     }
     // 会话列表滚动状态必须留在 DrawerContent，头部逐级收起只读它，避免整块重组丢掉滚动位置。
@@ -4917,6 +4927,11 @@ private fun DrawerContent(
                                     expandedTiers = if (row.expanded) expandedTiers - row.tier.name
                                     else expandedTiers + row.tier.name
                                 },
+                            )
+                            is DrawerRow.InactiveHead -> DormantTierHeader(
+                                label = "已标记不活跃（${row.count}）",
+                                expanded = row.expanded,
+                                onToggle = { if (!searching) inactiveExpanded = !inactiveExpanded },
                             )
                         }
                     }

@@ -2205,10 +2205,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 失败静默（老服务端 404 已在 [HubApi.workspaces] 里退化成空表且 `supported=false`；
      * 断网/5xx 只当作本回没拿到，并把 `serverWorkspacesSupported` 也回 false ⇒ 反向校验不裁）。
      */
-    private fun refreshServerWorkspaces() {
+    private fun refreshServerWorkspaces(force: Boolean = false) {
         if (!prefs.hasConfig()) return
         val now = System.currentTimeMillis()
-        if (now - lastWorkspacesFetchAt < WORKSPACES_THROTTLE_MS) return
+        if (!force && now - lastWorkspacesFetchAt < WORKSPACES_THROTTLE_MS) return
         lastWorkspacesFetchAt = now
         val epoch = hostEpoch
         viewModelScope.launch {
@@ -2348,8 +2348,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** 打开一个历史会话：先拉历史，再订阅 live 流（回放段忽略）。 */
+    /**
+     * 打开一个历史会话（PLAN mobile-ux-r1 契约 A 自动复活）：若该会话所在工作区被标记不活跃，
+     * 先 `POST /v1/workspaces/inactive {inactive:false}` 再按原路径打开；POST 失败/超时不阻断打开。
+     */
     fun openSession(session: SessionItem) {
+        val epoch = hostEpoch
+        val st = _state.value
+        val revivePath = inactiveWorkspacePathOf(st.workspaces, st.serverWorkspaces, session.cwd, st.home)
+        if (revivePath != null && prefs.hasConfig()) {
+            viewModelScope.launch {
+                withTimeoutOrNull(REVIVE_INACTIVE_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { ensureApi().setWorkspaceInactive(revivePath, inactive = false) }
+                    }
+                }
+                if (epoch != hostEpoch) return@launch
+                openSessionNow(session)
+                refreshServerWorkspaces(force = true)
+            }
+            return
+        }
+        openSessionNow(session)
+    }
+
+    /** [openSession] 的实现体（历史 + live 流）。 */
+    private fun openSessionNow(session: SessionItem) {
         // 世代号进函数时记（与 fetchAllSessions 同口径，H-1）：历史回填是一段异步写 messages，
         // 切走主机后旧主机的历史/缓存一律丢弃，不许「先刷一半旧的再换新的」。
         val epoch = hostEpoch
@@ -5744,6 +5768,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 工作区「标记为不活跃 / 取消不活跃标记」（PLAN mobile-ux-r1 契约 A）。
+     *
+     * 标记 = `POST /v1/workspaces/inactive {inactive:true}`（服务端停掉该工作区 live 会话、不删文件）；
+     * 若 `activeCwd` 属于该工作区 ⇒ 回落别的目录并走 [newChat] 回新对话界面；最后强制刷新工作区 + 会话。
+     * 取消 = `POST ... {inactive:false}` 后刷新。失败只提示，不改本地状态。
+     */
+    fun setWorkspaceInactive(rawPath: String, inactive: Boolean) {
+        val st = _state.value
+        val target = canonicalWorkspacePath(rawPath, st.home).ifBlank { rawPath.trim() }
+        if (target.isBlank()) return
+        if (!prefs.hasConfig()) {
+            warn("未配置服务器地址或令牌")
+            return
+        }
+        val epoch = hostEpoch
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().setWorkspaceInactive(target, inactive) }
+            }
+            if (epoch != hostEpoch) return@launch
+            result.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        warnBanner = (if (inactive) "标记不活跃失败：" else "取消不活跃标记失败：") +
+                            (err.message ?: "未知错误"),
+                        warnLevel = BannerLevel.ERROR,
+                    )
+                }
+                return@launch
+            }
+            if (inactive) {
+                val cur = _state.value
+                if (canonicalWorkspacePath(cur.activeCwd, cur.home) == target) {
+                    val fallback = inactiveCwdFallback(prefs.cwd, cur.workspaces, target, cur.home)
+                    prefs.activeCwd = fallback
+                    _state.update { it.copy(activeCwd = fallback) }
+                    newChat(fallback)
+                }
+            }
+            refreshServerWorkspaces(force = true)
+            refreshSessions(force = true)
+            warn(if (inactive) "已标记为不活跃" else "已取消不活跃标记")
+        }
+    }
+
     /** 取消隐藏（设置页的恢复入口）：F-4「hiddenWorkspaces 只增不减」的修复。 */
     fun unhideWorkspace(path: String) {
         val target = normalizeCwd(path)
@@ -5780,7 +5850,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 排序与隐藏过滤都在纯函数里（F3：组内最新会话全局降序，新 cwd 自然前移）。
         // 服务端汇总（PLAN workspace-search-r1 §2.2）再多给两类候选：手机从没打开过但在主机上活跃的
         // 工作区，以及它们真实的最后使用时间（决定抽屉里「最近 / 7 天 / 30 天」三段）。
-        return orderWorkspaces(
+        val ordered = orderWorkspaces(
             sessions = sessions,
             saved = saved,
             knownCwds = prefs.knownCwds,
@@ -5791,6 +5861,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             home = home,
             serverWorkspacesSupported = supported,
         )
+        // 契约 A：inactive 只信服务端 `/v1/workspaces`（旧服务端缺字段 ⇒ 空集 ⇒ 全 false）。
+        val inactive = inactiveWorkspacePaths(server, home)
+        if (inactive.isEmpty()) return ordered
+        return ordered.map { ws ->
+            if (canonicalWorkspacePath(ws.path, home) in inactive) ws.copy(inactive = true) else ws
+        }
     }
 
     /* ------------------------- 侧边栏会话多选 ------------------------- */
@@ -6066,6 +6142,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val RECENTLY_ADDED_MAX = 20
         /** `/v1/workspaces` 节流：它要全盘扫一遍会话，不能跟着 5 s 的会话刷新一起打。 */
         const val WORKSPACES_THROTTLE_MS = 60_000L
+        /** 打开 inactive 工作区会话前自动复活 POST 的最长等待（失败/超时不阻断打开）。 */
+        const val REVIVE_INACTIVE_TIMEOUT_MS = 2_000L
         /** 全量档下前台轮询的最小间隔（见 refreshSessions 的 quiet + full）。 */
         const val QUIET_FULL_MIN_MS = 60_000L
         /** 流式增量合批间隔（≈30 fps）：压低整屏重组频率，又不让文字看起来一顿一顿。 */
