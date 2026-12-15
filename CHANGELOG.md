@@ -5,6 +5,17 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.43.0 — 2026-12-15（versionCode 71）
+
+**子代理页去只读横幅与过程折叠 + 编辑改同会话回滚 + 附件 EXIF/有界读 + 搜索清空与排队徽标不重叠**
+
+- **子代理页去噪**：steer 可用时隐藏「只读：子代理会话」横幅（`subagentChildNote(note, steerAvailable)`；caps 不含仍保留提示）；正文改走 `subagentDisplayItems`，工具/工具结果/仅思考 assistant 收进可折叠过程组（默认折叠、组头复用 processLabel 口径、工具行折叠态只露工具名/状态/耗时/首行摘要，展开才露参数/输出）；首条 Task 折叠预览 4→2 行；`SubagentPanelTest` 13→19 条。
+- **编辑并发送改同会话回滚**：`editAndResend` 改调 `runNativeCommand(id, "/tree <entryId>")`（不再 fork/openSession），成功后重载当前会话历史并在同一会话发编辑文本；失败保留草稿回填/提示/不发 prompt；显式分叉不变；`EditResendPlanTest` 10 条 + check-ui #97。
+- **附件与工作区口径（R-5/P2）**：`readBytes` 改流式有界读取（`AttachmentPixels.kt#readBounded`，超限即抛）；`loadImagePayload` 用 `android.media.ExifInterface(ByteArrayInputStream)` 读方向并经 `exifOrientationTransform` + Matrix 旋转/翻转后压缩；`Api.workspaces()` 默认 `hide_empty=1` + `limit=2000`（与 web 同口径，显式 limit 仍生效）；`AttachmentPixelsTest` 7 条；check-ui #23 补 `planOlderKeys(` 锚点。
+- **搜索一键清空定义**：`UiCopy.clearSearch = "清空搜索"` 用于搜索框 trailing 清空键 `contentDescription`（行为 `onSearchChange("")` 已存在）；check-ui #98。
+- **排队徽标不再与功能键重叠**：输入栏「排队 N」从 ＋ 键右上 `TopEnd` 9sp 叠画改为文本框与 ＋ 键之间的行内占位小胶囊（无排队零占位、点击开合 ＋ 面板、contentDescription="排队消息提醒"）；check-ui #99。
+- **门**：check-ui 111 PASS、`scripts/gate.sh --fast`、JVM 单测、各 lane 门与独立 reviewer 复核均 PASS（P0/P1=0）。
+
 ## v0.42.0 — 2026-12-15（versionCode 70）
 
 **抽屉组内分页 + 一级「加载更早工作区」+ 重复正文防线（epoch 归零 / older 去重 / live 帧身份去重）**（PLAN dispatch-r11 A1 + android-sse-dedup-r1）
