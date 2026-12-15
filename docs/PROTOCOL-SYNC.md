@@ -54,7 +54,7 @@
 2. **重生成**：`node protocol/bin/gen.mjs --write` —— 由它写 `ProtocolGenerated.kt`、夹具快照与
    android `protocol.lock.json`（**别手改产物，也别手改 lock**；漂移检查靠字节相等）。
 3. **本地自证**：在本仓跑 `node scripts/protocol-check.mjs`，必须 4/4 PASS（`source=` 指向
-   实际那份契约）再提交；CI 随后用 `npm i pi-hub-protocol@^1.2.0` + `--require-contract` 复核。
+   实际那份契约）再提交；CI 随后用 `npm i pi-hub-protocol@^1.3.0` + `--require-contract` 复核。
 
 > 本批（`client-intent-r1`）**不动契约端点**：`protocolVersion` 仍 1；`packageVersion` 由发布 lane
 > 从 1.0.0 提到 1.1.0 并重发 npm 包（见下一节）。

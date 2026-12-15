@@ -5,7 +5,7 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
-## 未发布（mobile-ux-r1，待父会话 bump 版本）
+## v0.40.0 — 2026-12-15（versionCode 68）
 
 **工作区「不活跃」标记 + 过程「收起本轮」移到左侧居中**（PLAN mobile-ux-r1 契约 A/B，android lane L-A）
 
@@ -21,7 +21,7 @@
 - 判据：`check-ui.sh` **104 PASS**（新 #91 契约 A、#92 契约 B；#90 按契约 B 改写槽位谓词，意图/编号不变）；
   单测 `:app:testDebugUnitTest` **806 / 0 / 0 / 0**（新增 `WorkspaceInactiveTest` 12 条）；
   `scripts/gate.sh --fast` = `FAIL=0 SKIP=0`。阴性控制：I-5 改回 BottomStart ⇒ #90/#92 红；
-  Api 路由改坏 ⇒ #91 红；`inactiveWorkspacePathOf` 恒 null ⇒ `WorkspaceInactiveTest` 2 条红（均字节级复原）。
+  Api 路由改坏 ⇒ #91 红；`inactiveWorkspacePathOf` 恒 null ⇒ `WorkspaceInactiveTest` 2 条红（均字节级复原）。协议包提到 **1.3.0**（契约 sha `2e0d0a7e…`，新增 workspaces/inactive 与两个错误码），`protocol.lock.json`/生成物/夹具同步重生，CI 与 `docs/PROTOCOL-SYNC.md` 版本范围改 `^1.3.0`。
 
 ## v0.39.1 — 2026-12-14（versionCode 67）
 
