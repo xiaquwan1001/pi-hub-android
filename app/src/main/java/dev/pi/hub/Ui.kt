@@ -1030,7 +1030,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         vm.expandWorkspace(ws)
                         scope.launch { drawerState.close() }
                     },
-                    onLoadAllSessions = { vm.loadAllSessions() },
+                    onLoadOlderSessions = { path -> vm.loadOlderSessions(path) },
                     onToggleCollapsed = { path -> vm.toggleWorkspaceCollapsed(path) },
                     onTogglePinSession = { id -> vm.togglePinSession(id) },
                     onTogglePinWorkspace = { path -> vm.togglePinWorkspace(path) },
@@ -4623,7 +4623,8 @@ private fun DrawerContent(
     onShareSessions: () -> Unit,
     onDeleteSessions: () -> Unit,
     onExpandWorkspace: (Workspace) -> Unit,
-    onLoadAllSessions: () -> Unit,
+    /** 组内「加载更早会话」（dispatch-r11 A1）：按工作区路径走服务端 cwd+before 分页。 */
+    onLoadOlderSessions: (String) -> Unit,
     onToggleCollapsed: (String) -> Unit,
     /** 固定 / 取消固定会话（PLAN pin-reorder-r1 P-1；菜单在 MainScreen 的上下文菜单里）。 */
     onTogglePinSession: (String) -> Unit,
@@ -4692,6 +4693,8 @@ private fun DrawerContent(
         }
         counts
     }
+    // 组内「加载更早会话」：服务端每个 cwd 的会话数（/v1/workspaces，canonical path 口径）。
+    val serverSessionCounts = remember(serverByPath) { serverByPath.mapValues { it.value.sessions } }
     // 折叠状态只活在会话里、不写 prefs（PLAN §1.4）：值 = 已展开的档位名。
     var expandedTiers by rememberSaveable { mutableStateOf(listOf<String>()) }
     // 契约 A：「已标记不活跃」折叠段默认收起（本屏态，不写 prefs）；搜索非空时强制展开。
@@ -4714,11 +4717,19 @@ private fun DrawerContent(
     val tierSections = remember(unpinnedGroups, nowMs) {
         unpinnedGroups.groupBy { workspaceTier(it.rankMs, nowMs) }
     }
+    // 一级横幅「加载更早工作区（不活跃 N 个）」：复用 workspaceTier 的 DORMANT 档（dispatch-r11 A1）。
+    val dormantCount = remember(unpinnedGroups, st.pinnedWorkspaces, nowMs) {
+        dormantWorkspaceCount(unpinnedGroups, st.pinnedWorkspaces.toSet(), nowMs)
+    }
+    val dormantTiers = remember(unpinnedGroups, nowMs) {
+        unpinnedGroups.map { workspaceTier(it.rankMs, nowMs) }.filter { it != WorkspaceTier.RECENT }.toSet()
+    }
+    val allDormantExpanded = dormantTiers.isNotEmpty() && dormantTiers.all { it.name in expandedTiers }
     // ui-r17 T3：抽屉行序列的唯一真源（UI 照它渲染、锚点照它的 key 恢复 —— 同一份 key，不会漂）。
     val rows = remember(
         searching, workspaceMatches, pinnedGroups, tierSections, orderedGroups, expandedTiers,
         st.collapsedWorkspaces, st.pinnedSessions, st.pinnedWorkspaces, st.activeCwd, searchQuery,
-        inactiveExpanded,
+        inactiveExpanded, st.groupPages, serverSessionCounts,
     ) {
         drawerRows(
             searching = searching,
@@ -4737,6 +4748,8 @@ private fun DrawerContent(
             activeCwd = st.activeCwd,
             searchBlank = searchQuery.isBlank(),
             inactiveExpanded = inactiveExpanded,
+            serverSessionCounts = serverSessionCounts,
+            groupPages = st.groupPages,
         )
     }
     // 会话列表滚动状态必须留在 DrawerContent，头部逐级收起只读它，避免整块重组丢掉滚动位置。
@@ -4998,6 +5011,9 @@ private fun DrawerContent(
                             is DrawerRow.MoreSessions -> ShowAllSessionsRow(count = row.count) {
                                 onExpandWorkspace(row.workspace)
                             }
+                            is DrawerRow.MoreSessionsInGroup -> GroupOlderRow(row) {
+                                onLoadOlderSessions(row.workspace.path)
+                            }
                             is DrawerRow.TierHead -> DormantTierHeader(
                                 label = "${row.count} 个工作区 · " + if (row.tier == WorkspaceTier.DORMANT_7D) {
                                     "7 天未使用"
@@ -5046,26 +5062,28 @@ private fun DrawerContent(
             )
             }
         }
-        if (!st.sessionsFull && st.sessionsTotal > st.sessions.size) {
-            // 列表被服务端截断时的可见提示 + 加载入口（分页契约 total/truncated）。
-            // mobile-r14 #5：右侧 × 可以关掉这一行（用户不想每次开抽屉都被它顶住）；
-            // key 带总数/已载入数 ⇒ 列表换了一批就重新出现，不是永久隐藏。
-            var hintDismissed by rememberSaveable(st.sessionsTotal, st.sessions.size) {
+        if (dormantCount > 0 && !allDormantExpanded) {
+            // 一级横幅（dispatch-r11 A1 / D2）：不再是「加载全部会话」，而是「加载更早工作区
+            // （不活跃 N 个）」——N 复用 workspaceTier 的 DORMANT 档；点击展开折叠的久未使用档。
+            // 右侧 × 可以关掉这一行（用户不想每次开抽屉都被它顶住）；key 带 N ⇒ 工作区变了重新出现。
+            var hintDismissed by rememberSaveable(dormantCount) {
                 mutableStateOf(false)
             }
             if (!hintDismissed) {
-                // intent:I-6（抽屉列表尾「加载更早/全部」，沿列表方向、非浮动）
+                // intent:I-6（抽屉列表尾「加载更早工作区」，沿列表方向、非浮动）
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "已载入 ${st.sessions.size} / 共 ${st.sessionsTotal} 个会话 · 点此加载全部",
+                        olderWorkspaceBannerLabel(dormantCount),
                         fontSize = 11.sp,
                         color = c.secondary,
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { onLoadAllSessions() }
+                            .clickable {
+                                expandedTiers = (expandedTiers + WorkspaceTier.DORMANT_7D.name + WorkspaceTier.DORMANT_30D.name).distinct()
+                            }
                             .padding(start = 20.dp, end = 4.dp, top = 6.dp, bottom = 8.dp),
                     )
                     IconButton(
@@ -5232,6 +5250,37 @@ private fun ShowAllSessionsRow(count: Int, onClick: () -> Unit) {
             // 缩进与同组会话行文字对齐（8+18 或 14+12 ≥ 24dp）
             .padding(start = 26.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
     )
+}
+
+/**
+ * 工作区组内「加载更早会话」行（dispatch-r11 A1）：三态逐一分发（行内 loading / 可加载 / 已到底）。
+ * 点击只走 [onLoadOlder]（`sessions(cwd=…, before=…)` 增量翻页，不再是一级全量拉取）。
+ */
+@Composable
+private fun GroupOlderRow(row: DrawerRow.MoreSessionsInGroup, onLoadOlder: () -> Unit) {
+    val c = LocalPiColors.current
+    val label = when (row.phase) {
+        GroupPagePhase.LOADING -> "加载中…"
+        GroupPagePhase.MORE -> "加载更早会话（已载入 ${row.loaded} / 共 ${row.total}）"
+        GroupPagePhase.DONE -> "已显示全部 ${row.total} 个会话"
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(enabled = row.phase == GroupPagePhase.MORE) { onLoadOlder() }
+            .padding(start = 26.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (row.phase == GroupPagePhase.LOADING) {
+            CircularProgressIndicator(
+                Modifier.size(12.dp),
+                color = c.primary,
+                strokeWidth = 1.5.dp,
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(label, fontSize = 12.sp, color = c.secondary)
+    }
 }
 
 /**

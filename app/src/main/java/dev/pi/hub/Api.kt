@@ -169,6 +169,13 @@ data class ChatMessage(
     val pending: Boolean = false,
     /** 消息时刻（ms）：乐观气泡记本机发送时刻，被回显确认时换成服务端 `ts`；0 = 未知。 */
     val sentAtMs: Long = 0L,
+    /**
+     * 服务端给的消息身份（`pi-session.mjs` / `attached-session.mjs` / `sessions-index.mjs` 同一把 key：
+     * `turnIndex` 按 user 记录推进、`messageIndex` 按 assistant 记录推进）。实时帧与历史同一口径，
+     * [planLiveFrame] 据此认出「同一段正文」而不重复建 item（Null = 老服务端没给/不编造）。
+     */
+    val turnIndex: Int? = null,
+    val messageIndex: Int? = null,
 )
 
 data class Workspace(
@@ -1082,16 +1089,27 @@ class HubApi(@Volatile var cfg: HubConfig) {
     /** 一页会话 + 服务端全量口径（`total/truncated`；旧服务端没有时按本页大小兜底）。 */
     data class SessionPage(
         val items: List<SessionItem>,
-        /** 去重后的全局会话数（含 live 行）；旧服务端 = 本页条数。 */
+        /** 去重后的会话数（带 `cwd` 时是该工作区口径）；旧服务端 = 本页条数。 */
         val total: Int,
         /** 本页之外还有会话（旧服务端 = 本页是否顶到 limit）。 */
         val truncated: Boolean,
     )
 
-    fun sessions(limit: Int? = null, before: String? = null): SessionPage {
+    /**
+     * `GET /v1/sessions`：`cwd` 非空 = 只回该工作区（POSIX 归一化后精确相等，服务端 `total/truncated`
+     * 随之变成组内口径）；`hideEmpty = true` 添 `hide_empty=1`，与网页组头/组内翻页同一口径（D5）。
+     */
+    fun sessions(
+        limit: Int? = null,
+        before: String? = null,
+        cwd: String? = null,
+        hideEmpty: Boolean = false,
+    ): SessionPage {
         val q = buildList {
             if (limit != null) add("limit=$limit")
             if (!before.isNullOrBlank()) add("before=${URLEncoder.encode(before, "UTF-8")}")
+            if (!cwd.isNullOrBlank()) add("cwd=${URLEncoder.encode(cwd, "UTF-8")}")
+            if (hideEmpty) add("hide_empty=1")
         }
         val path = if (q.isEmpty()) "/v1/sessions" else "/v1/sessions?" + q.joinToString("&")
         val obj = execute(req(path))
@@ -1801,7 +1819,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         id: String,
         since: Long,
         firstConnect: Boolean,
-        onLive: () -> Unit,
+        onLive: (since: Long?, epoch: String?) -> Unit,
         onEvent: (Long, JSONObject) -> Unit,
         onGap: (JSONObject) -> Unit = {},
         onFrame: () -> Unit = {},
@@ -1844,7 +1862,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                     onFrame()
                     when (val frame = parser.line(line)) {
                         null -> Unit
-                        is SseStreamFrame.Live -> onLive()
+                        is SseStreamFrame.Live -> onLive(frame.since, frame.epoch)
                         is SseStreamFrame.Gap ->
                             runCatching { JSONObject(frame.raw) }.getOrNull()?.let(onGap)
                         is SseStreamFrame.Event ->
@@ -1869,8 +1887,14 @@ class HubApi(@Volatile var cfg: HubConfig) {
  * 调方法即抛），JSONObject 解析留在 [Api.events] 的读循环里。
  */
 internal sealed interface SseStreamFrame {
-    /** 边界建立：data `{"type":"live"}`（权威）或 legacy 注释 `: live`。 */
-    data object Live : SseStreamFrame
+    /**
+     * 边界建立：data `{"type":"live","since":…,"epoch":…}`（权威）或 legacy 注释 `: live`。
+     *
+     * [since]/[epoch] 是契约 C-CONN §2 的命名空间字段（`docs/PROTOCOL.md`「命名空间」：`live.epoch`
+     * 变了 = 服务端换了 seq 命名空间 ⇒ 客户端必须把游标归零）。老服务端/legacy 注释帧不给 ⇒ 诚实 null
+     * （不编造；调用方见 [planEpochReset]）。
+     */
+    data class Live(val since: Long? = null, val epoch: String? = null) : SseStreamFrame
 
     /** 回放窗口已滚掉客户端游标（`{"type":"gap",…}`）：无回放，调用方必须归零游标 + 全量重拉。 */
     data class Gap(val raw: String) : SseStreamFrame
@@ -1911,7 +1935,8 @@ internal class SseStreamParser(firstConnect: Boolean) {
     private fun commentFrame(line: String): SseStreamFrame? {
         if (boundarySeen || !line.contains("live")) return null
         boundarySeen = true
-        return SseStreamFrame.Live
+        // legacy 注释帧没有 data 正文 ⇒ 两个字段都缺失
+        return SseStreamFrame.Live(since = null, epoch = null)
     }
 
     private fun endFrame(): SseStreamFrame? {
@@ -1925,7 +1950,10 @@ internal class SseStreamParser(firstConnect: Boolean) {
             ProtocolGenerated.GAP_FRAME -> return SseStreamFrame.Gap(raw) // 边界前也要交付
             ProtocolGenerated.BOUNDARY_FRAME -> {
                 boundarySeen = true
-                return SseStreamFrame.Live
+                return SseStreamFrame.Live(
+                    since = sseLongField(raw, "since"),
+                    epoch = sseStringField(raw, "epoch")?.takeIf { it.isNotBlank() },
+                )
             }
             else -> return if (boundarySeen) SseStreamFrame.Event(seq, raw) else null
         }
@@ -1933,12 +1961,25 @@ internal class SseStreamParser(firstConnect: Boolean) {
 }
 
 /**
- * 取一帧 data 正文的**顶层** `"type"` 值；非对象/非法 JSON/无 type ⇒ null（调用方当普通帧处理）。
+ * 取一帧 data 正文的**顶层**字符串字段 [name] 的值；非对象/非法 JSON/无该键/值不是字符串 ⇒ null。
  *
  * 为什么手扫而不用 org.json：单测要直接调本函数（见 [SseStreamParser]）；只认契约发得出来的形状
- * （顶层字符串字段）：嵌套同名键、字符串值里的 `"type"` 都不会误命中，只线性扫一遍字符。
+ * （顶层字段）：嵌套同名键、字符串值里的 `"type"` 都不会误命中，只线性扫一遍字符。
  */
-internal fun sseFrameType(raw: String): String? {
+internal fun sseStringField(raw: String, name: String): String? =
+    sseTopLevelField(raw, name)?.takeIf { it.quoted }?.text
+
+/** 顶层**数字**字段（`since` 这类）；带引号的字符串/非数字 ⇒ null（不编造）。 */
+internal fun sseLongField(raw: String, name: String): Long? =
+    sseTopLevelField(raw, name)?.takeIf { !it.quoted }?.text?.toLongOrNull()
+
+/** 取一帧 data 正文的顶层 `"type"` 值；非对象/非法 JSON/无 type ⇒ null（调用方当普通帧处理）。 */
+internal fun sseFrameType(raw: String): String? = sseStringField(raw, "type")
+
+private data class SseField(val text: String, val quoted: Boolean)
+
+/** 顶层字段的原始值：[quoted] 区分 `"live"`（字符串）与 `90`（数字/bare）。 */
+private fun sseTopLevelField(raw: String, name: String): SseField? {
     var depth = 0
     var i = 0
     while (i < raw.length) {
@@ -1952,13 +1993,18 @@ internal fun sseFrameType(raw: String): String? {
             var j = i
             while (j < raw.length && raw[j].isWhitespace()) j++
             if (j >= raw.length || raw[j] != ':') continue
-            if (token != "type") continue
+            if (token != name) continue
             j++
             while (j < raw.length && raw[j].isWhitespace()) j++
-            if (j >= raw.length || raw[j] != '"') return null
-            val valueEnd = stringEnd(raw, j + 1)
-            if (valueEnd < 0) return null
-            return raw.substring(j + 1, valueEnd)
+            if (j >= raw.length) return null
+            if (raw[j] == '"') {
+                val valueEnd = stringEnd(raw, j + 1)
+                if (valueEnd < 0) return null
+                return SseField(raw.substring(j + 1, valueEnd), quoted = true)
+            }
+            var k = j
+            while (k < raw.length && raw[k] != ',' && raw[k] != '}' && !raw[k].isWhitespace()) k++
+            return SseField(raw.substring(j, k), quoted = false)
         }
         when (c) {
             '{', '[' -> depth++
@@ -1967,6 +2013,21 @@ internal fun sseFrameType(raw: String): String? {
         i++
     }
     return null
+}
+
+/**
+ * `live.epoch` 变了该怎么办（契约 C-CONN §2；纯函数，单测 `EpochResetTest`）。
+ *
+ * 返回这帧 live 之后该用的游标：
+ * - 新 `epoch` 非空且与上次不同（含**首次**拿到非空）⇒ `0`：服务端换了 seq 命名空间（hub 重启 /
+ *   会话对象重建），旧游标对新命名空间毫无意义，必须归零（后续重连带 `since=0` 重新订阅窗口）；
+ * - 同 epoch ⇒ [lastSeq] 原样（正常重连不能反复要窗口）；
+ * - 新帧缺 epoch（老服务端 / legacy 注释帧）⇒ [lastSeq] 原样（缺字段不能当「变了」乱归零）。
+ */
+internal fun planEpochReset(prevEpoch: String?, nextEpoch: String?, lastSeq: Long): Long {
+    val next = nextEpoch?.takeIf { it.isNotBlank() } ?: return lastSeq
+    val prev = prevEpoch?.takeIf { it.isNotBlank() }
+    return if (next == prev) lastSeq else 0L
 }
 
 /** [raw] 中从 [start] 起找未转义的 `"` 下标；没找到返回 -1（非法 JSON ⇒ 该帧当普通帧忽略）。 */
@@ -2019,6 +2080,10 @@ fun parseUsage(obj: JSONObject?): UsageInfo? {
 
 private fun JSONObject.optStringOrNull(name: String): String? =
     if (isNull(name)) null else optString(name).takeIf { it.isNotEmpty() }
+
+/** 缺失/`null` 一律 null（不用 0 冒充：`turnIndex:0` 是合法值）。 */
+private fun JSONObject.optIntOrNull(name: String): Int? =
+    if (isNull(name)) null else optInt(name)
 
 /** 会话行的嵌套 `lineage` 对象 → [SessionLineage]；父/子都没有时返回 null（不占位置）。 */
 private fun parseLineage(o: JSONObject?): SessionLineage? {
@@ -3088,9 +3153,11 @@ internal fun parseHistoryMessages(raw: List<String>, keyStart: Long = 1L): List<
                     reasoning = thinking,
                     entryId = entryId, usage = usage, model = model,
                     provider = provider, durationMs = durationMs,
+                    turnIndex = m.optIntOrNull("turnIndex"), messageIndex = m.optIntOrNull("messageIndex"),
                 ) else if (thinking.isNotBlank()) out += ChatMessage(
                     // 只带思考/工具的那条中间消息：自己占一行（无正文），由展示层折进「过程」
                     key++, "assistant", reasoning = thinking, entryId = entryId,
+                    turnIndex = m.optIntOrNull("turnIndex"), messageIndex = m.optIntOrNull("messageIndex"),
                 )
             }
             "toolResult" -> if (text.isNotBlank()) {

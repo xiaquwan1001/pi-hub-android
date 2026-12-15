@@ -50,6 +50,19 @@ internal sealed class DrawerRow {
         override val key: String get() = "more-${workspace.path}"
     }
 
+    /**
+     * 工作区组内「加载更早会话」行（dispatch-r11 A1）：走服务端 `sessions(cwd=…, before=…)`
+     * 增量合并，三态见 [GroupPagePhase]。key 与 [MoreSessions] 分开（`older-` vs `more-`）。
+     */
+    data class MoreSessionsInGroup(
+        val workspace: Workspace,
+        val loaded: Int,
+        val total: Int,
+        val phase: GroupPagePhase,
+    ) : DrawerRow() {
+        override val key: String get() = "older-sessions-${workspace.path}"
+    }
+
     /** 久未使用档位头（只有展开时才有下面的组）。 */
     data class TierHead(val tier: WorkspaceTier, val count: Int, val expanded: Boolean) : DrawerRow() {
         override val key: String get() = "ws-tier-${tier.name}"
@@ -82,6 +95,10 @@ internal fun drawerRows(
     searchBlank: Boolean,
     /** 本屏态的「已标记不活跃」段是否展开（默认收起；不写 prefs）。 */
     inactiveExpanded: Boolean = false,
+    /** 每组服务端会话数（canonical workspace path → `/v1/workspaces.sessions`；缺省 0 = 未知）。 */
+    serverSessionCounts: Map<String, Int> = emptyMap(),
+    /** 每组组内分页状态（canonical workspace path → [GroupPage]；缺省 = 还没翻过）。 */
+    groupPages: Map<String, GroupPage> = emptyMap(),
 ): List<DrawerRow> = buildList {
     fun workspaceGroup(entry: WorkspaceGroup) {
         val ws = entry.workspace
@@ -105,6 +122,23 @@ internal fun drawerRows(
         if (!collapsed) {
             shown.forEach { add(DrawerRow.SessionLine(it)) }
             if (truncated) add(DrawerRow.MoreSessions(ws, sessions.size))
+            // 组内「加载更早会话」：服务端说该组还有未载入会话/正在翻页时给入口（三态由纯函数定）。
+            val page = groupPages[ws.path]
+            val phase = groupPagePhase(
+                loaded = sessions.size,
+                serverTotal = serverSessionCounts[ws.path] ?: 0,
+                page = page,
+            )
+            if (searchBlank && phase != GroupPagePhase.DONE) {
+                add(
+                    DrawerRow.MoreSessionsInGroup(
+                        workspace = ws,
+                        loaded = sessions.size,
+                        total = maxOf(serverSessionCounts[ws.path] ?: 0, page?.total ?: 0),
+                        phase = phase,
+                    )
+                )
+            }
         }
     }
 
@@ -145,6 +179,40 @@ internal fun drawerRows(
         }
     }
 }
+
+/**
+ * 单个工作区组的组内会话分页状态（dispatch-r11 A1）：`cursor` = 下一次 `before` 游标，
+ * `total` = 服务端该 cwd 的会话数（组内口径），`loading`/`exhausted` = 请求中/已翻到底。
+ */
+data class GroupPage(
+    val cursor: String? = null,
+    val total: Int = 0,
+    val loading: Boolean = false,
+    val exhausted: Boolean = false,
+)
+
+/** 组内「加载更早会话」的三态：请求中 / 还有更早 / 已到底。 */
+internal enum class GroupPagePhase { LOADING, MORE, DONE }
+
+/**
+ * 组内分页三态（纯函数，单测 `SessionPageMergeTest`）：
+ * - 请求中 ⇒ [GroupPagePhase.LOADING]（按钮转圈且禁用）；
+ * - 服务端确认翻到底 ⇒ [GroupPagePhase.DONE]（不再画入口）；
+ * - 服务端该组总数大于已载入 ⇒ [GroupPagePhase.MORE]（可点「加载更早会话」）；
+ * - 否则 [GroupPagePhase.DONE]。
+ */
+internal fun groupPagePhase(loaded: Int, serverTotal: Int, page: GroupPage?): GroupPagePhase {
+    if (page?.loading == true) return GroupPagePhase.LOADING
+    if (page?.exhausted == true) return GroupPagePhase.DONE
+    val total = maxOf(serverTotal, page?.total ?: 0)
+    return if (total > loaded) GroupPagePhase.MORE else GroupPagePhase.DONE
+}
+
+/** 组内翻页的 `before` 游标 = 该组已载入会话里最旧一条的 `updatedAt`（服务端严格小于口径）。 */
+internal fun groupOldestCursor(sessions: List<SessionItem>, cwd: String, home: String?): String? =
+    sessions.filter { canonicalWorkspacePath(it.cwd, home) == cwd }
+        .minByOrNull { it.updatedMs }
+        ?.updatedAt?.takeIf { it.isNotBlank() }
 
 /** 抽屉滚动锚点：关闭瞬间的首可见行 key + 当时的 index/偏移（index 只作回落）。 */
 internal data class DrawerAnchor(val key: String, val index: Int, val offset: Int)

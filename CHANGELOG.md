@@ -5,6 +5,16 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.42.0 — 2026-12-15（versionCode 70）
+
+**抽屉组内分页 + 一级「加载更早工作区」+ 重复正文防线（epoch 归零 / older 去重 / live 帧身份去重）**（PLAN dispatch-r11 A1 + android-sse-dedup-r1）
+
+- **抽屉组内「加载更早会话」**：走 `sessions(cwd=…, before=…, hide_empty=1)` 增量合并（按 id 去重、幂等、不撞 LazyColumn key），组内三态 LOADING/MORE/DONE；一级横幅改「加载更早工作区（不活跃 N 个）」（复用 `workspaceTier` DORMANT 档，点击展开对应档位），不再接「加载全部会话」。
+- **epoch/游标归零（契约 PROTOCOL.md:392/441）**：`SseStreamFrame.Live` 交出 `since`/`epoch`；`onLive` 检测 epoch 变化时 `lastSeq=0` 后续 since=0；`openSession/newChat/切主机` 重置。
+- **加载更早去重**：`planOlderPage(existing,page,floor)` 按 entryId 去重（含页内重复），`applyOlderPage` 只负责落地。
+- **live 帧身份去重**：新纯文件 `LiveFramePlan.kt`（priority `(turnIndex,messageIndex)`，无身份旧条目才用同正文兜底，不吞有身份的同文回答）；`text_end` 保持覆盖语义；`flushPendingDeltas` 同身份占位收敛进同一次 `_state.update`；`ChatMessage` 增 `turnIndex/messageIndex`。
+- **测试**：`EpochResetTest`/`LiveFramePlanTest`/`PagingPrependTest`/`StreamProtocolTest`/`SessionPageMergeTest`/`WorkspaceOrderTest` + check-ui #95/#96；7 组阴性控制均实测变红后复原（单测 859/0/0）。
+
 ## v0.41.0 — 2026-12-15（versionCode 69）
 
 **安卓跳转双键真悬浮 + 滚动意图显隐 + 抽屉刷新键 + 子代理预览排版与首次任务折叠**（PLAN android-jump-refresh-r1 + android-subagent-panel-r1）

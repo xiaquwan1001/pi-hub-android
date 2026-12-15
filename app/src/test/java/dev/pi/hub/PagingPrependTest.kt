@@ -178,6 +178,79 @@ class PagingPrependTest {
             mergeRawAround(existing, listOf("e5"), placeOlder = false, idOf = id))
     }
 
+    // ---------- P3：「加载更早一页」按 entryId 去重（applyOlderPage 以前是 older + messages 直接拼） ----------
+
+    /** 带着指定 entryId 的未落地页消息（key 由纯函数分配，入参一律 0）。 */
+    private fun pageMsg(entryId: String?, role: String = "user", text: String = "") =
+        ChatMessage(key = 0L, role = role, text = text, entryId = entryId)
+
+    @Test
+    fun `planOlderPage 页与已加载区完全重叠 ⇒ added=0，列表与 key 一字节不变`() {
+        // 「两条 history 请求同时在飞」：全量那份先落地，随后在飞的更早一页回来 —— 页把已加载区
+        // 整个盖了一遍（服务端 before 是排他的，不该重叠；但缺了游标就重叠了）。
+        val existing = listOf(
+            pageMsg("e1", "user", "问 1").copy(key = 1L),
+            pageMsg("e2", "assistant", "答 1").copy(key = 2L),
+        )
+        val page = listOf(pageMsg("e1", "user", "问 1"), pageMsg("e2", "assistant", "答 1"))
+        val plan = planOlderPage(existing, page, floor = 4_000L)
+        assertEquals("重复的 entryId 一条都不插", 0, plan.added)
+        assertEquals(existing, plan.messages)
+        assertEquals("没新增条目就不消耗 key 空间", 4_000L, plan.floor)
+    }
+
+    @Test
+    fun `planOlderPage 部分重叠 ⇒ 只插缺的，顺序保持且已有 key 不变`() {
+        val existing = listOf(
+            pageMsg("e3", "user", "问 2").copy(key = 1L),
+            pageMsg("e4", "assistant", "答 2").copy(key = 2L),
+        )
+        // 页尾的 e3 与已加载区首条重叠（也就是把 before 当包含时会出现的那一帧）
+        val page = listOf(
+            pageMsg("e1", "user", "问 1"),
+            pageMsg("e2", "assistant", "答 1"),
+            pageMsg("e3", "user", "问 2"),
+        )
+        val plan = planOlderPage(existing, page, floor = 4_000L)
+        assertEquals(2, plan.added)
+        assertEquals("e1,e2 插在前面，e3 不重复插", listOf("e1", "e2", "e3", "e4"), plan.messages.map { it.entryId })
+        // 新条目拿到 floor 之下的 key（正数命名空间里），已有条目的 key 原样
+        assertEquals(listOf(3_998L, 3_999L, 1L, 2L), plan.messages.map { it.key })
+        assertEquals(3_998L, plan.floor)
+    }
+
+    @Test
+    fun `planOlderPage 页内重复 entryId 也只插一条`() {
+        val existing = listOf(pageMsg("e5", "user", "现在").copy(key = 1L))
+        val page = listOf(
+            pageMsg("e1", "user", "更早 1"),
+            pageMsg("e1", "user", "更早 1 重复帧"),
+            pageMsg("e2", "assistant", "更早 2"),
+        )
+        val plan = planOlderPage(existing, page, floor = 4_000L)
+        assertEquals(2, plan.added)
+        assertEquals(listOf("e1", "e2", "e5"), plan.messages.map { it.entryId })
+    }
+
+    @Test
+    fun `planOlderPage 没 entryId 的老会话条目保留（宁多一条也不丢历史）`() {
+        val existing = listOf(pageMsg("e2", "user", "现在").copy(key = 1L))
+        val page = listOf(pageMsg(null, "user", "更早（无 id）"))
+        val plan = planOlderPage(existing, page, floor = 4_000L)
+        assertEquals(1, plan.added)
+        assertEquals(listOf("更早（无 id）", "现在"), plan.messages.map { it.text })
+        assertEquals(3_999L, plan.floor)
+    }
+
+    @Test
+    fun `planOlderPage 空页不动列表`() {
+        val existing = listOf(pageMsg("e1").copy(key = 1L))
+        val plan = planOlderPage(existing, emptyList(), floor = 4_000L)
+        assertEquals(0, plan.added)
+        assertEquals(existing, plan.messages)
+        assertEquals(4_000L, plan.floor)
+    }
+
     @Test
     fun `planPrependLanding 汇总落点：还在锚点附近才纠一次，滑走了就不拽回`() {
         val head = (1..3).map { msg("user", "第 $it 轮") }

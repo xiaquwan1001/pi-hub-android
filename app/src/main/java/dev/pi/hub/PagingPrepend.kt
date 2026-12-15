@@ -190,3 +190,36 @@ internal fun mergeRawAround(
     if (fresh.isEmpty()) return existing
     return if (placeOlder) fresh + existing else existing + fresh
 }
+
+/**
+ * 「加载更早一页」并进已加载列表的**纯计划**（P3；单测 `PagingPrependTest`）。
+ *
+ * 以前 `applyOlderPage` 是 `older + messages` 直接拼，**一个 entryId 都不比对** —— 服务端 `before`
+ * 游标虽然是排他的，但「两条 history 请求同时在飞」（点「↑ 最早」的全量先落地、在飞的更早一页
+ * 随后落地）时，同一段旧历史会被再插一遍。这里与 [planAroundMerge] 同一口径：
+ * - 已在已加载区出现过的 entryId 一条都不插（包括页内自己重复的），只插没见过的；
+ * - 新条目按**页内顺序**插到最前面，key 由 [planOlderKeys] 接着 [floor] 往下发（仍在正数命名空间）；
+ * - **已有条目的 key 一个不变**（LazyColumn 不重建它们，展开态/滚动位置都不跳）；
+ * - 没有 entryId 的老会话条目无法判身份 ⇒ 当新条目保留（宁多一条也不丢历史）。
+ *
+ * [OlderPagePlan.floor] = 下次再加载更早一页的起点；[OlderPagePlan.added] = 0 表示整页都是重复内容。
+ */
+internal data class OlderPagePlan(
+    val messages: List<ChatMessage>,
+    val added: Int,
+    val floor: Long,
+)
+
+internal fun planOlderPage(
+    existing: List<ChatMessage>,
+    page: List<ChatMessage>,
+    floor: Long = OLDER_KEY_BASE,
+): OlderPagePlan {
+    if (page.isEmpty()) return OlderPagePlan(existing, 0, floor)
+    val seen = existing.mapNotNull { it.entryId }.toHashSet()
+    val fresh = page.filter { msg -> msg.entryId?.let { seen.add(it) } ?: true }
+    if (fresh.isEmpty()) return OlderPagePlan(existing, 0, floor)
+    val keys = planOlderKeys(fresh.size, floor)
+    val older = fresh.mapIndexed { i, msg -> msg.copy(key = keys.keys[i]) }
+    return OlderPagePlan(older + existing, fresh.size, keys.floor)
+}

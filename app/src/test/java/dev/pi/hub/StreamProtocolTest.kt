@@ -30,8 +30,10 @@ class StreamProtocolTest {
     private fun raw(f: SseStreamFrame): String = when (f) {
         is SseStreamFrame.Gap -> f.raw
         is SseStreamFrame.Event -> f.raw
-        SseStreamFrame.Live -> ""
+        is SseStreamFrame.Live -> ""
     }
+
+    private fun live(f: SseStreamFrame): SseStreamFrame.Live = f as SseStreamFrame.Live
 
     @Test
     fun `gap 在边界前交付且顺序是 gap → live → 实时事件`() {
@@ -52,7 +54,7 @@ class StreamProtocolTest {
         assertEquals(4, got.size)
         assertTrue("首帧必须是 gap（边界前不能被过滤掉）", got[0] is SseStreamFrame.Gap)
         assertEquals("gap", sseFrameType(raw(got[0])))
-        assertEquals(SseStreamFrame.Live, got[1])
+        assertEquals(SseStreamFrame.Live(since = 90, epoch = "e1"), got[1])
         // 心跳帧无 id：边界的“静默判死”口径不变，但仍作为事件交付（seq = -1）
         assertEquals(-1L, eventSeq(got[2]))
         assertEquals("heartbeat", sseFrameType(raw(got[2])))
@@ -60,7 +62,7 @@ class StreamProtocolTest {
         assertTrue(raw(got[3]).contains("text_delta"))
 
         // 显式断言顺序：gap 的下标在 live 之前（onGap 先于 onLive 回调）
-        assertTrue(got.indexOfFirst { it is SseStreamFrame.Gap } < got.indexOf(SseStreamFrame.Live))
+        assertTrue(got.indexOfFirst { it is SseStreamFrame.Gap } < got.indexOfFirst { it is SseStreamFrame.Live })
     }
 
     @Test
@@ -75,7 +77,7 @@ class StreamProtocolTest {
         )
 
         assertEquals(2, got.size)
-        assertEquals(SseStreamFrame.Live, got[0])
+        assertEquals(SseStreamFrame.Live(since = 12, epoch = "e1"), got[0])
         // 边界前的回放帧丢弃；边界后的实时帧带 id=-1（服务端实时帧必带 id，这里只证明不丢）
         assertTrue(got[1] is SseStreamFrame.Event)
         assertEquals(-1L, eventSeq(got[1]))
@@ -93,7 +95,8 @@ class StreamProtocolTest {
         )
 
         assertEquals(2, got.size)
-        assertEquals(SseStreamFrame.Live, got[0])
+        // legacy 注释帧没有 data 正文：since/epoch 都缺失 ⇒ 诚实 null（不编造）
+        assertEquals(SseStreamFrame.Live(since = null, epoch = null), got[0])
         assertEquals(5L, eventSeq(got[1]))
     }
 
@@ -112,10 +115,10 @@ class StreamProtocolTest {
         )
 
         assertEquals(4, got.size)
-        assertEquals(SseStreamFrame.Live, got[0])
+        assertEquals(SseStreamFrame.Live(since = 1, epoch = "e1"), got[0])
         assertEquals(3L, eventSeq(got[1]))
         assertTrue("已过边界后也会收到 gap", got[2] is SseStreamFrame.Gap)
-        assertEquals(SseStreamFrame.Live, got[3])
+        assertEquals(SseStreamFrame.Live(since = 80, epoch = "e1"), got[3])
     }
 
     @Test
@@ -148,7 +151,7 @@ class StreamProtocolTest {
 
         assertEquals(4, got.size)
         assertTrue(got[0] is SseStreamFrame.Gap)
-        assertEquals(SseStreamFrame.Live, got[1])
+        assertEquals(SseStreamFrame.Live(since = 90, epoch = null), got[1])
         assertEquals(7L, eventSeq(got[2]))
         assertEquals(-1L, eventSeq(got[3]))
     }
@@ -163,10 +166,45 @@ class StreamProtocolTest {
         )
 
         assertEquals(1, got.size)
-        assertEquals(SseStreamFrame.Live, got[0])
+        assertEquals(SseStreamFrame.Live(since = null, epoch = null), got[0])
         assertNull(sseFrameType("not-json"))
         assertNull(sseFrameType(""))
         assertNull(sseFrameType("[]"))
+    }
+
+    @Test
+    fun `live 帧的 since 与 epoch 透传出来（缺失则诚实 null）`() {
+        // 契约 C-CONN §2 的命名空间字段：解析层必须交出来，onLive 才能比 epoch 归零游标（P2）
+        val got = frames(
+            """data: {"type":"live","since":200,"epoch":"B","ts":1}""",
+            "",
+            """data: {"type":"live","since":90}""",
+            "",
+            """data: {"type":"live","epoch":"C"}""",
+            "",
+            """data: {"type":"live","since":"200","epoch":""}""",
+            "",
+        )
+        assertEquals(SseStreamFrame.Live(since = 200L, epoch = "B"), live(got[0]))
+        assertEquals(200L, live(got[0]).since)
+        assertEquals("B", live(got[0]).epoch)
+        // 只给 since：epoch 不编造
+        assertEquals(SseStreamFrame.Live(since = 90L, epoch = null), live(got[1]))
+        assertEquals(SseStreamFrame.Live(since = null, epoch = "C"), live(got[2]))
+        // since 是字符串 / epoch 是空串 ⇒ 都不是合法值，当缺失
+        assertEquals(SseStreamFrame.Live(since = null, epoch = null), live(got[3]))
+    }
+
+    @Test
+    fun `sseLongField 与 sseStringField 只认顶层字段（嵌套同名键不误命中）`() {
+        val raw = """{"x":{"since":7,"epoch":"nested"},"since":41,"epoch":"e1"}"""
+        assertEquals(41L, sseLongField(raw, "since"))
+        assertEquals("e1", sseStringField(raw, "epoch"))
+        // 字符串值里的 "since": 字样不误命中；类型不对也不算
+        assertNull(sseLongField("""{"text":"\"since\":9"}""", "since"))
+        assertNull(sseLongField("""{"since":"41"}""", "since"))
+        assertNull(sseStringField("""{"epoch":12}""", "epoch"))
+        assertNull(sseLongField("""{"type":"live"}""", "since"))
     }
 
     @Test

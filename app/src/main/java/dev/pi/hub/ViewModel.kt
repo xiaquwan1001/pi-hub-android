@@ -98,6 +98,10 @@ private class SseSession(val id: String) {
     val lock = Any()
     val pendingText = StringBuilder()
     val pendingThinking = StringBuilder()
+
+    /** 缓冲里的增量属于哪条消息（`turnIndex/messageIndex`）：flush 补占位时用同一把身份键（P1）。 */
+    var pendingTurnIndex: Int? = null
+    var pendingMessageIndex: Int? = null
 }
 
 /** 底栏横幅配色：notify 的 notifyType/level 与客户端本地提示共用。 */
@@ -168,6 +172,12 @@ data class UiState(
     val sessionsTotal: Int = 0,
     /** false = 抽屉只拉了首屏一页（50 条）；打开二级页/长按分享时补拉全量。 */
     val sessionsFull: Boolean = false,
+    /**
+     * 每个工作区组的组内会话分页状态（dispatch-r11 A1）：key = canonical workspace path。
+     * 组内「加载更早会话」走 `GET /v1/sessions?cwd=&before=&hide_empty=1` 增量合并；
+     * 缺项 = 还没翻过（UI 按服务端该组总数决定是否显示入口）。
+     */
+    val groupPages: Map<String, GroupPage> = emptyMap(),
     val currentId: String? = null,
     val currentTitle: String = "",
     val messages: List<ChatMessage> = emptyList(),
@@ -529,6 +539,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 消息 key 的唯一来源：SSE 回调在 IO 线程、send() 在主线程，必须原子取号（A2-P0-2）。 */
     private val nextKey = java.util.concurrent.atomic.AtomicLong(1L)
     private var lastSeq = 0L
+    /**
+     * 上次 live 帧的 `epoch`（契约 C-CONN §2 的 seq 命名空间，见 [planEpochReset]）。
+     * 与 [lastSeq] **同寿命**：不挂在 [SseSession] 上——重连会重建 SseSession，而同一个 epoch 的重连
+     * 不能反复把游标归零（否则每连接一次就把窗口重放一遍）。
+     */
+    private var liveEpoch: String? = null
     /**
      * 主机世代号（r13 复核 P2-10）：切/删/改激活主机时自增；[connect] / [refreshSessions] /
      * [refreshModels] 发起请求时捕获它，写回 `_state` 前不等就丢弃 —— 旧主机在途的响应不能
@@ -925,6 +941,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         clearUiRequests()
         resetPendingDeltas()
         lastSeq = 0L
+        liveEpoch = null
         nextKey.set(1L)
         sessionRaw = ArrayList()
         olderKeyFloor = OLDER_KEY_BASE
@@ -970,6 +987,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 recentlyAdded = emptyMap(),
                 sessionsTotal = 0,
                 sessionsFull = false,
+                // 组内分页游标也按主机派生（dispatch-r11 A1）：上一台的 cwd/游标不能带到新主机。
+                groupPages = emptyMap(),
                 serverWorkspaces = emptyList(),
                 // 反向校验的可信证据面同样属于上一台（dispatch-r11 H1）：不清会把 B 的弱证据按 A 的
                 // 「/v1/workspaces 回过 200」去裁。
@@ -2166,7 +2185,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 不能因为一次轻量刷新就把「查看全部」里的老会话丢掉。
                 // wantFull 拉的是 1000 行上限，服务端 total 可能更大（truncated=true）：
                 // 也走合并，避免用 1000 行覆盖掉之前翻页拿到的老会话。
-                val list = if (full && (!wantFull || page.truncated)) mergeSessionPage(fresh, _state.value.sessions) else fresh
+                val keepOlderWindow = full && (!wantFull || page.truncated)
+                val list = if (keepOlderWindow) mergeSessionPage(fresh, _state.value.sessions) else fresh
                 rememberCwds(list)
                 seedReadAtIfEmpty(list)
                 val workspaces = mergeWorkspaces(list, prefs.workspaces)
@@ -2191,6 +2211,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         sessionsTotal = page.total,
                         // 「全量」看服务端 truncated（total 恰好等于页大小时猜不出来）：见 nextFull。
                         sessionsFull = full || !page.truncated,
+                        // 非全量刷新把列表换成新首屏 ⇒ 组内分页游标作废（否则下一次 before 跳过中间行）。
+                        groupPages = if (keepOlderWindow) cur.groupPages else emptyMap(),
                         workspaces = workspaces,
                         sessionOrder = nextOrder,
                     )
@@ -2259,6 +2281,81 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { fetchAllSessions() }
     }
 
+    /**
+     * 抽屉工作区组内的「加载更早会话」（dispatch-r11 A1 / D5）：按 `cwd` 精确翻该组，游标 `before`
+     * 是本组已载入最旧一条的 `updatedAt`，`hideEmpty = true` 与网页组头/组内翻页同一口径。
+     * 返回的一页按 id 增量合并进 [UiState.sessions]（幂等、不撞 LazyColumn 的 `s-<id>` key）。
+     */
+    fun loadOlderSessions(cwd: String) {
+        if (!prefs.hasConfig()) return
+        val home = _state.value.home
+        val path = canonicalWorkspacePath(cwd, home).ifBlank { normalizeCwd(cwd) }
+        if (path.isBlank()) return
+        val cur = _state.value.groupPages[path]
+        if (cur?.loading == true || cur?.exhausted == true) return
+        val before = cur?.cursor ?: groupOldestCursor(_state.value.sessions, path, home)
+        _state.update {
+            it.copy(
+                groupPages = it.groupPages + (
+                    path to GroupPage(
+                        cursor = before,
+                        total = cur?.total ?: 0,
+                        loading = true,
+                        exhausted = false,
+                    )
+                )
+            )
+        }
+        val epoch = hostEpoch
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    ensureApi().sessions(
+                        limit = SESSIONS_PAGE,
+                        before = before,
+                        cwd = path,
+                        hideEmpty = true,
+                    )
+                }
+            }
+            // 切主机后在途回包整轮丢弃（P2-10）；新主机的 groupPages 已在 selectHost 归零。
+            if (epoch != hostEpoch) return@launch
+            val page = result.getOrNull()
+            if (page == null) {
+                val err = result.exceptionOrNull()
+                _state.update { st ->
+                    val prev = st.groupPages[path] ?: GroupPage()
+                    st.copy(
+                        groupPages = st.groupPages + (path to prev.copy(loading = false)),
+                        error = err?.message ?: "会话列表加载失败",
+                    )
+                }
+                return@launch
+            }
+            rememberCwds(page.items)
+            _state.update { st ->
+                val list = mergeSessionPage(page.items, st.sessions)
+                val oldestInPage = page.items.lastOrNull()?.updatedAt?.takeIf { it.isNotBlank() }
+                val stuck = oldestInPage != null && oldestInPage == before
+                val exhausted = page.items.isEmpty() || !page.truncated || stuck
+                val nextOrder = insertNewSessions(st.sessionOrder, orderEntries(list))
+                st.copy(
+                    sessions = list,
+                    sessionOrder = nextOrder,
+                    groupPages = st.groupPages + (
+                        path to GroupPage(
+                            cursor = oldestInPage ?: before,
+                            total = page.total,
+                            loading = false,
+                            exhausted = exhausted,
+                        )
+                    ),
+                    workspaces = mergeWorkspaces(list, prefs.workspaces),
+                )
+            }
+        }
+    }
+
     private suspend fun fetchAllSessions() {
         val epoch = hostEpoch
         // 服务端单页硬顶 1000：total 超过 1000 时靠 `before` 游标继续翻（最多 20 页 = 2 万条），
@@ -2307,6 +2404,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 sessionsTotal = if (total > 0) total else list.size,
                 sessionsFull = list.size >= total || total == 0,
                 sessionsLoading = false,
+                // 全量列表已含全部会话 ⇒ 组内分页游标/到底标记不再适用。
+                groupPages = emptyMap(),
                 workspaces = mergeWorkspaces(list, prefs.workspaces),
             )
         }
@@ -2402,6 +2501,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         clearUiRequests()
         resetPendingDeltas()
         lastSeq = 0L
+        liveEpoch = null
         sseReady = CompletableDeferred()
         _state.update {
             it.copy(
@@ -2810,24 +2910,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 把一页更早的历史插到列表前面（key 落在已有 key 之下，见 [planOlderKeys]）。 */
+    /**
+     * 把一页更早的历史插到列表前面：去重与 key（落在已有 key 之下）都在纯函数 `planOlderPage` 里，
+     * 这里只做落地（raw 侧同一把 entryId 去重，缓存不会把同一段再喂回分页）。
+     */
     private fun applyOlderPage(id: String, page: HubApi.HistoryPage) {
         val parsed = attachUserAttachments(parseHistoryMessages(page.raw, 1L), sentAttachments)
-        val plan = planOlderKeys(parsed.size, olderKeyFloor)
-        val older = parsed.mapIndexed { i, m -> m.copy(key = plan.keys[i]) }
+        val plan = planOlderPage(existing = _state.value.messages, page = parsed, floor = olderKeyFloor)
         olderKeyFloor = plan.floor
         val nextCursor = page.nextBefore ?: page.raw.firstOrNull()?.let { rawEntryId(it) }
-        sessionRaw = ArrayList(page.raw + sessionRaw)
+        sessionRaw = ArrayList(mergeRawAround(sessionRaw, page.raw, placeOlder = true))
         // 没有下页游标就没法继续翻（老会话缺 entryId）：别把「加载更早」按钮永远挂在那里
         val hasMore = page.hasMore && nextCursor != null
         _state.update {
             it.copy(
-                messages = older + it.messages,
+                messages = plan.messages,
                 loadingMoreHistory = false,
                 historyTruncated = hasMore,
                 historyFromCache = false,
                 // 只增不减：MessageList 据此在「更早一页」落地后按 key 回到原来的可见偏移
-                olderPagesLoaded = it.olderPagesLoaded + 1,
+                // （整页都是重复内容时列表没变，不必记一次落地）
+                olderPagesLoaded = if (plan.added > 0) it.olderPagesLoaded + 1 else it.olderPagesLoaded,
             )
         }
         saveCache(id, sessionRaw, hasMore, sessionRaw.size)
@@ -3155,6 +3258,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         clearUiRequests()
         resetPendingDeltas()
         lastSeq = 0L
+        liveEpoch = null
         // peek-mode-r1：「发送即接管」标记与只读提示都属于上一个会话；新会话窗口两者都清零
         claimedLive = null
         nextKey.set(1L)
@@ -3236,7 +3340,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         id = id,
                         since = since,
                         firstConnect = first,
-                        onLive = {
+                        onLive = { _, nextEpoch ->
+                            // 契约 C-CONN §2（`docs/PROTOCOL.md` 「命名空间」）：`live.epoch` 变了 = 服务端换了
+                            // seq 命名空间（hub 重启 / 会话对象重建）⇒ 游标必须归零，不得再按旧 seq 去重。
+                            val nextSeq = planEpochReset(liveEpoch, nextEpoch, lastSeq)
+                            if (!nextEpoch.isNullOrBlank()) liveEpoch = nextEpoch
+                            if (nextSeq != lastSeq) {
+                                lastSeq = nextSeq
+                                since = nextSeq
+                                android.util.Log.w(
+                                    "pi-hub-sse",
+                                    "epoch 变更 ⇒ 游标归零 epoch=$liveEpoch since=$since",
+                                )
+                            }
                             sseReady.complete(Unit)
                             first = false
                             // 连接真的活了：退避计数归零（契约 C-CONN §5）。
@@ -4831,49 +4947,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             "assistant_start" -> {
-                if (_state.value.messages.lastOrNull()?.let { it.role == "assistant" && it.streaming } == true) return
-                _state.update {
-                    it.copy(
-                        messages = it.messages + ChatMessage(nextKey.incrementAndGet(), "assistant", streaming = true),
-                        streaming = true,
-                    )
+                // 身份去重（P1）：已有同 (turnIndex, messageIndex) 的 assistant ⇒ 不再新建第二条
+                val frame = liveFrameOf(e, LiveFrameType.AssistantStart, streaming = true)
+                _state.update { s ->
+                    val plan = planLiveFrame(s.messages, frame, nextKey = { nextKey.incrementAndGet() })
+                    when (plan.outcome) {
+                        LiveOutcome.Unchanged -> s
+                        LiveOutcome.Added -> s.copy(messages = plan.messages, streaming = true)
+                        else -> s.copy(messages = plan.messages)
+                    }
                 }
             }
 
-            "text_delta" -> queueDelta(session, e.optString("delta"), thinking = false)
-            "thinking_delta" -> queueDelta(session, e.optString("delta"), thinking = true)
+            // 增量只入缓冲（合批）；归属消息的身份一起记下，flush 补占位时用同一把 key。
+            "text_delta" -> queueDelta(
+                session, e.optString("delta"), thinking = false,
+                turnIndex = e.intOrNull("turnIndex"), messageIndex = e.intOrNull("messageIndex"),
+            )
+            "thinking_delta" -> queueDelta(
+                session, e.optString("delta"), thinking = true,
+                turnIndex = e.intOrNull("turnIndex"), messageIndex = e.intOrNull("messageIndex"),
+            )
 
-            "text_end" -> setLastAssistant(text = e.optString("text"))
-            "thinking_end" -> setLastAssistant(reasoning = e.optString("text"))
+            "text_end" -> applyTextEnd(e, thinking = false)
+            "thinking_end" -> applyTextEnd(e, thinking = true)
 
             "assistant_message" -> {
-                val text = e.optString("text")
-                val thinking = e.optString("thinking")
-                val usage = parseUsage(e.optJSONObject("usage"))
-                val model = e.optString("model").takeIf { it.isNotBlank() }
-                val provider = e.optString("provider").takeIf { it.isNotBlank() }
-                val duration = if (e.isNull("durationMs")) null else e.optLong("durationMs")
+                // 身份去重 + 就地更新/追加都走纯 reducer（`LiveFramePlan.kt`）。
+                val frame = liveFrameOf(
+                    e, LiveFrameType.AssistantMessage,
+                    text = e.optString("text"), thinking = e.optString("thinking"), streaming = false,
+                ).copy(
+                    usage = parseUsage(e.optJSONObject("usage")),
+                    model = e.optString("model").takeIf { it.isNotBlank() },
+                    provider = e.optString("provider").takeIf { it.isNotBlank() },
+                    durationMs = if (e.isNull("durationMs")) null else e.optLong("durationMs"),
+                )
                 _state.update { s ->
-                    val idx = s.messages.indexOfLast { it.role == "assistant" }
-                    if (idx >= 0) {
-                        val old = s.messages[idx]
-                        s.copy(messages = s.messages.toMutableList().also {
-                            it[idx] = old.copy(
-                                text = text.ifBlank { old.text },
-                                reasoning = thinking.ifBlank { old.reasoning },
-                                usage = usage ?: old.usage,
-                                model = model ?: old.model,
-                                provider = provider ?: old.provider,
-                                durationMs = duration ?: old.durationMs,
-                                streaming = false,
-                            )
-                        })
-                    } else if (text.isNotBlank()) {
-                        s.copy(messages = s.messages + ChatMessage(
-                            nextKey.incrementAndGet(), "assistant", text,
-                            usage = usage, model = model, provider = provider, durationMs = duration,
-                        ))
-                    } else s
+                    val plan = planLiveFrame(s.messages, frame, nextKey = { nextKey.incrementAndGet() })
+                    if (plan.messages === s.messages) s else s.copy(messages = plan.messages)
                 }
                 // 全文已落 messages，草稿使命结束。
                 _draft.value = null
@@ -5115,17 +5227,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 整屏重组，实测流式期间 CPU 中位 ~80%。这里把增量先攒进缓冲区，最多每 [DELTA_FLUSH_MS] 落一次状态，
      * 传输层的 token 频率（~30-100/s）被压到约 30 次/秒的重组上限，且不改变最终文本。
      */
-    private fun queueDelta(session: SseSession, delta: String, thinking: Boolean) {
+    private fun queueDelta(
+        session: SseSession,
+        delta: String,
+        thinking: Boolean,
+        turnIndex: Int? = null,
+        messageIndex: Int? = null,
+    ) {
         if (delta.isEmpty()) return
         if (perfDebug) android.util.Log.d("PIHUB_PERF", "delta n=${delta.length}")
         val interval = deltaFlushMs()
         if (interval <= 0L) {
             // A/B 对照开关：`adb shell setprop debug.pihub.deltaflush 0` = 关闭合批（老行为，逐 delta 更新）
-            appendDeltaNow(session, delta, thinking)
+            appendDeltaNow(session, delta, thinking, turnIndex, messageIndex)
             return
         }
         synchronized(session.lock) {
             (if (thinking) session.pendingThinking else session.pendingText).append(delta)
+            recordPendingIdentity(session, turnIndex, messageIndex)
         }
         if (flushJob?.isActive != true) {
             flushJob = viewModelScope.launch {
@@ -5146,42 +5265,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 把当前订阅缓冲区里攒的增量一次并进最后一条 streaming assistant 消息；空缓冲或会话已切换则丢弃。
      * 缓冲区按 [SseSession] 归属，旧连接的迟到增量不会在这里被并进新会话。
+     *
+     * P1：补占位不再用 `lastOrNull { streaming }`（两个线程各看一次就会各建一条 item），而是走
+     * [planLiveFrame] 的身份判据，**查找/建占位在同一次 `_state.update` 里**（CAS 重试 ⇒ 并发的两次
+     * flush 只有先落地的那次建 item，后一次在同一份 state 上按同身份命中它）。
      */
     private fun flushPendingDeltas() {
         val session = sseSession ?: return
         val text: String
         val thinking: String
+        val turnIndex: Int?
+        val messageIndex: Int?
         synchronized(session.lock) {
             text = session.pendingText.toString()
             thinking = session.pendingThinking.toString()
+            turnIndex = session.pendingTurnIndex
+            messageIndex = session.pendingMessageIndex
             session.pendingText.setLength(0)
             session.pendingThinking.setLength(0)
+            session.pendingTurnIndex = null
+            session.pendingMessageIndex = null
         }
         if (text.isEmpty() && thinking.isEmpty()) return
         if (perfDebug) android.util.Log.d("PIHUB_PERF", "flush text=${text.length} think=${thinking.length}")
         if (_state.value.currentId != session.id) return
-        // 第一条增量才需要动 UiState（补一条 streaming 占位）；之后只更新草稿 flow。
-        var msg = _state.value.messages.lastOrNull { it.role == "assistant" && it.streaming }
-        if (msg == null) {
-            val created = ChatMessage(nextKey.incrementAndGet(), "assistant", streaming = true)
-            _state.update { s ->
-                s.copy(
-                    messages = s.messages + created,
-                    statusText = if (text.isEmpty()) s.statusText else null,
-                    streaming = true,
-                )
+        // 占位收敛：第一条增量才需要动 UiState（补一条 streaming 占位）；之后只更新草稿 flow。
+        val placeholderFrame = LiveFrame(
+            type = LiveFrameType.AssistantStart,
+            turnIndex = turnIndex,
+            messageIndex = messageIndex,
+        )
+        var targetKey: Long? = null
+        _state.update { s ->
+            val plan = planLiveFrame(s.messages, placeholderFrame, nextKey = { nextKey.incrementAndGet() })
+            if (plan.targetKey != null) targetKey = plan.targetKey
+            val statusText = if (text.isEmpty()) s.statusText else null
+            when {
+                plan.targetKey == null -> s
+                plan.messages === s.messages -> if (statusText == s.statusText) s else s.copy(statusText = statusText)
+                else -> s.copy(messages = plan.messages, statusText = statusText, streaming = true)
             }
-            msg = created
         }
-        if (text.isNotEmpty()) {
-            _state.update { s -> if (s.statusText == null) s else s.copy(statusText = null) }
-        }
-        val key = msg.key
-        val baseText = msg.text
-        val baseReasoning = msg.reasoning
+        val key = targetKey ?: return
+        val base = _state.value.messages.firstOrNull { it.key == key } ?: return
         _draft.update { cur ->
-            val t0 = if (cur?.key == key) cur.text else baseText
-            val r0 = if (cur?.key == key) cur.reasoning else baseReasoning
+            val t0 = if (cur?.key == key) cur.text else base.text
+            val r0 = if (cur?.key == key) cur.reasoning else base.reasoning
             StreamDraft(key, t0 + text, r0 + thinking)
         }
     }
@@ -5203,11 +5332,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 关闭合批时的老路径：来一个 delta 就落一次状态（A/B 对照用）。 */
-    private fun appendDeltaNow(session: SseSession, delta: String, thinking: Boolean) {
+    private fun appendDeltaNow(
+        session: SseSession,
+        delta: String,
+        thinking: Boolean,
+        turnIndex: Int? = null,
+        messageIndex: Int? = null,
+    ) {
         synchronized(session.lock) {
             (if (thinking) session.pendingThinking else session.pendingText).append(delta)
+            recordPendingIdentity(session, turnIndex, messageIndex)
         }
         flushPendingDeltas()
+    }
+
+    /** 缓冲里的增量归于哪条消息（两字段齐了才记：半把 key 不拿来做身份判据）。 */
+    private fun recordPendingIdentity(session: SseSession, turnIndex: Int?, messageIndex: Int?) {
+        if (turnIndex != null && messageIndex != null) {
+            session.pendingTurnIndex = turnIndex
+            session.pendingMessageIndex = messageIndex
+        }
     }
 
     /** 只在可调试包打性能日志（release 静默）。 */
@@ -5274,6 +5418,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             synchronized(session.lock) {
                 session.pendingText.setLength(0)
                 session.pendingThinking.setLength(0)
+                session.pendingTurnIndex = null
+                session.pendingMessageIndex = null
             }
         }
         flushJob?.cancel()
@@ -6112,24 +6258,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun JSONObject.stringOrNull(name: String): String? =
         if (isNull(name)) null else optString(name).takeIf { it.isNotBlank() }
 
-    private fun setLastAssistant(text: String? = null, reasoning: String? = null) {
+    /** 缺失/`null` ⇒ null（不用 0 冒充：`turnIndex:0` 是合法值）。 */
+    private fun JSONObject.intOrNull(name: String): Int? =
+        if (isNull(name)) null else optInt(name)
+
+    /** 从一帧 JSON 抽 [LiveFrame] 的身份与载荷（纯 reducer 的入口，见 `LiveFramePlan.kt`）。 */
+    private fun liveFrameOf(
+        e: JSONObject,
+        type: LiveFrameType,
+        text: String = "",
+        thinking: String = "",
+        delta: String = "",
+        streaming: Boolean = true,
+    ): LiveFrame = LiveFrame(
+        type = type,
+        turnIndex = e.intOrNull("turnIndex"),
+        messageIndex = e.intOrNull("messageIndex"),
+        entryId = e.stringOrNull("entryId"),
+        text = text,
+        delta = delta,
+        thinking = thinking,
+        streaming = streaming,
+    )
+
+    /**
+     * `text_end` / `thinking_end`：把整块正文（或思考）**覆盖**到目标 assistant 上（不是 append）。
+     *
+     * 目标由 [planLiveFrame] 按身份键找（P1：不再无条件写「最后一条 assistant」）；草稿是流式气泡的
+     * 显示真源，end 事件带来的全文也要同步进去，否则气泡会回退到增量前的样子。
+     */
+    private fun applyTextEnd(e: JSONObject, thinking: Boolean) {
+        val text = e.optString("text")
+        val frame = liveFrameOf(
+            e,
+            if (thinking) LiveFrameType.ThinkingEnd else LiveFrameType.TextEnd,
+            text = text,
+        )
         _state.update { s ->
-            val idx = s.messages.indexOfLast { it.role == "assistant" }
-            if (idx < 0) return@update s
-            val old = s.messages[idx]
-            s.copy(messages = s.messages.toMutableList().also {
-                it[idx] = old.copy(
-                    text = text?.takeIf { t -> t.isNotBlank() } ?: old.text,
-                    reasoning = reasoning?.takeIf { t -> t.isNotBlank() } ?: old.reasoning,
-                )
-            })
+            val plan = planLiveFrame(s.messages, frame, nextKey = { nextKey.incrementAndGet() })
+            if (plan.messages === s.messages) s else s.copy(messages = plan.messages)
         }
-        // 草稿是流式气泡的显示真源：end 事件带来的全文也要同步进去，否则气泡会回退到增量前的样子。
-        if (!text.isNullOrBlank() || !reasoning.isNullOrBlank()) {
+        if (text.isNotBlank()) {
             _draft.update { d ->
                 d?.copy(
-                    text = text?.takeIf { it.isNotBlank() } ?: d.text,
-                    reasoning = reasoning?.takeIf { it.isNotBlank() } ?: d.reasoning,
+                    text = if (thinking) d.text else text,
+                    reasoning = if (thinking) text else d.reasoning,
                 )
             }
         }

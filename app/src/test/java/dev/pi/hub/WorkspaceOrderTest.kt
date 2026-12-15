@@ -137,4 +137,28 @@ class WorkspaceOrderTest {
         )
         assertEquals(listOf("/work/used", "/work/idle"), paths(order))
     }
+
+    @Test
+    fun olderWorkspaceBannerUsesDormantTier() {
+        val now = Instant.parse("2026-12-14T00:00:00Z").toEpochMilli()
+        val day = 86_400_000L
+        fun group(path: String, rankMs: Long, inactive: Boolean = false) = WorkspaceGroup(
+            workspace = Workspace(path, path, inactive = inactive),
+            sessions = emptyList(),
+            rankMs = rankMs,
+        )
+        val groups = listOf(
+            group("/w/recent", now - 2 * day),
+            group("/w/old7", now - 10 * day),
+            group("/w/old30", now - 45 * day),
+            group("/w/pinned", now - 60 * day),
+            group("/w/marked", now - 60 * day, inactive = true),
+            group("/w/unknown", 0L),
+        )
+        assertEquals(
+            2,
+            dormantWorkspaceCount(groups, pinnedPaths = setOf("/w/pinned"), nowMs = now),
+        )
+        assertEquals("加载更早工作区（不活跃 2 个）", olderWorkspaceBannerLabel(2))
+    }
 }

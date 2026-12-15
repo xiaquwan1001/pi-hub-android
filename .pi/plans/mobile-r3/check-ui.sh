@@ -533,13 +533,16 @@ else
 fi
 
 # 23) 历史分页：客户端要真的用 before 游标并按「只插前面」的方式并页
+# android-sse-dedup-r1 P3：更早一页的 key 分配/去重搬进了纯函数 `planOlderPage`（PagingPrepend.kt，
+# 内部调 `planOlderKeys`）⇒ VM 侧的锚点从 `planOlderKeys(` 放宽成「二选一」，意图不变：
+# 更早一页仍必须按「已有 key 之下的新 key 只插前面」落地（不得整段再拼一遍）。
 missing=""
 grep -qF 'fun historyPage(id: String, limit: Int = 0, before: String? = null)' "$API" || missing="$missing Api.historyPage(before)"
 grep -qF 'nextBefore' "$API" || missing="$missing Api.nextBefore"
 grep -qF 'hasMore' "$API" || missing="$missing Api.hasMore"
 grep -qF 'fun loadEarlier()' "$VM" || missing="$missing VM.loadEarlier"
 grep -qF 'before = cursor' "$VM" || missing="$missing VM 传 before 游标"
-grep -qF 'planOlderKeys(' "$VM" || missing="$missing VM.planOlderKeys"
+grep -qE '(planOlderKeys|planOlderPage)\(' "$VM" || missing="$missing VM.planOlderKeys/planOlderPage"
 grep -qF 'internal fun planOlderKeys(' "$PAGING" || missing="$missing HistoryPaging.planOlderKeys"
 grep -qF 'mergeNewestPage(' "$VM" || missing="$missing VM.mergeNewestPage"
 grep -qF 'internal fun mergeNewestPage(' "$PAGING" || missing="$missing HistoryPaging.mergeNewestPage"
@@ -797,11 +800,11 @@ fi
 missing=""
 grep -qF 'data class SessionPage(' "$API" || missing="$missing Api:SessionPage"
 grep -qF 'val total: Int' "$API" && grep -qF 'val truncated: Boolean' "$API" || missing="$missing Api:total/truncated"
-grep -qF 'fun sessions(limit: Int? = null, before: String? = null): SessionPage' "$API" || missing="$missing Api:返回 SessionPage"
+grep -qF 'fun sessions(' "$API" && grep -qF 'cwd: String? = null' "$API" && grep -qF 'hideEmpty: Boolean = false' "$API" || missing="$missing Api:返回 SessionPage 缺 cwd/hideEmpty"
 grep -qF 'sessionsTotal = page.total' "$VM" || missing="$missing connect:未接 total"
 grep -qF 'sessionsFull = full || !page.truncated' "$VM" || missing="$missing refresh:未按 truncated 判全量"
 grep -qF 'ensureApi().sessions(limit = FULL_SESSIONS_LIMIT, before = before)' "$VM" || missing="$missing fetchAll:未翻 before 游标"
-grep -qF '已载入 ${st.sessions.size} / 共 ${st.sessionsTotal} 个会话' "$UI" || missing="$missing Ui:截断可见提示"
+grep -qF '加载更早会话' "$UI" || missing="$missing Ui:组内加载更早会话提示"
 if [ -z "$missing" ]; then
   pass "33 会话列表分页契约（SessionPage.total/truncated + before 翻页 + 截断提示）"
 else
@@ -3711,6 +3714,112 @@ if [ -z "$missing" ]; then
   pass "#94 抽屉刷新键：ViewModel.refreshDrawer(force=true) 同时 refreshServerWorkspaces + refreshSessions；DrawerContent 排序行刷新 IconButton（32dp / enabled=!st.sessionsLoading / loading 转圈 / Icons.Outlined.Refresh / 「刷新会话列表」）；MainScreen 接线；排序键语义未改"
 else
   fail "#94 抽屉刷新键缺:$missing"
+fi
+
+# ---------- #95 dispatch-r11 lane A1：组内「加载更早会话」走 sessions(cwd=…, before=…) 增量合并（D5） ----------
+#   口径（PLAN §1 A1 / §2 冻结 / D5）：抽屉工作区组内「加载更早会话」不再走一级 loadAllSessions()，
+#   而是 `sessions(cwd=…, before=…)` 增量合并（[mergeSessionPage] 幂等、id 去重 ⇒ 不撞 LazyColumn key），
+#   `Api.sessions()` 必须带 `cwd=` 与 `hide_empty=1`（与网页组头/组内翻页同口径）；组内三态
+#   LOADING/MORE/DONE 由纯函数 [groupPagePhase] 判定，UI 行 `GroupOlderRow` 逐态分发。
+#   阴性控制（实测见 dispatch-r11/LANE-A1.md）：a) 组内入口改回 loadAllSessions() ⇒ 本条红；
+#   b) sessions() 丢掉 hide_empty=1 ⇒ 本条红；c) 一级文案不看 workspaceTier ⇒ #96 红。
+SESS_API95=$(awk 'index($0,"fun sessions("){b=1} b{print} b && index($0,"val path = if (q.isEmpty())"){exit}' "$API")
+missing=""
+if [ -z "$SESS_API95" ]; then
+  missing="$missing Api.kt 抽不到 fun sessions("
+else
+  grep -qF 'cwd=${URLEncoder.encode(cwd, "UTF-8")}' <<< "$SESS_API95" ||
+    missing="$missing Api.sessions 没把 cwd 编码进查询串"
+  grep -qF 'add("hide_empty=1")' <<< "$SESS_API95" ||
+    missing="$missing Api.sessions 丢 hide_empty=1（D5：与网页组头不同口径）"
+  grep -qF 'hideEmpty: Boolean = false' <<< "$SESS_API95" ||
+    missing="$missing Api.sessions 缺 hideEmpty 形参"
+fi
+SESS_CALL95=$(awk 'index($0,"fun loadOlderSessions("){b=1} b{print} b && /^    }$/{exit}' "$VM")
+if [ -z "$SESS_CALL95" ]; then
+  missing="$missing ViewModel.kt 抽不到 fun loadOlderSessions("
+else
+  grep -qF 'ensureApi().sessions(' <<< "$SESS_CALL95" ||
+    missing="$missing loadOlderSessions 没调 sessions()"
+  grep -qF 'before = before' <<< "$SESS_CALL95" ||
+    missing="$missing loadOlderSessions 没带 before 游标"
+  grep -qF 'cwd = path' <<< "$SESS_CALL95" ||
+    missing="$missing loadOlderSessions 没带 cwd"
+  grep -qF 'hideEmpty = true' <<< "$SESS_CALL95" ||
+    missing="$missing loadOlderSessions 没带 hideEmpty = true"
+  grep -qF 'mergeSessionPage(page.items, st.sessions)' <<< "$SESS_CALL95" ||
+    missing="$missing loadOlderSessions 没增量合并（整块覆盖会丢已载入组内会话）"
+  grep -qF 'loadAllSessions()' <<< "$SESS_CALL95" &&
+    missing="$missing loadOlderSessions 仍调 loadAllSessions()（一级全量语义没下沉）"
+fi
+DR95="$REPO/app/src/main/java/dev/pi/hub/DrawerRows.kt"
+grep -qF 'internal enum class GroupPagePhase { LOADING, MORE, DONE }' "$DR95" ||
+  missing="$missing DrawerRows.kt 缺组内三态枚举 GroupPagePhase{LOADING,MORE,DONE}"
+grep -qF 'fun groupPagePhase(' "$DR95" || missing="$missing DrawerRows.kt 缺纯函数 groupPagePhase"
+grep -qF 'data class MoreSessionsInGroup(' "$DR95" || missing="$missing DrawerRows.kt 缺组内加载行 MoreSessionsInGroup"
+grep -qF 'older-sessions-${workspace.path}' "$DR95" || missing="$missing 组内加载行 key 没与 MoreSessions 分开"
+grep -qF 'onLoadOlderSessions = { path -> vm.loadOlderSessions(path) }' "$UI_MAIN" ||
+  missing="$missing MainScreen 没接线 onLoadOlderSessions = { path -> vm.loadOlderSessions(path) }"
+grep -qF 'onLoadOlderSessions: (String) -> Unit' "$UI_MAIN" ||
+  missing="$missing DrawerContent 缺 onLoadOlderSessions 参数"
+grep -qF 'is DrawerRow.MoreSessionsInGroup -> GroupOlderRow(row)' "$UI_MAIN" ||
+  missing="$missing Ui 没画组内加载行 GroupOlderRow"
+grep -qF 'onLoadOlderSessions(row.workspace.path)' "$UI_MAIN" ||
+  missing="$missing 组内加载行点击没接 onLoadOlderSessions(workspace.path)"
+for ph95 in "GroupPagePhase.LOADING" "GroupPagePhase.MORE" "GroupPagePhase.DONE"; do
+  grep -qF "$ph95" "$UI_MAIN" || missing="$missing Ui 缺组内三态分支 $ph95"
+done
+grep -qF 'serverSessionCounts = serverSessionCounts' "$UI_MAIN" ||
+  missing="$missing DrawerContent 没把服务端每组会话数传进 drawerRows"
+grep -qF 'groupPages = st.groupPages' "$UI_MAIN" ||
+  missing="$missing DrawerContent 没把 groupPages 传进 drawerRows"
+SPMT95="$HUB_TESTS/SessionPageMergeTest.kt"
+for t95 in '组内翻页增量合并幂等且不撞 LazyColumn key' '组内分页三态与游标取该组最旧一条' '组内还有更早会话时 drawerRows 给出独立 key 的加载行'; do
+  grep -qF "$t95" "$SPMT95" 2>/dev/null || missing="$missing 单测缺「$t95」用例"
+done
+if [ -z "$missing" ]; then
+  pass "#95 组内「加载更早会话」走 sessions(cwd=…, before=…) 增量合并（mergeSessionPage 幂等/去重不撞 key；Api.sessions 带 cwd + hide_empty=1；组内三态 LOADING/MORE/DONE + GroupOlderRow；单测 3 条在册）"
+else
+  fail "#95 组内分页缺:$missing"
+fi
+
+# ---------- #96 dispatch-r11 lane A1 / D2：一级横幅改「加载更早工作区（不活跃 N 个）」 ----------
+#   口径（PLAN §0 D2）：一级横幅改语义不改删 —— 文案 = 「加载更早工作区（不活跃 N 个）」，N 复用
+#   [workspaceTier] 的 DORMANT_7D/30D 档；点击展开折叠的久未使用档（不再是一级「加载全部会话」）。
+#   阴性控制（实测见 dispatch-r11/LANE-A1.md）：c) 一级文案不看 tier（dormantWorkspaceCount 忽略
+#   workspaceTier）⇒ 本条 + WorkspaceOrderTest 红。
+BANNER96=$(awk 'index($0,"if (dormantCount > 0 && !allDormantExpanded)"){b=1} b{print} b && index($0,"IconButton("){exit}' "$UI_MAIN")
+missing=""
+if [ -z "$BANNER96" ]; then
+  missing="$missing Ui.kt 抽不到一级横幅（dormantCount > 0 && !allDormantExpanded）"
+else
+  grep -qF 'olderWorkspaceBannerLabel(dormantCount)' <<< "$BANNER96" ||
+    missing="$missing 一级横幅文案没走 olderWorkspaceBannerLabel(dormantCount)"
+  grep -qF 'expandedTiers + WorkspaceTier.DORMANT_7D.name + WorkspaceTier.DORMANT_30D.name' <<< "$BANNER96" ||
+    missing="$missing 一级横幅点击没展开 DORMANT_7D/DORMANT_30D 档"
+  grep -qF 'onLoadAllSessions' <<< "$BANNER96" &&
+    missing="$missing 一级横幅仍是「加载全部会话」接线"
+fi
+WT96="$REPO/app/src/main/java/dev/pi/hub/WorkspaceTier.kt"
+grep -qF 'internal fun dormantWorkspaceCount(' "$WT96" ||
+  missing="$missing WorkspaceTier.kt 缺 dormantWorkspaceCount 纯函数"
+grep -qF 'workspaceTier(g.rankMs, nowMs) != WorkspaceTier.RECENT' "$WT96" ||
+  missing="$missing dormantWorkspaceCount 不看 workspaceTier 的 DORMANT 档（一级文案口径错）"
+grep -qF 'internal fun olderWorkspaceBannerLabel(count: Int): String = "加载更早工作区（不活跃 $count 个）"' "$WT96" ||
+  missing="$missing olderWorkspaceBannerLabel 文案不是「加载更早工作区（不活跃 N 个）」"
+grep -qF 'dormantWorkspaceCount(unpinnedGroups, st.pinnedWorkspaces.toSet(), nowMs)' "$UI_MAIN" ||
+  missing="$missing Ui 没把分组/固定态/nowMs 交给 dormantWorkspaceCount"
+grep -qF '已载入 ${st.sessions.size} / 共 ${st.sessionsTotal} 个会话' "$UI_MAIN" &&
+  missing="$missing 旧一级「已载入 X / 共 Y 个会话 · 点此加载全部」文案仍在"
+grep -qF 'onLoadAllSessions' "$UI_MAIN" &&
+  missing="$missing Ui.kt 仍残留 onLoadAllSessions（一级不再有加载全部会话语义）"
+WOT96="$HUB_TESTS/WorkspaceOrderTest.kt"
+grep -qF 'olderWorkspaceBannerUsesDormantTier' "$WOT96" 2>/dev/null ||
+  missing="$missing 单测缺 olderWorkspaceBannerUsesDormantTier 用例"
+if [ -z "$missing" ]; then
+  pass "#96 一级横幅改「加载更早工作区（不活跃 N 个）」（dormantWorkspaceCount 复用 workspaceTier 的 DORMANT_7D/30D 档，排固定/inactive/未知时间；点击展开档位；不再走 onLoadAllSessions；WorkspaceOrderTest 在册）"
+else
+  fail "#96 一级横幅缺:$missing"
 fi
 
 rm -f "$UI_ALL"

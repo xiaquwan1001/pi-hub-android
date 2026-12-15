@@ -39,6 +39,24 @@ internal fun workspaceTier(
 }
 
 /**
+ * 一级横幅的「不活跃 N 个」（dispatch-r11 A1 / D2）：**复用 [workspaceTier] 的 DORMANT 档**
+ * （DORMANT_7D + DORMANT_30D），只数非固定、不可主动标记为 inactive 且路径非空的工作区组。
+ * 空/时间未知的组按 RECENT 不算不活跃（[workspaceTier] 口径）。
+ */
+internal fun dormantWorkspaceCount(
+    groups: List<WorkspaceGroup>,
+    pinnedPaths: Set<String>,
+    nowMs: Long,
+): Int = groups.count { g ->
+    val ws = g.workspace
+    ws.path.isNotBlank() && !ws.inactive && ws.path !in pinnedPaths &&
+        workspaceTier(g.rankMs, nowMs) != WorkspaceTier.RECENT
+}
+
+/** 一级横幅文案（dispatch-r11 A1）：不再是「加载全部会话」，而是「加载更早工作区（不活跃 N 个）」。 */
+internal fun olderWorkspaceBannerLabel(count: Int): String = "加载更早工作区（不活跃 $count 个）"
+
+/**
  * 抽屉搜索里的「工作区」结果（纯函数）：匹配**名称或路径**，不区分大小写。
  * 空查询返回空表——搜索框没输入时不该多出一组「全部工作区」（那时列表本身就是全部）。
  *
