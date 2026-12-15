@@ -5,6 +5,13 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.44.0 — 2026-12-15（versionCode 72）
+
+**过程组标题统一与流式实时计数**（PLAN process-stats-dividers-r1）
+
+- `ViewModel.kt` / `Ui.kt`：过程组标题统一为 `过程 · 思考 N 轮、调用工具 M 次`（去掉「已折叠/思考中/运行 bash」等旧状态字），流式草稿实时计数。
+- 测试：`ProcessGroupTest.kt` / `DisplayKeyTest.kt` 与 `check-ui.sh` 同步断言。
+
 ## v0.43.0 — 2026-12-15（versionCode 71）
 
 **子代理页去只读横幅与过程折叠 + 编辑改同会话回滚 + 附件 EXIF/有界读 + 搜索清空与排队徽标不重叠**

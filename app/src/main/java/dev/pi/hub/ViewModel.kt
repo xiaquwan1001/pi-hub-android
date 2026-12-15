@@ -6695,35 +6695,40 @@ internal fun buildDisplayItems(messages: List<ChatMessage>, streaming: Boolean):
  */
 internal const val PENDING_ASSISTANT_KEY = Long.MIN_VALUE
 
-/** 过程组静态标题：`过程 · 思考 + 3 个工具`（没有思考/工具时只显示「过程」）。 */
-internal fun processLabel(group: ProcessGroup): String {
-    val parts = ArrayList<String>()
-    if (group.reasoningCount > 0) parts += "思考"
-    if (group.toolCount > 0) parts += "${group.toolCount} 个工具"
-    return if (parts.isEmpty()) "过程" else "过程 · " + parts.joinToString(" + ")
-}
+/**
+ * 过程组标题（纯函数，跨端 X7 对齐，与 web 逐字相同）：
+ * `过程 · 思考 ${reasoningCount} 轮、调用工具 ${toolCount} 次`（缺省/0 也显式写 0）。
+ * 旧口径「过程 · 思考 + N 个工具」「过程 · 已折叠」「过程 · 思考中…」「过程 · 运行 bash…」已废。
+ */
+internal fun processLabel(group: ProcessGroup): String =
+    "过程 · 思考 ${group.reasoningCount} 轮、调用工具 ${group.toolCount} 次"
 
 /**
  * 组头文案（纯函数，单测 `DisplayKeyTest`）。
  *
- * mobile-r14 #2：用户手动折叠后（[userCollapsed]）必须是**稳定形态**——固定「过程 · 已折叠」，
- * 不随工具数/运行中状态变。旧版折叠态也渲染「过程 · 思考 + N 个工具」/「运行 bash…」，
- * 每来一次工具调用文案就变，行宽行高跟着跳，看起来就是列表在抖。
+ * 运行中/定稿、折叠/展开**同一计数文案**：[userCollapsed] 与 [ProcessGroup.active] 只影响
+ * 箭头/展开态/转圈，不影响文案；计数随流式新块实时增长。
  */
-internal fun processHeaderLabel(group: ProcessGroup, userCollapsed: Boolean): String = when {
-    userCollapsed -> "过程 · 已折叠"
-    group.active -> processRunningLabel(group)
-    else -> processLabel(group)
-}
+@Suppress("UNUSED_PARAMETER")
+internal fun processHeaderLabel(group: ProcessGroup, userCollapsed: Boolean): String = processLabel(group)
+
+/** 运行中标题（保留签名给既有调用方）：与定稿/折叠态同一计数文案，不再有 `思考中…`/`运行 bash…`。 */
+internal fun processRunningLabel(group: ProcessGroup): String = processLabel(group)
 
 /**
- * 运行中的实时标题：固定前缀 `过程 · `（与结束后的 `过程 · 思考 + N 个工具` 对齐，
- * 免得结束时首字符与行宽突然跳变）+ `运行 bash…` / `思考中…`。
+ * 流式草稿覆盖后的过程组（实时计数，单测 `ProcessGroupTest`）。
+ *
+ * 合批期间思考增量只写 `_draft`（[StreamDraft]），messages 里的 streaming 占位要等
+ * `thinking_end` / `assistant_message` 才落 reasoning；组头若只数 messages，思考块流式进行中
+ * 会少 1 轮（卡在「思考 0 轮」直到块结束）。这里按草稿实时补上这一轮：`draft.key` 必须正好是
+ * 组内那条 streaming assistant 且 messages 里还没落 reasoning（定稿后不重复计）。
  */
-internal fun processRunningLabel(group: ProcessGroup): String {
-    val running = group.messages.lastOrNull { it.role == "tool" && !it.toolDone }
-    val tail = if (running != null) "运行 ${running.toolName?.takeIf { it.isNotBlank() } ?: "tool"}…" else "思考中…"
-    return "过程 · $tail"
+internal fun liveProcessGroup(group: ProcessGroup, draft: StreamDraft?): ProcessGroup {
+    if (draft == null || draft.reasoning.isBlank()) return group
+    val live = group.messages.lastOrNull { it.role == "assistant" && it.streaming && it.key == draft.key }
+        ?: return group
+    if (live.reasoning.isNotBlank()) return group
+    return group.copy(reasoningCount = group.reasoningCount + 1)
 }
 
 /** 分享内容里单条消息对应的 markdown 行；工具调用折叠成一行，其他角色跳过。 */

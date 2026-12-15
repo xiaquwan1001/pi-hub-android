@@ -12,7 +12,8 @@ import org.junit.Test
  * ① 阅读锚点曾拿**展示项 key**：尾部那条「正在想」的回答单独成条（正数消息 key），下一次工具调用
  *    把它并进过程组后展示项 key 变成 `-首条消息 key` ⇒ 锚点找不到，列表跳一格。`resolveAnchorIndex`
  *    必须按**消息 key** 找回同一个组。
- * ② 折叠态组头文案曾随工具数变化 ⇒ `processHeaderLabel` 在用户手动折叠后必须是固定文案。
+ * ② 组头文案口径（process-stats-dividers-r1）：统一计数 `过程 · 思考 N 轮、调用工具 M 次`，
+ *    折叠/展开、运行中/定稿同一文案（旧「过程 · 已折叠」「运行 bash…」「思考中…」已废）。
  */
 class DisplayKeyTest {
 
@@ -96,7 +97,7 @@ class DisplayKeyTest {
     }
 
     @Test
-    fun `折叠态组头文案不随工具数变化`() {
+    fun `折叠与展开、运行中与定稿同一计数文案`() {
         val one = ProcessGroup(key = -2, messages = listOf(msg("tool")), toolCount = 1, reasoningCount = 0, active = false)
         val five = ProcessGroup(
             key = -2,
@@ -105,12 +106,16 @@ class DisplayKeyTest {
             reasoningCount = 3,
             active = true,
         )
-        assertEquals("过程 · 已折叠", processHeaderLabel(one, userCollapsed = true))
-        assertEquals(processHeaderLabel(one, userCollapsed = true), processHeaderLabel(five, userCollapsed = true))
+        // active / userCollapsed 都不改文案，只有数字按组内块数走
+        assertEquals("过程 · 思考 0 轮、调用工具 1 次", processHeaderLabel(one, userCollapsed = false))
+        assertEquals("过程 · 思考 0 轮、调用工具 1 次", processHeaderLabel(one, userCollapsed = true))
+        assertEquals("过程 · 思考 3 轮、调用工具 5 次", processHeaderLabel(five, userCollapsed = false))
+        assertEquals("过程 · 思考 3 轮、调用工具 5 次", processHeaderLabel(five, userCollapsed = true))
+        assertFalse(processHeaderLabel(one, userCollapsed = true).contains("已折叠"))
     }
 
     @Test
-    fun `展开态组头仍跟真实进度`() {
+    fun `运行中组头只显示计数而不是工具名或思考中`() {
         val call = msg("tool", toolName = "bash", toolDone = false)
         val running = ProcessGroup(
             key = -call.key,
@@ -119,7 +124,10 @@ class DisplayKeyTest {
             reasoningCount = 0,
             active = true,
         )
-        assertEquals("过程 · 运行 bash…", processHeaderLabel(running, userCollapsed = false))
-        assertFalse(processHeaderLabel(running, userCollapsed = true).contains("bash"))
+        assertEquals("过程 · 思考 0 轮、调用工具 1 次", processHeaderLabel(running, userCollapsed = false))
+        assertEquals("过程 · 思考 0 轮、调用工具 1 次", processHeaderLabel(running, userCollapsed = true))
+        assertEquals("过程 · 思考 0 轮、调用工具 1 次", processRunningLabel(running))
+        assertFalse(processHeaderLabel(running, userCollapsed = false).contains("bash"))
+        assertFalse(processHeaderLabel(running, userCollapsed = false).contains("思考中"))
     }
 }

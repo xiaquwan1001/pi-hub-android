@@ -47,7 +47,7 @@ class ProcessGroupTest {
         val group = process(items).single()
         assertEquals(listOf(a.key), group.messages.map { it.key })
         assertEquals(1, group.reasoningCount)
-        assertEquals("过程 · 思考", processLabel(group))
+        assertEquals("过程 · 思考 1 轮、调用工具 0 次", processLabel(group))
         assertEquals(a.key, singles(items).last().key)
     }
 
@@ -87,7 +87,7 @@ class ProcessGroupTest {
         assertEquals(processGroupKey(call.key, 0), group.key)
         assertEquals(1, group.toolCount)
         assertEquals(0, group.reasoningCount)
-        assertEquals("过程 · 1 个工具", processLabel(group))
+        assertEquals("过程 · 思考 0 轮、调用工具 1 次", processLabel(group))
     }
 
     @Test
@@ -96,8 +96,10 @@ class ProcessGroupTest {
         val items = buildDisplayItems(listOf(msg("user", "跑一下"), call), streaming = true)
         val group = process(items).single()
         assertTrue(group.active)
-        // 运行中标题也带固定前缀「过程 · 」，结束时不会因首字符变化而让行宽跳一下
-        assertEquals("过程 · 运行 bash…", processRunningLabel(group))
+        // 运行中标题也计数（跨端 X7）：与定稿同一口径，不再有「运行 bash…」
+        assertEquals("过程 · 思考 0 轮、调用工具 1 次", processRunningLabel(group))
+        assertEquals("过程 · 思考 0 轮、调用工具 1 次", processHeaderLabel(group, userCollapsed = false))
+        assertEquals("过程 · 思考 0 轮、调用工具 1 次", processHeaderLabel(group, userCollapsed = true))
     }
 
     @Test
@@ -126,7 +128,7 @@ class ProcessGroupTest {
         val group = process(items).single()
         assertEquals(listOf(think.key), group.messages.map { it.key })
         assertTrue(group.active)
-        assertEquals("过程 · 思考中…", processRunningLabel(group))
+        assertEquals("过程 · 思考 1 轮、调用工具 0 次", processRunningLabel(group))
     }
 
     @Test
@@ -142,7 +144,7 @@ class ProcessGroupTest {
         assertEquals(6, group.messages.size)
         assertEquals(2, group.toolCount)
         assertEquals(2, group.reasoningCount)
-        assertEquals("过程 · 思考 + 2 个工具", processLabel(group))
+        assertEquals("过程 · 思考 2 轮、调用工具 2 次", processLabel(group))
     }
 
     @Test
@@ -159,8 +161,55 @@ class ProcessGroupTest {
     fun labelWithoutReasoningOrTools() {
         val onlyResult = msg("toolResult", "孤立输出")
         val group = process(buildDisplayItems(listOf(onlyResult), streaming = false)).single()
-        assertEquals("过程", processLabel(group))
-        assertEquals("过程 · 思考中…", processRunningLabel(group))
+        // 缺省/0 也显式写 0（不再只显示「过程」或「思考中…」）
+        assertEquals("过程 · 思考 0 轮、调用工具 0 次", processLabel(group))
+        assertEquals("过程 · 思考 0 轮、调用工具 0 次", processRunningLabel(group))
+    }
+
+    @Test
+    fun `流式新增思考块与工具调用实时更新组头计数`() {
+        val u = msg("user", "跑一下")
+        val call1 = msg("tool", toolName = "bash", toolDone = true)
+
+        // ① 首个工具已落 messages：思考 0 轮、工具 1 次
+        var items = buildDisplayItems(listOf(u, call1), streaming = true)
+        assertEquals("过程 · 思考 0 轮、调用工具 1 次", processHeaderLabel(process(items).single(), userCollapsed = false))
+
+        // ② 第二个思考块开始流式：messages 只有空白占位（reasoning 未落），draft 已带增量
+        val think = msg("assistant", streaming = true)
+        items = buildDisplayItems(listOf(u, call1, think), streaming = true)
+        val before = process(items).single()
+        assertEquals(0, before.reasoningCount)
+        assertTrue(before.active)
+        // 草稿增量 / 别的 key / 空草稿都不该乱加轮次
+        assertEquals(0, liveProcessGroup(before, StreamDraft(key = think.key, text = "", reasoning = "")).reasoningCount)
+        assertEquals(0, liveProcessGroup(before, StreamDraft(key = 999_999L, text = "", reasoning = "别的")).reasoningCount)
+        val live = liveProcessGroup(before, StreamDraft(key = think.key, text = "", reasoning = "先看目录"))
+        assertEquals(1, live.reasoningCount)
+        assertEquals("过程 · 思考 1 轮、调用工具 1 次", processHeaderLabel(live, userCollapsed = false))
+        assertEquals("过程 · 思考 1 轮、调用工具 1 次", processHeaderLabel(live, userCollapsed = true))
+
+        // ③ thinking_end 落进 messages 后同一数值口径（草稿还在也不重复计）
+        val ended = think.copy(reasoning = "先看目录")
+        val endedMessages = listOf(u, call1, ended)
+        items = buildDisplayItems(endedMessages, streaming = true)
+        val after = process(items).single()
+        assertEquals(1, after.reasoningCount)
+        val endedDraft = StreamDraft(key = think.key, text = "", reasoning = "先看目录")
+        assertEquals(after.reasoningCount, liveProcessGroup(after, endedDraft).reasoningCount)
+        assertEquals("过程 · 思考 1 轮、调用工具 1 次", processHeaderLabel(after, userCollapsed = false))
+
+        // ④ 第二个工具调用到达：工具数实时 +1
+        val call2 = msg("tool", toolName = "read", toolDone = false)
+        items = buildDisplayItems(endedMessages + call2, streaming = true)
+        val g2 = process(items).single()
+        assertEquals(2, g2.toolCount)
+        assertEquals("过程 · 思考 1 轮、调用工具 2 次", processRunningLabel(g2))
+
+        // ⑤ 正文汇报到达（定稿）：数字保持不变
+        val answer = msg("assistant", "汇报完毕")
+        val final = process(buildDisplayItems(endedMessages + call2 + answer, streaming = false)).single()
+        assertEquals("过程 · 思考 1 轮、调用工具 2 次", processHeaderLabel(final, userCollapsed = false))
     }
 
     @Test
@@ -195,7 +244,7 @@ class ProcessGroupTest {
 
     @Test
     fun finalAnswerThinkingSitsInsideTheGroupBeforeTheText() {
-        // 用户看到的那一幕：`过程 · 思考 + 1 个工具` 之后紧跟 `思考过程 N 字` 两个折叠头。
+        // 旧版是 `过程 · 思考 + 1 个工具` 之后紧跟 `思考过程 N 字` 两个折叠头。
         // 现在压成一个：思考在组里（末位），正文在组外。
         val u = msg("user", "q")
         val think = msg("assistant", "", reasoning = "先想")

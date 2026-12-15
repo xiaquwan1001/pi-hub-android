@@ -770,12 +770,13 @@ grep -qF 'private fun ToolRow(' "$UI" || missing="$missing ToolRow"
 awk '/private fun ToolRow\(/,/^}/' "$UI" > /tmp/ci31-tool.txt
 grep -qF 'padding(start = 8.dp' /tmp/ci31-tool.txt || missing="$missing 工具卡缩进"
 grep -qF 'drawBehind' /tmp/ci31-tool.txt || missing="$missing 工具卡分隔线"
-# 4) 纯函数：思考并入组 + 键不撞车 + 运行中标题前缀
+# 4) 纯函数：思考并入组 + 键不撞车 + 组头计数文案（process-stats-dividers-r1：跨端 X7）
 VM="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
 grep -qF 'msg.role == "assistant" && msg.reasoning.isNotBlank()' "$VM" || missing="$missing ViewModel:思考进组"
 grep -qF 'key = -pending.first().key' "$VM" || missing="$missing ViewModel:负号命名空间"
 grep -qF 'val turnKey: Long = 0L' "$VM" || missing="$missing ViewModel:group.turnKey"
-grep -qF 'return "过程 · $tail"' "$VM" || missing="$missing ViewModel:运行中标题前缀"
+grep -qF '过程 · 思考 ${group.reasoningCount} 轮、调用工具 ${group.toolCount} 次' "$VM" || missing="$missing ViewModel:过程组计数标题"
+grep -qF 'internal fun liveProcessGroup(' "$VM" || missing="$missing ViewModel:流式实时计数"
 # 5) 单测：新语义（组+正文、键唯一、阈值常量）
 PGT="$REPO/app/src/test/java/dev/pi/hub/ProcessGroupTest.kt"
 for t in 'itemKeysAreUnique' 'finalAnswerThinkingSitsInsideTheGroupBeforeTheText' 'reasoningCollapseThresholdIsNamedConstant'; do

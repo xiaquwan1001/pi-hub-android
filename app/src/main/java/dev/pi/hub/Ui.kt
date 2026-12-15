@@ -3170,12 +3170,19 @@ private fun ProcessItem(
     LaunchedEffect(group.key, group.active) { if (group.active) onAutoExpand(group.turnKey, group.key) }
     val expanded = resolveGroupExpanded(expandOverride, turnCollapsed, group.active)
     val collapse: () -> Unit = { onToggleGroup(group.key) }
-    // 折叠态组头文案必须是**稳定形态**（mobile-r14 #2）：用户手动收起后，工具数变化 / 新一轮工具调用
-    // 不得再改文案（旧版每来一次工具就「过程 · 思考 + N 个工具」变一行，行宽与行高都在跳）。
-    // 纯函数口径见 `processHeaderLabel`；B1 起「本轮被手动折叠」也算用户收起（同轮新组同样给稳定文案）。
-    val headerLabel = processHeaderLabel(group, userCollapsed = turnCollapsed || expandOverride == false)
-    // 只有正在流式的那条 assistant 读草稿 flow：其余行不订阅，token 不会触发整组重组
+    // 只有正在流式的那条 assistant 读草稿 flow：其余行不订阅，token 不会触发整组重组。
+    // 组头计数也要跟流式思考实时走（见 `liveProcessGroup`）：不订阅的话思考块结束前会少 1 轮。
     val liveReasoningKey = group.messages.lastOrNull { it.role == "assistant" && it.streaming }?.key
+    val liveDraft by if (liveReasoningKey != null) {
+        draftFlow.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf<StreamDraft?>(null) }
+    }
+    // 组头永远是计数文案（跨端 X7）：折叠/展开、运行中/定稿同一口径，差异只在箭头/转圈/展开。
+    val headerLabel = processHeaderLabel(
+        liveProcessGroup(group, liveDraft),
+        userCollapsed = turnCollapsed || expandOverride == false,
+    )
     Column(
         Modifier
             .fillMaxWidth()
