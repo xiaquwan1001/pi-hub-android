@@ -5,6 +5,14 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.45.0 — 2026-12-16（versionCode 73）
+
+**N4 协议常量去字面量 + 既有去重/删除复核锚点**（PLAN backlog-p2-r1 A1）
+
+- **N4 协议具名常量**：`ViewModel.kt` 的 `applyEvent` 事件分支与错误码分支改引 `ProtocolGenerated.EVENT_*` / `ERROR_*`（35 行 / 40 个协议标签，零行为变更）；`ProtocolGenerated.kt` 加具名常量镜像（值逐条属于生成集合）；新增 `N4ProtocolLiteralTest`（5 条）与 `check-ui.sh #100`。
+- **复核锚点**：`android-dup-report` 的 epoch 归零 + `flushPendingDeltas` 占位去重（已在 `a00c4f7` 落地）补 `check-ui.sh #101` 与阴控；14-7 非当前会话 `session_deleted`（已在 dispatch-r10 A1 落地）复核在册。
+- **门**：`check-ui.sh` 113 PASS / 最大 #101，修拆仓后 #70 跨仓路径解析（先 `pi-hub-server` 后回落 `pi-hub`）；`mobile-r13/gate.sh` C8 锚点随常量同步；JVM 单测 881 tests 全过。
+
 ## v0.44.0 — 2026-12-15（versionCode 72）
 
 **过程组标题统一与流式实时计数**（PLAN process-stats-dividers-r1）

@@ -205,7 +205,9 @@ lane_c() {
     fail "C7 缺 UserEchoMergeTest.kt（双渲染回归无护栏）"
   fi
   # 去重不得再是「整串相等」这一条（那是双渲染的成因）
-  if grep -q '"user_message" ->' "$VM" && awk '/"user_message" ->/,/^            }/' "$VM" | grep -q 'attachmentBodyKey'; then
+  # backlog-p2-r1 lane A1 / N4（父会话裁定 A）：该分支标签已改走 `ProtocolConst.EVENT_USER_MESSAGE`，
+  # 这里只把 grep/awk 的锚点从裸字面量同步成常量（意图与判据一字未动）。
+  if grep -q 'ProtocolConst.EVENT_USER_MESSAGE ->' "$VM" && awk '/ProtocolConst.EVENT_USER_MESSAGE ->/,/^            }/' "$VM" | grep -q 'attachmentBodyKey'; then
     pass "C8 user_message 去重走剥离后的正文键"
   else
     fail "C8 user_message 去重没有走剥离后的正文键（仍是整串相等）"

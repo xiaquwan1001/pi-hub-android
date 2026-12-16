@@ -1433,12 +1433,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun pairingErrorMessage(err: Throwable, url: String): String = when (err) {
         is HubHttpException -> when (err.errorCode) {
-            "invalid_code" -> "配对码不对（6 位数字，看电脑上显示的那一组）"
-            "code_used" -> "这个码已经用过了，在电脑上重新生成一个"
-            "code_expired" -> "配对码过期了（5 分钟有效），在电脑上重新生成一个"
-            "code_locked" -> "这个码输错太多次，在电脑上重新生成一个"
-            "rate_limited" -> "请求太频繁（每分钟 10 次），过一会儿再试"
-            "invalid_name", "invalid_platform" -> "设备名/平台被服务端拒绝，重试一次"
+            ProtocolConst.ERROR_INVALID_CODE -> "配对码不对（6 位数字，看电脑上显示的那一组）"
+            ProtocolConst.ERROR_CODE_USED -> "这个码已经用过了，在电脑上重新生成一个"
+            ProtocolConst.ERROR_CODE_EXPIRED -> "配对码过期了（5 分钟有效），在电脑上重新生成一个"
+            ProtocolConst.ERROR_CODE_LOCKED -> "这个码输错太多次，在电脑上重新生成一个"
+            ProtocolConst.ERROR_RATE_LIMITED -> "请求太频繁（每分钟 10 次），过一会儿再试"
+            ProtocolConst.ERROR_INVALID_NAME, ProtocolConst.ERROR_INVALID_PLATFORM ->
+                "设备名/平台被服务端拒绝，重试一次"
             else -> err.message ?: "配对失败"
         }
         is java.net.UnknownHostException -> "找不到这台电脑：检查地址和网络（同一 Wi-Fi / Tailscale）"
@@ -1462,8 +1463,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val http = err as? HubHttpException ?: return null
         if (http.code != 401) return null
         return when (http.errorCode) {
-            "device_revoked" -> "设备已被吊销：在设置里「解除本机配对」后重新配对"
-            "bad_signature" -> "电脑端开了 PI_HUB_REQUIRE_SIGNATURE=1，本机只带令牌：关掉该开关或换用主令牌"
+            ProtocolConst.ERROR_DEVICE_REVOKED -> "设备已被吊销：在设置里「解除本机配对」后重新配对"
+            ProtocolConst.ERROR_BAD_SIGNATURE ->
+                "电脑端开了 PI_HUB_REQUIRE_SIGNATURE=1，本机只带令牌：关掉该开关或换用主令牌"
             else -> null
         }
     }
@@ -4891,13 +4893,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (frameDebugEnabled()) frameLog(e, type, applied = false)
         // 新会话广播是**全局**事件（不是本会话的增量）：在「当前会话」判定之前处理，
         // 否则它会被下面的 early-return 吃掉，抽屉里就看不到 handoff/fork 刚派生出的那一条。
-        if (type == "session_added") {
+        if (type == ProtocolConst.EVENT_SESSION_ADDED) {
             onSessionAdded(e)
             return
         }
         // 除流式增量以外的任何事件都是「屏障」：先把缓存的增量落地，保证顺序（text_end 会用全文覆盖，
         // 但也可能先来 tool_call/status 之类，不能让它跑到已收到的文本前面）。
-        if (type != "text_delta" && type != "thinking_delta") flushPendingDeltas()
+        if (type != ProtocolConst.EVENT_TEXT_DELTA && type != ProtocolConst.EVENT_THINKING_DELTA) {
+            flushPendingDeltas()
+        }
         // 另一个客户端真删了一条会话也是**全局**事件：它说的是「抽屉集合变了」，与本流所在的会话无关，
         // 必须判在下一行的「当前会话」早退**之前**（PLAN dispatch-r10 §2 A1）。旧形状把它留在 when(type)
         // 里 ⇒ 删的不是当前会话时整帧被 apply 前的 early-return 吞掉，抽屉行只能等 20 s 列表刷新。
@@ -4908,7 +4912,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (_state.value.currentId != id) return
         when (type) {
-            "user_message" -> {
+            ProtocolConst.EVENT_USER_MESSAGE -> {
                 val text = e.optString("text")
                 if (text.isBlank()) return
                 // attach 模式的桌面写者也会回显用户消息（hub 侧补发，`source:"attach"`；spawn 路径本来就有）。
@@ -4946,7 +4950,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
-            "assistant_start" -> {
+            ProtocolConst.EVENT_ASSISTANT_START -> {
                 // 身份去重（P1）：已有同 (turnIndex, messageIndex) 的 assistant ⇒ 不再新建第二条
                 val frame = liveFrameOf(e, LiveFrameType.AssistantStart, streaming = true)
                 _state.update { s ->
@@ -4960,19 +4964,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             // 增量只入缓冲（合批）；归属消息的身份一起记下，flush 补占位时用同一把 key。
-            "text_delta" -> queueDelta(
+            ProtocolConst.EVENT_TEXT_DELTA -> queueDelta(
                 session, e.optString("delta"), thinking = false,
                 turnIndex = e.intOrNull("turnIndex"), messageIndex = e.intOrNull("messageIndex"),
             )
-            "thinking_delta" -> queueDelta(
+            ProtocolConst.EVENT_THINKING_DELTA -> queueDelta(
                 session, e.optString("delta"), thinking = true,
                 turnIndex = e.intOrNull("turnIndex"), messageIndex = e.intOrNull("messageIndex"),
             )
 
-            "text_end" -> applyTextEnd(e, thinking = false)
-            "thinking_end" -> applyTextEnd(e, thinking = true)
+            ProtocolConst.EVENT_TEXT_END -> applyTextEnd(e, thinking = false)
+            ProtocolConst.EVENT_THINKING_END -> applyTextEnd(e, thinking = true)
 
-            "assistant_message" -> {
+            ProtocolConst.EVENT_ASSISTANT_MESSAGE -> {
                 // 身份去重 + 就地更新/追加都走纯 reducer（`LiveFramePlan.kt`）。
                 val frame = liveFrameOf(
                     e, LiveFrameType.AssistantMessage,
@@ -4993,7 +4997,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (frameDebugEnabled()) frameLog(e, type, applied = true)
             }
 
-            "tool_call", "tool_start" -> {
+            ProtocolConst.EVENT_TOOL_CALL, ProtocolConst.EVENT_TOOL_START -> {
                 val name = e.optString("name").ifBlank { "tool" }
                 val args = toolArgsText(e.opt("args"))
                 val tid = e.optString("id").ifBlank { null }
@@ -5028,14 +5032,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             toolId = tid,
                             toolName = name,
                             toolArgs = args.takeIf { it.isNotBlank() },
-                            toolDone = e.optString("type") == "tool_call",
+                            toolDone = e.optString("type") == ProtocolConst.EVENT_TOOL_CALL,
                             text = summary,
                         )
                     )
                 }
             }
 
-            "tool_progress" -> {
+            ProtocolConst.EVENT_TOOL_PROGRESS -> {
                 // 长命令/长输出不再静默：按 toolCallId 把卡片内容换成最新 preview。
                 // tool_end 之后会再覆盖一次（带 isError/最终结果），顺序天然不打架。
                 val tid = e.optString("id")
@@ -5070,25 +5074,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             // data 心跳（每 15 s、无 `id:` 行、不占 seq）：只给判死用，不产生消息、不影响 lastSeq
-            "heartbeat" -> Unit
+            ProtocolConst.EVENT_HEARTBEAT -> Unit
 
             // 服务端说这条会话结束了（停/删/回收）：它**不关流**，必须自己收；
             // 文案与摘行由 StreamEnd.kt 的纯函数定（PLAN dispatch-r7 §2.2）。
-            "closed" -> onSessionClosed(session, e.optString("reason"))
+            ProtocolConst.EVENT_CLOSED -> onSessionClosed(session, e.optString("reason"))
 
             // 另一个客户端真删了一条会话（PLAN dispatch-r7 §2.1 / dispatch-r8 A2）：摘行 + 一次性
             // INFO 提示；删的正是当前会话 ⇒ 回空视图。**不**重连、**不**弹错误横幅。
             // 正常路径走不到这一支（上面 isGlobalSessionFrame 已提前分流，PLAN dispatch-r10 §2 A1）；
             // 留着是兜底：全局判据被收窄时这里仍能只救「当前会话被删」这一半。
-            "session_deleted" -> onSessionDeleted(e)
+            ProtocolConst.EVENT_SESSION_DELETED -> onSessionDeleted(e)
 
             // 扩展 UI 对话框：进队列，一次只显示最上面一条
-            "ui_request" -> enqueueUiRequest(e)
+            ProtocolConst.EVENT_UI_REQUEST -> enqueueUiRequest(e)
 
             // 扩展的 fire-and-forget 通知：不弹模态
-            "ui_notify" -> applyUiNotify(e)
+            ProtocolConst.EVENT_UI_NOTIFY -> applyUiNotify(e)
 
-            "tool_end" -> {
+            ProtocolConst.EVENT_TOOL_END -> {
                 val tid = e.optString("id")
                 val preview = e.optString("preview")
                 // R9 P1-2：失败色与「完成 · 耗时」都靠这两帧字段，别再丢。
@@ -5108,7 +5112,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
-            "error" -> {
+            ProtocolConst.EVENT_ERROR -> {
                 val msg = e.optString("message").ifBlank { "发生错误" }
                 _state.update {
                     it.copy(
@@ -5118,7 +5122,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
-            "settled" -> {
+            ProtocolConst.EVENT_SETTLED -> {
                 dev.pi.hub.Recomp.summary()?.let {
                     android.util.Log.d("RECOMP", "settled $it")
                     dev.pi.hub.Recomp.reset()
@@ -5144,10 +5148,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             // 一轮结束（pi 的 turn_end）：与 settled 同口径 —— 前台看完了，抽屉上不再算未读。
-            "turn_end" -> if (appResumed) markSessionRead(id)
+            ProtocolConst.EVENT_TURN_END -> if (appResumed) markSessionRead(id)
 
             // ui-r17 T4：排队消息（服务端 pi-session 透传 pi 的 queue_update）。面板据此列「撤回/编辑」。
-            "queue" -> {
+            ProtocolConst.EVENT_QUEUE -> {
                 fun texts(key: String): List<String> {
                     val arr = e.optJSONArray(key) ?: return emptyList()
                     val out = ArrayList<String>(arr.length())
@@ -5159,7 +5163,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
-            "status" -> {
+            ProtocolConst.EVENT_STATUS -> {
                 val status = e.optString("status")
                 val label = when (status) {
                     "running" -> "正在回答…"
@@ -5170,12 +5174,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(statusText = label) }
             }
 
-            "retry" -> _state.update { it.copy(statusText = "重试中…") }
-            "retry_end" -> _state.update { it.copy(statusText = null) }
-            "compaction_end" -> _state.update { it.copy(statusText = null) }
+            ProtocolConst.EVENT_RETRY -> _state.update { it.copy(statusText = "重试中…") }
+            ProtocolConst.EVENT_RETRY_END -> _state.update { it.copy(statusText = null) }
+            ProtocolConst.EVENT_COMPACTION_END -> _state.update { it.copy(statusText = null) }
 
             // 压缩/分支摘要重试：别让用户以为卡住了
-            "summarization_retry" -> {
+            ProtocolConst.EVENT_SUMMARIZATION_RETRY -> {
                 val phase = e.optString("phase")
                 val attempt = if (e.isNull("attempt")) 0 else e.optInt("attempt", 0)
                 val maxAttempts = if (e.isNull("maxAttempts")) 0 else e.optInt("maxAttempts", 0)
@@ -5188,7 +5192,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             // 扩展报错不阻断对话：橙色 banner，可手动关掉
-            "extension_error" -> {
+            ProtocolConst.EVENT_EXTENSION_ERROR -> {
                 // 服务端对缺失字段发 JSON null，optString 会给出字面量 "null"，这里滤掉
                 val ext = e.stringOrNull("extensionPath")?.substringAfterLast('/') ?: "扩展"
                 val err = e.stringOrNull("error") ?: "未知错误"
@@ -5198,7 +5202,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             // 流式期间的累计用量（服务端 500ms 节流）：更新“生成中”气泡的 token 数
-            "usage" -> {
+            ProtocolConst.EVENT_USAGE -> {
                 val usage = parseUsage(e.optJSONObject("usage")) ?: return
                 _state.update { s ->
                     val idx = s.messages.indexOfLast { it.role == "assistant" }
@@ -5208,14 +5212,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             // TODO: entry_appended（扩展写入的自定义条目）本批忽略，不渲染。
-            "entry_appended" -> Unit
+            ProtocolConst.EVENT_ENTRY_APPENDED -> Unit
 
-            "thinking_level" -> {
+            ProtocolConst.EVENT_THINKING_LEVEL -> {
                 val level = e.optString("level")
                 if (level.isNotBlank()) _state.update { it.copy(thinkingLevel = level) }
             }
 
-            "session_renamed" -> {
+            ProtocolConst.EVENT_SESSION_RENAMED -> {
                 val name = e.optString("name")
                 if (name.isNotBlank()) _state.update { it.copy(currentTitle = name) }
             }

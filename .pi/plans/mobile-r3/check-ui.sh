@@ -152,6 +152,16 @@
 #   叠在 32dp ＋ 键右上角 ⇒ 文本框与 ＋ 键之间参与 Row 布局的小胶囊，有排队才出现、无排队零占位，
 #   点击开/合 panelExpanded、contentDescription = "排队消息提醒"；面板内排队列表/撤回/编辑与输入行/模式键/
 #   取消行为不变）= 111 条 PASS 行，最大编号 99（阴性控制：改回 TopEnd 叠画 ⇒ 必红，见 android-queue-badge-r1/LANE.md）。
+#   backlog-p2-r1 lane A1 的 #100（N4：`ViewModel.kt` 的协议事件/错误码分支改用 `ProtocolConst` 具名常量镜像
+#   EVENT_*/ERROR_* ≥31/≥9，值 ∈ 生成的 EVENT_TYPES/ERROR_CODES；协议裸字面量分支标签零残留（bannerLevel 的
+#   error/danger 与非协议 12 处标签原样未动）；applyEvent/配对/鉴权逐函数体断言 + N4ProtocolLiteralTest 5 条）
+#   与 #101（android-dup-report 收口锚点：live 帧 since/epoch 进客户端 + onLive 走 planEpochReset 归零 lastSeq/since
+#   + flushPendingDeltas 占位去重走 planLiveFrame 且同一次 `_state.update`（lastOrNull{streaming} 已消）+
+#   EpochResetTest 4 条 / LiveFramePlanTest「flush 交错注入」在册）= 113 条 PASS 行，最大编号 101
+#   （阴性控制：见 .pi/plans/backlog-p2-r1/LANE-A1.md）。
+#   同轮按实装改写**已存在**的谓词（意图不变，编号不变）：#81/#85 的 applyEvent 分支锚点、#87 的 session_added 行、
+#   #70 的 `"queue" -> {` 锚点从裸字面量改成 `ProtocolConst.EVENT_*`；#70 还有 5 处跨仓路径按拆仓后的
+#   兄弟目录名（`../pi-hub-server`，回落 `../pi-hub`）解析——只修路径，判据未动。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -2352,8 +2362,12 @@ fi
 #     口径：服务端新增 /queue/remove 与 /queue/update（clear_queue 拿全量 → 改一项 → 按原顺序/原行为重投，
 #     src/queue-ops.mjs，单测 test/queue-ops.mjs）；客户端消费已有的 `queue` 事件（UiState 两个字段）+
 #     ＋ 面板「排队」项（展开列每条 + 撤回/编辑）+ Api 调用。判据只认「消费/接线/纯函数/单测」。
-QUEUE_OPS_SRC="$REPO/../pi-hub/src/queue-ops.mjs"
-QUEUE_OPS_TEST="$REPO/../pi-hub/test/queue-ops.mjs"
+# 并排兄弟仓的目录名在 2026-12-16 拆仓后从 `pi-hub` 改成 `pi-hub-server`（suite 根 AGENTS.md「独立仓并排」）：
+# 两种布局都认（先认新名，缺则回落旧名）——只修路径解析，判据意图与谓词一字未动。
+QUEUE_HUB_SIB="$REPO/../pi-hub-server"
+[ -d "$QUEUE_HUB_SIB" ] || QUEUE_HUB_SIB="$REPO/../pi-hub"
+QUEUE_OPS_SRC="$QUEUE_HUB_SIB/src/queue-ops.mjs"
+QUEUE_OPS_TEST="$QUEUE_HUB_SIB/test/queue-ops.mjs"
 QUEUE_KT="$REPO/app/src/main/java/dev/pi/hub/QueueOps.kt"
 QUEUE_TEST="$HUB_TESTS/QueueOpsTest.kt"
 missing=""
@@ -2364,11 +2378,11 @@ done
 [ -f "$QUEUE_OPS_TEST" ] || missing="$missing 缺 pi-hub/test/queue-ops.mjs"
 grep -qF 'invalid_queue_index' "$QUEUE_OPS_TEST" 2>/dev/null || missing="$missing 服务端单测没覆盖 index 越界"
 grep -qF 'invalid_queue_kind' "$QUEUE_OPS_TEST" 2>/dev/null || missing="$missing 服务端单测没覆盖 kind 非法"
-grep -qF 'queue/remove' "$REPO/../pi-hub/src/server.mjs" || missing="$missing server.mjs 没接 /queue/remove"
-grep -qF 'queue/update' "$REPO/../pi-hub/src/server.mjs" || missing="$missing server.mjs 没接 /queue/update"
-grep -qF 'restoreQueue(session' "$REPO/../pi-hub/src/server.mjs" || missing="$missing 服务端失败没走回滚（restoreQueue）"
+grep -qF 'queue/remove' "$QUEUE_HUB_SIB/src/server.mjs" || missing="$missing server.mjs 没接 /queue/remove"
+grep -qF 'queue/update' "$QUEUE_HUB_SIB/src/server.mjs" || missing="$missing server.mjs 没接 /queue/update"
+grep -qF 'restoreQueue(session' "$QUEUE_HUB_SIB/src/server.mjs" || missing="$missing 服务端失败没走回滚（restoreQueue）"
 # 客户端：事件消费 + UiState 字段 + Api 调用 + 面板项 + 动作回调
-grep -qF '"queue" -> {' "$VM" || missing="$missing ViewModel 没消费 queue 事件"
+grep -qF 'ProtocolConst.EVENT_QUEUE -> {' "$VM" || missing="$missing ViewModel 没消费 queue 事件"
 grep -qF 'val queueSteering: List<String>' "$VM" || missing="$missing UiState 缺 queueSteering"
 grep -qF 'val queueFollowUp: List<String>' "$VM" || missing="$missing UiState 缺 queueFollowUp"
 grep -qF 'queueSteering = emptyList(),' "$VM" || missing="$missing 切会话没清排队字段（会把上个会话的队列画出来）"
@@ -2939,7 +2953,7 @@ APPLY_EVENT81=$(awk '/private fun applyEvent\(session: SseSession, e: JSONObject
 CLOSED_FN81=$(awk '/private fun onSessionClosed\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
 missing=""
 [ -n "$APPLY_EVENT81" ] || missing="$missing 抽不到 VM.applyEvent 函数体"
-grep -qF '"closed" -> onSessionClosed(session, e.optString("reason"))' <<< "$APPLY_EVENT81" ||
+grep -qF 'ProtocolConst.EVENT_CLOSED -> onSessionClosed(session, e.optString("reason"))' <<< "$APPLY_EVENT81" ||
   missing="$missing applyEvent 的 when(type) 没有 closed 分支（帧仍被静默丢弃）"
 [ -n "$CLOSED_FN81" ] || missing="$missing 抽不到 VM.onSessionClosed 函数体"
 grep -qF 'session.closedReason = reason' <<< "$CLOSED_FN81" || missing="$missing onSessionClosed 没记账 reason（收尾分支无从裁决）"
@@ -3089,7 +3103,7 @@ fi
 DELETED_FN85=$(awk '/private fun onSessionDeleted\(e: JSONObject\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
 DELETED_ROW85=$(awk '/private fun dropDeletedSessionRow\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
 missing=""
-grep -qF '"session_deleted" -> onSessionDeleted(e)' <<< "$APPLY_EVENT81" ||
+grep -qF 'ProtocolConst.EVENT_SESSION_DELETED -> onSessionDeleted(e)' <<< "$APPLY_EVENT81" ||
   missing="$missing applyEvent 的 when(type) 没有 session_deleted 分支（帧被静默丢弃）"
 [ -n "$DELETED_FN85" ] || missing="$missing 抽不到 VM.onSessionDeleted 函数体"
 grep -qF 'deletedFrameSessionId(e.optString("id"))' <<< "$DELETED_FN85" || missing="$missing onSessionDeleted 没校验帧 id（空 id 必须不动手）"
@@ -3181,7 +3195,7 @@ line_of() { awk -v pat="$1" 'index($0, pat) { print NR; exit }' <<< "$2"; }
 EV_LINE87=$(line_of 'if (isGlobalSessionFrame(type))' "$APPLY_EVENT87")
 EARLY_LINE87=$(line_of 'if (_state.value.currentId != id) return' "$APPLY_EVENT87")
 FLUSH_LINE87=$(line_of 'flushPendingDeltas()' "$APPLY_EVENT87")
-ADDED_LINE87=$(line_of 'if (type == "session_added") {' "$APPLY_EVENT87")
+ADDED_LINE87=$(line_of 'if (type == ProtocolConst.EVENT_SESSION_ADDED) {' "$APPLY_EVENT87")
 [ -n "$APPLY_EVENT87" ] || missing="$missing 抽不到 VM.applyEvent 函数体"
 [ -n "$GLOBAL_FN87" ] || missing="$missing StreamEnd.kt 缺 isGlobalSessionFrame（全局帧口径没有可测出口）"
 grep -qF '"session_added"' <<< "$GLOBAL_FN87" || missing="$missing isGlobalSessionFrame 的 true 集合缺 session_added"
@@ -3954,6 +3968,152 @@ if [ -z "$missing" ]; then
   pass "#99 安卓输入栏「排队 N」改行内占位 chip（文本框与 ＋ 键之间参与 Row 布局、有排队才出现零占位、点击 panelExpanded、contentDescription=排队消息提醒、禁 align(Alignment.TopEnd) 叠画）"
 else
   fail "#99 安卓输入栏排队徽标仍叠画/缺锚点:$missing"
+fi
+
+# ---------- #100 backlog-p2-r1 lane A1 / N4：协议事件/错误码分支改用 ProtocolConst 常量 ----------
+#   出处：decouple-r3 REPORT §5 N4 + suite-triage-r1/A-DECOUPLE.md §2 第 14 条（`grep -cE '^\s*"[a-z_]+" ->'
+#   ViewModel.kt` = 47，`EVENT_TYPES`/`ERROR_CODES` 零消费点）。
+#   口径：PROTOCOL 取值域仍由生成器落盘（`EVENT_TYPES` / `ERROR_CODES` 两个 setOf），在独立手写文件 `ProtocolConst.kt` 里放一组**具名常量镜像**（EVENT_* / ERROR_*，值逐字等于集合项），
+#   `ViewModel.kt` 的协议分支标签全部改走这些常量；非协议字面量（内置命令名 / ui_notify method /
+#   banner level / status 值 / 消息角色 / 子代理计划原因）保持原样不动。
+#   谓词（逐函数体 awk，禁全文件 grep）：
+#     a) 具名常量镜像在场（EVENT_* ≥ 31 / ERROR_* ≥ 9）；
+#     b) 生成集合里的**每个**取值都不许再以 `"tok" ->` / `"tok",` 的形式出现在 ViewModel.kt
+#        （扫的是剔掉 bannerLevel 的副本：`"error"` 是 banner 级别合法撞名，那一处另钉）；
+#     c) applyEvent 体内引用的 EVENT_ 常量去重后 ≥ 31 个，且 closed / session_deleted / tool_call 三条锚点在；
+#     d) 配对/鉴权两张错误码人话表的分支走 ERROR_ 常量；
+#     e) 单测矩阵 N4ProtocolLiteralTest 在册（5 条，含「零裸字面量」与常量值 ∈ 生成集合）。
+#   阴性控制（实测见 .pi/plans/backlog-p2-r1/LANE-A1.md）：
+#     a) 把 applyEvent 的 session_deleted 改回 `"session_deleted" ->` ⇒ 本判据 (b) + N4ProtocolLiteralTest 红；
+#     b) 把 ProtocolConst.ERROR_INVALID_CODE 的值改成 "invalid_code_x" ⇒ 单测「常量值 ∈ 生成取值域」红。
+PG100="$REPO/app/src/main/java/dev/pi/hub/ProtocolGenerated.kt"
+N4T100="$HUB_TESTS/N4ProtocolLiteralTest.kt"
+missing=""
+[ -f "$PG100" ] || missing="$missing 缺 ProtocolGenerated.kt"
+if [ -f "$PG100" ]; then
+  EV100=$(awk '/val EVENT_TYPES: Set<String> = setOf\(/{b=1;next} b && /^    \)/{exit} b{print}' "$PG100" | grep -oE '"[a-z_]+"' | tr -d '"')
+  CODE100=$(awk '/val ERROR_CODES: Set<String> = setOf\(/{b=1;next} b && /^    \)/{exit} b{print}' "$PG100" | grep -oE '"[a-z_]+"' | tr -d '"')
+  nEV100=$(grep -c . <<< "$EV100"); nCODE100=$(grep -c . <<< "$CODE100")
+  [ "$nEV100" -ge 38 ] || missing="$missing 生成集合 EVENT_TYPES 抽不到（$nEV100 条，应 ≥ 38）"
+  [ "$nCODE100" -ge 100 ] || missing="$missing 生成集合 ERROR_CODES 抽不到（$nCODE100 条，应 ≥ 100）"
+  PC100="$REPO/app/src/main/java/dev/pi/hub/ProtocolConst.kt"
+  nN4EV=$(grep -cE '^[[:space:]]*const val EVENT_[A-Z0-9_]+ = "' "$PC100" 2>/dev/null)
+  nN4CODE=$(grep -cE '^[[:space:]]*const val ERROR_[A-Z0-9_]+ = "' "$PC100" 2>/dev/null)
+  [ "$nN4EV" -ge 31 ] || missing="$missing ProtocolConst 缺具名常量镜像 EVENT_*（实测 $nN4EV 条，应 ≥ 31）"
+  [ "$nN4CODE" -ge 9 ] || missing="$missing ProtocolConst 缺具名常量镜像 ERROR_*（实测 $nN4CODE 条，应 ≥ 9）"
+fi
+# bannerLevel 里的 `"error", "danger" ->` 是 banner 级别（与事件名 "error" 撞字面量，但语义无关）⇒ 扫描时剔掉它
+VM_NB100=$(awk '/private fun bannerLevel\(/{skip=1} skip && /^    }$/{skip=0; next} !skip{print}' "$VM")
+for tok in $EV100 $CODE100; do
+  grep -qE "^[[:space:]]*\"${tok}\"[[:space:]]*(,|->)" <<< "$VM_NB100" &&
+    missing="$missing ViewModel.kt 仍有协议裸字面量分支标签 \"$tok\" ->（应改用 ProtocolConst 常量）"
+done
+grep -qF '"error", "danger" -> BannerLevel.ERROR' "$VM" ||
+  missing="$missing bannerLevel 的 error/danger 分支被动了（它不是事件面，不该改协议常量）"
+APPLY100=$(awk '/private fun applyEvent\(session: SseSession, e: JSONObject\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+if [ -z "$APPLY100" ]; then
+  missing="$missing 抽不到 VM.applyEvent 函数体"
+else
+  nAPPLY100=$(grep -oE 'ProtocolConst\.EVENT_[A-Z0-9_]+' <<< "$APPLY100" | sort -u | wc -l)
+  [ "$nAPPLY100" -ge 31 ] || missing="$missing applyEvent 引用的 EVENT_ 常量只有 $nAPPLY100 个（应 ≥ 31）"
+  grep -qF 'ProtocolConst.EVENT_CLOSED -> onSessionClosed(session, e.optString("reason"))' <<< "$APPLY100" ||
+    missing="$missing applyEvent 的 closed 分支没走 ProtocolConst.EVENT_CLOSED"
+  grep -qF 'ProtocolConst.EVENT_SESSION_DELETED -> onSessionDeleted(e)' <<< "$APPLY100" ||
+    missing="$missing applyEvent 的 session_deleted 分支没走 ProtocolConst.EVENT_SESSION_DELETED"
+  grep -qF 'ProtocolConst.EVENT_TOOL_CALL, ProtocolConst.EVENT_TOOL_START -> {' <<< "$APPLY100" ||
+    missing="$missing applyEvent 的 tool_call/tool_start 分支没走 ProtocolConst.EVENT_* 常量"
+  grep -qF '== ProtocolConst.EVENT_TOOL_CALL' <<< "$APPLY100" ||
+    missing="$missing applyEvent 的 toolDone 判据没走 ProtocolConst.EVENT_TOOL_CALL"
+  grep -qF 'if (type == ProtocolConst.EVENT_SESSION_ADDED) {' <<< "$APPLY100" ||
+    missing="$missing applyEvent 的 session_added 全局特判没走 ProtocolConst.EVENT_SESSION_ADDED"
+fi
+PAIR100=$(awk '/private fun pairingErrorMessage\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+AUTH100=$(awk '/private fun deviceAuthHint\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+[ -n "$PAIR100" ] || missing="$missing 抽不到 pairingErrorMessage 函数体"
+[ -n "$AUTH100" ] || missing="$missing 抽不到 deviceAuthHint 函数体"
+for n in ERROR_INVALID_CODE ERROR_CODE_USED ERROR_CODE_EXPIRED ERROR_CODE_LOCKED ERROR_RATE_LIMITED; do
+  grep -qF "ProtocolConst.$n ->" <<< "$PAIR100" || missing="$missing pairingErrorMessage 的分支没走 ProtocolConst.$n"
+done
+grep -qF 'ProtocolConst.ERROR_INVALID_NAME, ProtocolConst.ERROR_INVALID_PLATFORM ->' <<< "$PAIR100" ||
+  missing="$missing pairingErrorMessage 的 invalid_name/invalid_platform 并列分支没走常量"
+for n in ERROR_DEVICE_REVOKED ERROR_BAD_SIGNATURE; do
+  grep -qF "ProtocolConst.$n ->" <<< "$AUTH100" || missing="$missing deviceAuthHint 的分支没走 ProtocolConst.$n"
+done
+if [ -f "$N4T100" ]; then
+  for t100 in '协议具名常量的值全部落在生成取值域里' 'ViewModel 分支标签零协议裸字面量' \
+              '剩下的字面量分支标签只有非协议取值' 'applyEvent 的事件分支全部走 ProtocolGenerated 常量' \
+              '错误码分支全部走 ProtocolGenerated 常量'; do
+    grep -qF "$t100" "$N4T100" || missing="$missing N4ProtocolLiteralTest 缺「$t100」用例"
+  done
+else
+  missing="$missing 缺单测 N4ProtocolLiteralTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#100 N4：协议事件/错误码分支改用 ProtocolConst 具名常量（EVENT_* ≥31 / ERROR_* ≥9 镜像值 ∈ 生成集合；ViewModel 协议裸字面量分支标签零残留，bannerLevel 的 error/danger + 12 处非协议标签未动；applyEvent/配对/鉴权逐函数体断言 + N4ProtocolLiteralTest 5 条）"
+else
+  fail "#100 N4 协议常量面缺:$missing"
+fi
+
+# ---------- #101 backlog-p2-r1 lane A1：android-dup-report 未收口项收口锚点（epoch 归零 + flush 占位去重） ----------
+#   出处：.pi/plans/android-dup-report/RESEARCH.md §2 R1/R5 + §3 P1/P2（suite-triage-r1/B-TODO.md §6 登记
+#   「调研有结论、未派实现」）。实装已在 a00c4f7（重复正文防线），本判据把它钉成**静态门**——
+#   以前只剩 JVM 单测，接线断了（onLive 不比 epoch / flush 又用 lastOrNull{streaming} 补占位）门全绿。
+#   谓词：
+#     a) Api.kt：`SseStreamFrame.Live` 带 since/epoch + 解析层交出 epoch + `planEpochReset` 纯函数在场；
+#     b) ViewModel onLive 块：`planEpochReset(liveEpoch, nextEpoch, lastSeq)` 且变了就把 lastSeq/since 一起归零；
+#     c) flushPendingDeltas：补占位走 `planLiveFrame` / `LiveFrame` 且在**同一次 `_state.update`** 里
+#        （旧判据 `lastOrNull { it.role == "assistant" && it.streaming }` 不许再出现——那是双线程各建一条的根因）；
+#     d) 单测矩阵：EpochResetTest 4 条 + LiveFramePlanTest 的「flush 交错注入」1 条。
+#   阴性控制（实测见 .pi/plans/backlog-p2-r1/LANE-A1.md）：
+#     a) 把 onLive 里的 planEpochReset 换回 `lastSeq`（不比 epoch）⇒ 本判据 (b) + EpochResetTest 红；
+#     b) 把 flushPendingDeltas 的占位改回 `lastOrNull { it.role == "assistant" && it.streaming }` ⇒ 本判据 (c) 红。
+missing=""
+grep -qF 'data class Live(val since: Long? = null, val epoch: String? = null) : SseStreamFrame' "$API" ||
+  missing="$missing Api.kt 的 SseStreamFrame.Live 没带 since/epoch（解析层又丢命名空间字段）"
+grep -qF 'is SseStreamFrame.Live -> onLive(frame.since, frame.epoch)' "$API" ||
+  missing="$missing Api.kt 没把 live 的 since/epoch 交给 onLive"
+grep -qF 'epoch = sseStringField(raw, "epoch")' "$API" ||
+  missing="$missing Api.kt 解析层没取出 live 帧的 epoch"
+grep -qF 'internal fun planEpochReset(prevEpoch: String?, nextEpoch: String?, lastSeq: Long): Long' "$API" ||
+  missing="$missing Api.kt 缺纯函数 planEpochReset（epoch 归零口径没有可测出口）"
+ONLIVE101=$(awk '/onLive = \{/{b=1} b{print} b && /onEvent = \{/{exit}' "$VM" 2>/dev/null)
+if [ -z "$ONLIVE101" ]; then
+  missing="$missing 抽不到 startSse 的 onLive 回调块"
+else
+  grep -qF 'planEpochReset(liveEpoch, nextEpoch, lastSeq)' <<< "$ONLIVE101" ||
+    missing="$missing onLive 没按 planEpochReset 比对 live.epoch（hub 重启后拿旧游标回放）"
+  grep -qF 'if (!nextEpoch.isNullOrBlank()) liveEpoch = nextEpoch' <<< "$ONLIVE101" ||
+    missing="$missing onLive 没记住上一帧 epoch（下次无从比对）"
+  grep -qF 'since = nextSeq' <<< "$ONLIVE101" ||
+    missing="$missing onLive 归零后没把重连游标 since 也置 0"
+fi
+FLUSH101=$(awk '/private fun flushPendingDeltas\(\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+if [ -z "$FLUSH101" ]; then
+  missing="$missing 抽不到 flushPendingDeltas 函数体"
+else
+  grep -qF 'planLiveFrame(s.messages, placeholderFrame' <<< "$FLUSH101" ||
+    missing="$missing flushPendingDeltas 补占位没走 planLiveFrame（身份判据不要，双线程各建一条）"
+  grep -qF 'placeholderFrame = LiveFrame(' <<< "$FLUSH101" ||
+    missing="$missing flushPendingDeltas 没构造 LiveFrame 占位帧"
+  grep -qF '_state.update {' <<< "$FLUSH101" ||
+    missing="$missing flushPendingDeltas 没在同一次 _state.update 里建占位（CAS 重试才是去重根）"
+  grep -qF 'lastOrNull { it.role == "assistant" && it.streaming }' <<< "$FLUSH101" &&
+    missing="$missing flushPendingDeltas 又退回 lastOrNull{streaming} 判据（R5 双线程竞态原形状）"
+fi
+if [ -f "$HUB_TESTS/EpochResetTest.kt" ]; then
+  for t101 in 'epoch 变了就归零（含首次拿到非空）' '同 epoch 保持游标不动（正常重连不能重放窗口）' \
+              '缺 epoch 或空串时保持游标不动（老服务端不能乱归零）' '归零后的游标是 0 而不是旧值的最小值'; do
+    grep -qF "$t101" "$HUB_TESTS/EpochResetTest.kt" || missing="$missing EpochResetTest 缺「$t101」用例"
+  done
+else
+  missing="$missing 缺单测 EpochResetTest.kt"
+fi
+grep -qF 'flush 交错注入：同一身份两次补占位只建 1 条 streaming item' "$HUB_TESTS/LiveFramePlanTest.kt" 2>/dev/null ||
+  missing="$missing LiveFramePlanTest 缺「flush 交错注入」用例"
+if [ -z "$missing" ]; then
+  pass "#101 android-dup-report 收口锚点：live 帧 since/epoch 进客户端（planEpochReset 在 onLive 归零 lastSeq+since）+ flushPendingDeltas 占位去重走 planLiveFrame 且同一次 _state.update（lastOrNull{streaming} 已消）+ EpochResetTest 4 条 / LiveFramePlanTest flush 交错注入 在册"
+else
+  fail "#101 android-dup-report 收口缺:$missing"
 fi
 
 rm -f "$UI_ALL"

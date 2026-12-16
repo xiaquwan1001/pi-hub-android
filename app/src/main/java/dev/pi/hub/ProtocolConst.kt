@@ -1,0 +1,61 @@
+package dev.pi.hub
+
+/**
+ * 协议事件/错误码的具名常量（手写镜像，非生成物）。
+ *
+ * `ProtocolGenerated.EVENT_TYPES` / `ERROR_CODES` 是契约的取值域（生成器产物）；
+ * 这里把同一批取值起名字，让 `when (type)` / `when (errorCode)` 分支不再散落裸字面量。
+ * 值只许逐字等于生成集合里的那一项：`N4ProtocolLiteralTest` 逐条断言每个常量 ∈
+ * EVENT_TYPES / ERROR_CODES（拼错或契约改名 ⇒ 红）；`check-ui.sh #100` 断言 ViewModel
+ * 侧协议分支标签零裸字面量；`check-protocol.mjs` 从本文件解析常量→字面量映射来核对消费。
+ */
+object ProtocolConst {
+    // ---------- 事件/错误码具名常量（backlog-p2-r1 lane A1 / N4） ----------
+    // 与 `ProtocolGenerated.EVENT_TYPES` / `ERROR_CODES`（生成器产物）同一批取值的**具名常量镜像**，
+    // 让 `when (type)` / `when (errorCode)` 的每个分支读得出名字，不再散落裸字面量。
+    // 值只许逐字等于生成集合里的那一项：`N4ProtocolLiteralTest` 逐条断言每个常量 ∈
+    // EVENT_TYPES / ERROR_CODES（拼错或契约改名 ⇒ 红），`check-ui.sh #100` 断言 ViewModel 侧
+    // 的协议分支标签零裸字面量。
+
+    const val EVENT_USER_MESSAGE = "user_message"
+    const val EVENT_ASSISTANT_START = "assistant_start"
+    const val EVENT_ASSISTANT_MESSAGE = "assistant_message"
+    const val EVENT_TEXT_DELTA = "text_delta"
+    const val EVENT_TEXT_END = "text_end"
+    const val EVENT_THINKING_DELTA = "thinking_delta"
+    const val EVENT_THINKING_END = "thinking_end"
+    const val EVENT_THINKING_LEVEL = "thinking_level"
+    const val EVENT_TOOL_CALL = "tool_call"
+    const val EVENT_TOOL_START = "tool_start"
+    const val EVENT_TOOL_PROGRESS = "tool_progress"
+    const val EVENT_TOOL_END = "tool_end"
+    const val EVENT_HEARTBEAT = "heartbeat"
+    const val EVENT_CLOSED = "closed"
+    const val EVENT_SESSION_ADDED = "session_added"
+    const val EVENT_SESSION_DELETED = "session_deleted"
+    const val EVENT_SESSION_RENAMED = "session_renamed"
+    const val EVENT_UI_REQUEST = "ui_request"
+    const val EVENT_UI_NOTIFY = "ui_notify"
+    const val EVENT_ERROR = "error"
+    const val EVENT_SETTLED = "settled"
+    const val EVENT_TURN_END = "turn_end"
+    const val EVENT_QUEUE = "queue"
+    const val EVENT_STATUS = "status"
+    const val EVENT_RETRY = "retry"
+    const val EVENT_RETRY_END = "retry_end"
+    const val EVENT_COMPACTION_END = "compaction_end"
+    const val EVENT_SUMMARIZATION_RETRY = "summarization_retry"
+    const val EVENT_EXTENSION_ERROR = "extension_error"
+    const val EVENT_USAGE = "usage"
+    const val EVENT_ENTRY_APPENDED = "entry_appended"
+
+    const val ERROR_INVALID_CODE = "invalid_code"
+    const val ERROR_CODE_USED = "code_used"
+    const val ERROR_CODE_EXPIRED = "code_expired"
+    const val ERROR_CODE_LOCKED = "code_locked"
+    const val ERROR_RATE_LIMITED = "rate_limited"
+    const val ERROR_INVALID_NAME = "invalid_name"
+    const val ERROR_INVALID_PLATFORM = "invalid_platform"
+    const val ERROR_DEVICE_REVOKED = "device_revoked"
+    const val ERROR_BAD_SIGNATURE = "bad_signature"
+}
