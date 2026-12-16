@@ -203,7 +203,7 @@ class WorkspaceInactiveTest {
     fun `契约 A 源码锚点：Api 读 inactive 且有 POST 路由，VM 有标记动作`() {
         val api = apiSource()
         assertTrue(api.contains("w.optBoolean(\"inactive\", false)"))
-        assertTrue(api.contains("req(\"/v1/workspaces/inactive\", \"POST\""))
+        assertTrue(api.contains("req(ProtocolPaths.path(\"workspaces-inactive\"), \"POST\""))
         assertTrue(api.contains("fun setWorkspaceInactive("))
         val vm = vmSource()
         assertTrue(vm.contains("fun setWorkspaceInactive("))

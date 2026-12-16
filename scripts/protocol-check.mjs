@@ -14,7 +14,11 @@
  *   3) `app/src/test/resources/protocol-fixtures.json` 的 `sha256` / `protocolVersion` = lock
  *      （字段名以生成器 `protocol/bin/gen.mjs` 产出为准：顶层是 `sha256`，不是 `contractSha256`）；
  *   4) **契约在场时**：sha256(契约文件字节) = lock.contractSha256、契约 `protocolVersion` = lock、
- *      契约包 `package.json.version` = lock.packageVersion。
+ *      契约包 `package.json.version` = lock.packageVersion；
+ *      并且 `Api.kt` 不得残留契约已声明端点的路径字面量（按契约 path 模板归一化匹配：
+ *      `:name` 占位符匹配 `$id` / `${...}` / 具体值；注释内引用不算；例外逐条写进
+ *      [API_PATH_LITERAL_WHITELIST] 并写理由）。
+ *      路径消费必须走 `ProtocolPaths.path("<endpoint id>", ...)`。
  *
  * 契约取数顺序（冻结，命中即停，并打印 `source=`）：
  *   `--contract <path>` > `$PI_HUB_PROTOCOL_DIR` > `<repo>/node_modules/pi-hub-protocol` > `../pi-hub/protocol`
@@ -27,9 +31,10 @@
  *   77 = 契约缺席：1–3 已跑、第 4 项未跑（SKIP 不是 PASS，规则 30）；
  *   2  = 用法错（未知参数 / `--contract` 缺值）。
  *
- * `--selftest`：在 `mktemp -d` 里合成一份最小仓副本，跑 5 组坏样本（改 lock sha / 改 .kt 头 sha /
- * 改夹具 version / 契约 sha 不符 / 无契约）并断言各自的退出码；另加基线（必绿）与
- * `--require-contract` 升红两条。自测**不依赖**本机有没有契约（契约与 lock 都是合成的）。
+ * `--selftest`：在 `mktemp -d` 里合成一份最小仓副本，跑坏样本（改 lock sha / 改 .kt 头 sha /
+ * 改夹具 version / 契约 sha 不符 / Api.kt 残留端点路径字面量（无占位与带占位符）/ 无契约）并断言
+ * 各自的退出码；另加基线（必绿，含注释引用与白名单文本不误报）与 `--require-contract` 升红两条。
+ * 自测**不依赖**本机有没有契约（契约与 lock 都是合成的）。
  *
  * 零依赖：只用 `node:fs` / `node:path` / `node:crypto` / `node:url`。
  */
@@ -44,6 +49,7 @@ const REPO = path.resolve(path.dirname(SELF), "..");
 const LOCK_FILE = "protocol.lock.json";
 const KT_FILE = "app/src/main/java/dev/pi/hub/ProtocolGenerated.kt";
 const FIXTURES_FILE = "app/src/test/resources/protocol-fixtures.json";
+const API_FILE = "app/src/main/java/dev/pi/hub/Api.kt";
 const LOCK_PACKAGE = "pi-hub-protocol";
 const SHA_RE = /^[0-9a-f]{64}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -53,6 +59,168 @@ const KT_HEADER_LINES = 5;
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const readText = (file) => fs.readFileSync(file, "utf8");
 const readJson = (file) => JSON.parse(readText(file));
+
+/**
+ * `Api.kt` 里允许保留的契约端点文本例外（不是请求路径）；**每条必须写理由**。
+ * 命中按所在行包含 [match] 判定（整行跳过）：只放“文案里引用了路由名”这类不改路径语义的文本。
+ * 非契约路径（如 `/v1/admin` 拼接前缀）不在本判据的模板集合内，本就不命中。
+ */
+const API_PATH_LITERAL_WHITELIST = [
+  {
+    match: "/v1/pair/status 显示的指纹",
+    reason:
+      "HubTlsPinException 的用户提示文案引用电脑端 `pi-hub token --pair` / 配对状态路由名（不是请求路径，文案与电脑端保持一致）",
+  },
+];
+
+/** 去掉 Kotlin 行/块注释（字符串内的 `//`/`/*` 不算注释；换行保留，行号不变）。 */
+function stripKotlinComments(src) {
+  let out = "";
+  let i = 0;
+  let blockDepth = 0;
+  let inLine = false;
+  let inString = false;
+  let rawString = false;
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (inLine) {
+      if (ch === "\n") {
+        inLine = false;
+        out += ch;
+      } else out += " ";
+      i++;
+      continue;
+    }
+    if (blockDepth > 0) {
+      if (ch === "/" && next === "*") {
+        blockDepth++;
+        out += "  ";
+        i += 2;
+        continue;
+      }
+      if (ch === "*" && next === "/") {
+        blockDepth--;
+        out += "  ";
+        i += 2;
+        continue;
+      }
+      out += ch === "\n" ? "\n" : " ";
+      i++;
+      continue;
+    }
+    if (inString) {
+      if (rawString) {
+        if (ch === '"' && next === '"' && src[i + 2] === '"') {
+          inString = false;
+          rawString = false;
+          out += '"""';
+          i += 3;
+          continue;
+        }
+        out += ch;
+        i++;
+        continue;
+      }
+      if (ch === "\\") {
+        out += ch + (next ?? "");
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        inString = false;
+        out += ch;
+        i++;
+        continue;
+      }
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "'") {
+      // 字符字面量（`'"'` 这种）不成对地含引号：整段照抄，不能让双引号状态错位。
+      out += ch;
+      i++;
+      while (i < src.length) {
+        const c = src[i];
+        out += c;
+        i++;
+        if (c === "\\") {
+          if (i < src.length) {
+            out += src[i];
+            i++;
+          }
+          continue;
+        }
+        if (c === "'" || c === "\n") break;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      inLine = true;
+      out += "  ";
+      i += 2;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      blockDepth = 1;
+      out += "  ";
+      i += 2;
+      continue;
+    }
+    if (ch === '"' && next === '"' && src[i + 2] === '"') {
+      inString = true;
+      rawString = true;
+      out += '"""';
+      i += 3;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i++;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** 源码侧占位符：`$id` / `${URLEncoder.encode(id, "UTF-8")}` / 具体值（含拼接时的零宽结束）。 */
+const SRC_PLACEHOLDER = '(?:\\$\\{[^}]*\\}|\\$[A-Za-z_][A-Za-z0-9_]*|[^/?#"\\s]+|(?="))';
+
+/** 按契约 path 模板做归一化匹配（`:name` → 源码占位符），返回 Api.kt（已剥注释）里的残留字面量。 */
+function findContractPathLiterals(source, contract) {
+  const code = stripKotlinComments(source);
+  const endpoints = Array.isArray(contract?.endpoints) ? contract.endpoints : [];
+  const hits = [];
+  const seen = new Set();
+  for (const endpoint of endpoints) {
+    if (!endpoint || typeof endpoint.path !== "string" || !endpoint.path) continue;
+    const pieces = endpoint.path.split(/:([A-Za-z][A-Za-z0-9_]*)/g);
+    let pattern = "";
+    for (let k = 0; k < pieces.length; k++) {
+      pattern += k % 2 === 0 ? escapeRegExp(pieces[k]) : SRC_PLACEHOLDER;
+    }
+    pattern += "(?![A-Za-z0-9_/\\-$])";
+    const re = new RegExp(pattern, "g");
+    for (const m of code.matchAll(re)) {
+      const lineStart = code.lastIndexOf("\n", m.index) + 1;
+      const lineEndRaw = code.indexOf("\n", m.index);
+      const lineEnd = lineEndRaw < 0 ? code.length : lineEndRaw;
+      const lineText = code.slice(lineStart, lineEnd);
+      if (API_PATH_LITERAL_WHITELIST.some((entry) => lineText.includes(entry.match))) continue;
+      const line = code.slice(0, m.index).split("\n").length;
+      const key = `${line}:${m[0]}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hits.push({ id: endpoint.id, line, literal: m[0], lineText });
+    }
+  }
+  return hits.sort((a, b) => a.line - b.line);
+}
 
 /**
  * 解析契约候选（不判存在性：显式声明缺失要能被报告成「缺席」而不是静默回落）。
@@ -176,6 +344,18 @@ export function runCheck({ repo, contractArg = null, envDir = null, requireContr
       if (contract.protocolVersion !== lock.protocolVersion) {
         fail(`契约 protocolVersion=${JSON.stringify(contract.protocolVersion)}，lock=${lock.protocolVersion}`);
       }
+      // ---------- 4b) Api.kt 不得残留契约端点路径字面量（走 ProtocolPaths.path(id, ...)） ----------
+      const apiPath = path.join(repo, API_FILE);
+      if (!fs.existsSync(apiPath)) {
+        fail(`缺 ${API_FILE}（契约在场时要核它没有残留契约端点路径字面量）`);
+      } else {
+        for (const hit of findContractPathLiterals(readText(apiPath), contract)) {
+          fail(
+            `${API_FILE}:${hit.line} 残留契约端点「${hit.id}」路径字面量 ${JSON.stringify(hit.literal)}` +
+              `（应改走 ProtocolPaths.path("${hit.id}", ...)）：${hit.lineText.trim()}`,
+          );
+        }
+      }
     }
     const pkgPath = path.join(candidate.dir, "package.json");
     if (!fs.existsSync(pkgPath)) {
@@ -215,11 +395,26 @@ function selftest() {
   const lockFile = path.join(repo, LOCK_FILE);
   const ktFile = path.join(repo, KT_FILE);
   const fixturesFile = path.join(repo, FIXTURES_FILE);
+  const apiFile = path.join(repo, API_FILE);
   const contractFile = path.join(contractDir, "endpoints.json");
   const packageFile = path.join(contractDir, "package.json");
 
   // 合成一份最小样本：自测不依赖本机是否装了契约（CI 里没有同级 hub 仓也能跑）。
-  const contractText = `${JSON.stringify({ protocolVersion: 1, endpoints: [], events: [], errors: [] }, null, 2)}\n`;
+  // 端点故意含无占位（health）与带占位符（session-detail）两种，白名单用 pair-status 验不误报。
+  const contractText = `${JSON.stringify(
+    {
+      protocolVersion: 1,
+      endpoints: [
+        { id: "health", method: "GET", path: "/v1/health", auth: "device" },
+        { id: "session-detail", method: "GET", path: "/v1/sessions/:id", auth: "device" },
+        { id: "pair-status", method: "GET", path: "/v1/pair/status", auth: "none" },
+      ],
+      events: [],
+      errors: [],
+    },
+    null,
+    2,
+  )}\n`;
   const contractSha = sha256(Buffer.from(contractText));
   const lockText = (sha) =>
     `${JSON.stringify(
@@ -238,6 +433,17 @@ function selftest() {
     ].join("\n");
   const fixturesText = (sha, version) =>
     `${JSON.stringify({ protocolVersion: version, sha256: sha, fixtures: [] }, null, 2)}\n`;
+  const apiBaseline = [
+    "package dev.pi.hub",
+    "",
+    "class HubApi {",
+    "    // 注释里引用 /v1/health 不算契约路径字面量（剥注释后不匹配）",
+    '    fun health() = req(ProtocolPaths.path("health"))',
+    '    fun sessionDetail(id: String) = req(ProtocolPaths.path("session-detail", "id" to id))',
+    '    fun hint() = "/v1/pair/status 显示的指纹"',
+    "}",
+    "",
+  ].join("\n");
 
   fs.mkdirSync(path.dirname(ktFile), { recursive: true });
   fs.mkdirSync(path.dirname(fixturesFile), { recursive: true });
@@ -245,6 +451,7 @@ function selftest() {
   fs.writeFileSync(lockFile, lockText(contractSha));
   fs.writeFileSync(ktFile, ktText(contractSha));
   fs.writeFileSync(fixturesFile, fixturesText(contractSha, 1));
+  fs.writeFileSync(apiFile, apiBaseline);
   fs.writeFileSync(contractFile, contractText);
   fs.writeFileSync(packageFile, `${JSON.stringify({ name: LOCK_PACKAGE, version: "1.0.0" }, null, 2)}\n`);
 
@@ -258,6 +465,7 @@ function selftest() {
     fs.writeFileSync(lockFile, lockText(contractSha));
     fs.writeFileSync(ktFile, ktText(contractSha));
     fs.writeFileSync(fixturesFile, fixturesText(contractSha, 1));
+    fs.writeFileSync(apiFile, apiBaseline);
     fs.writeFileSync(contractFile, contractText);
   };
 
@@ -305,10 +513,28 @@ function selftest() {
     }
     restore();
 
-    // ⑤ 契约缺席 ⇒ 77（1–3 已跑、第 4 项未跑；SKIP 不是 PASS）
+    // ⑤ Api.kt 残留契约端点路径字面量（无占位）⇒ 1
+    fs.writeFileSync(apiFile, apiBaseline.replace('req(ProtocolPaths.path("health"))', 'req("/v1/health")'));
+    const literalDrift = run({ contractArg: contractFile });
+    expect("Api.kt 残留契约端点路径字面量", literalDrift, 1);
+    if (!literalDrift.out.includes("残留契约端点")) {
+      console.log("SELFTEST FAIL 残留字面量坏样本的报错没指向残留路径");
+      bad++;
+    }
+    restore();
+
+    // ⑥ Api.kt 残留带占位符的契约端点路径字面量 ⇒ 1
+    fs.writeFileSync(
+      apiFile,
+      apiBaseline.replace('ProtocolPaths.path("session-detail", "id" to id)', '"/v1/sessions/$id"'),
+    );
+    expect("Api.kt 残留带占位符的路径字面量", run({ contractArg: contractFile }), 1);
+    restore();
+
+    // ⑦ 契约缺席 ⇒ 77（1–3 已跑、第 4 项未跑；SKIP 不是 PASS）
     expect("契约缺席（无 --contract / 无 env / 无候选）", run(), 77);
 
-    // ⑥ --require-contract 时同一缺席 ⇒ 1（不是 77）：CI 的绿必须意味着 4 项真跑了
+    // ⑧ --require-contract 时同一缺席 ⇒ 1（不是 77）：CI 的绿必须意味着 4 项真跑了
     expect("契约缺席 + --require-contract", run({ requireContract: true }), 1);
 
     console.log(`SELFTEST ${bad === 0 ? "OK" : "FAIL"}（${bad} 组不符合预期）`);

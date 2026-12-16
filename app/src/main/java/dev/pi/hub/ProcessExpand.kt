@@ -16,23 +16,27 @@ package dev.pi.hub
 /**
  * 该组这一帧显示成展开还是折叠。
  *
- * 优先级：显式覆盖（用户点过 / 已经自动展开过一次）> 本轮已折叠 > 运行中默认展开。
- * 显式覆盖放在最前，所以「用户手动展开」不会被折叠意图覆盖（自动展开逻辑也不会改它）。
+ * 优先级：`foldedAll`（会话级「收起全部过程」I-4，最高优先级）> 显式覆盖（用户点过 / 已经
+ * 自动展开过一次）> 本轮已折叠 > 运行中默认展开。
+ * 显式覆盖放在折叠意图之前，所以「用户手动展开」不会被单轮折叠覆盖（自动展开逻辑也不会改它）；
+ * 而 `foldedAll` 压过显式覆盖，连流式新组也不重开（镜像 web `model-view.js#foldOpenFor`）。
  */
 internal fun resolveGroupExpanded(
     override: Boolean?,
     turnCollapsed: Boolean,
     active: Boolean,
-): Boolean = override ?: (!turnCollapsed && active)
+    foldedAll: Boolean = false,
+): Boolean = if (foldedAll) false else (override ?: (!turnCollapsed && active))
 
 /**
  * 这次 `active` 帧要不要自动展开（写入覆盖态 true）。
  *
- * 只有「用户对这一轮还没表过态」且「这一轮还没自动展开过」才允许 ——
+ * 只有「用户对这一轮还没表过态」且「这一轮还没自动展开过」且「没有点收起全部过程」才允许 ——
  * 跨轮由调用方按 turnKey 重置两个入参，这里不持有状态。
  */
 internal fun shouldAutoExpand(
     turnCollapsed: Boolean,
     alreadyAutoExpanded: Boolean,
     active: Boolean,
-): Boolean = active && !turnCollapsed && !alreadyAutoExpanded
+    foldedAll: Boolean = false,
+): Boolean = !foldedAll && active && !turnCollapsed && !alreadyAutoExpanded

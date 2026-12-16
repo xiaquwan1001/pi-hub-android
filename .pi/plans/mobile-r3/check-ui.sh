@@ -159,6 +159,12 @@
 #   + flushPendingDeltas 占位去重走 planLiveFrame 且同一次 `_state.update`（lastOrNull{streaming} 已消）+
 #   EpochResetTest 4 条 / LiveFramePlanTest「flush 交错注入」在册）= 113 条 PASS 行，最大编号 101
 #   （阴性控制：见 .pi/plans/backlog-p2-r1/LANE-A1.md）。
+#   protocol-ui-unify-r1 lane W-U 的 #102（android I-4「收起全部过程 / 展开全部过程」：ProcessFold.kt 纯函数
+#   （按会话 id 记 prefs 键 processFolded / 坏值回落 / processFoldLabel / processFoldOpenStates）+ 顶栏 ⋯ 菜单项
+#   （// intent:I-4）+ 切换后重算全部过程组（foldedAll 最高优先级，流式新组继承折叠）+ 取消在途补偿 + 既有回锚通道
+#   一次性 scrollToItem + ProcessFoldTest 真值表 5 条与 3 条源码变异阴控）= 114 条 PASS 行，最大编号 102
+#   （阴性控制：删掉 foldedAll 最高优先级 / 菜单写死文案 / 删回锚 scrollToItem / 切换不落盘 ⇒ #102 + ProcessFoldTest 必红，
+#   实测见 .pi/plans/protocol-ui-unify-r1/LANE-WU.md）。
 #   同轮按实装改写**已存在**的谓词（意图不变，编号不变）：#81/#85 的 applyEvent 分支锚点、#87 的 session_added 行、
 #   #70 的 `"queue" -> {` 锚点从裸字面量改成 `ProtocolConst.EVENT_*`；#70 还有 5 处跨仓路径按拆仓后的
 #   兄弟目录名（`../pi-hub-server`，回落 `../pi-hub`）解析——只修路径，判据未动。
@@ -491,9 +497,10 @@ fi
 
 # 19) 会话菜单三步流程的契约 + ViewModel 薄封装各存在
 missing=""
-grep -qF '/name"' "$API" || missing="$missing POST /name"
-grep -qF '/compact"' "$API" || missing="$missing POST /compact"
-grep -qF '/export"' "$API" || missing="$missing POST /export"
+# 端点路径改走生成契约 id（ProtocolPaths.path），旧字面量形态保留兼容。
+grep -qF '/name"' "$API" || grep -qF 'ProtocolPaths.path("session-name"' "$API" || missing="$missing POST /name"
+grep -qF '/compact"' "$API" || grep -qF 'ProtocolPaths.path("session-compact"' "$API" || missing="$missing POST /compact"
+grep -qF '/export"' "$API" || grep -qF 'ProtocolPaths.path("session-export"' "$API" || missing="$missing POST /export"
 for fn in 'fun renameSession(' 'fun compactSession(' 'fun exportSession(' 'fun forkSession('; do
   grep -qF "$fn" "$VM" || missing="$missing $fn"
 done
@@ -691,7 +698,8 @@ PICK="$REPO/app/src/main/java/dev/pi/hub/AddressPick.kt"
 PICK_TEST="$REPO/app/src/test/java/dev/pi/hub/AddressPickTest.kt"
 missing=""
 grep -qF 'fun reach(): ReachInfo' "$API" || missing="$missing Api.kt:reach()"
-grep -qF '"/v1/reach"' "$API" || missing="$missing Api.kt:/v1/reach"
+# 端点路径改走生成契约 id（ProtocolPaths.path），旧字面量形态保留兼容。
+grep -qF '"/v1/reach"' "$API" || grep -qF 'ProtocolPaths.path("reach"' "$API" || missing="$missing Api.kt:/v1/reach"
 grep -qF 'fun suggestReachAddresses(' "$PICK" || missing="$missing AddressPick.kt:suggestReachAddresses"
 grep -qF 'fun reachModeLabel(' "$PICK" || missing="$missing AddressPick.kt:reachModeLabel"
 grep -qF 'private fun ReachSuggestionSection(' "$UI" || missing="$missing Ui.kt:ReachSuggestionSection"
@@ -2987,7 +2995,8 @@ done
 n_probe82=$(grep -cF 'probeSessionState(id)' "$VM")
 [ "${n_probe82:-0}" -eq 2 ] || missing="$missing probeSessionState 调用点 $n_probe82 处（应为 2：closed 复核 + EOF 各一次）"
 [ -n "$STATE_API82" ] || missing="$missing Api.kt 没有 state(id)（客户端根本没打 /state）"
-grep -qF '"/v1/sessions/$id/state"' <<< "$STATE_API82" || missing="$missing Api.state 路径不是 /v1/sessions/\$id/state"
+# 端点路径改走生成契约 id（ProtocolPaths.path），旧字面量形态保留兼容。
+grep -qF '"/v1/sessions/$id/state"' <<< "$STATE_API82" || grep -qF 'ProtocolPaths.path("session-state", "id" to id)' <<< "$STATE_API82" || missing="$missing Api.state 路径不是 /v1/sessions/\$id/state"
 grep -qF 'optBoolean("live", false)' <<< "$STATE_API82" || missing="$missing Api.state 没读 live"
 n_exec82=$(grep -cF 'execute(' <<< "$STATE_API82")
 [ "${n_exec82:-0}" -eq 1 ] || missing="$missing Api.state 的 execute( 出现 $n_exec82 次（必须只发一次）"
@@ -3067,12 +3076,14 @@ for n in 'staleCursorPlan(attempts, isStaleCursor(err)) == StaleCursorAction.Giv
 done
 [ -n "$ENTRIES_API84" ] || missing="$missing 抽不到 Api.entries"
 grep -qF 'withStaleCursorRetry(since)' <<< "$ENTRIES_API84" || missing="$missing Api.entries 没走 withStaleCursorRetry（409 stale_cursor 不会归零重拉）"
+# 端点路径改走生成契约 id（ProtocolPaths.path），旧字面量形态保留兼容。
 grep -qF '"/v1/sessions/$id/entries$suffix"' <<< "$ENTRIES_API84" ||
   grep -qF '/v1/sessions/$id/entries' <<< "$ENTRIES_API84" ||
+  grep -qF 'ProtocolPaths.path("session-entries", "id" to id)' <<< "$ENTRIES_API84" ||
   missing="$missing Api 没有 /v1/sessions/\$id/entries 调用点"
 ENTRIES_ONCE84=$(awk '/private fun entriesOnce\(id: String, since: String\?, limit: Int\)/{b=1} b{print} b && /^    }$/{exit}' "$API" 2>/dev/null)
 [ -n "$ENTRIES_ONCE84" ] || missing="$missing 抽不到 Api.entriesOnce"
-grep -qF '/v1/sessions/$id/entries' <<< "$ENTRIES_ONCE84" || missing="$missing entriesOnce 没打 /entries"
+grep -qF '/v1/sessions/$id/entries' <<< "$ENTRIES_ONCE84" || grep -qF 'ProtocolPaths.path("session-entries", "id" to id)' <<< "$ENTRIES_ONCE84" || missing="$missing entriesOnce 没打 /entries"
 n_exec84=$(grep -cF 'execute(' <<< "$ENTRIES_ONCE84")
 [ "${n_exec84:-0}" -eq 1 ] || missing="$missing Api.entriesOnce 的 execute( 出现 $n_exec84 次（一次读取只发一次请求）"
 for n in 'while (' 'delay(' 'repeat(' 'ScheduledExecutor'; do
@@ -3498,7 +3509,9 @@ grep -qF 'w.optBoolean("inactive", false)' "$API_KT91" ||
   missing="$missing Api 解析 /v1/workspaces 没有 inactive（旧服务端缺字段应默认 false）"
 API_INACTIVE91=$(awk '/fun setWorkspaceInactive\(/{b=1} b{print} b && /^    }$/{exit}' "$API_KT91")
 if [ -n "$API_INACTIVE91" ]; then
+  # 端点路径改走生成契约 id（ProtocolPaths.path），旧字面量形态保留兼容。
   grep -qF 'req("/v1/workspaces/inactive", "POST"' <<< "$API_INACTIVE91" ||
+    grep -qF 'req(ProtocolPaths.path("workspaces-inactive"), "POST"' <<< "$API_INACTIVE91" ||
     missing="$missing Api.setWorkspaceInactive 没发 POST /v1/workspaces/inactive"
   grep -qF 'body = JSONObject().put("path", path).put("inactive", inactive)' <<< "$API_INACTIVE91" ||
     missing="$missing Api.setWorkspaceInactive 请求体缺 {path, inactive}"
@@ -4114,6 +4127,114 @@ if [ -z "$missing" ]; then
   pass "#101 android-dup-report 收口锚点：live 帧 since/epoch 进客户端（planEpochReset 在 onLive 归零 lastSeq+since）+ flushPendingDeltas 占位去重走 planLiveFrame 且同一次 _state.update（lastOrNull{streaming} 已消）+ EpochResetTest 4 条 / LiveFramePlanTest flush 交错注入 在册"
 else
   fail "#101 android-dup-report 收口缺:$missing"
+fi
+
+# ---------- #102 protocol-ui-unify-r1 lane W-U：android I-4「收起全部过程 / 展开全部过程」 ----------
+#   口径（PLAN §1 C-U1 / INTENT.md I-4）：按会话 id 持久化偏好（prefs 键 processFolded，坏值回落）；
+#   顶栏 ⋯ 菜单项文案由纯函数 processFoldLabel(folded) 给「收起全部过程 / 展开全部过程」；
+#   切换后重算全部过程组展开态（foldedAll 最高优先级，压过 autoExpandedTurns / 单组 expandedGroups，
+#   流式新组继承折叠），先取消在途补偿再走既有回锚通道一次性 scrollToItem（不让列表自己决定落点）；
+#   不改 I-3/I-5 既有语义与 FollowGate。
+#   阴性控制（实测见 .pi/plans/protocol-ui-unify-r1/LANE-WU.md）：
+#   a) 删掉 ProcessExpand 的 foldedAll 最高优先级 ⇒ 本条 + ProcessFoldTest「阴性控制_删掉 foldedAll 最高优先级必红」红；
+#   b) 顶栏菜单项写死文案（不走 processFoldLabel）或删 applyProcessFold 的 scrollToItem ⇒ 本条 + ProcessFoldTest 红；
+#   c) toggleProcessFold 不落盘或不递增 tick ⇒ 本条 + ProcessFoldTest 红。
+PF102="$REPO/app/src/main/java/dev/pi/hub/ProcessFold.kt"
+PFT102="$HUB_TESTS/ProcessFoldTest.kt"
+PE102="$REPO/app/src/main/java/dev/pi/hub/ProcessExpand.kt"
+missing=""
+if [ -f "$PF102" ]; then
+  for fn102 in 'internal const val PROCESS_FOLDED_KEY = "processFolded"' 'internal fun processFoldLabel(' \
+              'internal fun parseProcessFolded(' 'internal fun encodeProcessFolded(' \
+              'internal fun withProcessFolded(' 'internal fun processFoldedFor(' \
+              'internal fun processFoldOpenStates('; do
+    grep -qF "$fn102" "$PF102" || missing="$missing ProcessFold.kt 缺 $fn102"
+  done
+  grep -qF '"收起全部过程"' "$PF102" || missing="$missing ProcessFold.kt 缺文案「收起全部过程」"
+  grep -qF '"展开全部过程"' "$PF102" || missing="$missing ProcessFold.kt 缺文案「展开全部过程」"
+  for ext102 in 'import android' 'import androidx'; do
+    grep -qF "$ext102" "$PF102" && missing="$missing ProcessFold.kt 引入了 Android 依赖（$ext102，应为纯函数）"
+  done
+else
+  missing="$missing 缺 ProcessFold.kt（I-4 纯函数）"
+fi
+# ProcessExpand：foldedAll 最高优先级（压过单组 override 与自动展开，流式新组也继承）
+if [ -f "$PE102" ]; then
+  grep -qF 'foldedAll: Boolean = false,' "$PE102" || missing="$missing ProcessExpand 缺 foldedAll 入参"
+  grep -qF 'if (foldedAll) false else' "$PE102" || missing="$missing ProcessExpand.resolveGroupExpanded 丢了 foldedAll 最高优先级"
+  grep -qF '!foldedAll && active' "$PE102" || missing="$missing ProcessExpand.shouldAutoExpand 没被 foldedAll 压住（流式新组会自己弹开）"
+fi
+# 顶栏 ⋯ 菜单 + // intent:I-4 标记（标记在控件块之前）
+[ "$(grep -cF '// intent:I-4' "$UI_MAIN")" -eq 1 ] ||
+  missing="$missing Ui.kt 的 // intent:I-4 标记应恰好 1 处（实测 $(grep -cF '// intent:I-4' "$UI_MAIN")）"
+L102_MARK=$(grep -nF '// intent:I-4' "$UI_MAIN" | head -1 | cut -d: -f1)
+L102_LABEL=$(grep -nF 'processFoldLabel(processFolded)' "$UI_MAIN" | head -1 | cut -d: -f1)
+if [ -z "$L102_MARK" ] || [ -z "$L102_LABEL" ]; then
+  missing="$missing 顶栏 ⋯ 菜单缺 // intent:I-4 标记或 processFoldLabel(processFolded) 文案（写死文案不算，须走纯函数）"
+else
+  [ "$L102_MARK" -lt "$L102_LABEL" ] || missing="$missing // intent:I-4 标记没写在菜单控件块之前"
+  [ $((L102_LABEL - L102_MARK)) -le 20 ] || missing="$missing // intent:I-4 标记离菜单控件块太远（应紧邻控件块）"
+fi
+grep -qF 'Icon(Icons.Outlined.MoreVert, contentDescription = "更多"' "$UI_MAIN" ||
+  missing="$missing 顶栏缺 ⋯ 菜单按钮（MoreVert）"
+grep -qF 'DropdownMenu(expanded = moreMenu' "$UI_MAIN" ||
+  missing="$missing 顶栏 ⋯ 菜单缺 DropdownMenu"
+grep -qF 'onToggleProcessFold = { vm.toggleProcessFold() }' "$UI_MAIN" ||
+  missing="$missing MainScreen 没接线 onToggleProcessFold = { vm.toggleProcessFold() }"
+grep -qF 'processFolded = processFoldedFor(st.processFoldedSessions, st.currentId),' "$UI_MAIN" ||
+  missing="$missing ChatTopBar 没传当前会话的 processFolded（按会话读偏好）"
+# 切换后重算全部过程组（foldedAll 传入三处判据）+ 取消在途补偿 + 既有回锚通道
+PF102_BODY=$(awk '/fun applyProcessFold\(/{b=1} b{print} b && /^    }$/{exit}' <<< "$ML_BODY90")
+if [ -z "$PF102_BODY" ]; then
+  missing="$missing MessageList 体内抽不到 applyProcessFold（I-4 重算+回锚）"
+else
+  grep -qF 'expandJob.value?.cancel()' <<< "$PF102_BODY" || missing="$missing applyProcessFold 没取消在途补偿 expandJob"
+  grep -qF 'processFoldOpenStates(' <<< "$PF102_BODY" || missing="$missing applyProcessFold 没用 processFoldOpenStates 重算全部过程组"
+  [ "$(grep -cF 'processFoldOpenStates(' <<< "$PF102_BODY")" -ge 2 ] ||
+    missing="$missing applyProcessFold 没同时算切换前后展开态（无法判断高度是否真变）"
+  grep -qF 'listState.scrollToItem(restore.index, restore.offsetPx)' <<< "$PF102_BODY" ||
+    missing="$missing applyProcessFold 没一次性回锚 scrollToItem（R4：落点交给列表自己决定）"
+  grep -qF 'expanding.value = true' <<< "$PF102_BODY" || missing="$missing applyProcessFold 回锚期间没覆盖 expanding（阅读锚点/跟随闸会抢）"
+  grep -qF 'animateScrollToItem' <<< "$PF102_BODY" && missing="$missing applyProcessFold 用了 animateScrollToItem（只许一次性 scrollToItem）"
+fi
+grep -qF 'LaunchedEffect(st.processFoldTick)' "$UI_MAIN" || missing="$missing MessageList 没按 st.processFoldTick 触发一次性重算+回锚"
+grep -qF 'foldedAll = processFolded,' "$UI_MAIN" || missing="$missing MessageList 没把 foldedAll 传进 shouldAutoExpand / I-5 可见性"
+grep -qF 'resolveGroupExpanded(override, turnCollapsed, item.group.active, processFolded)' "$UI_MAIN" ||
+  missing="$missing ProcessItem 调用点没把 foldedAll 传进 resolveGroupExpanded"
+# ViewModel：按会话 id 落 prefs（键 processFolded）+ tick 触发重算
+if [ -f "$VM" ]; then
+  grep -qF 'val processFoldedSessions: Set<String> = emptySet(),' "$VM" || missing="$missing UiState 缺 processFoldedSessions"
+  grep -qF 'val processFoldTick: Int = 0,' "$VM" || missing="$missing UiState 缺 processFoldTick"
+  grep -qF 'parseProcessFolded(foldPrefs.getString(PROCESS_FOLDED_KEY, ""))' "$VM" ||
+    missing="$missing ViewModel 启动没从 prefs 回放 processFolded（且走 parseProcessFolded 坏值回落）"
+  PF102_VM=$(awk '/fun toggleProcessFold\(\)/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+  if [ -z "$PF102_VM" ]; then
+    missing="$missing ViewModel 抽不到 fun toggleProcessFold()"
+  else
+    grep -qF 'withProcessFolded(st.processFoldedSessions, id, !folded)' <<< "$PF102_VM" ||
+      missing="$missing toggleProcessFold 没按会话 id 翻转偏好（withProcessFolded）"
+    grep -qF 'foldPrefs.edit().putString(PROCESS_FOLDED_KEY, encodeProcessFolded(next))' <<< "$PF102_VM" ||
+      missing="$missing toggleProcessFold 没把偏好落盘到 prefs 键 processFolded"
+    grep -qF 'processFoldTick = it.processFoldTick + 1' <<< "$PF102_VM" ||
+      missing="$missing toggleProcessFold 没递增 processFoldTick（列表不会重算+回锚）"
+  fi
+fi
+# 单测矩阵：真值表 5 条 + 3 条源码变异阴控
+if [ -f "$PFT102" ]; then
+  for t102 in 'foldedAll 最高优先级：压过自动展开与单组 expandedGroups' \
+                '流式新组继承折叠：active=true 的新组在 foldedAll 下仍然关且不自动展开' \
+                '切换后标签与偏好状态' '切换后全部过程组展开态重算' '坏 prefs 值回落为没有收起过' \
+                '阴性控制_删掉 foldedAll 最高优先级必红' '阴性控制_删掉顶栏文案或回锚接线必红' \
+                '阴性控制_切换不落盘或不触发重算必红'; do
+    grep -qF "$t102" "$PFT102" || missing="$missing ProcessFoldTest 缺「$t102」用例"
+  done
+else
+  missing="$missing 缺单测 ProcessFoldTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#102 安卓 I-4「收起全部过程 / 展开全部过程」：ProcessFold.kt 纯函数（prefs 键 processFolded 按会话 id / 坏值回落 / processFoldLabel / processFoldOpenStates）+ 顶栏 ⋯ 菜单项（// intent:I-4）+ foldedAll 最高优先级（压过 autoExpandedTurns 与单组 expandedGroups，流式新组继承折叠）+ 取消在途 expandJob + 既有回锚通道一次性 scrollToItem + ProcessFoldTest 真值表 5 条 / 源码变异阴控 3 条 在册"
+else
+  fail "#102 安卓 I-4 收起全部过程缺:$missing"
 fi
 
 rm -f "$UI_ALL"

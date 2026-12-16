@@ -1064,6 +1064,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         statusText = topBarStatusText(st.statusText, st.streaming),
                         autoRead = st.autoRead,
                         onToggleAutoRead = { vm.toggleAutoRead() },
+                        processFolded = processFoldedFor(st.processFoldedSessions, st.currentId),
+                        onToggleProcessFold = { vm.toggleProcessFold() },
                         onMenu = { scope.launch { drawerState.open() } },
                         onNew = { vm.newChat(null) },
                     )
@@ -1490,10 +1492,14 @@ private fun ChatTopBar(
     statusText: String? = null,
     autoRead: Boolean,
     onToggleAutoRead: () -> Unit,
+    /** 当前会话是否处于「收起全部过程」（意图 I-4；文案由 processFoldLabel 给）。 */
+    processFolded: Boolean,
+    onToggleProcessFold: () -> Unit,
     onMenu: () -> Unit,
     onNew: () -> Unit,
 ) {
     val c = LocalPiColors.current
+    var moreMenu by remember { mutableStateOf(false) }
     // PLAN ui-r11 E3：只留 菜单 / 标题 / 自动朗读 / 新对话一行。原来的副行（cwd · model · status + 连接状态点 +
     // 状态 spinner）整行删除：它是常驻固定栏，把首屏消息区挤掉一行多的高度；
     // mobile-r12 F2：全局自动朗读开关回到顶栏（新建对话左边），不再只能从抽屉 ⋯ 菜单进——
@@ -1593,6 +1599,24 @@ private fun ChatTopBar(
             }
             IconButton(onClick = onNew) {
                 Icon(Icons.Outlined.Add, contentDescription = "新对话", tint = c.onBackground)
+            }
+            // intent:I-4
+            // 顶栏 ⋯ 菜单：「收起全部过程 / 展开全部过程」（会话级偏好，client-intent-r1 I-4）。
+            // 文案由纯函数 processFoldLabel(folded) 给；状态落 prefs（按会话 id 记，坏值回落）。
+            // 点击走 onToggleProcessFold → vm.toggleProcessFold()（落盘 + 重算全部过程组 + 回锚）。
+            Box {
+                IconButton(onClick = { moreMenu = true }) {
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "更多", tint = c.onBackground)
+                }
+                DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(processFoldLabel(processFolded), fontSize = 13.sp, color = c.onBackground) },
+                        onClick = {
+                            moreMenu = false
+                            onToggleProcessFold()
+                        },
+                    )
+                }
             }
         }
     }
@@ -2357,13 +2381,18 @@ private fun MessageList(
     val collapsedTurns = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }
     // 自动展开每轮最多一次（同 B1：用户没表态时允许一次，之后新组不再自动展开）。
     val autoExpandedTurns = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }
+    // 会话级「收起全部过程」（意图 I-4，protocol-ui-unify-r1 C-U1）：按**会话 id** 读偏好（坏的 prefs
+    // 值已由 parseProcessFolded 回落）。foldedAll 是最高优先级：压过 autoExpandedTurns 与单组
+    // expandedGroups，流式新组也继承折叠（同 `ProcessExpand.resolveGroupExpanded` / shouldAutoExpand）。
+    val processFolded = processFoldedFor(st.processFoldedSessions, st.currentId)
     // autoExpandedOnce 语义（r14 #2 + B1）：运行中自动展开过一次就不再自动折叠，免得写到一半整段收起
-    // 把阅读位置顶飞；写入与否由 `shouldAutoExpand`（按轮记一次）裁决。
+    // 把阅读位置顶飞；写入与否由 `shouldAutoExpand`（按轮记一次）裁决；收起全部过程时（foldedAll）一律不给。
     val autoExpandedOnce: (Long, Long) -> Unit = { turnKey, groupKey ->
         if (shouldAutoExpand(
                 turnCollapsed = collapsedTurns[turnKey] == true,
                 alreadyAutoExpanded = autoExpandedTurns[turnKey] == true,
                 active = true,
+                foldedAll = processFolded,
             )
         ) {
             autoExpandedTurns[turnKey] = true
@@ -2494,6 +2523,49 @@ private fun MessageList(
         }
         expandJob.value = job
     }
+    /**
+     * 「收起全部过程 / 展开全部过程」（意图 I-4）切换后的**一次性重算 + 回锚**（`INTENT.md` §2 R4）。
+     *
+     * 一次切换会让本会话**所有**过程组同时变高/变矮，逐组 `toggleGroup` 补偿会互相打架 ⇒ 再接一次
+     * 既有的回锚通道：先取消在途的逐组补偿（`expandJob`），用纯函数 [processFoldOpenStates] 重算
+     * 全部过程组展开态（`foldedAll` 最高优先级，流式新组继承折叠）；高度**真变了**才覆盖
+     * `expanding=true` 并等组体高度落定后一次性 `scrollToItem(原 index, 原 offset)`（不 animate）。
+     * 不让列表自己决定落点（R4）。
+     */
+    var appliedFoldTick by remember(st.currentId) { mutableStateOf(st.processFoldTick) }
+    fun applyProcessFold(folded: Boolean) {
+        expandJob.value?.cancel()
+        val groups = display.filterIsInstance<DisplayItem.Process>().map { it.group }
+        if (groups.isEmpty()) return
+        val before = processFoldOpenStates(groups, expandedGroups, collapsedTurns, !folded)
+        val after = processFoldOpenStates(groups, expandedGroups, collapsedTurns, folded)
+        if (before == after) return
+        val restore = currentPos()
+        val heightBefore = groups.sumOf { groupHeight[it.key] ?: 0 }
+        var job: Job? = null
+        job = scope.launch {
+            expanding.value = true
+            try {
+                // 折叠/展开走 fade 动画：等组体高度真的变化（同 toggleGroup 的 MEASURE 口径），
+                // 否则回锚会落在动画收完之前那一帧的旧位置上。
+                withTimeoutOrNull(EXPAND_ANCHOR_MEASURE_TIMEOUT_MS) {
+                    snapshotFlow { groups.sumOf { groupHeight[it.key] ?: 0 } }.first { it != heightBefore }
+                }
+                withFrameNanos { }
+                runCatching { listState.scrollToItem(restore.index, restore.offsetPx) }
+                withFrameNanos { }
+            } finally {
+                if (expandJob.value === job) expanding.value = false
+            }
+        }
+        expandJob.value = job
+    }
+    // 每次切换 I-4 偏好 tick +1 ⇒ 触发上面的重算 + 回锚（首次组合不触发：appliedFoldTick 初始化为当前值）。
+    LaunchedEffect(st.processFoldTick) {
+        if (st.processFoldTick == appliedFoldTick) return@LaunchedEffect
+        appliedFoldTick = st.processFoldTick
+        applyProcessFold(processFolded)
+    }
     // 「收起本轮」（client-intent-r1 I-5）：本轮 = 最后一条 turn。可见性只看「本轮还有没有展开态的过程组」，
     // **不看** streaming —— 运行中也能收（收完后续新工具按 ProcessExpand 的「本轮已折叠」继承，不会自己弹开）。
     val currentTurnKey = remember(st.messages) { buildTurns(st.messages).lastOrNull()?.first }
@@ -2519,6 +2591,7 @@ private fun MessageList(
                 override = expandedGroups[runGroup.key],
                 turnCollapsed = collapsedTurns[currentTurnKey] == true,
                 active = runGroup.active,
+                foldedAll = processFolded,
             )
         },
     )
@@ -2609,11 +2682,12 @@ private fun MessageList(
                         is DisplayItem.Process -> {
                             val override = expandedGroups[item.group.key]
                             val turnCollapsed = collapsedTurns[item.group.turnKey] == true
-                            val expandedNow = resolveGroupExpanded(override, turnCollapsed, item.group.active)
+                            val expandedNow = resolveGroupExpanded(override, turnCollapsed, item.group.active, processFolded)
                             ProcessItem(
                                 group = item.group,
                                 expandOverride = override,
                                 turnCollapsed = turnCollapsed,
+                                foldedAll = processFolded,
                                 onToggleGroup = { key -> toggleGroup(item.group.turnKey, key, expandedNow) },
                                 onAutoExpand = autoExpandedOnce,
                                 onHeaderTop = { y -> headerTopY[item.group.key] = y },
@@ -3152,6 +3226,8 @@ private fun ProcessItem(
     expandOverride: Boolean?,
     /** 本轮是否被用户手动折叠过（chat-scroll-r2 B1：按轮记，同轮新组 key 继承折叠）。 */
     turnCollapsed: Boolean,
+    /** 会话级「收起全部过程」（意图 I-4）：最高优先级，压过单组 override / 自动展开，流式新组也继承。 */
+    foldedAll: Boolean,
     onToggleGroup: (Long) -> Unit,
     /** autoExpandedOnce 语义：运行中自动展开过一次就不再自动折叠（状态已上提；按轮限一次）。 */
     onAutoExpand: (Long, Long) -> Unit,
@@ -3168,7 +3244,7 @@ private fun ProcessItem(
     // 运行中自动展开过就**不再**在结束时自动折叠：正读着的过程（思考/工具输出）整段消失会让
     // 阅读位置突然跳到别处。之后折不折只由用户点（标题行 / 思考正文 / 底部「收起过程」三处都行）。
     LaunchedEffect(group.key, group.active) { if (group.active) onAutoExpand(group.turnKey, group.key) }
-    val expanded = resolveGroupExpanded(expandOverride, turnCollapsed, group.active)
+    val expanded = resolveGroupExpanded(expandOverride, turnCollapsed, group.active, foldedAll)
     val collapse: () -> Unit = { onToggleGroup(group.key) }
     // 只有正在流式的那条 assistant 读草稿 flow：其余行不订阅，token 不会触发整组重组。
     // 组头计数也要跟流式思考实时走（见 `liveProcessGroup`）：不订阅的话思考块结束前会少 1 轮。
@@ -3181,7 +3257,7 @@ private fun ProcessItem(
     // 组头永远是计数文案（跨端 X7）：折叠/展开、运行中/定稿同一口径，差异只在箭头/转圈/展开。
     val headerLabel = processHeaderLabel(
         liveProcessGroup(group, liveDraft),
-        userCollapsed = turnCollapsed || expandOverride == false,
+        userCollapsed = foldedAll || turnCollapsed || expandOverride == false,
     )
     Column(
         Modifier

@@ -365,6 +365,13 @@ data class UiState(
     val collapsedUserKeys: Set<String> = emptySet(),
     /** 本地已读时间戳（会话 id → epoch millis）：抽屉三态图标的「完成未读」绿点据此判定。 */
     val readAt: Map<String, Long> = emptyMap(),
+    /**
+     * 「收起全部过程」的会话 id 集合（意图 I-4，protocol-ui-unify-r1 C-U1）：prefs 键 [PROCESS_FOLDED_KEY]，
+     * 坏值由 [parseProcessFolded] 吃掉（只能算「没收起过」）。按会话记，切会话自动换。
+     */
+    val processFoldedSessions: Set<String> = emptySet(),
+    /** 每次切换 I-4 偏好 +1：MessageList 按它做一次性重算 + 回锚（与 scrollToOldestTick 同口径）。 */
+    val processFoldTick: Int = 0,
     /** 停止时从队列拿回来、待塞回输入框的文本。 */
     val draftRestore: String? = null,
     /** 长按「编辑并发送」进入内联编辑态的那条消息 key（null = 没有在编辑；同一时刻只允许一条）。 */
@@ -462,6 +469,8 @@ data class HostDetailState(
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
+    /** I-4 会话级折叠偏好的落盘（与 [Prefs] 同一份 `pi-hub` 文件，键 [PROCESS_FOLDED_KEY]）。 */
+    private val foldPrefs = app.getSharedPreferences("pi-hub", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(
         UiState(
             configured = prefs.hasConfig() || prefs.hosts.isNotEmpty(),
@@ -500,6 +509,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             cacheEnabled = prefs.cacheSessions,
             cacheRetentionDays = prefs.cacheRetentionDays,
             readAt = prefs.readAt,
+            processFoldedSessions = parseProcessFolded(foldPrefs.getString(PROCESS_FOLDED_KEY, "")),
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -3660,6 +3670,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.autoRead = value
         _state.update { it.copy(autoRead = value) }
         if (!value) stopSpeaking()
+    }
+
+    /**
+     * 「收起全部过程 / 展开全部过程」（意图 I-4，protocol-ui-unify-r1 C-U1）：按**会话 id** 记偏好，
+     * 落 prefs 键 [PROCESS_FOLDED_KEY]（坏值由 [parseProcessFolded] 回落），并递增
+     * [UiState.processFoldTick] 让 `MessageList` 做一次性重算 + 回锚。
+     */
+    fun toggleProcessFold() {
+        val st = _state.value
+        val id = st.currentId ?: return
+        val folded = processFoldedFor(st.processFoldedSessions, id)
+        val next = withProcessFolded(st.processFoldedSessions, id, !folded)
+        foldPrefs.edit().putString(PROCESS_FOLDED_KEY, encodeProcessFolded(next)).apply()
+        _state.update { it.copy(processFoldedSessions = next, processFoldTick = it.processFoldTick + 1) }
     }
 
     /** 点 user 气泡折叠 / 展开（键 = `entryId ?: 消息 key`，见 [collapseKeyOf]）。 */

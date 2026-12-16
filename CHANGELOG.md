@@ -5,6 +5,14 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.46.0 — 2026-12-16（versionCode 74）
+
+**协议端点表消费 + I-4「收起全部过程 / 展开全部过程」**（PLAN protocol-ui-unify-r1 W-A/W-U）
+
+- **协议端点拼装**：`ProtocolGenerated.kt` 增生成物 `ENDPOINT_PATHS`（契约 1.6.0 生成器；77 条 id→path 模板）；新增 `ProtocolPaths.kt#path(id, ...)`（缺参/多参/重复参/未知 id 抛 `IllegalArgumentException`）；`Api.kt` 54 处契约端点路径改走契约 id（查询串/方法/请求体不变）；`scripts/protocol-check.mjs` 增路径字面量残留判据 + selftest 坏样本；`ProtocolPathsTest` 7 条；`protocol.lock.json` packageVersion 1.6.0。
+- **I-4 收起全部过程 / 展开全部过程**：新增 `ProcessFold.kt` 纯函数（按会话 prefs `processFolded`、坏值回落、`processFoldLabel`、`processFoldOpenStates`）；`ProcessExpand.kt` 的 `foldedAll` 最高优先级（压过 autoExpandedTurns/单组 expandedGroups，流式新组继承折叠）；顶栏 ⋯ 菜单项（`// intent:I-4`）+ 取消在途补偿 + 既有回锚通道一次 `scrollToItem`；`ProcessFoldTest` 8 条、`check-ui.sh #102`；INTENT.md / UI-INTENTS.md 同步。
+- **门**：`check-ui.sh` 断言兼容 `ProtocolPaths.path("id")` 形态；android 单测 896 tests 全过；`gen --check` / `protocol-check` 绿。
+
 ## v0.45.0 — 2026-12-16（versionCode 73）
 
 **N4 协议常量去字面量 + 既有去重/删除复核锚点**（PLAN backlog-p2-r1 A1）

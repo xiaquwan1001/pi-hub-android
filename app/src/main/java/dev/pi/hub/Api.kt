@@ -607,7 +607,7 @@ suspend fun probeAddresses(urls: List<String>, token: String): List<AddressProbe
                     val start = System.currentTimeMillis()
                     val ok = runCatching {
                         val request = Request.Builder()
-                            .url("$url/v1/health")
+                            .url("$url" + ProtocolPaths.path("health"))
                             .header("accept", "application/json")
                             .apply { if (token.isNotBlank()) header("authorization", "Bearer $token") }
                             .build()
@@ -712,7 +712,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             throw tlsPinError(cfg.baseUrl, err)
         }
 
-    fun health(): JSONObject = execute(req("/v1/health"))
+    fun health(): JSONObject = execute(req(ProtocolPaths.path("health")))
 
     /**
      * `/v1/health` 的协议版本（契约 `negotiation.field = protocolVersion`，`compatible = [1]`）。
@@ -729,7 +729,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
     fun update(androidVersion: String? = null): UpdateInfo {
         // 把本机版本报给 hub，服务端才知道 android.current（PLAN mobile-r4 C4）；缺省时服务端回 null。
         val v = androidVersion?.trim()?.takeIf { it.isNotEmpty() }
-        val path = if (v == null) "/v1/update" else "/v1/update?android=" + URLEncoder.encode(v, "UTF-8")
+        val path = if (v == null) ProtocolPaths.path("update-check")
+        else ProtocolPaths.path("update-check") + "?android=" + URLEncoder.encode(v, "UTF-8")
         val obj = execute(req(path))
         fun channel(o: JSONObject?): UpdateChannel = UpdateChannel(
             current = o?.optStringOrNull("current"),
@@ -754,7 +755,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 旧服务端是 404 → [HubHttpException]，调用方降级成「旧服务端不支持」。
      */
     fun reach(): ReachInfo {
-        val obj = execute(req("/v1/reach"))
+        val obj = execute(req(ProtocolPaths.path("reach")))
         val arr = obj.optJSONArray("candidates") ?: JSONArray()
         val list = ArrayList<ReachCandidate>(arr.length())
         for (i in 0 until arr.length()) {
@@ -798,7 +799,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 403/401 也可能：admin 路由要 `auth.primary || auth.device`。
      */
     fun adminStatus(): AdminStatus {
-        val obj = execute(req("/v1/admin/status"))
+        val obj = execute(req(ProtocolPaths.path("admin-status")))
         val restart = obj.optJSONObject("restart")
         val update = obj.optJSONObject("update")
         return AdminStatus(
@@ -830,7 +831,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         require(confirm == "restart") { "adminRestart 需要 confirm=\"restart\"" }
         val body = JSONObject().put("confirm", confirm).put("resume", resume)
         if (!reason.isNullOrBlank()) body.put("reason", reason)
-        val obj = execute(req("/v1/admin/restart", "POST", body))
+        val obj = execute(req(ProtocolPaths.path("admin-restart"), "POST", body))
         return RestartState(
             id = obj.optStringOrNull("restartId") ?: "",
             state = "scheduled",
@@ -841,7 +842,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
     /** `GET /v1/admin/restart/:id`：轮询新进程是否已经把 `restart.json` 改成 `ready`。 */
     fun restartStatus(id: String): RestartState =
-        parseRestartState(execute(req("/v1/admin/restart/" + URLEncoder.encode(id, "UTF-8"))))
+        parseRestartState(execute(req(ProtocolPaths.path("admin-restart-state", "id" to id))))
 
     /**
      * `POST /v1/admin/update`（202 → `updateId`）。服务端未开 `PI_HUB_ALLOW_SELF_UPDATE=1` 时
@@ -850,7 +851,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
     fun adminUpdate(confirm: String = "update", restart: Boolean = true, resume: Boolean = false): UpdateState {
         require(confirm == "update") { "adminUpdate 需要 confirm=\"update\"" }
         val body = JSONObject().put("confirm", confirm).put("restart", restart).put("resume", resume)
-        val obj = execute(req("/v1/admin/update", "POST", body))
+        val obj = execute(req(ProtocolPaths.path("admin-update"), "POST", body))
         return UpdateState(
             id = obj.optStringOrNull("updateId") ?: "",
             state = "running",
@@ -859,12 +860,12 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
     /** `GET /v1/admin/update/:id`：npm 安装 + 可选重启的进度。 */
     fun updateStatus(id: String): UpdateState =
-        parseUpdateState(execute(req("/v1/admin/update/" + URLEncoder.encode(id, "UTF-8"))))
+        parseUpdateState(execute(req(ProtocolPaths.path("admin-update-state", "id" to id))))
 
     /** `POST /v1/admin/settings`：重启后是否重建中断会话（服务端存在 `admin.json`，0600）。 */
     fun adminSetSettings(resumeAfterRestart: Boolean): Boolean {
         val obj = execute(
-            req("/v1/admin/settings", "POST", JSONObject().put("resumeAfterRestart", resumeAfterRestart)),
+            req(ProtocolPaths.path("admin-settings"), "POST", JSONObject().put("resumeAfterRestart", resumeAfterRestart)),
         )
         return obj.optBoolean("resumeAfterRestart", resumeAfterRestart)
     }
@@ -936,7 +937,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             .put("name", name.ifBlank { "Android" })
             .put("platform", platform.ifBlank { "android" })
             .put("token", token)
-        val obj = execute(req("/v1/pair/claim", "POST", body))
+        val obj = execute(req(ProtocolPaths.path("pair-claim"), "POST", body))
         val deviceId = obj.optString("deviceId")
         if (deviceId.isBlank()) throw IOException("配对成功但服务端没回 deviceId，请重试")
         return PairClaimResult(
@@ -949,7 +950,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
     /** `GET /v1/devices`（要主令牌）：已配对设备列表， revoked=true 表示已吐。 */
     fun devices(): List<HubDevice> {
-        val arr = execute(req("/v1/devices")).optJSONArray("devices") ?: return emptyList()
+        val arr = execute(req(ProtocolPaths.path("devices-list"))).optJSONArray("devices") ?: return emptyList()
         val out = ArrayList<HubDevice>(arr.length())
         for (i in 0 until arr.length()) {
             val d = arr.optJSONObject(i) ?: continue
@@ -968,11 +969,11 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
     /** `DELETE /v1/devices/:id`（要主令牌）：吊销一台设备，之后它的签名一律 401 device_revoked。 */
     fun revokeDevice(id: String) {
-        execute(req("/v1/devices/${URLEncoder.encode(id, "UTF-8")}", "DELETE"))
+        execute(req(ProtocolPaths.path("devices-revoke", "id" to id), "DELETE"))
     }
 
     fun models(): List<ModelInfo> {
-        val obj = execute(req("/v1/models"))
+        val obj = execute(req(ProtocolPaths.path("models")))
         val arr = obj.optJSONArray("models") ?: return emptyList()
         val out = ArrayList<ModelInfo>()
         for (i in 0 until arr.length()) {
@@ -1001,7 +1002,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
     }
 
     fun thinking(sessionId: String?): ThinkingInfo {
-        val path = if (sessionId == null) "/v1/thinking" else "/v1/sessions/$sessionId/thinking"
+        val path = if (sessionId == null) ProtocolPaths.path("thinking-defaults")
+        else ProtocolPaths.path("session-thinking-get", "id" to sessionId)
         val obj = execute(req(path))
         val levels = ArrayList<String>()
         obj.optJSONArray("levels")?.let { a -> for (i in 0 until a.length()) levels += a.optString(i) }
@@ -1017,7 +1019,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         if (clone) body.put("clone", true)
         else if (!entryId.isNullOrBlank()) body.put("entryId", entryId)
         else if (userIndex != null) body.put("userIndex", userIndex)
-        val obj = execute(req("/v1/sessions/$id/fork", "POST", body))
+        val obj = execute(req(ProtocolPaths.path("session-fork", "id" to id), "POST", body))
         if (obj.optBoolean("cancelled")) return null
         val s = obj.optJSONObject("session") ?: return null
         return sessionFrom(s)
@@ -1025,7 +1027,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
     fun checkWorkspace(path: String): JSONObject {
         val encoded = URLEncoder.encode(path, "UTF-8")
-        return execute(req("/v1/workspace?path=$encoded"))
+        return execute(req(ProtocolPaths.path("workspace") + "?path=$encoded"))
     }
 
     /**
@@ -1037,7 +1039,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         // 与网页 sessions.js 的 `/v1/workspaces?limit=2000&hide_empty=1` 同口径：
         // 默认一次拿全量工作区并隐去空工作区；显式传 limit 仍生效（不出现双 `?`）。
         val effectiveLimit = limit ?: 2000
-        val path = "/v1/workspaces?limit=$effectiveLimit&hide_empty=1"
+        val path = ProtocolPaths.path("workspaces") + "?limit=$effectiveLimit&hide_empty=1"
         val obj = try {
             execute(req(path))
         } catch (e: HubHttpException) {
@@ -1070,7 +1072,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      */
     fun setWorkspaceInactive(path: String, inactive: Boolean): WorkspaceInactiveResult {
         val body = JSONObject().put("path", path).put("inactive", inactive)
-        val obj = execute(req("/v1/workspaces/inactive", "POST", body))
+        val obj = execute(req(ProtocolPaths.path("workspaces-inactive"), "POST", body))
         return WorkspaceInactiveResult(
             ok = obj.optBoolean("ok"),
             path = obj.optStringOrNull("path") ?: path,
@@ -1086,7 +1088,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      */
     fun listWorkspace(path: String): JSONObject {
         val encoded = URLEncoder.encode(path, "UTF-8")
-        return execute(req("/v1/workspace?path=$encoded&list=1"))
+        return execute(req(ProtocolPaths.path("workspace") + "?path=$encoded&list=1"))
     }
 
     /** 一页会话 + 服务端全量口径（`total/truncated`；旧服务端没有时按本页大小兜底）。 */
@@ -1114,7 +1116,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
             if (!cwd.isNullOrBlank()) add("cwd=${URLEncoder.encode(cwd, "UTF-8")}")
             if (hideEmpty) add("hide_empty=1")
         }
-        val path = if (q.isEmpty()) "/v1/sessions" else "/v1/sessions?" + q.joinToString("&")
+        val path = if (q.isEmpty()) ProtocolPaths.path("sessions-list")
+        else ProtocolPaths.path("sessions-list") + "?" + q.joinToString("&")
         val obj = execute(req(path))
         val arr = obj.optJSONArray("sessions") ?: JSONArray()
         val out = ArrayList<SessionItem>(arr.length())
@@ -1168,7 +1171,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      */
     fun historyPage(id: String, limit: Int = 0, before: String? = null): HistoryPage {
         val cursor = before?.let { "&before=" + URLEncoder.encode(it, "UTF-8") } ?: ""
-        val obj = execute(req("/v1/sessions/$id/history?limit=$limit$cursor"))
+        val obj = execute(req(ProtocolPaths.path("session-history", "id" to id) + "?limit=$limit$cursor"))
         val arr = obj.optJSONArray("messages")
         val raw = ArrayList<String>(arr?.length() ?: 0)
         if (arr != null) for (i in 0 until arr.length()) {
@@ -1194,7 +1197,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      */
     fun historyAround(id: String, entryId: String, limit: Int = 60): HistoryPage {
         val cursor = URLEncoder.encode(entryId, "UTF-8")
-        val obj = execute(req("/v1/sessions/$id/history?around=$cursor&limit=$limit"))
+        val obj = execute(req(ProtocolPaths.path("session-history", "id" to id) + "?around=$cursor&limit=$limit"))
         val arr = obj.optJSONArray("messages")
         val raw = ArrayList<String>(arr?.length() ?: 0)
         if (arr != null) for (i in 0 until arr.length()) {
@@ -1223,7 +1226,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * （与已加载多少页无关）。`truncated:true` = 会话超出扫描窗口，只给了窗口内刻度。
      */
     fun marks(id: String): MarksPage {
-        val obj = execute(req("/v1/sessions/$id/marks"))
+        val obj = execute(req(ProtocolPaths.path("session-marks", "id" to id)))
         val arr = obj.optJSONArray("marks") ?: JSONArray()
         val list = ArrayList<ChatMark>(arr.length())
         for (i in 0 until arr.length()) {
@@ -1268,7 +1271,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             if (limit > 0) add("limit=$limit")
         }
         val suffix = if (q.isEmpty()) "" else "?" + q.joinToString("&")
-        val obj = execute(req("/v1/sessions/$id/entries" + suffix))
+        val obj = execute(req(ProtocolPaths.path("session-entries", "id" to id) + suffix))
         val arr = obj.optJSONArray("entries") ?: JSONArray()
         val list = ArrayList<SessionEntry>(arr.length())
         for (i in 0 until arr.length()) {
@@ -1293,7 +1296,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
     fun createSession(cwd: String, model: String? = null): SessionItem {
         val body = JSONObject().put("cwd", cwd)
         if (!model.isNullOrBlank()) body.put("model", model)
-        val obj = execute(req("/v1/sessions", "POST", body))
+        val obj = execute(req(ProtocolPaths.path("sessions-create"), "POST", body))
         return sessionFrom(obj.getJSONObject("session"))
     }
 
@@ -1322,14 +1325,14 @@ class HubApi(@Volatile var cfg: HubConfig) {
             }
             body.put("images", arr)
         }
-        return execute(req("/v1/sessions/$id/prompt", "POST", body), httpPrompt)
+        return execute(req(ProtocolPaths.path("session-prompt", "id" to id), "POST", body), httpPrompt)
     }
 
     /** 文档附件：原始二进制上传到 hub，返回电脑上的绝对路径。 */
     fun upload(name: String, bytes: ByteArray): String {
         val encoded = URLEncoder.encode(name, "UTF-8")
         val request = Request.Builder()
-            .url("${cfg.baseUrl}/v1/upload?name=$encoded")
+            .url(cfg.baseUrl + ProtocolPaths.path("upload") + "?name=$encoded")
             .header("authorization", "Bearer ${cfg.token}")
             .method("POST", bytes.toRequestBody("application/octet-stream".toMediaType()))
             .build()
@@ -1340,12 +1343,12 @@ class HubApi(@Volatile var cfg: HubConfig) {
     }
 
     fun abort(id: String) {
-        execute(req("/v1/sessions/$id/abort", "POST", JSONObject()))
+        execute(req(ProtocolPaths.path("session-abort", "id" to id), "POST", JSONObject()))
     }
 
     /** 停止前先把这轮排队中的 steer/followUp 拿回来，塞回输入框。 */
     fun clearQueue(id: String): QueueSnapshot {
-        val obj = execute(req("/v1/sessions/$id/queue/clear", "POST", JSONObject()))
+        val obj = execute(req(ProtocolPaths.path("session-queue-clear", "id" to id), "POST", JSONObject()))
         return queueSnapshotOf(obj)
     }
 
@@ -1355,7 +1358,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      */
     fun queueRemove(id: String, kind: String, index: Int): QueueSnapshot {
         val body = JSONObject().put("kind", kind).put("index", index)
-        return queueSnapshotOf(execute(req("/v1/sessions/$id/queue/remove", "POST", body)))
+        return queueSnapshotOf(execute(req(ProtocolPaths.path("session-queue-remove", "id" to id), "POST", body)))
     }
 
     /**
@@ -1364,7 +1367,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      */
     fun queueUpdate(id: String, kind: String, index: Int, text: String): QueueSnapshot {
         val body = JSONObject().put("kind", kind).put("index", index).put("text", text)
-        return queueSnapshotOf(execute(req("/v1/sessions/$id/queue/update", "POST", body)))
+        return queueSnapshotOf(execute(req(ProtocolPaths.path("session-queue-update", "id" to id), "POST", body)))
     }
 
     /** 三个 queue 路由共用同一个响应形状 `{steering:[], followUp:[]}`。 */
@@ -1383,7 +1386,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 返回原始 JSON（`live` + 只增字段 `viewer`），解析与判定在 [peekState]（纯函数，单测）。
      * 这是一个**只读**端点：服务端不会因为这次请求 spawn 任何进程。
      */
-    fun sessionDetail(id: String): JSONObject = execute(req("/v1/sessions/$id"))
+    fun sessionDetail(id: String): JSONObject = execute(req(ProtocolPaths.path("session-detail", "id" to id)))
 
     /**
      * `GET /v1/subagents?session=<id>&agents=1&limit=N`（hub v0.36.0 只增字段 `agents[]`；
@@ -1393,7 +1396,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      */
     fun subagents(id: String, limit: Int = SUBAGENT_PANEL_LIMIT): SubagentListing {
         val sid = URLEncoder.encode(id, "UTF-8")
-        val obj = execute(req("/v1/subagents?session=$sid&agents=1&limit=$limit"))
+        val obj = execute(req(ProtocolPaths.path("subagents") + "?session=$sid&agents=1&limit=$limit"))
         return SubagentListing(
             runs = subagentRuns(obj.optJSONArray("agents")),
             caps = subagentCaps(obj.optJSONArray("caps")),
@@ -1424,11 +1427,11 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 每次流结束只发一次：不重试、不轮询。
      */
     fun state(id: String): SessionState =
-        SessionState(live = execute(req("/v1/sessions/$id/state")).optBoolean("live", false))
+        SessionState(live = execute(req(ProtocolPaths.path("session-state", "id" to id))).optBoolean("live", false))
 
     /** `POST /v1/sessions/:id/lease`：只续服务端活动时间，绝不 spawn；live=false 表示已被回收。 */
     fun lease(id: String): LeaseState {
-        val obj = execute(req("/v1/sessions/$id/lease", "POST", JSONObject()))
+        val obj = execute(req(ProtocolPaths.path("session-lease", "id" to id), "POST", JSONObject()))
         return LeaseState(
             live = obj.optBoolean("live", false),
             status = obj.optStringOrNull("status"),
@@ -1440,11 +1443,11 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 未知或过期的 uiId 回 409 `unknown_ui_request`（HubHttpException.errorCode）。
      */
     fun answerUi(id: String, uiId: String, payload: JSONObject) {
-        execute(req("/v1/sessions/$id/ui/$uiId", "POST", payload))
+        execute(req(ProtocolPaths.path("session-ui-answer", "id" to id, "uiId" to uiId), "POST", payload))
     }
 
     fun stats(id: String): RemoteStats =
-        statsFrom(execute(req("/v1/sessions/$id/stats")).optJSONObject("stats") ?: JSONObject())
+        statsFrom(execute(req(ProtocolPaths.path("session-stats", "id" to id))).optJSONObject("stats") ?: JSONObject())
 
     private fun statsFrom(s: JSONObject): RemoteStats {
         val tokens = s.optJSONObject("tokens")
@@ -1483,7 +1486,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * [HubHttpException.errorCode] / [HubHttpException.hint] 带出，UI 直接显示 hint。
      */
     fun runNativeCommand(id: String, text: String): NativeCommandResult {
-        val obj = execute(req("/v1/sessions/$id/command", "POST", JSONObject().put("text", text)))
+        val obj = execute(req(ProtocolPaths.path("session-command", "id" to id), "POST", JSONObject().put("text", text)))
         return NativeCommandResult(
             command = obj.optString("command"),
             message = obj.optStringOrNull("message"),
@@ -1514,7 +1517,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
     )
 
     fun commands(): List<SlashCommand> {
-        val arr = execute(req("/v1/commands")).optJSONArray("commands") ?: return emptyList()
+        val arr = execute(req(ProtocolPaths.path("commands"))).optJSONArray("commands") ?: return emptyList()
         val out = ArrayList<SlashCommand>(arr.length())
         for (i in 0 until arr.length()) {
             val c = arr.optJSONObject(i) ?: continue
@@ -1538,12 +1541,12 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
     /** 请求服务端压缩上下文（`POST /v1/sessions/:id/compact`）；会话须在跑（否则 404）。 */
     fun compact(id: String) {
-        execute(req("/v1/sessions/$id/compact", "POST", JSONObject()))
+        execute(req(ProtocolPaths.path("session-compact", "id" to id), "POST", JSONObject()))
     }
 
     /** 服务端生成 HTML 快照；空会话回 409 `nothing_to_export`。 */
     fun exportSession(id: String): ExportResult {
-        val obj = execute(req("/v1/sessions/$id/export", "POST", JSONObject()))
+        val obj = execute(req(ProtocolPaths.path("session-export", "id" to id), "POST", JSONObject()))
         val path = obj.optString("path")
         if (path.isBlank()) throw IOException("导出失败：服务端未返回路径")
         return ExportResult(path = path, size = obj.optLong("size", 0))
@@ -1564,7 +1567,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         onProgress: ((Long, Long) -> Unit)? = null,
     ): java.io.File {
         val url = buildString {
-            append(cfg.baseUrl).append("/v1/files?path=").append(URLEncoder.encode(path, "UTF-8"))
+            append(cfg.baseUrl).append(ProtocolPaths.path("files")).append("?path=").append(URLEncoder.encode(path, "UTF-8"))
             if (!sessionId.isNullOrBlank()) append("&session=").append(URLEncoder.encode(sessionId, "UTF-8"))
         }
         val request = Request.Builder()
@@ -1638,7 +1641,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         includeHidden: Boolean = false,
     ): FileList {
         val query = fileListQuery(sessionId, root, dir, includeHidden)
-        val obj = execute(req("/v1/files/list?" + query))
+        val obj = execute(req(ProtocolPaths.path("files-list") + "?" + query))
         val entries = ArrayList<FileEntry>()
         obj.optJSONArray("entries")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -1666,27 +1669,27 @@ class HubApi(@Volatile var cfg: HubConfig) {
     }
 
     fun rename(id: String, name: String) {
-        execute(req("/v1/sessions/$id/name", "POST", JSONObject().put("name", name)))
+        execute(req(ProtocolPaths.path("session-name", "id" to id), "POST", JSONObject().put("name", name)))
     }
 
     fun delete(id: String) {
-        execute(req("/v1/sessions/$id?delete=1", "DELETE"))
+        execute(req(ProtocolPaths.path("session-delete", "id" to id) + "?delete=1", "DELETE"))
     }
 
     fun setThinking(id: String, level: String) {
-        execute(req("/v1/sessions/$id/thinking", "POST", JSONObject().put("level", level)))
+        execute(req(ProtocolPaths.path("session-thinking-set", "id" to id), "POST", JSONObject().put("level", level)))
     }
 
     /** 切换会话模型；返回服务端回显的模型 id。 */
     fun setModel(id: String, provider: String, modelId: String): String {
         val obj = execute(
-            req("/v1/sessions/$id/model", "POST", JSONObject().put("provider", provider).put("modelId", modelId))
+            req(ProtocolPaths.path("session-model", "id" to id), "POST", JSONObject().put("provider", provider).put("modelId", modelId))
         )
         return obj.optStringOrNull("model") ?: "$provider/$modelId"
     }
 
     fun extensions(): ExtensionsInfo {
-        val obj = execute(req("/v1/extensions"))
+        val obj = execute(req(ProtocolPaths.path("extensions")))
         return extensionsFrom(obj)
     }
 
@@ -1712,7 +1715,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 用 `/v1/extensions` 填 hub 段，host 段为空，并标 `legacy=true`——面板据此显式标注「旧服务端」。
      */
     fun plugins(): PluginsInfo {
-        val obj = runCatching { execute(req("/v1/plugins")) }.getOrElse { err ->
+        val obj = runCatching { execute(req(ProtocolPaths.path("plugins"))) }.getOrElse { err ->
             if (err is HubHttpException && err.code in 400..499) {
                 return PluginsInfo(
                     host = HostPlugins(),
@@ -1831,7 +1834,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         val selfJob = coroutineContext[kotlinx.coroutines.Job]
         fun cancelled() = selfJob?.isActive == false
         val request = Request.Builder()
-            .url("${cfg.baseUrl}/v1/sessions/$id/events?since=$since")
+            .url(cfg.baseUrl + ProtocolPaths.path("session-events", "id" to id) + "?since=$since")
             .header("authorization", "Bearer ${cfg.token}")
             .header("accept", "text/event-stream")
             .build()
