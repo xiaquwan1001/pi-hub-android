@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "455d07b7fceb379de090cec063cafbca94165d522cfebc8235b1c4f7f253cdb5",
+  "sha256": "c13f30b0fdceeb6a9fe5e2f1a4182cf86494bf09f1a08279ea81caf7fd27bb2e",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -1049,6 +1049,26 @@
       }
     },
     {
+      "path": "sse/live_sessions.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "live_sessions",
+        "sessions": [
+          {
+            "id": "sess_01h",
+            "cwd": "/home/u/work",
+            "live": true,
+            "status": "thinking",
+            "lastStatus": "running",
+            "isStreaming": true,
+            "isCompacting": false,
+            "updatedAt": "2026-12-16T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
       "path": "sse/queue.json",
       "frame": "event",
       "event": "message",
@@ -1164,6 +1184,23 @@
         "type": "session_deleted",
         "id": "sess_01h",
         "reason": "delete"
+      }
+    },
+    {
+      "path": "sse/session_live.json",
+      "frame": "event",
+      "event": "message",
+      "data": {
+        "type": "session_live",
+        "id": "sess_01h",
+        "cwd": "/home/u/work",
+        "live": true,
+        "status": "thinking",
+        "lastStatus": "running",
+        "isStreaming": true,
+        "isCompacting": false,
+        "updatedAt": "2026-12-16T10:00:00.000Z",
+        "ts": 1797410000000
       }
     },
     {

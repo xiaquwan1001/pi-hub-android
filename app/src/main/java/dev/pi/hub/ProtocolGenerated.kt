@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 455d07b7fceb379de090cec063cafbca94165d522cfebc8235b1c4f7f253cdb5）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 c13f30b0fdceeb6a9fe5e2f1a4182cf86494bf09f1a08279ea81caf7fd27bb2e）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -25,7 +25,7 @@ object ProtocolGenerated {
     const val RECONNECT_BASE_MS: Long = 2000L
     const val RECONNECT_MAX_MS: Long = 10000L
 
-    /** 契约 events[].type（36 条，含 clients 为空的内部事件）。 */
+    /** 契约 events[].type（38 条，含 clients 为空的内部事件）。 */
     val EVENT_TYPES: Set<String> = setOf(
         "agent_end",
         "assistant_message",
@@ -43,6 +43,8 @@ object ProtocolGenerated {
         "ready",
         "retry",
         "retry_end",
+        "live_sessions",
+        "session_live",
         "session_added",
         "session_renamed",
         "session_deleted",
