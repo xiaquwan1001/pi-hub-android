@@ -5,6 +5,16 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.48.0 — 2026-12-17（versionCode 76）
+
+**dispatch-r13/r14：附件交互统一 + 全局 SSE 实时状态 + 过程组 U1/U3 对齐 + 顶栏 I-4 移除/C6 滚动（协议包 1.8.0）**
+
+- **附件交互（U2）**：输入区与编辑框共享 `AttachmentCard` 可点/可移除；撤回编辑 `queuedAttachments` FIFO 回填去重；已发送附件点击查看器/下载面板/失效提示；`AttachmentInteractionTest` 9 条。
+- **全局 SSE（U4）**：`Api.globalEvents` + `ViewModel.startGlobalSse` 启动/切主机即连 `/v1/events`；`LiveFrame` 消费 `live_sessions`/`session_live` 与 `inactive`；工作区组头实时蓝转圈；`GlobalLiveSseTest` 7 条。
+- **过程组 U1/U3**：`Api.parseHistoryMessages` 按服务端 `blocks` 保序（无 blocks 时先 assistant(text/thinking) 再 toolCalls）；`Ui`/`ProcessExpand` 改按 `group.key` 的 `autoShownGroups` 组级自动展开闩锁 + `planAutoExpand` 用户手动优先；`HistoryBlocksTest` 6 条 + `ProcessGroupTest`/`ProcessExpandTest`/`ProcessFoldTest` 更新。
+- **顶栏 I-4 / C6**：移除顶栏 ⋯「收起全部过程/展开全部过程」固定入口（保留 I-5 浮动 pill「收起本轮」），`INTENT.md`/`UI-INTENTS.md` 同步退役；`VersionNoticeDialog` 内容限高 420dp + 纵向滚动可完整翻阅。
+- **门/测试**：check-ui.sh 122 PASS（#102/#110 等）；`:app:testDebugUnitTest` 953 tests / 0 fail；`:app:compileDebugKotlin` 绿。
+
 ## v0.47.0 — 2026-12-17（versionCode 75）
 
 **dispatch-r12：排队取回/搜索补拉 + 活跃数量控制/会话不活跃 + 判活消费 + 状态展示统一（协议包 1.7.0）**
