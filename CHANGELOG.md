@@ -5,6 +5,15 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.47.0 — 2026-12-17（versionCode 75）
+
+**dispatch-r12：排队取回/搜索补拉 + 活跃数量控制/会话不活跃 + 判活消费 + 状态展示统一（协议包 1.7.0）**
+
+- **排队取回与搜索补拉**：`QueueOps.kt` 纯函数（`[附件]` 尾注剥离/展示文本/`dequeuePlan` 队列在前 + `\n\n` + 当前草稿）对齐 web；ViewModel `queueEdit/queueEditAll/abort` 统一走它；排队区「撤回并编辑（全部）」+ 展示文本隐藏附件尾注；搜索三字段匹配（name/preview/cwd）+ 250ms 去抖、100/页、5 页/400 行有界补拉（连续两页零新增即停），搜索态刷新合并保留更早窗口。
+- **活跃数量控制与会话级不活跃**：`Api.kt` 接 `session-inactive`/`settings-get/set`/`sessions-list?live=1`（走 `ProtocolPaths.path` 契约 id，旧服务端降级）；`LiveFrame.kt` 纯函数消费 `session_live`/`live_sessions` 与三态 `liveness`（active 优先）；设置页新增「活跃会话」段（N/M、maxLive 步进/输入/保存并校验 limits、活跃清单逐行回收槽位）；抽屉长按菜单回收/取消不活跃；打开已标记会话先 `inactive:false` 复活（失败不阻断）。
+- **状态展示统一（含 10:1x 追加）**：工作区组头有活跃 → 蓝色转圈（`c.primary`，`workspaceHeaderIndicator` 活跃压过未读）、已完成未读 → 绿色圆点（`c.success`）；会话行**不再前置状态槽位/蓝转圈、标题不缩进**，行内只用文字徽标（绿色「生成中」/待唤醒/不活跃，active 绝不显示待唤醒）；组头随 sessions/readAt/SSE patch 重算。
+- **门/测试**：`check-ui.sh` #103–#107（fails=0 skips=0）；gradle `:app:testDebugUnitTest --rerun-tasks` BUILD SUCCESSFUL（含 `QueueOpsTest`/`SearchBackfillTest`/`LiveFrameTest`/`DrawerStatusIndicatorTest`）；`protocol-check --selftest` OK；跨端 spec 两端断言绿。
+
 ## v0.46.0 — 2026-12-16（versionCode 74）
 
 **协议端点表消费 + I-4「收起全部过程 / 展开全部过程」**（PLAN protocol-ui-unify-r1 W-A/W-U）
