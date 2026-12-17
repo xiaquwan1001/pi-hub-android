@@ -231,3 +231,91 @@ internal fun planDrawerRestore(afterKeys: List<String>, anchorKey: String?, fall
     val hit = afterKeys.indexOf(anchorKey)
     return if (hit >= 0) hit else fallback
 }
+
+/* ---------- android-search-backfill-r1：搜索有界补拉（对齐 web drawer.js#SEARCH_BACKFILL_*） ---------- */
+
+/** 输入停顿多久才开补拉（≥250 ms：连续敲键期间不起请求）。 */
+const val SEARCH_BACKFILL_DEBOUNCE_MS = 250L
+
+/** 每页会话行数（100 条/页 ⇒ 页上限 5 比「400 条」晚到，两个上限各自可达）。 */
+const val SEARCH_BACKFILL_PAGE_SIZE = 100
+
+/** 一次搜索最多补几页。 */
+const val SEARCH_BACKFILL_MAX_PAGES = 5
+
+/** 一次搜索最多补拉多少会话行（含未命中的，它们也要并进列表才能保住 `before` 游标的连续性）。 */
+const val SEARCH_BACKFILL_MAX_ROWS = 400
+
+/** 连续几页零新增命中就停（2 = 只容忍一页「擦肩而过」）。 */
+const val SEARCH_BACKFILL_ZERO_STREAK_STOP = 2
+
+/** 一次搜索的补拉进度（不可变；每一步都返回新对象）。 */
+data class SearchBackfillProgress(
+    val query: String = "",
+    val pages: Int = 0,
+    val rows: Int = 0,
+    val hits: Int = 0,
+    val zeroStreak: Int = 0,
+    val cursor: String? = null,
+    val stopped: Boolean = false,
+    val reason: String = "",
+)
+
+/** [nextSearchBackfill] 的裁决：要不要再补一页 + 停止原因（便于读数对齐 web）。 */
+data class SearchBackfillVerdict(val proceed: Boolean, val reason: String)
+
+/** [recordSearchBackfillPage] 的结果：新进度 + 本页命中数 + 本页对本次 query 的新增命中数。 */
+data class SearchBackfillRecord(val progress: SearchBackfillProgress, val hits: Int, val added: Int)
+
+/** 初始进度；[cursor] 是起链游标（`null` = 从最新一页开始）。 */
+fun initialSearchBackfill(query: String, cursor: String? = null): SearchBackfillProgress =
+    SearchBackfillProgress(query = query, cursor = cursor)
+
+/**
+ * 该不该再补一页（纯函数）。停止原因按优先级返回：
+ * 空搜索词 → 已停（原样保留 reason）→ 连续零新增 → 页上限 → 条数上限 → 继续。
+ */
+fun nextSearchBackfill(progress: SearchBackfillProgress): SearchBackfillVerdict {
+    if (progress.query.trim().isEmpty()) return SearchBackfillVerdict(false, "empty-query")
+    if (progress.stopped) return SearchBackfillVerdict(false, progress.reason.ifEmpty { "no-new-hits" })
+    if (progress.zeroStreak >= SEARCH_BACKFILL_ZERO_STREAK_STOP) return SearchBackfillVerdict(false, "no-new-hits")
+    if (progress.pages >= SEARCH_BACKFILL_MAX_PAGES) return SearchBackfillVerdict(false, "page-cap")
+    if (progress.rows >= SEARCH_BACKFILL_MAX_ROWS) return SearchBackfillVerdict(false, "row-cap")
+    return SearchBackfillVerdict(true, "backfill")
+}
+
+/** 一页行尾的 `updatedAt` 游标（与 web `lastSessionCursor` 同口径；空页/坏值返回 null）。 */
+fun lastSearchCursor(sessions: List<SessionItem>): String? =
+    sessions.lastOrNull()?.updatedAt?.takeIf { it.isNotBlank() }
+
+/**
+ * 记录一页结果（纯函数）：`added` 只数**尚未载入**（[knownIds] 里没有）的命中行；
+ * 空页 ⇒ [SearchBackfillProgress.stopped] + `exhausted`；游标 = 本页最后一行的 `updatedAt`。
+ */
+fun recordSearchBackfillPage(
+    progress: SearchBackfillProgress,
+    pageRows: List<SessionItem>,
+    knownIds: Collection<String>,
+): SearchBackfillRecord {
+    val known = knownIds.toSet()
+    var hits = 0
+    var added = 0
+    pageRows.forEach { row ->
+        if (!searchRowMatches(row.name, row.preview, row.cwd, progress.query)) return@forEach
+        hits++
+        if (row.id.isNotEmpty() && row.id !in known) added++
+    }
+    val next = progress.copy(
+        pages = progress.pages + 1,
+        rows = progress.rows + pageRows.size,
+        hits = progress.hits + hits,
+        zeroStreak = if (added > 0) 0 else progress.zeroStreak + 1,
+        cursor = lastSearchCursor(pageRows) ?: progress.cursor,
+    )
+    if (pageRows.isEmpty()) {
+        return SearchBackfillRecord(next.copy(stopped = true, reason = "exhausted"), hits, added)
+    }
+    val verdict = nextSearchBackfill(next)
+    val out = if (verdict.proceed) next else next.copy(stopped = true, reason = verdict.reason)
+    return SearchBackfillRecord(out, hits, added)
+}

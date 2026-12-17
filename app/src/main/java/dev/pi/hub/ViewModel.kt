@@ -423,6 +423,11 @@ data class UiState(
     val adminError: String? = null,
     /** 重启/更新轮询的一行进度（null = 没有在跑）。 */
     val adminProgress: String? = null,
+    /**
+     * 活跃数量控制通道（dispatch-r12 U2）：设置页「活跃会话」段的全部数据（按 hostId 隔离，
+     * 旧服务端 404 ⇒ settings 为 null + error，UI 降级隐藏不崩）。
+     */
+    val activeSettings: ActiveSettingsState = ActiveSettingsState(),
     /** 正在/最近一次的下载任务（PLAN file-download-r1 §2.3；null = 这一轮没下过东西）。 */
     val downloadJob: DownloadJob? = null,
     /** 会话菜单「文件」打开的浏览面板是否在场。 */
@@ -465,6 +470,20 @@ data class HostDetailState(
     val isActive: Boolean = false,
     /** 这台主机已存的 TLS 证书指纹（`AB:CD:…`，PLAN tls-pinning-r1 §2）；空 = 不 pin / 还没填。 */
     val tlsFingerprint: String = "",
+)
+
+/**
+ * 活跃数量控制通道的快照（dispatch-r12 U2）：`GET/POST /v1/settings` + `GET /v1/sessions?live=1`。
+ * 每次请求都绑 [hostId]，UI 只渲染 `hostId == 当前设置主机` 的那一份（防多主机串台）。
+ */
+data class ActiveSettingsState(
+    val hostId: String = "",
+    val settings: HubSettings? = null,
+    val liveSessions: List<SessionItem> = emptyList(),
+    val loading: Boolean = false,
+    val saving: Boolean = false,
+    val error: String? = null,
+    val liveError: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -568,6 +587,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var commandsAt = 0L
     /** 上次拉会话列表的时刻（5 s 节流，见 SESSIONS_THROTTLE_MS）。 */
     private var lastSessionsFetchAt = 0L
+    /** 抽屉搜索的有界补拉（android-search-backfill-r1）：当前搜索词 + 进度 + 链号 + 去抖 Job。 */
+    private var searchBackfillQuery: String = ""
+    private var searchBackfillProgress = initialSearchBackfill("")
+    private var searchBackfillChain = 0
+    private var searchBackfillJob: Job? = null
     /** 上次拉服务端工作区汇总的时刻（60 s 节流，见 WORKSPACES_THROTTLE_MS）。 */
     private var lastWorkspacesFetchAt = 0L
     /** 输入框草稿（按会话 / 工作区隔离）：内存是权威，落盘 300ms 去抖。 */
@@ -2149,6 +2173,149 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(adminProgress = null) }
     }
 
+    /* ------------------ 活跃数量控制通道（dispatch-r12 U2，按主机） ------------------ */
+
+    /**
+     * 拉这台主机的 `GET /v1/settings`（maxLive/生效值/范围/live 数）+ `GET /v1/sessions?live=1`（活跃清单）。
+     * 串台防线：回调前比对 `activeSettings.hostId == hostId`；旧服务端 404/401 只降级成 error（UI 隐藏不崩）。
+     */
+    fun loadActiveSettingsFor(hostId: String, force: Boolean = false) {
+        if (prefs.hosts.none { it.id == hostId }) return
+        if (hostId == _state.value.activeHostId && !prefs.hasConfig()) {
+            _state.update {
+                it.copy(activeSettings = ActiveSettingsState(hostId = hostId, error = "未配置服务器地址或令牌"))
+            }
+            return
+        }
+        val cur = _state.value.activeSettings
+        if (!force && cur.loading && cur.hostId == hostId) return
+        _state.update { state ->
+            val same = state.activeSettings.hostId == hostId
+            state.copy(
+                activeSettings = ActiveSettingsState(
+                    hostId = hostId,
+                    settings = if (same) state.activeSettings.settings else null,
+                    liveSessions = if (same) state.activeSettings.liveSessions else emptyList(),
+                    loading = true,
+                    saving = if (same) state.activeSettings.saving else false,
+                ),
+            )
+        }
+        val epoch = hostEpoch
+        viewModelScope.launch {
+            val settingsResult = withContext(Dispatchers.IO) { runCatching { apiFor(hostId).settingsGet() } }
+            val liveResult = withContext(Dispatchers.IO) { runCatching { apiFor(hostId).liveSessions() } }
+            if (epoch != hostEpoch) return@launch
+            if (_state.value.activeSettings.hostId != hostId) return@launch
+            val settings = settingsResult.getOrNull()
+            val loadedLive = liveResult.getOrNull()
+            _state.update { state ->
+                val prev = state.activeSettings
+                state.copy(
+                    activeSettings = prev.copy(
+                        hostId = hostId,
+                        settings = settings ?: prev.settings,
+                        liveSessions = loadedLive ?: prev.liveSessions,
+                        loading = false,
+                        error = settingsResult.exceptionOrNull()?.let { activeSettingsErrorText(it) }
+                            ?: if (settings != null) null else prev.error,
+                        liveError = liveResult.exceptionOrNull()?.let { activeSettingsErrorText(it) }
+                            ?: if (loadedLive != null) null else prev.liveError,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * 改这台主机的 `maxLive` 软上限（`POST /v1/settings {maxLive}`）：先按 `limits.min/max` 本地校验，
+     * 成功后刷新计数/清单；401 / 400 / 404 文案走 [activeSettingsErrorText]。
+     */
+    fun setMaxLiveFor(hostId: String, maxLive: Int?) {
+        if (prefs.hosts.none { it.id == hostId }) return
+        val cur = _state.value.activeSettings
+        if (cur.hostId != hostId) return
+        val min = cur.settings?.minMaxLive ?: 1
+        val max = cur.settings?.maxMaxLive ?: 32
+        if (maxLive != null && (maxLive < min || maxLive > max)) {
+            _state.update {
+                it.copy(activeSettings = it.activeSettings.copy(error = "上限需要在 $min–$max 之间"))
+            }
+            return
+        }
+        if (cur.saving) return
+        viewModelScope.launch {
+            _state.update { state ->
+                if (state.activeSettings.hostId != hostId) state
+                else state.copy(activeSettings = state.activeSettings.copy(saving = true, error = null))
+            }
+            val result = withContext(Dispatchers.IO) { runCatching { apiFor(hostId).settingsSet(maxLive) } }
+            if (_state.value.activeSettings.hostId != hostId) return@launch
+            result.onSuccess { saved ->
+                _state.update { state ->
+                    state.copy(
+                        activeSettings = state.activeSettings.copy(settings = saved, saving = false, error = null),
+                        warnBanner = "活跃上限已保存：生效 ${saved.effectiveValue ?: "-"}（来源 ${saved.effectiveSource ?: "未知"}）",
+                        warnLevel = BannerLevel.INFO,
+                    )
+                }
+                loadActiveSettingsFor(hostId, force = true)
+            }.onFailure { err ->
+                _state.update { state ->
+                    state.copy(
+                        activeSettings = state.activeSettings.copy(saving = false, error = activeSettingsErrorText(err)),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 会话级不活跃标记（`POST /v1/sessions/:id/inactive {inactive}`，dispatch-r12 U1）：
+     * `inactive=true` = 回收槽位（服务端只 stop 不删文件）；`false` = 取消标记。
+     * 成功刷新会话列表（重算徽标）与活跃控制（倒数/清单）；失败只提示。
+     */
+    fun setSessionInactiveFor(hostId: String, id: String, inactive: Boolean) {
+        if (prefs.hosts.none { it.id == hostId }) return
+        if (id.isBlank()) return
+        if (hostId == _state.value.activeHostId && !prefs.hasConfig()) {
+            warn("未配置服务器地址或令牌")
+            return
+        }
+        val epoch = hostEpoch
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { apiFor(hostId).sessionInactive(id, inactive) }
+            }
+            if (epoch != hostEpoch) return@launch
+            result.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        warnBanner = (if (inactive) "回收槽位失败：" else "取消不活跃标记失败：") +
+                            activeSettingsErrorText(err),
+                        warnLevel = BannerLevel.ERROR,
+                    )
+                }
+                return@launch
+            }
+            if (hostId == _state.value.activeHostId) refreshSessions(force = true)
+            if (_state.value.activeSettings.hostId == hostId) {
+                loadActiveSettingsFor(hostId, force = true)
+            }
+            _state.update {
+                it.copy(
+                    warnBanner = if (inactive) "已回收槽位（标记不活跃）" else "已取消不活跃标记",
+                    warnLevel = BannerLevel.INFO,
+                )
+            }
+        }
+    }
+
+    /** 当前激活主机的会话不活跃标记入口（抽屉会话菜单调用），按主机路由到 [setSessionInactiveFor]。 */
+    fun setSessionInactive(id: String, inactive: Boolean) {
+        setSessionInactiveFor(_state.value.activeHostId, id, inactive)
+    }
+
     fun clearError() {
         _state.update { it.copy(error = null) }
     }
@@ -2197,7 +2364,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 不能因为一次轻量刷新就把「查看全部」里的老会话丢掉。
                 // wantFull 拉的是 1000 行上限，服务端 total 可能更大（truncated=true）：
                 // 也走合并，避免用 1000 行覆盖掉之前翻页拿到的老会话。
-                val keepOlderWindow = full && (!wantFull || page.truncated)
+                // 搜索补拉载入的更早窗口也不能被一次首屏刷新冲掉（对齐 web 的 upsert 合并）。
+                val keepOlderWindow = (full && (!wantFull || page.truncated)) || searchBackfillQuery.isNotBlank()
                 val list = if (keepOlderWindow) mergeSessionPage(fresh, _state.value.sessions) else fresh
                 rememberCwds(list)
                 seedReadAtIfEmpty(list)
@@ -2282,6 +2450,65 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         supported = page.supported,
                     ),
                 )
+            }
+        }
+    }
+
+    /**
+     * 抽屉搜索的有界补拉入口（android-search-backfill-r1，对齐 web `sessions.js#scheduleSearchBackfill`）：
+     * 输入变化时起一条新链（旧链定时器/在飞请求作废），游标从已载入窗口最后一行接；
+     * 停顿 [SEARCH_BACKFILL_DEBOUNCE_MS] 后一页一请求，直到 [nextSearchBackfill] 说不补了。
+     */
+    fun scheduleSearchBackfill(query: String) {
+        searchBackfillJob?.cancel()
+        searchBackfillChain += 1
+        val q = query.trim()
+        searchBackfillQuery = q
+        if (q.isEmpty() || !prefs.hasConfig()) {
+            searchBackfillProgress = initialSearchBackfill("")
+            return
+        }
+        val chain = searchBackfillChain
+        val epoch = hostEpoch
+        searchBackfillProgress = initialSearchBackfill(q, lastSearchCursor(_state.value.sessions))
+        if (!nextSearchBackfill(searchBackfillProgress).proceed) return
+        searchBackfillJob = viewModelScope.launch {
+            delay(SEARCH_BACKFILL_DEBOUNCE_MS)
+            runSearchBackfill(chain, epoch)
+        }
+    }
+
+    /** 补拉链主体：每次拉一页整页并进 sessions（不只命中行：保住 `before` 游标连续性）。 */
+    private suspend fun runSearchBackfill(chain: Int, epoch: Int) {
+        while (chain == searchBackfillChain && epoch == hostEpoch) {
+            if (!nextSearchBackfill(searchBackfillProgress).proceed) return
+            val page = withContext(Dispatchers.IO) {
+                runCatching {
+                    ensureApi().sessions(
+                        limit = SEARCH_BACKFILL_PAGE_SIZE,
+                        before = searchBackfillProgress.cursor,
+                        hideEmpty = true,
+                    )
+                }
+            }.getOrNull()
+            if (chain != searchBackfillChain || epoch != hostEpoch) return
+            if (page == null) {
+                searchBackfillProgress = searchBackfillProgress.copy(stopped = true, reason = "error")
+                return
+            }
+            val knownIds = _state.value.sessions.map { it.id }
+            searchBackfillProgress = recordSearchBackfillPage(searchBackfillProgress, page.items, knownIds).progress
+            if (page.items.isNotEmpty()) {
+                rememberCwds(page.items)
+                _state.update { st ->
+                    val list = mergeSessionPage(page.items, st.sessions)
+                    val nextOrder = insertNewSessions(st.sessionOrder, orderEntries(list))
+                    st.copy(
+                        sessions = list,
+                        sessionOrder = nextOrder,
+                        workspaces = mergeWorkspaces(list, prefs.workspaces),
+                    )
+                }
             }
         }
     }
@@ -2473,21 +2700,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 打开一个历史会话（PLAN mobile-ux-r1 契约 A 自动复活）：若该会话所在工作区被标记不活跃，
      * 先 `POST /v1/workspaces/inactive {inactive:false}` 再按原路径打开；POST 失败/超时不阻断打开。
+     *
+     * dispatch-r12 U1：会话级不活跃标记同理——打开已标记 `inactive` 的会话前先
+     * `POST /v1/sessions/:id/inactive {inactive:false}` 复活（失败/超时同样不阻断打开）。
      */
     fun openSession(session: SessionItem) {
         val epoch = hostEpoch
         val st = _state.value
         val revivePath = inactiveWorkspacePathOf(st.workspaces, st.serverWorkspaces, session.cwd, st.home)
-        if (revivePath != null && prefs.hasConfig()) {
+        val reviveSession = session.inactive
+        if ((revivePath != null || reviveSession) && prefs.hasConfig()) {
             viewModelScope.launch {
                 withTimeoutOrNull(REVIVE_INACTIVE_TIMEOUT_MS) {
                     withContext(Dispatchers.IO) {
-                        runCatching { ensureApi().setWorkspaceInactive(revivePath, inactive = false) }
+                        if (revivePath != null) {
+                            runCatching { ensureApi().setWorkspaceInactive(revivePath, inactive = false) }
+                        }
+                        if (reviveSession) {
+                            runCatching { ensureApi().sessionInactive(session.id, inactive = false) }
+                        }
                     }
                 }
                 if (epoch != hostEpoch) return@launch
                 openSessionNow(session)
-                refreshServerWorkspaces(force = true)
+                if (revivePath != null) refreshServerWorkspaces(force = true)
+                if (reviveSession) refreshSessions(force = true)
             }
             return
         }
@@ -3584,6 +3821,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 全局 live 状态帧（dispatch-r12 §1.2b）：`session_live` / `live_sessions` 经纯函数 [parseLiveStatusFrame]
+     * 解析后，同时 patch 抽屉 `sessions` 行与设置页「活跃会话」的 live 清单（[reduceLiveRows]），
+     * 并把 `live.count` 跟着清单长度重算（live:false 删行会倒数）。未知帧/缺 id ⇒ 整帧忽略。
+     */
+    private fun onLiveStatusFrame(e: JSONObject) {
+        val frame = parseLiveStatusFrame(e.toString()) ?: return
+        _state.update { st ->
+            val nextSessions = applyLiveFrameToSessions(st.sessions, frame)
+            val aset = st.activeSettings
+            val patchActive = aset.hostId == st.activeHostId && (aset.settings != null || frame is LiveStatusFrame.Snapshot)
+            val nextLive = if (patchActive) reduceLiveRows(aset.liveSessions, frame) else aset.liveSessions
+            val settings = aset.settings
+            val nextSettings = if (patchActive && settings != null) settings.copy(liveCount = nextLive.size) else settings
+            val nextActive = if (patchActive) aset.copy(liveSessions = nextLive, settings = nextSettings) else aset
+            if (nextSessions === st.sessions && nextActive === aset) st
+            else st.copy(sessions = nextSessions, activeSettings = nextActive)
+        }
+    }
+
     /** SSE 断开期间每 30 s 打一次 `/lease`；回 `live:false` 说明会话已被服务端回收，停止打点。 */
     private fun startLeaseLoop(id: String) {
         if (leaseJob?.isActive == true) return
@@ -4218,6 +4475,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 编辑一条排队消息（T4）：从队列撤回，再把原文回填输入框（用户改完自己发）。
      * 走既有的 [draftRestore] 通道（与「停止时取回队列文本」同一个落点），不新造状态。
+     * queue-parity-r1：回填文本走 [dequeuePlan] 纯函数（剥掉 `[附件]` 尾注），与 web 同口径。
      */
     fun queueEdit(kind: String, index: Int, text: String) {
         val id = _state.value.currentId ?: return
@@ -4226,15 +4484,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { ensureApi().queueRemove(id, kind, index) }
             }
             result.onSuccess { q ->
+                val draft = draftOf(draftKey())
+                val plan = dequeuePlan(listOf(text), emptyList(), draft)
                 _state.update {
                     it.copy(
                         queueSteering = q.steering,
                         queueFollowUp = q.followUp,
-                        draftRestore = text,
+                        draftRestore = plan.text,
+                        uiNotice = "已取回 ${plan.count} 条排队消息",
                     )
                 }
             }.onFailure { e ->
                 _state.update { it.copy(uiNotice = "编辑排队消息失败：${e.message ?: "未知错误"}") }
+            }
+        }
+    }
+
+    /**
+     * 「撤回并编辑（全部）」（queue-parity-r1，对齐 web `state.js#dequeueAll`）：
+     * `POST /queue/clear` 一次取回全部队列 → 本地队列清空 → [dequeuePlan] 把队列文本拼在当前草稿**之前**
+     * （`\n\n` 分隔、逐条剥掉 `[附件]` 尾注）塞进 [draftRestore]，由输入框的 LaunchedEffect 并入草稿。
+     * 0 条不动队列/输入框，只给一句提示。
+     */
+    fun queueEditAll() {
+        val id = _state.value.currentId ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().clearQueue(id) }
+            }
+            result.onSuccess { q ->
+                val draft = draftOf(draftKey())
+                val plan = dequeuePlan(q.steering, q.followUp, draft)
+                if (plan.count == 0) {
+                    _state.update { it.copy(uiNotice = "没有可撤回的排队消息") }
+                    return@onSuccess
+                }
+                _state.update {
+                    it.copy(
+                        queueSteering = emptyList(),
+                        queueFollowUp = emptyList(),
+                        draftRestore = plan.text,
+                        uiNotice = "已取回 ${plan.count} 条排队消息",
+                    )
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(uiNotice = "撤回排队消息失败：${e.message ?: "未知错误"}") }
             }
         }
     }
@@ -4246,9 +4540,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val snapshot = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().clearQueue(id) }.getOrNull()
             }
-            val restored = snapshot?.texts.orEmpty()
-            if (restored.isNotEmpty()) {
-                _state.update { it.copy(draftRestore = restored.joinToString("\n")) }
+            // queue-parity-r1：与「撤回并编辑（全部）」共用 [dequeuePlan] 纯函数（steering 在前、
+            // followUp 在后、`\n\n` 分隔、排在当前草稿之前、剥掉 `[附件]` 尾注）；服务端队列已清，本地同步清。
+            val draft = draftOf(draftKey())
+            val plan = dequeuePlan(snapshot?.steering.orEmpty(), snapshot?.followUp.orEmpty(), draft)
+            if (plan.count > 0) {
+                _state.update {
+                    it.copy(
+                        draftRestore = plan.text,
+                        queueSteering = emptyList(),
+                        queueFollowUp = emptyList(),
+                    )
+                }
             }
             withContext(Dispatchers.IO) { runCatching { ensureApi().abort(id) } }
             commitDraftIntoMessages()
@@ -4932,6 +5235,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // `session_added` 已在上面单独处理（它要建行，等不了屏障），所以这里只剩删除帧。
         if (isGlobalSessionFrame(type)) {
             onSessionDeleted(e)
+            return
+        }
+        // dispatch-r12 §1.2b：全局 live 状态帧（`session_live` 增量 / `live_sessions` 快照）也是全局事件，
+        // 同样必须在「当前会话」早退之前分流（补丁可能属于任意一条 live 会话/抽屉行）。
+        if (type == ProtocolConst.EVENT_SESSION_LIVE || type == ProtocolConst.EVENT_LIVE_SESSIONS) {
+            onLiveStatusFrame(e)
             return
         }
         if (_state.value.currentId != id) return

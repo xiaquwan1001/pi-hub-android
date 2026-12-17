@@ -1149,10 +1149,22 @@ private fun HostSettingsPage(
                     HintText(progress, modifier = Modifier.weight(1f), tone = HintTone.Body)
                 }
             }
+            Spacer(Modifier.height(SettingsDimens.GapSection))
+
+            // ---------- ⑤b 活跃会话（dispatch-r12 U1/U2）：活跃 N/M + maxLive 上限 + 回收槽位 ----------
+            // 不新增设置首页分类（五分类冻结），作为本主机详情的既有机能段；旧服务端 404 只降级隐藏不崩。
+            SectionLabel("活跃会话")
+            ActiveSessionsSection(
+                vm = vm,
+                hostId = hostId,
+                st = st.activeSettings.takeIf { it.hostId == hostId } ?: ActiveSettingsState(hostId = hostId),
+            )
         }
     }
     // 进页拉一次**这台**主机的运维状态（旧服务端 404 → 状态卡提示升级 hub）。
     LaunchedEffect(hostId) { vm.loadAdminStatusFor(hostId) }
+    // 进页拉一次活跃设置（settingsGet + live=1）；旧服务端 404 / 401 ⇒ 段内降级提示。
+    LaunchedEffect(hostId) { vm.loadActiveSettingsFor(hostId) }
     // /v1/reach.listen 是当前实例的监听态：只有当前主机才拉，别把别人的监听态串过来。
     LaunchedEffect(hostId, detail?.isActive) {
         if (detail?.isActive == true) vm.loadReachListen()
@@ -1822,6 +1834,136 @@ private fun RestartConfirmDialog(status: AdminStatus, onDismiss: () -> Unit, onC
         confirmButton = { DangerTextButton("确认重启", onConfirm) },
         dismissButton = { PiTextButton("取消", onDismiss) },
     )
+}
+
+/**
+ * 活跃数量控制通道（dispatch-r12 U1/U2）：
+ * - 头行「活跃 N/M」来自 `GET /v1/settings`（`live.count` / `effective.value`），旧服务端 404 只显示降级提示；
+ * - `maxLive` 上限：步进 + 直接输入 + 保存，本地先按 `limits.min/max` 校验，保存走 `POST /v1/settings`；
+ *   401/400/404 文案由 `activeSettingsErrorText` 给出；
+ * - 活跃会话清单来自 `GET /v1/sessions?live=1`，每行显示标题与 `生成中/运行中/待唤醒/不活跃`，
+ *   点「回收槽位」= `POST /v1/sessions/:id/inactive {inactive:true}`，成功后刷新计数/清单。
+ */
+@Composable
+private fun ActiveSessionsSection(vm: AppViewModel, hostId: String, st: ActiveSettingsState) {
+    val settings = st.settings
+    if (settings == null) {
+        if (st.loading) {
+            HintText("读取这台主机的活跃设置…")
+        } else {
+            HintText(
+                st.error ?: "还没读到这台主机的活跃设置",
+                tone = if (st.error != null) HintTone.Danger else HintTone.Secondary,
+            )
+            PiTextButton(text = "重试", onClick = { vm.loadActiveSettingsFor(hostId, force = true) })
+        }
+    } else {
+        ActiveSessionsBody(vm, hostId, st, settings)
+    }
+}
+
+/** [ActiveSessionsSection] 拿到 settings 之后的正文（拆出来避免 Composable 早退，保持单一渲染路径）。 */
+@Composable
+private fun ActiveSessionsBody(vm: AppViewModel, hostId: String, st: ActiveSettingsState, settings: HubSettings) {
+    val c = LocalPiColors.current
+    val min = settings.minMaxLive
+    val max = settings.maxMaxLive
+    val savedValue = settings.maxLive ?: settings.effectiveValue ?: min
+    var editText by rememberSaveable(hostId, settings.maxLive, settings.effectiveValue) {
+        mutableStateOf(savedValue.toString())
+    }
+    val parsed = editText.toIntOrNull()
+    PiCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "活跃 ${settings.liveCount}/${settings.effectiveValue ?: settings.liveCap ?: "?"}",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                HintText(
+                    "生效上限 ${settings.effectiveValue ?: "?"}（来源 ${settings.effectiveSource ?: "未知"}），" +
+                        "允许范围 $min–$max",
+                )
+            }
+            PiTextButton(text = "刷新", onClick = { vm.loadActiveSettingsFor(hostId, force = true) })
+        }
+        HorizontalDivider(color = c.outline.copy(alpha = 0.6f))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            PiTextButton(
+                text = "−",
+                onClick = { editText = ((parsed ?: savedValue) - 1).coerceIn(min, max).toString() },
+                enabled = parsed != null && parsed > min && !st.saving,
+            )
+            PiTextField(
+                value = editText,
+                onValueChange = { v -> editText = v.filter { it.isDigit() }.take(2) },
+                modifier = Modifier.width(72.dp),
+                keyboardType = KeyboardType.Number,
+                centered = true,
+                enabled = !st.saving,
+            )
+            PiTextButton(
+                text = "+",
+                onClick = { editText = ((parsed ?: savedValue) + 1).coerceIn(min, max).toString() },
+                enabled = parsed != null && parsed < max && !st.saving,
+            )
+            Spacer(Modifier.weight(1f))
+            PiTextButton(
+                text = if (st.saving) "保存中…" else "保存上限",
+                onClick = { parsed?.let { vm.setMaxLiveFor(hostId, it) } },
+                enabled = !st.saving && parsed != null && parsed in min..max &&
+                    parsed != (settings.maxLive ?: settings.effectiveValue),
+            )
+        }
+        if (parsed == null || parsed < min || parsed > max) {
+            HintText("上限必须是 $min–$max 之间的整数", tone = HintTone.Warn)
+        }
+        settings.fileError?.takeIf { it.isNotBlank() }?.let {
+            HintText("设置文件异常：$it", tone = HintTone.Warn)
+        }
+        st.error?.takeIf { it.isNotBlank() }?.let {
+            HintText(it, tone = HintTone.Danger)
+        }
+    }
+    Spacer(Modifier.height(SettingsDimens.GapRow))
+    HintText("活跃会话（${st.liveSessions.size} 个）：回收槽位会停掉该会话进程、不删会话文件。")
+    if (st.liveSessions.isEmpty() && st.liveError.isNullOrBlank()) {
+        HintText("当前没有活跃会话。")
+    } else {
+        st.liveError?.takeIf { it.isNotBlank() }?.let {
+            HintText(it, tone = HintTone.Danger)
+        }
+        st.liveSessions.forEach { row ->
+            PiCard {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            row.title,
+                            fontSize = 14.sp,
+                            color = c.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            liveRowStatusLabel(row),
+                            fontSize = 12.sp,
+                            color = c.secondary,
+                            maxLines = 1,
+                        )
+                    }
+                    PiTextButton(
+                        text = "回收槽位",
+                        onClick = { vm.setSessionInactiveFor(hostId, row.id, true) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(SettingsDimens.GapInner))
+        }
+    }
 }
 
 /* ------------------------- 7 关于与教程 ------------------------- */

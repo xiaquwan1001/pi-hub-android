@@ -48,6 +48,9 @@ object ProtocolConst {
     const val EVENT_EXTENSION_ERROR = "extension_error"
     const val EVENT_USAGE = "usage"
     const val EVENT_ENTRY_APPENDED = "entry_appended"
+    // dispatch-r12 §1.2b：全局 live 状态帧（session_live 增量 / live_sessions 快照）。
+    const val EVENT_SESSION_LIVE = "session_live"
+    const val EVENT_LIVE_SESSIONS = "live_sessions"
 
     const val ERROR_INVALID_CODE = "invalid_code"
     const val ERROR_CODE_USED = "code_used"
@@ -58,4 +61,9 @@ object ProtocolConst {
     const val ERROR_INVALID_PLATFORM = "invalid_platform"
     const val ERROR_DEVICE_REVOKED = "device_revoked"
     const val ERROR_BAD_SIGNATURE = "bad_signature"
+    // dispatch-r12 U1/U2：活跃数量控制通道 / 会话不活跃标记的错误码（N4 同口径：值 ∈ 生成集合）。
+    const val ERROR_INVALID_INACTIVE = "invalid_inactive"
+    const val ERROR_INVALID_MAX_LIVE = "invalid_max_live"
+    const val ERROR_INVALID_SETTINGS = "invalid_settings"
+    const val ERROR_SESSION_NOT_FOUND = "session_not_found"
 }

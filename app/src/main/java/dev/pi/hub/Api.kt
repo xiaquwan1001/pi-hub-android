@@ -64,6 +64,25 @@ data class SessionItem(
      * 老服务端没有这个键 ⇒ null（抽屉上不画徽标、面包屑退化成只有标题）。
      */
     val lineage: SessionLineage? = null,
+    /**
+     * 会话级不活跃标记（dispatch-r12 §1.1）：`true` = 用户主动回收槽位 / 标记不活跃。
+     * 旧服务端没有这个字段 ⇒ false（不隐藏、不误判）。
+     */
+    val inactive: Boolean = false,
+    /**
+     * 细粒度判活状态（dispatch-r12 §1.2，只增字段）：`active` / `parked` / `inactive`。
+     * 旧服务端没有这个字段 ⇒ null（退回 `parked` 布尔旧口径，客户端不假造状态）。
+     */
+    val liveness: String? = null,
+    /**
+     * pi-auto 联动「待唤醒」（dispatch-r12 §1.2b）：服务端只增布尔；旧服务端给的是旧口径
+     * （可能把干活中的会话也标 true），客户端显示时仍以 active 优先（见 [effectiveLiveness]）。
+     */
+    val parked: Boolean = false,
+    /** live 行 / `session_live` 帧的流式位（旧服务端缺字段 ⇒ false）。 */
+    val isStreaming: Boolean = false,
+    /** live 行 / `session_live` 帧的压缩位（旧服务端缺字段 ⇒ false）。 */
+    val isCompacting: Boolean = false,
 ) {
     /**
      * 列表标题回退链 `name → preview → 新会话`（PLAN ui-r10 F2）：没命名的会话显示首条用户发言
@@ -300,6 +319,32 @@ data class LeaseState(val live: Boolean, val status: String?)
 
 /** `GET /v1/sessions/:id/state` 的读数（PLAN dispatch-r7 §2.2）：`live=false` = 会话文件在、进程没跑。 */
 data class SessionState(val live: Boolean)
+
+/**
+ * `GET/POST /v1/settings` 的解析结果（dispatch-r12 U2 活跃数量控制通道）：
+ * `settings.maxLive` 是落盘值（null = 没显式写，回落生效值），`effective` 是真正生效的上限与来源。
+ * 旧服务端没有 `/v1/settings`（404）⇒ 调用方降级隐藏，不崩。
+ */
+data class HubSettings(
+    val maxLive: Int? = null,
+    val effectiveValue: Int? = null,
+    val effectiveSource: String? = null,
+    /** 服务端允许的取值范围（缺字段按 1..32 兜底，与 settings.mjs 常量一致）。 */
+    val minMaxLive: Int = 1,
+    val maxMaxLive: Int = 32,
+    val liveCount: Int = 0,
+    val liveCap: Int? = null,
+    val file: String? = null,
+    val fileError: String? = null,
+)
+
+/** `POST /v1/sessions/:id/inactive` 的返回（dispatch-r12 §1.1）：`{ok,id,inactive,stopped}`。 */
+data class SessionInactiveResult(
+    val ok: Boolean,
+    val id: String = "",
+    val inactive: Boolean = false,
+    val stopped: Int = 0,
+)
 
 /** `GET /v1/extensions`：本实例真正加载的扩展。 */
 data class HubExtension(val path: String, val ok: Boolean, val error: String?) {
@@ -1035,6 +1080,75 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 老服务端没有这个路由（404）⇒ 返回空表而不抛（`supported = false`：UI 退化成「只有本地见过的工作区」，
      * 与升级前一致）。其他失败（断网 / 5xx / 鉴权）照常抛 IOException，由调用方静默降级。
      */
+    /**
+     * `GET /v1/settings`（dispatch-r12 U2）：读 hub 运行时设置 `maxLive` 软上限 + 生效值/来源 +
+     * 合法范围 + 当前 live 数。旧服务端无此路由 ⇒ 404 抛 [HubHttpException]，调用方降级隐藏。
+     */
+    fun settingsGet(): HubSettings = settingsFrom(execute(req(ProtocolPaths.path("settings-get"))))
+
+    /**
+     * `POST /v1/settings`（dispatch-r12 U2）：写 `maxLive` 软上限（null = 清掉落盘项、回落 env/默认）。
+     * 400 `invalid_max_live` / `invalid_settings`、401 等都由 [HubHttpException] 带出，调用方给文案。
+     */
+    fun settingsSet(maxLive: Int?): HubSettings {
+        val body = JSONObject().put("maxLive", maxLive ?: JSONObject.NULL)
+        return settingsFrom(execute(req(ProtocolPaths.path("settings-set"), "POST", body)))
+    }
+
+    /** `GET/POST /v1/settings` 同形响应的唯一解析口（旧服务端缺字段 ⇒ 安全缺省）。 */
+    private fun settingsFrom(obj: JSONObject): HubSettings {
+        val settings = obj.optJSONObject("settings")
+        val effective = obj.optJSONObject("effective")
+        val limits = obj.optJSONObject("limits")
+        val live = obj.optJSONObject("live")
+        val maxLive = settings?.takeIf { it.has("maxLive") && !it.isNull("maxLive") }?.optInt("maxLive")
+        val effectiveValue = effective?.takeIf { it.has("value") && !it.isNull("value") }?.optInt("value")
+        val liveCap = live?.takeIf { it.has("cap") && !it.isNull("cap") }?.optInt("cap")
+        return HubSettings(
+            maxLive = maxLive,
+            effectiveValue = effectiveValue,
+            effectiveSource = effective?.optStringOrNull("source"),
+            minMaxLive = limits?.optInt("min", 1) ?: 1,
+            maxMaxLive = limits?.optInt("max", 32) ?: 32,
+            liveCount = live?.optInt("count", 0) ?: 0,
+            liveCap = liveCap,
+            file = obj.optStringOrNull("file"),
+            fileError = obj.optStringOrNull("error"),
+        )
+    }
+
+    /**
+     * `POST /v1/sessions/:id/inactive`（dispatch-r12 §1.1）：会话级不活跃标记。
+     * `inactive=true` = 回收槽位（只停进程不删文件、不发 session_deleted）；`false` = 取消标记（不 spawn）。
+     * 400 `invalid_inactive` / 404 `session_not_found` 由 [HubHttpException] 带出。
+     */
+    fun sessionInactive(id: String, inactive: Boolean): SessionInactiveResult {
+        val body = JSONObject().put("inactive", inactive)
+        val obj = execute(req(ProtocolPaths.path("session-inactive", "id" to id), "POST", body))
+        return SessionInactiveResult(
+            ok = obj.optBoolean("ok"),
+            id = obj.optStringOrNull("id") ?: id,
+            inactive = obj.optBoolean("inactive", inactive),
+            stopped = obj.optInt("stopped", 0),
+        )
+    }
+
+    /**
+     * `GET /v1/sessions?live=1`（dispatch-r12 §1.2 / U2）：只回当前 live 会话快照（≤ maxLive 行）。
+     * 行里带 `liveness` / `parked` / `isStreaming` / `isCompacting` / `inactive`；旧服务端忽略 `live=1`
+     * 会退回普通列表，调用方只展示 live 行时不至于崩。
+     */
+    fun liveSessions(): List<SessionItem> {
+        val obj = execute(req(ProtocolPaths.path("sessions-list") + "?live=1"))
+        val arr = obj.optJSONArray("sessions") ?: return emptyList()
+        val out = ArrayList<SessionItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val s = arr.optJSONObject(i) ?: continue
+            out += sessionRowOf(s)
+        }
+        return out.distinctBy { it.id }
+    }
+
     fun workspaces(limit: Int? = null): WorkspacesPage {
         // 与网页 sessions.js 的 `/v1/workspaces?limit=2000&hide_empty=1` 同口径：
         // 默认一次拿全量工作区并隐去空工作区；显式传 limit 仍生效（不出现双 `?`）。
@@ -2164,6 +2278,12 @@ internal fun sessionRowOf(s: JSONObject): SessionItem = SessionItem(
     live = s.optBoolean("live"),
     status = s.optStringOrNull("status"),
     lastStatus = s.optStringOrNull("lastStatus"),
+    inactive = s.optBoolean("inactive", false),
+    // 旧服务端没有 liveness / parked / isStreaming / isCompacting：按缺省值降级（不编造状态）。
+    liveness = normalizeLiveness(s.optStringOrNull("liveness")),
+    parked = s.optBoolean("parked", false),
+    isStreaming = s.optBoolean("isStreaming", false),
+    isCompacting = s.optBoolean("isCompacting", false),
     lineage = parseLineage(s.optJSONObject("lineage"))
         ?: s.optStringOrNull("parentId")?.let {
             SessionLineage(parentId = it, relation = "handoff", source = "hub")

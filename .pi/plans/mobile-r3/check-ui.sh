@@ -168,6 +168,23 @@
 #   同轮按实装改写**已存在**的谓词（意图不变，编号不变）：#81/#85 的 applyEvent 分支锚点、#87 的 session_added 行、
 #   #70 的 `"queue" -> {` 锚点从裸字面量改成 `ProtocolConst.EVENT_*`；#70 还有 5 处跨仓路径按拆仓后的
 #   兄弟目录名（`../pi-hub-server`，回落 `../pi-hub`）解析——只修路径，判据未动。
+# dispatch-r12 lane A2 的 #105（活跃数量控制通道：Api settingsGet/settingsSet/sessionInactive/liveSessions（ProtocolPaths 契约 id）+
+#   SessionItem inactive/liveness/parked/isStreaming/isCompacting + ProtocolConst 新常量 + VM loadActiveSettingsFor/setMaxLiveFor(limits 校验)/
+#   setSessionInactiveFor（apiFor 按主机）+ Settings 主机详情「活跃会话」段（N/M、上限步进/输入/保存、回收槽位、失败降级隐藏）+
+#   Ui 会话菜单回收槽位/取消不活跃 + LiveFrameTest 在册）与 #106（mobile-live-parked-r1：LiveFrame.kt 纯函数叶子
+#   parseLiveStatusFrame/effectiveLiveness(active 优先/parked 旧服务端兼容)/sessionLivenessBadge/liveRowStatusLabel/
+#   applyLiveFrameToSessions/reduceLiveRows(live:false 删行+快照全量替换) + applyEvent 在当前会话早退前分流程全局 live 帧
+#   patch 行/活跃清单/liveCount + SessionRow 徽标消费 + openSession 先 sessionInactive(false) 复活失败不阻断）
+#   = 118 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 106；
+#   阴性控制 6 组（实测见 .pi/plans/dispatch-r12/LANE-A2.md）：a) 去掉 setMaxLiveFor limits.min 校验 ⇒ #105 红；
+#   b) settingsSet 改回手拼路径 ⇒ #105 红；c) 会话语菜单去掉「回收槽位」项 ⇒ #105 红；
+#   d) 去掉 effectiveLiveness 的 active 优先早退 ⇒ #106 + LiveFrameTest 6 条红；
+#   e) 全局 live 帧分流挪到 currentId 早退之后 ⇒ #106 顺序断言红；f) openSession 丢掉 session.inactive 判据 ⇒ #106 红。
+# dispatch-r12 lane A3 的 #107（安卓状态展示统一，与 web W2 同口径：组头活跃⇒蓝色转圈/仅完成未读⇒绿点/绿点不表示活跃 +
+#   SessionRow 固定 16dp 槽位无条件占位保证标题起点恒定 + active 绝不待唤醒 + 组头随 sessions/readAt/SSE patch 重算 +
+#   DrawerStatusIndicatorTest 7 条）= 119 条 PASS 行，最大编号 107；阴性控制 3 组（实测见 .pi/plans/dispatch-r12/LANE-A3.md）：
+#   a) 组头 active 判成 UNREAD/绿点 ⇒ #107 + 单测红；b) 槽位去掉无条件占位 ⇒ #107 + 单测红；
+#   c) sessionLivenessBadge 去掉 active 压制（待唤醒落到 active 行）⇒ #107 + 单测红。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -2401,7 +2418,7 @@ grep -qF '/queue/update' "$API_KT" || missing="$missing Api 没真打 /queue/upd
 grep -qF 'fun queueRemove(kind: String, index: Int)' "$VM" || missing="$missing VM 缺 queueRemove 动作"
 grep -qF 'fun queueEdit(kind: String, index: Int, text: String)' "$VM" || missing="$missing VM 缺 queueEdit（撤回+回填）"
 grep -qF '"排队" -> {' "$UI_MAIN" || missing="$missing 面板没有「排队」分支"
-grep -qF 'ComposerPanelQueue(queued, onQueueRemove, onQueueEdit)' "$UI_MAIN" || missing="$missing 面板没把排队列表/动作接上"
+grep -qF 'ComposerPanelQueue(queued, onQueueRemove, onQueueEdit, onQueueEditAll)' "$UI_MAIN" || missing="$missing 面板没把排队列表/动作接上"
 grep -qF 'Text("撤回"' "$UI_MAIN" || missing="$missing 面板没有「撤回」动作"
 grep -qF 'Text("编辑"' "$UI_MAIN" || missing="$missing 面板没有「编辑」动作"
 grep -qF 'queueBadgeText(queued.size)' "$INPUTBAR_DUMP" || grep -qF 'queueBadgeText(queued.size)' "$UI_MAIN" || missing="$missing 输入栏没有「排队 N」徽标"
@@ -4235,6 +4252,431 @@ if [ -z "$missing" ]; then
   pass "#102 安卓 I-4「收起全部过程 / 展开全部过程」：ProcessFold.kt 纯函数（prefs 键 processFolded 按会话 id / 坏值回落 / processFoldLabel / processFoldOpenStates）+ 顶栏 ⋯ 菜单项（// intent:I-4）+ foldedAll 最高优先级（压过 autoExpandedTurns 与单组 expandedGroups，流式新组继承折叠）+ 取消在途 expandJob + 既有回锚通道一次性 scrollToItem + ProcessFoldTest 真值表 5 条 / 源码变异阴控 3 条 在册"
 else
   fail "#102 安卓 I-4 收起全部过程缺:$missing"
+fi
+
+# ---------- #103 dispatch-r12 lane A1：queue-parity-r1（排队撤回并编辑全部 + 停止取回 + 附件尾注剥离） ----------
+#   口径（INTERACTION-AUDIT §4 #1 + web state.js#dequeuePlan）：QueueOps.kt 纯函数唯一真源
+#   （stripQueuedAttachments / queueDisplayText / mergeDequeueText / dequeuePlan：steering 在前、followUp 在后、
+#   `\n\n` 连接、队列排在当前草稿之前、逐条剥掉尾部 `[附件] <path>`）；ViewModel.queueEditAll 走 clearQueue +
+#   dequeuePlan，abort/queueEdit 共用同一纯函数；Ui 面板加「撤回并编辑（全部）」按钮并把列表文本走 queueDisplayText；
+#   draftRestore 通道直接替换为 dequeuePlan 的最终文本（不再 Ui 侧单换行拼接）。QueueOpsTest 用例在册。
+#   阴性控制（实测见 .pi/plans/dispatch-r12/LANE-A1.md）：a) dequeuePlan 分隔符改回 `\n` ⇒ 本条 + QueueOpsTest 红；
+#   b) Ui 列表改回 msg.text（不剥尾注）⇒ 本条红。
+QO="$REPO/app/src/main/java/dev/pi/hub/QueueOps.kt"
+QOT="$HUB_TESTS/QueueOpsTest.kt"
+missing=""
+if [ -f "$QO" ]; then
+  grep -qF 'const val QUEUE_ATTACH_PREFIX = "[附件]"' "$QO" ||
+    missing="$missing QueueOps.kt 缺 QUEUE_ATTACH_PREFIX = [附件]"
+  for fn103 in 'fun stripQueuedAttachments(' 'fun queueDisplayText(' 'fun mergeDequeueText(' 'fun dequeuePlan('; do
+    grep -qF "$fn103" "$QO" || missing="$missing QueueOps.kt 缺 $fn103"
+  done
+  grep -qF 'listOf(queuedText, currentText).filter { it.isNotBlank() }.joinToString("\n\n")' "$QO" ||
+    missing="$missing mergeDequeueText 口径不是「队列在前 + 当前草稿、空白过滤、\n\n 连接」"
+  DQP103=$(awk 'index($0,"fun dequeuePlan("){b=1} b{print} b && /^}$/{exit}' "$QO")
+  if [ -z "$DQP103" ]; then
+    missing="$missing 抽不到 dequeuePlan 函数体"
+  else
+    grep -qF 'queuedMessages(steering, followUp)' <<< "$DQP103" ||
+      missing="$missing dequeuePlan 没按 queuedMessages(steering, followUp) 摊平"
+    grep -qF 'stripQueuedAttachments(' <<< "$DQP103" ||
+      missing="$missing dequeuePlan 没剥 [附件] 尾注"
+    grep -qF 'mergeDequeueText(queued, currentText)' <<< "$DQP103" ||
+      missing="$missing dequeuePlan 没走 mergeDequeueText（顺序/分隔符口径）"
+  fi
+else
+  missing="$missing 缺 QueueOps.kt"
+fi
+QE103=$(vm_fn_body queueEdit)
+QEA103=$(vm_fn_body queueEditAll)
+AB103=$(vm_fn_body abort)
+if [ -z "$QE103" ]; then missing="$missing 抽不到 ViewModel.queueEdit"; else
+  grep -qF 'dequeuePlan(listOf(text), emptyList(), draft)' <<< "$QE103" ||
+    missing="$missing queueEdit 没走 dequeuePlan(…, 当前草稿)"
+fi
+if [ -z "$QEA103" ]; then missing="$missing 抽不到 ViewModel.queueEditAll"; else
+  grep -qF 'ensureApi().clearQueue(id)' <<< "$QEA103" ||
+    missing="$missing queueEditAll 没走 POST /queue/clear（clearQueue）"
+  grep -qF 'dequeuePlan(q.steering, q.followUp, draft)' <<< "$QEA103" ||
+    missing="$missing queueEditAll 没走 dequeuePlan(q.steering, q.followUp, 当前草稿)"
+  grep -qF 'queueSteering = emptyList(),' <<< "$QEA103" ||
+    missing="$missing queueEditAll 成功后没清本地 queueSteering"
+  grep -qF 'queueFollowUp = emptyList(),' <<< "$QEA103" ||
+    missing="$missing queueEditAll 成功后没清本地 queueFollowUp"
+  grep -qF 'draftRestore = plan.text,' <<< "$QEA103" ||
+    missing="$missing queueEditAll 没走 draftRestore 通道"
+fi
+if [ -z "$AB103" ]; then missing="$missing 抽不到 ViewModel.abort"; else
+  grep -qF 'dequeuePlan(snapshot?.steering.orEmpty(), snapshot?.followUp.orEmpty(), draft)' <<< "$AB103" ||
+    missing="$missing abort 取回队列没走同一 dequeuePlan"
+fi
+grep -qF 'onQueueEditAll = { vm.queueEditAll() }' "$UI_MAIN" ||
+  missing="$missing MainScreen 没接线 onQueueEditAll = { vm.queueEditAll() }"
+grep -qF 'onQueueEditAll: () -> Unit,' "$UI_MAIN" ||
+  missing="$missing Ui.kt 缺 onQueueEditAll 参数接线"
+[ "$(grep -cF 'onQueueEditAll: () -> Unit,' "$UI_MAIN")" -ge 3 ] ||
+  missing="$missing onQueueEditAll 没穿过 InputBar/ComposerPanel/ComposerPanelQueue 三层"
+grep -qF 'Text("撤回并编辑（全部）"' "$UI_MAIN" ||
+  missing="$missing 排队面板缺「撤回并编辑（全部）」按钮"
+grep -qF 'onClick = onQueueEditAll' "$UI_MAIN" ||
+  missing="$missing 「撤回并编辑（全部）」按钮没绑定 onQueueEditAll"
+grep -qF 'queueDisplayText(msg.text)' "$UI_MAIN" ||
+  missing="$missing 排队列表仍画 msg.text（没剥 [附件] 尾注）"
+if [ -f "$QOT" ]; then
+  for t103 in '尾注剥离：只剥尾部连续的附件行并还原路径' '只剥尾部：正文中间的附件同样文案不动' \
+               '队列展示文本隐藏附件尾注（列表不再画机器文案）' \
+               'dequeuePlan：steering 在前 followUp 在后、空行分隔、排在当前草稿之前' \
+               'dequeuePlan：当前草稿空白不产生尾随空行，0 条时原样返回草稿' \
+               'dequeuePlan：每条先剥掉附件尾注（附件项正文为空也不抛）'; do
+    grep -qF "$t103" "$QOT" || missing="$missing QueueOpsTest 缺「$t103」用例"
+  done
+else
+  missing="$missing 缺 QueueOpsTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#103 queue-parity-r1：QueueOps 纯函数（[附件] 尾注剥离/queueDisplayText/dequeuePlan：队列在前 + \n\n + 当前草稿）+ ViewModel.queueEditAll(clearQueue+dequeuePlan) / abort / queueEdit 共用 + Ui「撤回并编辑（全部）」按钮与 queueDisplayText 展示 + QueueOpsTest 6 条在册"
+else
+  fail "#103 queue-parity-r1 排队取回缺:$missing"
+fi
+
+# ---------- #104 dispatch-r12 lane A1：android-search-backfill-r1（搜索三字段判据 + 5 页/400 行补拉） ----------
+#   口径（INTERACTION-AUDIT §4 #3 + web drawer.js）：SessionOrder.searchRowMatches 三字段（name/preview/cwd 大小写不敏感子串）
+#   唯一判据，searchRelevance 用同一闸门；DrawerRows 常量化 SEARCH_BACKFILL_*（250ms/100/PAGE 5/400/ZERO 2）+
+#   initialSearchBackfill/nextSearchBackfill/recordSearchBackfillPage/lastSearchCursor 纯函数；
+#   ViewModel.scheduleSearchBackfill 去抖起链 + runSearchBackfill 逐页 sessions(before=游标, hideEmpty=true) 整页并入；
+#   Ui buildWorkspaceGroups 过滤用 searchRowMatches；SearchBackfillTest 纯函数 + 源码锚点在册。
+#   阴性控制（实测见 .pi/plans/dispatch-r12/LANE-A1.md）：a) 去掉连续两页零新增即停 ⇒ 本条 + SearchBackfillTest 红；
+#   b) 去掉 5 页/400 行上限 ⇒ SearchBackfillTest 「补拉有界」红。
+SO104="$REPO/app/src/main/java/dev/pi/hub/SessionOrder.kt"
+DR104="$REPO/app/src/main/java/dev/pi/hub/DrawerRows.kt"
+SBT104="$HUB_TESTS/SearchBackfillTest.kt"
+missing=""
+grep -qF 'fun searchRowMatches(name: String?, preview: String?, cwd: String?, query: String): Boolean' "$SO104" ||
+  missing="$missing SessionOrder.kt 缺 searchRowMatches(name, preview, cwd, query) 三字段判据"
+SRM104=$(awk 'index($0,"fun searchRowMatches("){b=1} b{print} b && /^}$/{exit}' "$SO104")
+if [ -z "$SRM104" ]; then
+  missing="$missing 抽不到 searchRowMatches 函数体"
+else
+  grep -qF 'listOfNotNull(name, preview, cwd)' <<< "$SRM104" ||
+    missing="$missing searchRowMatches 没扫三字段 name/preview/cwd"
+  grep -qF 'lowercase()' <<< "$SRM104" ||
+    missing="$missing searchRowMatches 不是大小写不敏感"
+  grep -qF 'contains(needle)' <<< "$SRM104" ||
+    missing="$missing searchRowMatches 不是子串匹配"
+  grep -qF '.trim()' <<< "$SRM104" ||
+    missing="$missing searchRowMatches 没 trim 搜索词"
+fi
+grep -qF 'if (!searchRowMatches(name, preview, cwd, query)) return null' "$SO104" ||
+  missing="$missing searchRelevance 没走同一 searchRowMatches 闸门"
+for c104 in 'const val SEARCH_BACKFILL_DEBOUNCE_MS = 250L' 'const val SEARCH_BACKFILL_PAGE_SIZE = 100' \
+             'const val SEARCH_BACKFILL_MAX_PAGES = 5' 'const val SEARCH_BACKFILL_MAX_ROWS = 400' \
+             'const val SEARCH_BACKFILL_ZERO_STREAK_STOP = 2'; do
+  grep -qF "$c104" "$DR104" || missing="$missing DrawerRows.kt 缺 $c104"
+done
+for fn104 in 'fun initialSearchBackfill(' 'fun nextSearchBackfill(' 'fun recordSearchBackfillPage(' 'fun lastSearchCursor('; do
+  grep -qF "$fn104" "$DR104" || missing="$missing DrawerRows.kt 缺 $fn104"
+done
+NSB104=$(awk 'index($0,"fun nextSearchBackfill("){b=1} b{print} b && /^}$/{exit}' "$DR104")
+grep -qF 'progress.zeroStreak >= SEARCH_BACKFILL_ZERO_STREAK_STOP' <<< "$NSB104" ||
+  missing="$missing nextSearchBackfill 缺连续两页零新增即停"
+grep -qF 'progress.pages >= SEARCH_BACKFILL_MAX_PAGES' <<< "$NSB104" ||
+  missing="$missing nextSearchBackfill 缺 5 页上限"
+grep -qF 'progress.rows >= SEARCH_BACKFILL_MAX_ROWS' <<< "$NSB104" ||
+  missing="$missing nextSearchBackfill 缺 400 行上限"
+RSB104=$(awk 'index($0,"fun recordSearchBackfillPage("){b=1} b{print} b && /^}$/{exit}' "$DR104")
+grep -qF 'searchRowMatches(row.name, row.preview, row.cwd, progress.query)' <<< "$RSB104" ||
+  missing="$missing recordSearchBackfillPage 的命中计数没复用 searchRowMatches"
+SCH104=$(vm_fn_body scheduleSearchBackfill)
+RUN104=$(vm_fn_body runSearchBackfill)
+if [ -z "$SCH104" ]; then missing="$missing 抽不到 ViewModel.scheduleSearchBackfill"; else
+  grep -qF 'initialSearchBackfill(q, lastSearchCursor(_state.value.sessions))' <<< "$SCH104" ||
+    missing="$missing scheduleSearchBackfill 没从已载入窗口最后一行起链"
+  grep -qF 'delay(SEARCH_BACKFILL_DEBOUNCE_MS)' <<< "$SCH104" ||
+    missing="$missing scheduleSearchBackfill 缺去抖（delay(SEARCH_BACKFILL_DEBOUNCE_MS)）"
+  grep -qF 'runSearchBackfill(chain, epoch)' <<< "$SCH104" ||
+    missing="$missing scheduleSearchBackfill 没起补拉链"
+fi
+if [ -z "$RUN104" ]; then missing="$missing 抽不到 ViewModel.runSearchBackfill"; else
+  grep -qF 'nextSearchBackfill(searchBackfillProgress).proceed' <<< "$RUN104" ||
+    missing="$missing runSearchBackfill 没按 nextSearchBackfill 裁决"
+  grep -qF 'ensureApi().sessions(' <<< "$RUN104" ||
+    missing="$missing runSearchBackfill 没调 sessions()"
+  grep -qF 'limit = SEARCH_BACKFILL_PAGE_SIZE' <<< "$RUN104" ||
+    missing="$missing runSearchBackfill 没带每页 100 条"
+  grep -qF 'before = searchBackfillProgress.cursor' <<< "$RUN104" ||
+    missing="$missing runSearchBackfill 没带 before 游标"
+  grep -qF 'hideEmpty = true' <<< "$RUN104" ||
+    missing="$missing runSearchBackfill 没带 hideEmpty = true"
+  grep -qF 'recordSearchBackfillPage(searchBackfillProgress, page.items, knownIds)' <<< "$RUN104" ||
+    missing="$missing runSearchBackfill 没走 recordSearchBackfillPage"
+  grep -qF 'mergeSessionPage(page.items, st.sessions)' <<< "$RUN104" ||
+    missing="$missing runSearchBackfill 没整页并入（游标会不连续）"
+fi
+grep -qF 'searchRowMatches(s.name, s.preview, s.cwd, q)' "$UI_MAIN" ||
+  missing="$missing Ui buildWorkspaceGroups 过滤没走 searchRowMatches"
+grep -qF 'vm.scheduleSearchBackfill(searchQuery)' "$UI_MAIN" ||
+  missing="$missing MainScreen 没接线 vm.scheduleSearchBackfill(searchQuery)"
+if [ -f "$SBT104" ]; then
+  for t104 in '补拉常量对齐 web（250ms 去抖、100 条一页、5 页、400 行、连续 2 页零新增）' \
+               'searchRowMatches 三字段大小写不敏感子串（名称、首条用户消息摘要、工作区路径）' \
+               '初始进度：页行命中零新增全 0、未停、可带起链游标' \
+               '该不该继续补拉：停止原因按优先级返回' \
+               '记录一页：累加页行命中、新增命中重置零新增、游标取本页最后一行' \
+               '空页 ⇒ exhausted；补拉有界（5 页、400 行、连续两页零新增）' \
+               '源码锚点：ViewModel 补拉走 sessions(before=游标, hideEmpty) 且 Ui 过滤用 searchRowMatches'; do
+    grep -qF "$t104" "$SBT104" || missing="$missing SearchBackfillTest 缺「$t104」用例"
+  done
+else
+  missing="$missing 缺单测 SearchBackfillTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#104 android-search-backfill-r1：searchRowMatches 三字段唯一判据（name/preview/cwd，searchRelevance 同闸门）+ DrawerRows 补拉纯函数（250ms/100/5 页/400 行/2 页零新增）+ ViewModel 去抖链 sessions(before=游标, hideEmpty) 整页并入 + Ui 接线 + SearchBackfillTest 7 条在册"
+else
+  fail "#104 android-search-backfill-r1 搜索补拉缺:$missing"
+fi
+
+
+# ---------- #105 dispatch-r12 lane A2：活跃数量控制通道（U2）+ 会话级不活跃标记（U1） ----------
+#   口径（PLAN dispatch-r12 §1.1 / §2 U1+U2）：
+#   Api：settingsGet/settingsSet(maxLive)/sessionInactive(id,inactive)/liveSessions()（走 ProtocolPaths 契约 id）+ SessionItem 新增
+#     inactive/liveness/parked/isStreaming/isCompacting（旧服务端缺字段降级 false/null）；ProtocolConst 增 EVENT_SESSION_LIVE/
+#     EVENT_LIVE_SESSIONS 与 invalid_inactive/invalid_max_live/invalid_settings/session_not_found；
+#   ViewModel：loadActiveSettingsFor(hostId)（apiFor 不借 ensureApi，串台早退）、setMaxLiveFor(hostId)（limits.min/max 校验）、
+#     setSessionInactiveFor(hostId)（成功后 refreshSessions + 重拉活跃清单）；
+#   Settings：HostSettingsPage 新增「活跃会话」段（活跃 N/M + 上限步进/输入/保存 + 回收槽位按钮 + 失败降级）；
+#   Ui：抽屉会话菜单「回收槽位（标记不活跃）」/「取消不活跃标记」。
+#   阴性控制（实测见 .pi/plans/dispatch-r12/LANE-A2.md）：a) 把 settingsSet 改成不走 ProtocolPaths("settings-set") ⇒ #105 红；
+#   b) 去掉 setMaxLiveFor 的 min/max 校验 ⇒ #105 红；c) 删掉会话菜单「回收槽位」项 ⇒ #105 红。
+LF105="$REPO/app/src/main/java/dev/pi/hub/LiveFrame.kt"
+LFT105="$HUB_TESTS/LiveFrameTest.kt"
+PC105="$REPO/app/src/main/java/dev/pi/hub/ProtocolConst.kt"
+missing=""
+API105="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+for fn105 in 'fun settingsGet(): HubSettings' 'fun settingsSet(maxLive: Int?): HubSettings' 'fun sessionInactive(id: String, inactive: Boolean): SessionInactiveResult' 'fun liveSessions(): List<SessionItem>'; do
+  grep -qF "$fn105" "$API105" || missing="$missing Api 缺 $fn105"
+done
+SG105=$(awk '/fun settingsGet\(\)/{b=1} b{print} b && /^    }$/{exit}' "$API105")
+grep -qF 'ProtocolPaths.path("settings-get")' <<< "$SG105" || missing="$missing settingsGet 没走 ProtocolPaths.path(\"settings-get\")"
+SS105=$(awk '/fun settingsSet\(/{b=1} b{print} b && /^    }$/{exit}' "$API105")
+grep -qF 'ProtocolPaths.path("settings-set")' <<< "$SS105" || missing="$missing settingsSet 没走 ProtocolPaths.path(\"settings-set\")"
+grep -qF '"POST"' <<< "$SS105" || missing="$missing settingsSet 不是 POST"
+grep -qF 'put("maxLive", maxLive ?: JSONObject.NULL)' <<< "$SS105" || missing="$missing settingsSet body 缺 maxLive（null 要写 JSONObject.NULL）"
+SF105=$(awk '/private fun settingsFrom\(/{b=1} b{print} b && /^    }$/{exit}' "$API105")
+for k105 in 'optJSONObject("settings")' 'optJSONObject("effective")' 'optJSONObject("limits")' 'optJSONObject("live")' 'optStringOrNull("error")'; do
+  grep -qF "$k105" <<< "$SF105" || missing="$missing settingsFrom 没解析 $k105"
+done
+SI105=$(awk '/fun sessionInactive\(/{b=1} b{print} b && /^    }$/{exit}' "$API105")
+grep -qF 'ProtocolPaths.path("session-inactive", "id" to id)' <<< "$SI105" || missing="$missing sessionInactive 没走 ProtocolPaths.path(\"session-inactive\", \"id\" to id)"
+grep -qF 'put("inactive", inactive)' <<< "$SI105" || missing="$missing sessionInactive 请求体缺 {inactive}"
+grep -qF 'optInt("stopped", 0)' <<< "$SI105" || missing="$missing sessionInactive 没解析 stopped"
+grep -qF 'optBoolean("ok")' <<< "$SI105" || missing="$missing sessionInactive 没解析 ok"
+LS105=$(awk '/fun liveSessions\(\)/{b=1} b{print} b && /^    }$/{exit}' "$API105")
+grep -qF '?live=1' <<< "$LS105" || missing="$missing liveSessions 没带 ?live=1"
+grep -qF 'sessionRowOf(s)' <<< "$LS105" || missing="$missing liveSessions 没走 sessionRowOf 同口径解析"
+for f105 in 'val inactive: Boolean = false' 'val liveness: String? = null' 'val parked: Boolean = false' 'val isStreaming: Boolean = false' 'val isCompacting: Boolean = false'; do
+  grep -qF "$f105" "$API105" || missing="$missing SessionItem 缺 $f105"
+done
+ROW105=$(awk '/internal fun sessionRowOf\(/{b=1} b{print} b && /^\)$/{exit}' "$API105")
+for f105 in 's.optBoolean("inactive", false)' 'normalizeLiveness(s.optStringOrNull("liveness"))' 's.optBoolean("parked", false)' 's.optBoolean("isStreaming", false)' 's.optBoolean("isCompacting", false)'; do
+  grep -qF "$f105" <<< "$ROW105" || missing="$missing sessionRowOf 缺 $f105"
+done
+for c105 in 'EVENT_SESSION_LIVE = "session_live"' 'EVENT_LIVE_SESSIONS = "live_sessions"' 'ERROR_INVALID_INACTIVE = "invalid_inactive"' 'ERROR_INVALID_MAX_LIVE = "invalid_max_live"' 'ERROR_INVALID_SETTINGS = "invalid_settings"' 'ERROR_SESSION_NOT_FOUND = "session_not_found"'; do
+  grep -qF "$c105" "$PC105" || missing="$missing ProtocolConst 缺 $c105"
+done
+LOAD105=$(vm_fn_body loadActiveSettingsFor)
+if [ -z "$LOAD105" ]; then missing="$missing 抽不到 ViewModel.loadActiveSettingsFor"; else
+  grep -qF 'apiFor(hostId).settingsGet()' <<< "$LOAD105" || missing="$missing loadActiveSettingsFor 没调 apiFor(hostId).settingsGet()"
+  grep -qF 'apiFor(hostId).liveSessions()' <<< "$LOAD105" || missing="$missing loadActiveSettingsFor 没调 apiFor(hostId).liveSessions()"
+  grep -qF 'if (_state.value.activeSettings.hostId != hostId) return@launch' <<< "$LOAD105" || missing="$missing loadActiveSettingsFor 缺串台早退"
+  grep -qF 'ensureApi()' <<< "$LOAD105" && missing="$missing loadActiveSettingsFor 直接用了 ensureApi()（非激活主机串台）"
+fi
+MAX105=$(vm_fn_body setMaxLiveFor)
+if [ -z "$MAX105" ]; then missing="$missing 抽不到 ViewModel.setMaxLiveFor"; else
+  grep -qF 'cur.settings?.minMaxLive ?: 1' <<< "$MAX105" || missing="$missing setMaxLiveFor 没读 limits.min"
+  grep -qF 'cur.settings?.maxMaxLive ?: 32' <<< "$MAX105" || missing="$missing setMaxLiveFor 没读 limits.max"
+  grep -qF 'apiFor(hostId).settingsSet(maxLive)' <<< "$MAX105" || missing="$missing setMaxLiveFor 没调 apiFor(hostId).settingsSet(maxLive)"
+  grep -qF 'activeSettingsErrorText(err)' <<< "$MAX105" || missing="$missing setMaxLiveFor 失败没走 activeSettingsErrorText（401/400 提示）"
+  grep -qF 'ensureApi()' <<< "$MAX105" && missing="$missing setMaxLiveFor 直接用了 ensureApi()"
+fi
+SIN105=$(vm_fn_body setSessionInactiveFor)
+if [ -z "$SIN105" ]; then missing="$missing 抽不到 ViewModel.setSessionInactiveFor"; else
+  grep -qF 'apiFor(hostId).sessionInactive(id, inactive)' <<< "$SIN105" || missing="$missing setSessionInactiveFor 没调 apiFor(hostId).sessionInactive"
+  grep -qF 'refreshSessions(force = true)' <<< "$SIN105" || missing="$missing setSessionInactiveFor 成功后没刷新会话列表"
+  grep -qF 'loadActiveSettingsFor(hostId, force = true)' <<< "$SIN105" || missing="$missing setSessionInactiveFor 成功后没重拉活跃清单/计数"
+  grep -qF 'ensureApi()' <<< "$SIN105" && missing="$missing setSessionInactiveFor 直接用了 ensureApi()"
+fi
+grep -qF 'fun setSessionInactive(id: String, inactive: Boolean)' "$VM" || missing="$missing ViewModel 缺 setSessionInactive 便捷入口"
+for s105 in 'SectionLabel("活跃会话")' 'ActiveSessionsSection(' 'ActiveSessionsBody(' 'LaunchedEffect(hostId) { vm.loadActiveSettingsFor(hostId) }' '活跃 ${settings.liveCount}/' '生效上限 ${settings.effectiveValue' '保存上限' '上限必须是 $min–$max 之间的整数' '回收槽位' 'vm.setMaxLiveFor(hostId, it)' 'vm.setSessionInactiveFor(hostId, row.id, true)' '还没读到这台主机的活跃设置'; do
+  grep -qF "$s105" "$SETTINGS_KT" || missing="$missing Settings 缺 $s105"
+done
+grep -qF 'SheetAction("回收槽位（标记不活跃）") { vm.setSessionInactive(target.item.id, true) }' "$UI_MAIN" || missing="$missing 会话菜单缺「回收槽位（标记不活跃）」入口"
+grep -qF 'SheetAction("取消不活跃标记") { vm.setSessionInactive(target.item.id, false) }' "$UI_MAIN" || missing="$missing 会话菜单缺「取消不活跃标记」入口"
+[ -f "$LF105" ] || missing="$missing 缺 LiveFrame.kt"
+if [ -f "$LFT105" ]; then
+  for t105 in 'liveness 三态解析：active parked inactive 与未知值归一' 'active 优先：干活中（status-isStreaming-isCompacting-lastStatus）即使 liveness=parked 也绝不判待唤醒' 'parked 旧服务端兼容：无 liveness 字段只有 parked 布尔' 'live false：活跃清单删行，抽屉行只标非 live 不删历史行' 'live_sessions 快照全量替换活跃清单并保留已载入的展示字段' '未知字段与未知帧忽略：不破坏已识别字段' '活跃控制错误文案：401-400 错误码-404 各有明确提示'; do
+    grep -qF "$t105" "$LFT105" || missing="$missing LiveFrameTest 缺「$t105」用例"
+  done
+else
+  missing="$missing 缺单测 LiveFrameTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#105 活跃数量控制通道 + 会话不活跃：Api settingsGet/settingsSet/sessionInactive/liveSessions（ProtocolPaths 契约 id + 旧服务端降级）+ SessionItem inactive/liveness/parked/isStreaming + ProtocolConst 新常量 + VM loadActiveSettingsFor/setMaxLiveFor(limits 校验)/setSessionInactiveFor（apiFor 按主机）+ Settings 活跃会话段（N/M、步进/输入/保存、回收槽位、失败隐藏）+ Ui 会话菜单回收/取消 + LiveFrameTest 在册"
+else
+  fail "#105 活跃数量控制通道缺:$missing"
+fi
+
+# ---------- #106 dispatch-r12 lane A2 / P3 mobile-live-parked-r1：live/parked/liveness/inactive 消费 ----------
+#   口径（PLAN dispatch-r12 §1.2 / §1.2b + INTERACTION-AUDIT §4 #2）：
+#   LiveFrame.kt 纯函数叶子：parseLiveStatusFrame（session_live/live_sessions）+ effectiveLiveness（active 优先 / parked 旧服务端兼容）+
+#     sessionLivenessBadge（active 绝不待唤醒；idle+parked=待唤醒；非 live+inactive=不活跃）+ liveRowStatusLabel +
+#     applyLiveFrameToSessions（抽屉行 patch）+ reduceLiveRows（live:false 删行 / 快照全量替换）；
+#   ViewModel.applyEvent 在「当前会话早退」之前分流程全局 live 帧并 patch 抽屉行 + 活跃清单 + 重算 liveCount；
+#   Ui.SessionRow 消费 sessionLivenessBadge；openSession 打开已标记 inactive 会话前先 sessionInactive(id,false) 复活。
+#   阴性控制（实测见 .pi/plans/dispatch-r12/LANE-A2.md）：a) 删 effectiveLiveness 的 active 早退 ⇒ 本判据 + LiveFrameTest 必红；
+#   b) live 帧分流挪到 currentId 早退之后 ⇒ 顺序断言必红；c) 删 openSession 的 sessionInactive 复活 ⇒ #106 红。
+missing=""
+for fn106 in 'fun parseLiveStatusFrame(raw: String): LiveStatusFrame?' 'fun effectiveLiveness(' 'fun sessionLivenessBadge(session: SessionItem): String?' 'fun liveRowStatusLabel(session: SessionItem): String' 'fun applyLiveFrameToSessions(' 'fun reduceLiveRows('; do
+  grep -qF "$fn106" "$LF105" 2>/dev/null || missing="$missing LiveFrame.kt 缺 $fn106"
+done
+EFF106=$(awk '/internal fun effectiveLiveness\(/{b=1} b{print} b && /^}$/{exit}' "$LF105")
+if [ -z "$EFF106" ]; then missing="$missing 抽不到 effectiveLiveness"; else
+  grep -qF 'if (!live) return LIVENESS_INACTIVE' <<< "$EFF106" || missing="$missing effectiveLiveness 缺非 live ⇒ inactive"
+  grep -qF 'if (active) return LIVENESS_ACTIVE' <<< "$EFF106" || missing="$missing effectiveLiveness 缺 active 优先早退（U4 误判待唤醒）"
+  grep -qF 'else -> if (parked) LIVENESS_PARKED else LIVENESS_INACTIVE' <<< "$EFF106" || missing="$missing effectiveLiveness 缺 parked 旧服务端兼容兜底"
+fi
+RED106=$(awk '/internal fun reduceLiveRows\(/{b=1} b{print} b && /^    }$/{exit}' "$LF105")
+grep -qF 'current.filterNot { it.id == patch.id }' <<< "$RED106" || missing="$missing reduceLiveRows 缺 live:false 删行"
+grep -qF 'frame.rows.map { patch ->' <<< "$RED106" || missing="$missing reduceLiveRows 缺快照全量替换"
+APPLY106=$(awk '/private fun applyEvent\(session: SseSession, e: JSONObject\)/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+line_live106=$(grep -nF 'if (type == ProtocolConst.EVENT_SESSION_LIVE || type == ProtocolConst.EVENT_LIVE_SESSIONS) {' <<< "$APPLY106" | head -1 | cut -d: -f1)
+line_early106=$(grep -nF 'if (_state.value.currentId != id) return' <<< "$APPLY106" | head -1 | cut -d: -f1)
+if [ -z "$line_live106" ]; then
+  missing="$missing applyEvent 缺全局 live 帧（EVENT_SESSION_LIVE/EVENT_LIVE_SESSIONS）分流"
+elif [ -z "$line_early106" ] || [ "$line_live106" -ge "$line_early106" ]; then
+  missing="$missing applyEvent 的全局 live 帧分流不在 currentId 早退之前（live=${line_live106:-?} early=${line_early106:-?}）"
+fi
+LIVE106=$(vm_fn_body onLiveStatusFrame)
+if [ -z "$LIVE106" ]; then missing="$missing 抽不到 ViewModel.onLiveStatusFrame"; else
+  grep -qF 'parseLiveStatusFrame(e.toString())' <<< "$LIVE106" || missing="$missing onLiveStatusFrame 没走 parseLiveStatusFrame"
+  grep -qF 'applyLiveFrameToSessions(st.sessions, frame)' <<< "$LIVE106" || missing="$missing onLiveStatusFrame 没 patch 抽屉行"
+  grep -qF 'reduceLiveRows(aset.liveSessions, frame)' <<< "$LIVE106" || missing="$missing onLiveStatusFrame 没更新活跃清单"
+  grep -qF 'settings.copy(liveCount = nextLive.size)' <<< "$LIVE106" || missing="$missing onLiveStatusFrame 没重算 liveCount（倒数）"
+fi
+ROW106=$(awk '/private fun SessionRow\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+grep -qF 'val livenessBadge = sessionLivenessBadge(session)' <<< "$ROW106" || missing="$missing Ui.SessionRow 没消费 sessionLivenessBadge"
+grep -qF 'if (rowStatusTag != null)' <<< "$ROW106" || missing="$missing Ui.SessionRow 没渲染行内状态文字徽标 rowStatusTag（由 livenessBadge + active 生成中派生）"
+OPEN106=$(vm_fn_body openSession)
+if [ -z "$OPEN106" ]; then missing="$missing 抽不到 ViewModel.openSession"; else
+  grep -qF 'val reviveSession = session.inactive' <<< "$OPEN106" || missing="$missing openSession 没读 session.inactive 复活判据"
+  grep -qF 'ensureApi().sessionInactive(session.id, inactive = false)' <<< "$OPEN106" || missing="$missing openSession 打开已标记 inactive 的会话前没先复活"
+  grep -qF 'runCatching { ensureApi().sessionInactive(session.id, inactive = false) }' <<< "$OPEN106" || missing="$missing openSession 的会话复活没包 runCatching（失败会阻断打开）"
+fi
+if [ -z "$missing" ]; then
+  pass "#106 mobile-live-parked-r1 + 会话 inactive：LiveFrame 纯函数（parseLiveStatusFrame/effectiveLiveness active 优先/parked 旧兼容/sessionLivenessBadge/liveRowStatusLabel/applyLiveFrameToSessions/reduceLiveRows live:false 删行+快照全量替换）+ applyEvent 早退前分流 patch 行/清单/liveCount + SessionRow 徽标消费 + openSession 先 sessionInactive(false) 复活（失败不阻断）+ LiveFrameTest 11 条在册"
+else
+  fail "#106 live/parked/liveness 消费缺:$missing"
+fi
+
+# ---------- #107 dispatch-r12 lane A3：安卓状态展示统一（组头蓝转圈/绿未读 + 会话行固定槽位） ----------
+#   口径（PLAN dispatch-r12 §1.2c #3，与 web W2 同口径）：
+#   ① 工作区组头：组内有活跃（active/生成中，statusBadge==SPINNER 或 effectiveLiveness==active）⇒ 蓝色转圈（c.primary）；
+#      否则有已完成未读（UNREAD，基于 readAt/newestIds 现有口径）⇒ 绿色圆点（c.success）；否则不显示；绿点绝不表示活跃；
+#   ② 会话行（用户 2026-12-17 追加）：不再前置蓝转圈/状态槽位、标题不缩进；仅工作区组头用蓝转圈；
+#      行内状态只用文字徽标（生成中绿色 / 待唤醒 / 不活跃）trailing；
+#   ③ active 绝不显示待唤醒（lastStatus=running 的转圈行也不叠不活跃徽标）；刷新/列表/SSE patch 后组头指示器随状态重算；
+#   ④ 单测 DrawerStatusIndicatorTest.kt。
+#   阴性控制（实测见 .pi/plans/dispatch-r12/LANE-A3.md）：a) workspaceHeaderIndicator 把 active 判成 UNREAD（绿点表示活跃）⇒ 本判据红；
+#   b) SessionRow 槽位改回有符号才画（无固定占位）⇒ 槽位无条件断言红；c) sessionLivenessBadge 去掉 active 压制（待唤醒可显示在 active 上）⇒ #107 + 单测红。
+missing=""
+for fn107 in 'internal enum class WorkspaceHeaderIndicator' 'internal fun workspaceHeaderIndicator(' 'internal fun workspaceGroupIndicator('; do
+  grep -qF "$fn107" "$UI_MAIN" || missing="$missing Ui 缺 $fn107"
+done
+grep -qF 'internal const val SESSION_STATUS_SLOT_DP = 16' "$UI_MAIN" || missing="$missing Ui 缺 SESSION_STATUS_SLOT_DP = 16 常量"
+WHI107=$(awk '/internal fun workspaceHeaderIndicator\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+if [ -z "$WHI107" ]; then missing="$missing 抽不到 workspaceHeaderIndicator"; else
+  ACT_LN107=$(grep -nF 'hasActive -> WorkspaceHeaderIndicator.SPINNER' <<< "$WHI107" | head -1 | cut -d: -f1)
+  UNR_LN107=$(grep -nF 'hasUnread -> WorkspaceHeaderIndicator.UNREAD' <<< "$WHI107" | head -1 | cut -d: -f1)
+  if [ -z "$ACT_LN107" ]; then
+    missing="$missing workspaceHeaderIndicator 缺 hasActive -> SPINNER（活跃必须是蓝转圈）"
+  elif [ -z "$UNR_LN107" ] || [ "$ACT_LN107" -ge "$UNR_LN107" ]; then
+    missing="$missing workspaceHeaderIndicator 的活跃判断不在未读之前（active=蓝转圈 必须压过 unread=绿点，绿点绝不表示活跃）"
+  fi
+fi
+WGI107=$(awk '/internal fun workspaceGroupIndicator\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+if [ -z "$WGI107" ]; then missing="$missing 抽不到 workspaceGroupIndicator"; else
+  grep -qF 'badge == SessionBadge.SPINNER || effectiveLiveness(s) == LIVENESS_ACTIVE' <<< "$WGI107" ||
+    missing="$missing workspaceGroupIndicator 的活跃判据没同时覆盖 statusBadge==SPINNER 与 effectiveLiveness==active"
+  grep -qF 'badge == SessionBadge.UNREAD' <<< "$WGI107" ||
+    missing="$missing workspaceGroupIndicator 的未读判据没复用 statusBadge==UNREAD（readAt/newest 口径）"
+  grep -qF 'isNewestInWorkspace = s.id in newestSessionIds' <<< "$WGI107" ||
+    missing="$missing workspaceGroupIndicator 没把 newestSessionIds 传给 statusBadge"
+fi
+HEADER107=$(awk '/^private fun WorkspaceHeader\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+if [ -z "$HEADER107" ]; then missing="$missing 抽不到 WorkspaceHeader"; else
+  grep -qF 'val indicator = remember(sessions, readAt, newestSessionIds) {' <<< "$HEADER107" ||
+    missing="$missing WorkspaceHeader 的组头指示器没有按 sessions/readAt/newestSessionIds 重算（刷新/SSE patch 后陈旧）"
+  grep -qF 'workspaceGroupIndicator(sessions, readAt, newestSessionIds)' <<< "$HEADER107" ||
+    missing="$missing WorkspaceHeader 没走纯函数 workspaceGroupIndicator"
+  BLK107=$(awk '/Box\(Modifier.size\(SESSION_STATUS_SLOT_DP.dp\)/{b=1} b{print} b && /^        }$/{exit}' <<< "$HEADER107")
+  grep -qF 'WorkspaceHeaderIndicator.SPINNER' <<< "$BLK107" || missing="$missing 组头缺活跃转圈分支"
+  grep -qF 'color = c.primary' <<< "$BLK107" || missing="$missing 组头活跃转圈不是蓝色（c.primary）"
+  grep -qF 'WorkspaceHeaderIndicator.UNREAD' <<< "$BLK107" || missing="$missing 组头缺未读绿点分支"
+  grep -qF 'background(c.success)' <<< "$BLK107" || missing="$missing 组头未读点不是绿色（c.success）"
+fi
+ROW107=$(awk '/^private fun SessionRow\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+if [ -z "$ROW107" ]; then missing="$missing 抽不到 SessionRow"; else
+  grep -qF 'Modifier.size(SESSION_STATUS_SLOT_DP.dp)' <<< "$ROW107" &&
+    missing="$missing SessionRow 仍有前置状态槽位（会话不再缩进，槽位只能在工作区组头）"
+  grep -qF 'when (badge) {' <<< "$ROW107" &&
+    missing="$missing SessionRow 仍有前置 when(badge) 状态符号块"
+  grep -qF 'CircularProgressIndicator' <<< "$ROW107" &&
+    missing="$missing SessionRow 仍有蓝色转圈（仅工作区组头使用蓝转圈）"
+  grep -qF 'val rowStatusTag = when' <<< "$ROW107" ||
+    missing="$missing SessionRow 缺行内文字状态徽标 rowStatusTag"
+  grep -qF -- '-> "生成中"' <<< "$ROW107" ||
+    missing="$missing SessionRow 缺「生成中」文字标识"
+  grep -qF 'if (rowStatusTag != null)' <<< "$ROW107" ||
+    missing="$missing SessionRow 丢了行内文字状态徽标渲染（生成中/待唤醒/不活跃）"
+  grep -qF 'color = if (rowStatusTag == "不活跃") c.secondary else c.success' <<< "$ROW107" ||
+    missing="$missing SessionRow 状态文字徽标颜色不对（生成中/待唤醒绿色，不活跃次级色）"
+fi
+LFB107=$(awk '/internal fun sessionLivenessBadge\(/{b=1} b{print} b && /^}$/{exit}' "$LF105")
+if [ -z "$LFB107" ]; then missing="$missing 抽不到 sessionLivenessBadge"; else
+  grep -qF 'lv == LIVENESS_ACTIVE || spinnerEvidence -> null' <<< "$LFB107" ||
+    missing="$missing sessionLivenessBadge 没有压制 active（active/生成中 绝不显示待唤醒）"
+  SUP_LN107=$(grep -nF 'lv == LIVENESS_ACTIVE || spinnerEvidence -> null' <<< "$LFB107" | head -1 | cut -d: -f1)
+  PARK_LN107=$(grep -nF '"待唤醒"' <<< "$LFB107" | head -1 | cut -d: -f1)
+  if [ -z "$SUP_LN107" ] || [ -z "$PARK_LN107" ] || [ "$SUP_LN107" -ge "$PARK_LN107" ]; then
+    missing="$missing sessionLivenessBadge 的 active 压制不在所有「待唤醒」分支之前（sup@${SUP_LN107:-?} parked@${PARK_LN107:-?}：待唤醒会显示在 active 行上）"
+  fi
+  grep -qF 'val spinnerEvidence = session.lastStatus?.trim()?.equals("running", ignoreCase = true) == true' <<< "$LFB107" ||
+    missing="$missing sessionLivenessBadge 没把 lastStatus=running 当转圈/active 证据压制徽标"
+  grep -qF 'session.live && lv == LIVENESS_PARKED -> "待唤醒"' <<< "$LFB107" ||
+    missing="$missing sessionLivenessBadge 待唤醒不是 idle+parked 口径"
+fi
+DRAWER107=$(awk '/^private fun DrawerContent\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+grep -qF 'readAt = st.readAt' <<< "$DRAWER107" || missing="$missing DrawerContent 没把 readAt 传给 WorkspaceHeader"
+grep -qF 'newestSessionIds = newestSessionIds' <<< "$DRAWER107" || missing="$missing DrawerContent 没把 newestSessionIds 传给 WorkspaceHeader"
+DSI107="$HUB_TESTS/DrawerStatusIndicatorTest.kt"
+if [ -f "$DSI107" ]; then
+  n_dsi107=$(grep -c '@Test' "$DSI107")
+  [ "${n_dsi107:-0}" -ge 7 ] || missing="$missing DrawerStatusIndicatorTest @Test=$n_dsi107<7"
+  for t107 in '组头指示器优先级：活跃 ⇒ 蓝转圈压过未读，绿点只给已完成未读' \
+               '组头指示器：组内有活跃会话 ⇒ SPINNER（即使同时有未读绿点会话）' \
+               '组头指示器：无活跃且最新已完成未读 ⇒ UNREAD；已读或非最新未读 ⇒ NONE' \
+               '组头指示器：待唤醒（idle+parked）与不活跃不算活跃 ⇒ 不显示转圈' \
+               'active 绝不显示待唤醒：转圈行压制判活徽标（lastStatus=running 也不显示不活跃）' \
+               'SSE patch 后组头指示器随状态重算（未读绿点 ⇒ 活跃转圈）' \
+               '会话行无前置状态槽位锚点：仅组头用蓝转圈、会话行只用文字状态徽标'; do
+    grep -qF "$t107" "$DSI107" || missing="$missing DrawerStatusIndicatorTest 缺「$t107」用例"
+  done
+else
+  missing="$missing 缺单测 DrawerStatusIndicatorTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#107 安卓状态展示统一（用户 2026-12-17 追加后）：组头 workspaceHeaderIndicator 活跃⇒蓝色转圈压过未读、仅已完成未读⇒绿色圆点（readAt/newest 口径）、绿点不表示活跃；SessionRow 无前置状态槽位/蓝转圈、标题不缩进，行内只用文字状态徽标（生成中绿色/待唤醒/不活跃 trailing，active 绝不待唤醒/lastStatus=running 压制）；组头随 sessions/readAt/SSE patch 重算；DrawerStatusIndicatorTest 7 条在册"
+else
+  fail "#107 安卓状态展示统一缺:$missing"
 fi
 
 rm -f "$UI_ALL"

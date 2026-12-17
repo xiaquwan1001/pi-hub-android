@@ -203,8 +203,20 @@ fun groupRank(ranks: Map<String, Long>, members: Iterable<String>, fallbackMs: L
 }
 
 /**
+ * 抽屉搜索的命中判据（**唯一**一份，android-search-backfill-r1 对齐 web `drawer.js#searchRowMatches`）：
+ * 会话名 / 首条用户消息摘要（`preview`）/ 工作区路径（`cwd`）三个字段的大小写不敏感子串匹配；
+ * 搜索词首尾空白忽略，空搜索词不算命中。列表过滤与补拉页的「新增命中」计数都走它。
+ */
+fun searchRowMatches(name: String?, preview: String?, cwd: String?, query: String): Boolean {
+    val needle = query.trim().lowercase()
+    if (needle.isEmpty()) return false
+    return listOfNotNull(name, preview, cwd).any { it.lowercase().contains(needle) }
+}
+
+/**
  * 搜索相关度档位（PLAN §1.7，纯函数）：0 = 标题命中（`title` 已含 name 回退链），1 = 正文/preview 命中，
- * 2 = 路径或会话名命中，null = 不匹配。搜索态只用它排一组临时顺序，**不写回** [SessionOrderState]。
+ * 2 = 路径或会话名命中，null = 不匹配。命中闸门 = [searchRowMatches]（与 web 同一份三字段判据），
+ * 搜索态只用它排一组临时顺序，**不写回** [SessionOrderState]。
  */
 fun searchRelevance(
     title: String,
@@ -213,12 +225,11 @@ fun searchRelevance(
     name: String?,
     query: String,
 ): Int? {
+    if (!searchRowMatches(name, preview, cwd, query)) return null
     val q = query.trim().lowercase()
-    if (q.isEmpty()) return 0
     if (title.lowercase().contains(q)) return 0
     if ((preview ?: "").lowercase().contains(q)) return 1
-    if ((cwd ?: "").lowercase().contains(q) || (name ?: "").lowercase().contains(q)) return 2
-    return null
+    return 2
 }
 
 /**

@@ -57,4 +57,55 @@ class QueueOpsTest {
         assertEquals(before, queueWithout(before, -1))
         assertEquals("原表不变（服务端返回前只是即时反馈）", listOf("A", "B", "C"), before)
     }
+
+    @Test
+    fun `尾注剥离：只剥尾部连续的附件行并还原路径`() {
+        val stripped = stripQueuedAttachments("看这个\n\n[附件] /tmp/a.pdf\n[附件] /tmp/b.png")
+        assertEquals("看这个", stripped.text)
+        assertEquals(listOf("/tmp/a.pdf", "/tmp/b.png"), stripped.paths)
+    }
+
+    @Test
+    fun `只剥尾部：正文中间的附件同样文案不动`() {
+        val stripped = stripQueuedAttachments("看 [附件] /tmp/a\n中间\n[附件] /tmp/x")
+        assertEquals("看 [附件] /tmp/a\n中间", stripped.text)
+        assertEquals(listOf("/tmp/x"), stripped.paths)
+        assertEquals("没有尾注", stripQueuedAttachments("没有尾注").text)
+    }
+
+    @Test
+    fun `队列展示文本隐藏附件尾注（列表不再画机器文案）`() {
+        assertEquals("看这个", queueDisplayText("看这个\n\n[附件] /tmp/a.pdf"))
+        assertEquals("纯正文", queueDisplayText("纯正文"))
+    }
+
+    @Test
+    fun `dequeuePlan：steering 在前 followUp 在后、空行分隔、排在当前草稿之前`() {
+        val plan = dequeuePlan(
+            steering = listOf("A\n\n[附件] /p/a"),
+            followUp = listOf("B"),
+            currentText = "草稿",
+        )
+        assertEquals(2, plan.count)
+        assertEquals("A\n\nB\n\n草稿", plan.text)
+        assertEquals(listOf("A", "B"), plan.rows.map { it.text })
+    }
+
+    @Test
+    fun `dequeuePlan：当前草稿空白不产生尾随空行，0 条时原样返回草稿`() {
+        val plan = dequeuePlan(listOf("A"), listOf("B"), "   ")
+        assertEquals("A\n\nB", plan.text)
+        val empty = dequeuePlan(emptyList(), emptyList(), "保留")
+        assertEquals(0, empty.count)
+        assertEquals("保留", empty.text)
+        assertTrue(empty.rows.isEmpty())
+    }
+
+    @Test
+    fun `dequeuePlan：每条先剥掉附件尾注（附件项正文为空也不抛）`() {
+        val plan = dequeuePlan(emptyList(), listOf("[附件] /tmp/only.png"), "草稿")
+        assertEquals(1, plan.count)
+        assertEquals("草稿", plan.text)
+        assertEquals(listOf(""), plan.rows.map { it.text })
+    }
 }

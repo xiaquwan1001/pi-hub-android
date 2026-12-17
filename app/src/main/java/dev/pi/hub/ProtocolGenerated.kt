@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 366a6a9e149f4a8cc4300671f33fe90aef23a493b6c3a05096d80d2f70b76416）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 c22fbb68429f1aca9d4956399b8ba4d0132884cc1d7246eab4749940438d05a1）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -178,7 +178,7 @@ object ProtocolGenerated {
         "web_disabled"
     )
 
-    /** 契约 endpoints[].id → path 模板（77 条，按契约顺序；`:name` 占位符）。 */
+    /** 契约 endpoints[].id → path 模板（78 条，按契约顺序；`:name` 占位符）。 */
     val ENDPOINT_PATHS: Map<String, String> = mapOf(
         "health" to "/v1/health",
         "web-login" to "/v1/web/login",
@@ -209,6 +209,7 @@ object ProtocolGenerated {
         "sessions-create" to "/v1/sessions",
         "workspaces" to "/v1/workspaces",
         "workspaces-inactive" to "/v1/workspaces/inactive",
+        "session-inactive" to "/v1/sessions/:id/inactive",
         "subagents" to "/v1/subagents",
         "subagent-steer" to "/v1/subagents/:runId/steer",
         "handoff-capability" to "/v1/handoff",

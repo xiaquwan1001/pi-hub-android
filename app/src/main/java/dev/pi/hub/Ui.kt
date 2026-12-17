@@ -1129,6 +1129,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         queueFollowUp = st.queueFollowUp,
                         onQueueRemove = { kind, index -> vm.queueRemove(kind, index) },
                         onQueueEdit = { kind, index, text -> vm.queueEdit(kind, index, text) },
+                        onQueueEditAll = { vm.queueEditAll() },
                         onAddImage = {
                             imagePicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -1230,14 +1231,16 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         }
     }
 
-    // 停止时从队列拿回的文本塞回输入框（换行分隔、保留用户已输入的内容）
+    // 回填文本已是最终草稿（queue-parity-r1）：排队取回由 dequeuePlan 把队列放在当前草稿之前、`\n\n` 分隔；
+    // 发送失败那条路径原本已清空输入框，直接替换即可。
     LaunchedEffect(st.draftRestore, draftKey) {
         val restored = st.draftRestore ?: return@LaunchedEffect
-        val merged = if (input.isBlank()) restored else input.trimEnd() + "\n" + restored
-        input = merged
-        vm.setDraft(draftKey, merged)
+        input = restored
+        vm.setDraft(draftKey, restored)
         vm.consumeDraftRestore()
     }
+    // 搜索有界补拉（android-search-backfill-r1）：搜索词变化时起新链（退抖/排序/合并都在 VM）。
+    LaunchedEffect(searchQuery) { vm.scheduleSearchBackfill(searchQuery) }
 
     // 导出完成 → 系统分享面板（FileProvider URI）
     LaunchedEffect(st.shareFile) {
@@ -1307,6 +1310,12 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 SheetAction("分享") { vm.shareSession(target.item.id) },
                 SheetAction("删除") { deleteTarget = target.item },
                 SheetAction("压缩上下文") { vm.compactSession(target.item.id) },
+                // dispatch-r12 U1：会话级不活跃标记（回收槽位 = 停进程不删文件；取消标记 = 复活）。
+                if (target.item.inactive) {
+                    SheetAction("取消不活跃标记") { vm.setSessionInactive(target.item.id, false) }
+                } else {
+                    SheetAction("回收槽位（标记不活跃）") { vm.setSessionInactive(target.item.id, true) }
+                },
                 // dispatch-r8 A2：`/history` 只给当前分支；压缩前历史与被放弃分支在这条只读视图里。
                 SheetAction("压缩前历史") { vm.openSessionEntries(target.item.id) },
                 SheetAction("多选（选择会话）") {
@@ -4077,6 +4086,8 @@ private fun InputBar(
     queueFollowUp: List<String>,
     onQueueRemove: (String, Int) -> Unit,
     onQueueEdit: (String, Int, String) -> Unit,
+    /** 「撤回并编辑（全部）」（queue-parity-r1）：一次取回队列全部文本并回填输入框。 */
+    onQueueEditAll: () -> Unit,
     onAddImage: () -> Unit,
     onAddFile: () -> Unit,
     onRemoveAttachment: (Long) -> Unit,
@@ -4198,6 +4209,7 @@ private fun InputBar(
                 queued = queued,
                 onQueueRemove = onQueueRemove,
                 onQueueEdit = onQueueEdit,
+                onQueueEditAll = onQueueEditAll,
                 modifier = panelModifier,
             )
         }
@@ -4484,6 +4496,7 @@ private fun ComposerPanel(
     queued: List<QueuedMessage>,
     onQueueRemove: (String, Int) -> Unit,
     onQueueEdit: (String, Int, String) -> Unit,
+    onQueueEditAll: () -> Unit,
     /** 外层（ui-r18：Popup 悬浮层）给的限宽/滚动修饰符；面板不再自己撑满整屏宽。 */
     modifier: Modifier = Modifier,
 ) {
@@ -4517,7 +4530,7 @@ private fun ComposerPanel(
                         trailing = if (queued.isEmpty()) "无" else "${queued.size} 条",
                         onClick = { queueExpanded = !queueExpanded },
                     )
-                    if (queueExpanded) ComposerPanelQueue(queued, onQueueRemove, onQueueEdit)
+                    if (queueExpanded) ComposerPanelQueue(queued, onQueueRemove, onQueueEdit, onQueueEditAll)
                 }
                 "模型" -> ComposerPanelRow(
                     icon = Icons.Outlined.Memory,
@@ -4551,6 +4564,7 @@ private fun ComposerPanelQueue(
     queued: List<QueuedMessage>,
     onQueueRemove: (String, Int) -> Unit,
     onQueueEdit: (String, Int, String) -> Unit,
+    onQueueEditAll: () -> Unit,
 ) {
     val c = LocalPiColors.current
     Column(
@@ -4566,7 +4580,7 @@ private fun ComposerPanelQueue(
         queued.forEach { msg ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    msg.text,
+                    queueDisplayText(msg.text),
                     fontSize = 13.sp,
                     color = c.onBackground,
                     maxLines = 3,
@@ -4578,6 +4592,13 @@ private fun ComposerPanelQueue(
                 }
                 TextButton(onClick = { onQueueRemove(msg.kind, msg.index) }) {
                     Text("撤回", fontSize = 12.sp, color = c.warn)
+                }
+            }
+        }
+        if (queued.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onQueueEditAll) {
+                    Text("撤回并编辑（全部）", fontSize = 12.sp, color = c.primary)
                 }
             }
         }
@@ -5084,6 +5105,8 @@ private fun DrawerContent(
                                 workspace = row.workspace,
                                 active = row.active,
                                 sessions = row.sessions,
+                                readAt = st.readAt,
+                                newestSessionIds = newestSessionIds,
                                 pinned = row.pinned,
                                 collapsed = row.collapsed,
                                 onToggleCollapsed = { onToggleCollapsed(row.workspace.path) },
@@ -5407,6 +5430,10 @@ private fun WorkspaceHeader(
     workspace: Workspace,
     active: Boolean,
     sessions: List<SessionItem>,
+    /** 会话已读时刻表（dispatch-r12 A3）：组头未读绿点与行内 UNREAD 同一口径（readAt + newest）。 */
+    readAt: Map<String, Long>,
+    /** 每个工作区最新会话 id（[newestIdsByWorkspace]）：组头绿点只看「最新那一条已完成未读」。 */
+    newestSessionIds: Set<String>,
     /** 固定工作区：行尾加 📌（PLAN pin-reorder-r1 P-2）。 */
     pinned: Boolean = false,
     collapsed: Boolean,
@@ -5418,6 +5445,10 @@ private fun WorkspaceHeader(
     val c = LocalPiColors.current
     val count = sessions.size
     val press = remember { PressPointTracker() }
+    // dispatch-r12 A3：组头状态指示器随 sessions/readAt/SSE patch 重算（纯函数 workspaceGroupIndicator）。
+    val indicator = remember(sessions, readAt, newestSessionIds) {
+        workspaceGroupIndicator(sessions, readAt, newestSessionIds)
+    }
     // A1-a：长按用触点坐标，⋮ 用组件右下角，两者弹同一个上下文菜单。
     val onMenu: () -> Unit = { onOpenMenu(press.lastPress) }
     Row(
@@ -5460,6 +5491,20 @@ private fun WorkspaceHeader(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+        // dispatch-r12 A3：组头状态槽位（固定 16dp，不挤动标题与右侧控件）。
+        // 有活跃（active/生成中）⇒ 蓝色转圈；否则有已完成未读 ⇒ 绿色圆点；否则空槽。
+        Box(Modifier.size(SESSION_STATUS_SLOT_DP.dp), contentAlignment = Alignment.Center) {
+            when (indicator) {
+                WorkspaceHeaderIndicator.SPINNER -> CircularProgressIndicator(
+                    Modifier.size(12.dp),
+                    color = c.primary,
+                    strokeWidth = 1.5.dp,
+                )
+                WorkspaceHeaderIndicator.UNREAD ->
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(c.success))
+                WorkspaceHeaderIndicator.NONE -> Unit
             }
         }
         // 折叠箭头（从 ⋮ 菜单里挪出来的）,+ 的左边
@@ -5629,14 +5674,13 @@ private fun buildWorkspaceGroups(
     sessions.forEach { s -> cwdOf[s.id] = canonicalWorkspacePath(s.cwd, home) }
     val orderIndex = HashMap<String, Int>(sessionOrder.ids.size)
     sessionOrder.ids.forEachIndexed { i, id -> orderIndex[id] = i }
-    // 搜索相关度只用本次查询，不改 ranks/ids（PLAN §1.7）。
+    // 搜索判据唯一一份 = searchRowMatches（三字段，对齐 web）；相关度档位只排本次临时顺序，不改 ranks/ids（PLAN §1.7）。
     val relevance = HashMap<String, Int>()
-    if (searching) {
-        sessions.forEach { s ->
-            relevance[s.id] = searchRelevance(s.title, s.preview, s.cwd, s.name, q) ?: Int.MAX_VALUE
-        }
+    val filtered = if (!searching) sessions else sessions.filter { s ->
+        val ok = searchRowMatches(s.name, s.preview, s.cwd, q)
+        if (ok) relevance[s.id] = searchRelevance(s.title, s.preview, s.cwd, s.name, q) ?: 2
+        ok
     }
-    val filtered = if (!searching) sessions else sessions.filter { relevance.getValue(it.id) != Int.MAX_VALUE }
     val comparator: Comparator<SessionItem> = if (searching) {
         compareBy<SessionItem> { relevance.getValue(it.id) }
             .thenByDescending { sessionOrder.ranks[it.id] ?: it.updatedMs }
@@ -5988,6 +6032,54 @@ private fun AddWorkspaceDialog(
 internal enum class SessionBadge { SPINNER, ERROR, UNREAD, NONE }
 
 /**
+ * 会话行状态符号的固定槽位宽度（dispatch-r12 A3，与 web W2 同口径）：
+ * 转圈/红点/绿点都画在这个 16dp 槽位内，无符号时也占位 ⇒ **会话标题起点恒定**。
+ */
+internal const val SESSION_STATUS_SLOT_DP = 16
+
+/**
+ * 工作区组头状态指示器（dispatch-r12 A3，与 web W2 同口径）：
+ * 有活跃（active/生成中）会话 ⇒ 蓝色转圈（[WorkspaceHeaderIndicator.SPINNER]）；
+ * 否则若已有完成未读 ⇒ 绿色圆点（[WorkspaceHeaderIndicator.UNREAD]）；否则不显示。
+ * **活跃绝不借用绿点**（绿点只表示「已完成且有未读」）。
+ */
+internal enum class WorkspaceHeaderIndicator { SPINNER, UNREAD, NONE }
+
+/** 组头指示器优先级纯函数：active 压过 unread；两者皆无 ⇒ NONE。 */
+internal fun workspaceHeaderIndicator(hasActive: Boolean, hasUnread: Boolean): WorkspaceHeaderIndicator = when {
+    hasActive -> WorkspaceHeaderIndicator.SPINNER
+    hasUnread -> WorkspaceHeaderIndicator.UNREAD
+    else -> WorkspaceHeaderIndicator.NONE
+}
+
+/**
+ * 从组内会话算组头指示器（复用行内同一把尺子 [statusBadge] + [effectiveLiveness]）：
+ * `hasActive` = 任一行 `statusBadge == SPINNER` 或有效判活 == active；
+ * `hasUnread` = 任一行 `statusBadge == UNREAD`（最新一条已完成未读，基于 readAt/newestIds 现有口径）。
+ */
+internal fun workspaceGroupIndicator(
+    sessions: List<SessionItem>,
+    readAt: Map<String, Long>,
+    newestSessionIds: Set<String>,
+): WorkspaceHeaderIndicator {
+    var hasActive = false
+    var hasUnread = false
+    sessions.forEach { s ->
+        val badge = statusBadge(
+            live = s.live,
+            status = s.status,
+            lastStatus = s.lastStatus,
+            updatedMs = s.updatedMs,
+            readAtMs = readAt[s.id] ?: 0L,
+            isNewestInWorkspace = s.id in newestSessionIds,
+        )
+        if (badge == SessionBadge.SPINNER || effectiveLiveness(s) == LIVENESS_ACTIVE) hasActive = true
+        if (badge == SessionBadge.UNREAD) hasUnread = true
+    }
+    return workspaceHeaderIndicator(hasActive, hasUnread)
+}
+
+/**
  * 三态优先级（高到低，PLAN ui-r16 §0 R1/R2）：
  * 1. `lastStatus == "running"` ⇒ 转圈。**这就是 R1 的主修**：服务端 `rowLastStatus()` 在 live 且
  *    streaming/compacting 时就把 `lastStatus` 写成 `running`，而同一行的 `status` 可能还是 `idle`（或反过来
@@ -6077,14 +6169,14 @@ private fun SessionRow(
 ) {
     val c = LocalPiColors.current
     val press = remember { PressPointTracker() }
-    val badge = statusBadge(
-        live = session.live,
-        status = session.status,
-        lastStatus = session.lastStatus,
-        updatedMs = session.updatedMs,
-        readAtMs = readAtMs,
-        isNewestInWorkspace = isNewestInWorkspace,
-    )
+    // 用户 2026-12-17 追加：会话行不再前置蓝转圈/状态槽位、标题不再缩进；仅工作区组头用蓝转圈。
+    // 会话行状态只用副标签文字表达：active/生成中 → 绿色「生成中」；idle+parked → 「待唤醒」；非 live+inactive → 「不活跃」。
+    val livenessBadge = sessionLivenessBadge(session)
+    val rowStatusTag = when {
+        effectiveLiveness(session) == LIVENESS_ACTIVE ||
+            session.lastStatus?.trim()?.equals("running", ignoreCase = true) == true -> "生成中"
+        else -> livenessBadge
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -6139,16 +6231,19 @@ private fun SessionRow(
                             .padding(horizontal = 4.dp),
                     )
                 }
-                if (badge == SessionBadge.SPINNER) {
-                    // 12dp 转圈：与文本基线对齐，不把行高撞大（无 track 的细环）
+                // 行状态文字 tag（生成中/待唤醒/不活跃）：排在标题之后的 trailing 位置，不影响标题起点。
+                if (rowStatusTag != null) {
                     Spacer(Modifier.width(6.dp))
-                    CircularProgressIndicator(Modifier.size(12.dp), color = c.primary, strokeWidth = 1.5.dp)
-                } else if (badge == SessionBadge.ERROR) {
-                    Spacer(Modifier.width(6.dp))
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(c.danger))
-                } else if (badge == SessionBadge.UNREAD) {
-                    Spacer(Modifier.width(6.dp))
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(c.success))
+                    Text(
+                        rowStatusTag,
+                        fontSize = 9.sp,
+                        color = if (rowStatusTag == "不活跃") c.secondary else c.success,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(c.surfaceVariant)
+                            .padding(horizontal = 4.dp),
+                    )
                 }
             }
             // 血缘徽标（PLAN r6-compat §3）：`⇄ 交棒自 <父>` / `⑂ 派生自 <父>`（source:pi 加「（TUI）」），
