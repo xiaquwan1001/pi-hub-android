@@ -85,6 +85,77 @@ fun stripQueuedAttachments(text: String): StrippedQueueText {
 /** 排队面板里的展示文本 = 剥掉 `[附件]` 尾注的正文（列表里不再画机器文案）。 */
 fun queueDisplayText(text: String): String = stripQueuedAttachments(text).text
 
+/* ---------- dispatch-r13 A-ATT：排队消息附件登记（R12-1 对齐 web state.js#queuedAttachments） ---------- */
+
+/**
+ * 一条随排队消息带走的附件（纯值，JVM 单测可造）：
+ * 登记时从 `PendingAttachment` 投影（uri 存字符串），取回时再还原成输入区附件。
+ * 文档上传后的 hub 路径记在 [hubPath]，撤回/回滚重挂时直接复用，不必重新上传。
+ */
+data class QueuedAttachmentEntry(
+    val id: Long = 0L,
+    val uri: String = "",
+    val name: String,
+    val isImage: Boolean = false,
+    val size: Long = 0L,
+    val hubPath: String? = null,
+)
+
+/** 一条排队项的附件登记：`text` = 队列项原文（含 `[附件]` 尾注，按它 FIFO 匹配队列行）。 */
+data class QueuedAttachmentRecord(
+    val text: String,
+    val attachments: List<QueuedAttachmentEntry>,
+)
+
+/** 登记一条排队消息的附件（没有附件不占位；不改入参）。 */
+fun recordQueuedAttachments(
+    map: Map<String, List<QueuedAttachmentRecord>>,
+    sessionId: String,
+    text: String,
+    attachments: List<QueuedAttachmentEntry>,
+): Map<String, List<QueuedAttachmentRecord>> {
+    if (sessionId.isBlank() || attachments.isEmpty()) return map
+    val record = QueuedAttachmentRecord(text, attachments.toList())
+    return map + (sessionId to (map[sessionId].orEmpty() + record))
+}
+
+/** 编辑前拍一份登记副本（避免 await 期间 SSE `queue` 帧把记录消费掉）。 */
+fun queuedAttachmentSnapshot(
+    map: Map<String, List<QueuedAttachmentRecord>>,
+    sessionId: String,
+): List<QueuedAttachmentRecord> =
+    map[sessionId].orEmpty().map { it.copy(attachments = it.attachments.toList()) }
+
+/** 按同文本 FIFO 消费登记（纯撤回 / 编辑成功 / SSE 队列帧消失；空表删键）。 */
+fun dropQueuedAttachments(
+    map: Map<String, List<QueuedAttachmentRecord>>,
+    sessionId: String,
+    texts: List<String>,
+): Map<String, List<QueuedAttachmentRecord>> {
+    val list = map[sessionId]?.toMutableList() ?: return map
+    for (text in texts) {
+        val index = list.indexOfFirst { it.text == text }
+        if (index >= 0) list.removeAt(index)
+    }
+    return if (list.isEmpty()) map - sessionId else map + (sessionId to list)
+}
+
+/** 旧队列 → 新队列里被撤掉的那些文本（按出现次数；对齐 web `removedQueueTexts`）。 */
+fun removedQueueTexts(
+    prevSteering: List<String>,
+    prevFollowUp: List<String>,
+    nextSteering: List<String>,
+    nextFollowUp: List<String>,
+): List<String> {
+    val oldCounts = queuedMessages(prevSteering, prevFollowUp).groupingBy { it.text }.eachCount()
+    val newCounts = queuedMessages(nextSteering, nextFollowUp).groupingBy { it.text }.eachCount()
+    val out = ArrayList<String>()
+    for ((text, oldN) in oldCounts) {
+        repeat(oldN - (newCounts[text] ?: 0)) { out += text }
+    }
+    return out
+}
+
 /**
  * 取回文本并进当前草稿（**唯一**一份口径，逐字对齐 web `state.js#dequeuePlan`）：
  * 队列在前、当前草稿在后，以空行（`\n\n`）连接；空白段不产生多余空行（= web 的 `filter(part => part.trim())`）。
@@ -96,19 +167,72 @@ fun mergeDequeueText(queuedText: String, currentText: String): String =
  * 排队取回的回填计划（`[撤回并编辑（全部）]` / 停止取回 / 单条编辑共用）：
  * [count] = 取回的条数，[text] = 回填输入框的文本（队列在前 + 当前草稿），
  * [rows] = 每条已剥掉 `[附件]` 尾注的队列项（顺序 = steering 在前、followUp 在后，与 [queuedMessages] 同序）。
+ * [attachments] = 登记表里原样带回来的附件（按队列项顺序），[tailPaths] = 尾注还原的文档路径（去重保序）。
  * 0 条时 [text] 原样返回当前草稿（不碰输入框）。
  */
-data class DequeuePlan(val count: Int, val text: String, val rows: List<QueuedMessage>)
+data class DequeuePlan(
+    val count: Int,
+    val text: String,
+    val rows: List<QueuedMessage>,
+    val attachments: List<QueuedAttachmentEntry> = emptyList(),
+    val tailPaths: List<String> = emptyList(),
+)
 
 /**
  * 「撤回并编辑（全部）」/ 停止时取回队列的纯函数计划。
  * 顺序与分隔符是跨端冻结口径（INTERACTION-SPEC X8）：`[steering..., followUp...]` 以 `\n\n` 连接，
- * 排在当前草稿之前；每条先剥掉尾部 `[附件] <path>` 行。
+ * 排在当前草稿之前；每条先剥掉尾部 `[附件] <path>` 行，并按同文本 FIFO 把登记附件带回（R12-1）。
  */
-fun dequeuePlan(steering: List<String>, followUp: List<String>, currentText: String = ""): DequeuePlan {
+fun dequeuePlan(
+    steering: List<String>,
+    followUp: List<String>,
+    currentText: String = "",
+    records: List<QueuedAttachmentRecord> = emptyList(),
+): DequeuePlan {
     val raw = queuedMessages(steering, followUp)
     if (raw.isEmpty()) return DequeuePlan(0, currentText, emptyList())
-    val rows = raw.map { it.copy(text = stripQueuedAttachments(it.text).text) }
+    val pool = records.map { it.copy(attachments = it.attachments.toList()) }.toMutableList()
+    val attachments = ArrayList<QueuedAttachmentEntry>()
+    val tailPaths = ArrayList<String>()
+    val rows = raw.map { row ->
+        val index = pool.indexOfFirst { it.text == row.text }
+        if (index >= 0) attachments += pool.removeAt(index).attachments
+        val stripped = stripQueuedAttachments(row.text)
+        for (path in stripped.paths) if (path !in tailPaths) tailPaths += path
+        row.copy(text = stripped.text)
+    }
     val queued = rows.joinToString("\n\n") { it.text }
-    return DequeuePlan(raw.size, mergeDequeueText(queued, currentText), rows)
+    return DequeuePlan(
+        count = raw.size,
+        text = mergeDequeueText(queued, currentText),
+        rows = rows,
+        attachments = attachments,
+        tailPaths = tailPaths,
+    )
+}
+
+/**
+ * 取回时真正回填输入区的附件清单（纯值）：登记原件在前，尾注路径补漏。
+ * 去重口径：登记文档按 hub 路径、本地附件按 uri，尾注路径与已登记的 hub 路径/同名文档不重复。
+ */
+fun restoredQueuedAttachments(plan: DequeuePlan): List<QueuedAttachmentEntry> {
+    val out = ArrayList<QueuedAttachmentEntry>()
+    val seenPath = HashSet<String>()
+    val seenUri = HashSet<String>()
+    for (att in plan.attachments) {
+        val hub = att.hubPath?.takeIf { it.isNotBlank() }
+        val uri = att.uri.takeIf { it.isNotBlank() }
+        if (hub != null && !seenPath.add(hub)) continue
+        if (hub == null && uri != null && !seenUri.add(uri)) continue
+        out += att
+    }
+    for (path in plan.tailPaths) {
+        if (path in seenPath) continue
+        val name = path.substringAfterLast('/').ifBlank { path }
+        if (out.any { !it.isImage && it.hubPath == path }) continue
+        if (out.any { !it.isImage && it.hubPath == null && it.name == name }) continue
+        seenPath += path
+        out += QueuedAttachmentEntry(name = name, hubPath = path)
+    }
+    return out
 }

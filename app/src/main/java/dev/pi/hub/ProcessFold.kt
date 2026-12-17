@@ -56,7 +56,7 @@ internal fun processFoldedFor(sessions: Set<String>, sessionId: String?): Boolea
 }
 
 /**
- * 切换后**全部过程组**的展开态（`foldedAll` 最高优先级，压过 `autoExpandedTurns` 与单组
+ * 切换后**全部过程组**的展开态（`foldedAll` 最高优先级，压过 `autoShownGroups` 与单组
  * `expandedGroups`；流式新组同样继承折叠）。返回 group.key → 是否展开；调用方据此判断这次切换
  * 是否真的改变了高度（没变就不启动回锚补偿）。
  */

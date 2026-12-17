@@ -241,6 +241,31 @@ class LiveFrameTest {
     }
 
     @Test
+    fun `live_sessions 快照行也消费 inactive 字段（缺字段不清既有标记）`() {
+        val rows = snapshot(
+            """{"type":"live_sessions","sessions":[
+               {"id":"a","cwd":"/w","live":true,"status":"idle","liveness":"parked","inactive":true},
+               {"id":"b","cwd":"/w","live":true,"status":"running","liveness":"active"}
+            ]}""",
+        )
+        assertEquals("快照行要解析 inactive", true, rows.first { it.id == "a" }.inactive)
+        assertNull("快照行缺 inactive 字段 ⇒ null（不动既有标记）", rows.first { it.id == "b" }.inactive)
+
+        // 活跃清单：快照行的 inactive 落到 SessionItem（没有旧行时由补丁建行）
+        val live = reduceLiveRows(emptyList(), LiveStatusFrame.Snapshot(rows))
+        assertTrue(live.first { it.id == "a" }.inactive)
+        assertFalse(live.first { it.id == "b" }.inactive)
+
+        // 抽屉行：命中行落 inactive；快照里缺字段的行保留既有标记
+        val drawer = applyLiveFrameToSessions(
+            listOf(item("a", inactive = false), item("b", live = true, inactive = true)),
+            LiveStatusFrame.Snapshot(rows),
+        )
+        assertTrue(drawer.first { it.id == "a" }.inactive)
+        assertTrue("缺 inactive 字段不得清掉既有标记", drawer.first { it.id == "b" }.inactive)
+    }
+
+    @Test
     fun `live_sessions 快照对抽屉行做对账：不在快照里的旧 live 行降为非 live`() {
         val frame = LiveStatusFrame.Snapshot(
             listOf(LiveStatusPatch(id = "b", live = true, status = "thinking", isStreaming = true, liveness = "active")),

@@ -185,6 +185,19 @@
 #   DrawerStatusIndicatorTest 7 条）= 119 条 PASS 行，最大编号 107；阴性控制 3 组（实测见 .pi/plans/dispatch-r12/LANE-A3.md）：
 #   a) 组头 active 判成 UNREAD/绿点 ⇒ #107 + 单测红；b) 槽位去掉无条件占位 ⇒ #107 + 单测红；
 #   c) sessionLivenessBadge 去掉 active 压制（待唤醒落到 active 行）⇒ #107 + 单测红。
+# dispatch-r13 lane A-ATT 的 #108（附件输入区/撤回编辑/已发送附件点击统一）= 120 条 PASS 行，最大编号 108。
+# dispatch-r13 lane A-LIVE 的 #109（U4 安卓侧：全局事件流 `GET /v1/events`，不依赖 peek.follow/当前会话；
+#   Api.globalEvents 走契约 id + 复用 readSseStream；ViewModel.startGlobalSse/stopGlobalSse/applyGlobalEvent；
+#   LiveFrame.globalFrameKind + applyLiveStatusFrameToState；GlobalLiveSseTest 7 条 + ProtocolPathsTest 78→79）
+#   = 121 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 109
+#   （阴性控制 3 组实测见 .pi/plans/dispatch-r13/LANE-A-LIVE.md：a) connect 不起全局流 ⇒ #109 + GlobalLiveSseTest 红；
+#   b) Api 改回 `/v1/events` 字面量 ⇒ #109 + protocol-check FAIL；c) globalFrameKind 收 text_delta ⇒ GlobalLiveSseTest 红）。
+#   同轮按实装改写**已存在**的谓词（意图不变、编号不变）：#106 的 `onLiveStatusFrame` 函数体四项锚点 →
+#   指向从中抽出的纯函数 `applyLiveStatusFrameToState`（同四个 token，另加 onLiveStatusFrame 委派断言）。
+# dispatch-r14 lane A-PROCESS 的 #110（U1/U3 安卓过程组对齐：历史 assistant 按 blocks 保序 + 无 blocks
+#   先 assistant 后 toolCalls；autoExpandedTurns 轮级闩锁→按 group.key 的 autoShownGroups 组级闩锁、
+#   用户手动优先）+ HistoryBlocksTest / ProcessGroupTest / ProcessExpandTest / ProcessFoldTest 在册
+#   = 122 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 110。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -4181,25 +4194,34 @@ if [ -f "$PE102" ]; then
   grep -qF 'if (foldedAll) false else' "$PE102" || missing="$missing ProcessExpand.resolveGroupExpanded 丢了 foldedAll 最高优先级"
   grep -qF '!foldedAll && active' "$PE102" || missing="$missing ProcessExpand.shouldAutoExpand 没被 foldedAll 压住（流式新组会自己弹开）"
 fi
-# 顶栏 ⋯ 菜单 + // intent:I-4 标记（标记在控件块之前）
-[ "$(grep -cF '// intent:I-4' "$UI_MAIN")" -eq 1 ] ||
-  missing="$missing Ui.kt 的 // intent:I-4 标记应恰好 1 处（实测 $(grep -cF '// intent:I-4' "$UI_MAIN")）"
-L102_MARK=$(grep -nF '// intent:I-4' "$UI_MAIN" | head -1 | cut -d: -f1)
-L102_LABEL=$(grep -nF 'processFoldLabel(processFolded)' "$UI_MAIN" | head -1 | cut -d: -f1)
-if [ -z "$L102_MARK" ] || [ -z "$L102_LABEL" ]; then
-  missing="$missing 顶栏 ⋯ 菜单缺 // intent:I-4 标记或 processFoldLabel(processFolded) 文案（写死文案不算，须走纯函数）"
+# dispatch-r14 A-FOLD（用户 2026-12-17）：顶栏右上角固定 I-4 入口已移除（与 I-5 浮动气泡重合）。
+# 断言：Ui.kt 不再有 // intent:I-4 标记 / processFoldLabel(processFolded) / MoreVert / DropdownMenu /
+# onToggleProcessFold 接线；ChatTopBar 不再接 processFolded；I-5 浮动 pill 文案仍在。
+[ "$(grep -cF '// intent:I-4' "$UI_MAIN")" -eq 0 ] ||
+  missing="$missing Ui.kt 仍残留 // intent:I-4 标记（顶栏固定入口应已移除）"
+grep -qF 'processFoldLabel(processFolded)' "$UI_MAIN" &&
+  missing="$missing 顶栏仍渲染 processFoldLabel(processFolded)"
+grep -qF 'Icon(Icons.Outlined.MoreVert, contentDescription = "更多"' "$UI_MAIN" &&
+  missing="$missing 顶栏仍残留 ⋯ 菜单按钮（MoreVert）"
+grep -qF 'DropdownMenu(expanded = moreMenu' "$UI_MAIN" &&
+  missing="$missing 顶栏仍残留 DropdownMenu"
+grep -qF 'onToggleProcessFold = { vm.toggleProcessFold() }' "$UI_MAIN" &&
+  missing="$missing MainScreen 仍接线 onToggleProcessFold"
+grep -qF 'processFolded = processFoldedFor(st.processFoldedSessions, st.currentId),' "$UI_MAIN" &&
+  missing="$missing ChatTopBar 仍传 processFolded"
+# I-5 浮动气泡（收起本轮）必须仍在（不能把本轮收起入口一起删掉）
+grep -qF 'Text("收起本轮"' "$UI_MAIN" ||
+  missing="$missing I-5 浮动 pill「收起本轮」文案缺失（不能把本轮收起入口一起删掉）"
+# C6（dispatch-r14 用户截图）：VersionNoticeDialog 内容超出时可滚动 + 限高
+C6_BODY=$(awk '/private fun VersionNoticeDialog\(/{b=1} b{print} b && /^\}/{exit}' "$UI_MAIN")
+if [ -z "$C6_BODY" ]; then
+  missing="$missing Ui.kt 抽不到 VersionNoticeDialog"
 else
-  [ "$L102_MARK" -lt "$L102_LABEL" ] || missing="$missing // intent:I-4 标记没写在菜单控件块之前"
-  [ $((L102_LABEL - L102_MARK)) -le 20 ] || missing="$missing // intent:I-4 标记离菜单控件块太远（应紧邻控件块）"
+  grep -qF 'verticalScroll(rememberScrollState())' <<< "$C6_BODY" ||
+    missing="$missing VersionNoticeDialog 内容未加 verticalScroll（超出被截断无法翻阅）"
+  grep -qF 'heightIn(max = 420.dp)' <<< "$C6_BODY" ||
+    missing="$missing VersionNoticeDialog 内容未限高"
 fi
-grep -qF 'Icon(Icons.Outlined.MoreVert, contentDescription = "更多"' "$UI_MAIN" ||
-  missing="$missing 顶栏缺 ⋯ 菜单按钮（MoreVert）"
-grep -qF 'DropdownMenu(expanded = moreMenu' "$UI_MAIN" ||
-  missing="$missing 顶栏 ⋯ 菜单缺 DropdownMenu"
-grep -qF 'onToggleProcessFold = { vm.toggleProcessFold() }' "$UI_MAIN" ||
-  missing="$missing MainScreen 没接线 onToggleProcessFold = { vm.toggleProcessFold() }"
-grep -qF 'processFolded = processFoldedFor(st.processFoldedSessions, st.currentId),' "$UI_MAIN" ||
-  missing="$missing ChatTopBar 没传当前会话的 processFolded（按会话读偏好）"
 # 切换后重算全部过程组（foldedAll 传入三处判据）+ 取消在途补偿 + 既有回锚通道
 PF102_BODY=$(awk '/fun applyProcessFold\(/{b=1} b{print} b && /^    }$/{exit}' <<< "$ML_BODY90")
 if [ -z "$PF102_BODY" ]; then
@@ -4249,7 +4271,7 @@ else
   missing="$missing 缺单测 ProcessFoldTest.kt"
 fi
 if [ -z "$missing" ]; then
-  pass "#102 安卓 I-4「收起全部过程 / 展开全部过程」：ProcessFold.kt 纯函数（prefs 键 processFolded 按会话 id / 坏值回落 / processFoldLabel / processFoldOpenStates）+ 顶栏 ⋯ 菜单项（// intent:I-4）+ foldedAll 最高优先级（压过 autoExpandedTurns 与单组 expandedGroups，流式新组继承折叠）+ 取消在途 expandJob + 既有回锚通道一次性 scrollToItem + ProcessFoldTest 真值表 5 条 / 源码变异阴控 3 条 在册"
+  pass "#102 安卓 I-4 顶栏固定入口已退役（dispatch-r14：无 ⋯/processFoldLabel/onToggleProcessFold/标记；本轮收起只走 I-5 浮动 pill）+ ProcessFold.kt/foldedAll/回锚内部仍绿 + C6 VersionNoticeDialog verticalScroll+heightIn(max=420dp) 可滚动 + ProcessFoldTest 真值表 5 条/阴控 3 条在册"
 else
   fail "#102 安卓 I-4 收起全部过程缺:$missing"
 fi
@@ -4291,14 +4313,15 @@ QE103=$(vm_fn_body queueEdit)
 QEA103=$(vm_fn_body queueEditAll)
 AB103=$(vm_fn_body abort)
 if [ -z "$QE103" ]; then missing="$missing 抽不到 ViewModel.queueEdit"; else
-  grep -qF 'dequeuePlan(listOf(text), emptyList(), draft)' <<< "$QE103" ||
-    missing="$missing queueEdit 没走 dequeuePlan(…, 当前草稿)"
+  # dispatch-r13 A-ATT（R12-1）：取回同时带附件登记 records；文本口径与经 dequeuePlan 的意图不变。
+  grep -qF 'dequeuePlan(listOf(text), emptyList(), draft, records)' <<< "$QE103" ||
+    missing="$missing queueEdit 没走 dequeuePlan(…, 当前草稿, records)"
 fi
 if [ -z "$QEA103" ]; then missing="$missing 抽不到 ViewModel.queueEditAll"; else
   grep -qF 'ensureApi().clearQueue(id)' <<< "$QEA103" ||
     missing="$missing queueEditAll 没走 POST /queue/clear（clearQueue）"
-  grep -qF 'dequeuePlan(q.steering, q.followUp, draft)' <<< "$QEA103" ||
-    missing="$missing queueEditAll 没走 dequeuePlan(q.steering, q.followUp, 当前草稿)"
+  grep -qF 'dequeuePlan(q.steering, q.followUp, draft, records)' <<< "$QEA103" ||
+    missing="$missing queueEditAll 没走 dequeuePlan(q.steering, q.followUp, 当前草稿, records)"
   grep -qF 'queueSteering = emptyList(),' <<< "$QEA103" ||
     missing="$missing queueEditAll 成功后没清本地 queueSteering"
   grep -qF 'queueFollowUp = emptyList(),' <<< "$QEA103" ||
@@ -4555,13 +4578,18 @@ if [ -z "$line_live106" ]; then
 elif [ -z "$line_early106" ] || [ "$line_live106" -ge "$line_early106" ]; then
   missing="$missing applyEvent 的全局 live 帧分流不在 currentId 早退之前（live=${line_live106:-?} early=${line_early106:-?}）"
 fi
-LIVE106=$(vm_fn_body onLiveStatusFrame)
-if [ -z "$LIVE106" ]; then missing="$missing 抽不到 ViewModel.onLiveStatusFrame"; else
-  grep -qF 'parseLiveStatusFrame(e.toString())' <<< "$LIVE106" || missing="$missing onLiveStatusFrame 没走 parseLiveStatusFrame"
-  grep -qF 'applyLiveFrameToSessions(st.sessions, frame)' <<< "$LIVE106" || missing="$missing onLiveStatusFrame 没 patch 抽屉行"
-  grep -qF 'reduceLiveRows(aset.liveSessions, frame)' <<< "$LIVE106" || missing="$missing onLiveStatusFrame 没更新活跃清单"
-  grep -qF 'settings.copy(liveCount = nextLive.size)' <<< "$LIVE106" || missing="$missing onLiveStatusFrame 没重算 liveCount（倒数）"
+LIVE106=$(awk '/^internal fun applyLiveStatusFrameToState\(/{b=1} b{print} b && /^}$/{exit}' "$VM")
+if [ -z "$LIVE106" ]; then missing="$missing 抽不到 ViewModel.applyLiveStatusFrameToState"; else
+  # dispatch-r13 A-LIVE（U4）：随纯函数从 onLiveStatusFrame 抽出（意图/谓词不变，只是抽到可 JVM 单测的顶层函数），
+  # 全局流与 per-session SSE 共用这一份；onLiveStatusFrame 只做 JSONObject → 原始文本适配。
+  grep -qF 'parseLiveStatusFrame(raw)' <<< "$LIVE106" || missing="$missing applyLiveStatusFrameToState 没走 parseLiveStatusFrame"
+  grep -qF 'applyLiveFrameToSessions(st.sessions, frame)' <<< "$LIVE106" || missing="$missing applyLiveStatusFrameToState 没 patch 抽屉行"
+  grep -qF 'reduceLiveRows(aset.liveSessions, frame)' <<< "$LIVE106" || missing="$missing applyLiveStatusFrameToState 没更新活跃清单"
+  grep -qF 'settings.copy(liveCount = nextLive.size)' <<< "$LIVE106" || missing="$missing applyLiveStatusFrameToState 没重算 liveCount（倒数）"
 fi
+ONLIVE106=$(vm_fn_body onLiveStatusFrame)
+[ -n "$ONLIVE106" ] || missing="$missing 抽不到 ViewModel.onLiveStatusFrame"
+grep -qF 'applyLiveStatusFrameToState(it, raw)' <<< "$ONLIVE106" || missing="$missing onLiveStatusFrame 没走纯函数 applyLiveStatusFrameToState"
 ROW106=$(awk '/private fun SessionRow\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
 grep -qF 'val livenessBadge = sessionLivenessBadge(session)' <<< "$ROW106" || missing="$missing Ui.SessionRow 没消费 sessionLivenessBadge"
 grep -qF 'if (rowStatusTag != null)' <<< "$ROW106" || missing="$missing Ui.SessionRow 没渲染行内状态文字徽标 rowStatusTag（由 livenessBadge + active 生成中派生）"
@@ -4677,6 +4705,287 @@ if [ -z "$missing" ]; then
   pass "#107 安卓状态展示统一（用户 2026-12-17 追加后）：组头 workspaceHeaderIndicator 活跃⇒蓝色转圈压过未读、仅已完成未读⇒绿色圆点（readAt/newest 口径）、绿点不表示活跃；SessionRow 无前置状态槽位/蓝转圈、标题不缩进，行内只用文字状态徽标（生成中绿色/待唤醒/不活跃 trailing，active 绝不待唤醒/lastStatus=running 压制）；组头随 sessions/readAt/SSE patch 重算；DrawerStatusIndicatorTest 7 条在册"
 else
   fail "#107 安卓状态展示统一缺:$missing"
+fi
+
+# ---------- #108 dispatch-r13 lane A-ATT：附件输入区 + 撤回编辑 + 已发送附件点击交互统一（对齐 DeepSeek 网页版） ----------
+#   口径（PLAN dispatch-r13 §1.3 / INTERACTION-SPEC U2 / DUAL-CLIENT-ALIGN R12-1）：
+#   ① 输入区附件卡片（AttachmentCard）整卡可点（图片全屏预览 / 文档本地打开或下载面板）+ 可移除；
+#   ② 正常发送框 / 队列撤回并编辑 / 回滚编辑（内联编辑 + 回滚对话框）共用同一附件卡片与去向判据；
+#      撤回编辑恢复原文时同时把附件登记回输入区（queuedAttachments：enqueuePrompt 收到 disposition:queued 登记，
+#      queueEdit/queueEditAll/abort 取回时 restoredPendingAttachments，queueRemove/SSE queue 帧/删除会话消费）；
+#   ③ 已发送消息附件（含历史 `[附件] <path>` 尾注）卡片可点：messageAttachmentTap 统一去向——图片走 FullScreenImage，
+#      有 hub 路径走 FileDownloadSheet（保存到下载/用其他应用打开/复制路径），本地 uri 用其他应用打开，失效也有明确提示，绝不无反应。
+#   阴性控制（实测见 .pi/plans/dispatch-r13/LANE-A-ATT.md）：a) InputBar 卡片去掉 onClick/改回不可点 ⇒ 本判据 + 单测红；
+#   b) dequeuePlan 不返回 records/tailPaths 或三层取回路径不调 restoredPendingAttachments ⇒ 本判据 + 单测红；
+#   c) openSentAttachment 对无 hub/失效附件不弹提示（点击无反应）或改回旧 when 分支无 EXPIRED 提示 ⇒ 本判据红；
+#   d) 去掉 enqueuePrompt 的 disposition==queued 登记 ⇒ 本判据 + 单测源码锚点红。
+ATT108="$REPO/app/src/main/java/dev/pi/hub/Attachments.kt"
+ATT_T108="$HUB_TESTS/AttachmentInteractionTest.kt"
+missing=""
+for needle108 in 'internal enum class AttachmentTapAction' 'internal fun attachmentTapAction(' \
+                  'internal fun pendingAttachmentTap(' 'internal fun messageAttachmentTap(' \
+                  'fun AttachmentCard(' 'val hubPath: String? = null' \
+                  'internal fun restoredPendingAttachments(' 'internal fun mergePendingAttachments(' \
+                  'internal fun attachPendingHubPaths('; do
+  grep -qF "$needle108" "$ATT108" || missing="$missing Attachments.kt 缺 $needle108"
+done
+TAP108=$(awk '/internal fun attachmentTapAction\(/{b=1} b{print} b && /^}$/{exit}' "$ATT108")
+for branch108 in 'isImage && !uri.isNullOrBlank() -> AttachmentTapAction.PREVIEW_IMAGE' \
+                  '!hubPath.isNullOrBlank() -> AttachmentTapAction.DOWNLOAD_SHEET' \
+                  '!uri.isNullOrBlank() -> AttachmentTapAction.OPEN_LOCAL' \
+                  'else -> AttachmentTapAction.EXPIRED'; do
+  grep -qF "$branch108" <<< "$TAP108" || missing="$missing attachmentTapAction 缺分支 $branch108"
+done
+CARD108=$(awk '/^fun AttachmentCard\(/{b=1} b{print} b && /^}$/{exit}' "$ATT108")
+grep -qF 'clickable { onClick() }' <<< "$CARD108" || missing="$missing AttachmentCard 卡片不可点（缺 clickable { onClick() }）"
+grep -qF 'if (onRemove != null)' <<< "$CARD108" || missing="$missing AttachmentCard 缺可移除分支"
+INPUT108=$(awk '/private fun InputBar\(/{b=1} b{print} /^internal fun generatingLabel\(/{exit}' "$UI_MAIN")
+if [ -z "$INPUT108" ]; then missing="$missing 抽不到 InputBar 函数体"; else
+  grep -qF 'AttachmentCard(' <<< "$INPUT108" || missing="$missing InputBar 附件卡片没走共享 AttachmentCard"
+  grep -qF 'onClick = { openPendingAttachment(att) }' <<< "$INPUT108" || missing="$missing 输入区附件卡片不可点（缺 onClick = openPendingAttachment）"
+  grep -qF 'onRemove = { onRemoveAttachment(att.id) }' <<< "$INPUT108" || missing="$missing 输入区附件卡片不可移除"
+  grep -qF 'pendingAttachmentTap(att)' <<< "$INPUT108" || missing="$missing 输入区附件点击没走统一去向判据 pendingAttachmentTap"
+  grep -qF 'FullScreenImage(' <<< "$INPUT108" || missing="$missing 输入区图片附件点击没走全屏查看器"
+  grep -qF 'onOpenFile = { vm.openFileSheet(it) }' "$UI_MAIN" || missing="$missing MainScreen 没给 InputBar 接文件下载面板（带 hub 路径附件）"
+fi
+MSG108=$(awk '/private fun MessageItem\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+if [ -z "$MSG108" ]; then missing="$missing 抽不到 MessageItem"; else
+  grep -qF 'messageAttachmentTap(att)' <<< "$MSG108" || missing="$missing MessageItem 附件点击没走统一去向判据 messageAttachmentTap"
+  grep -qF 'onOpenFile(FileRef(raw = path, path = path, name = att.name))' <<< "$MSG108" || missing="$missing 已发送文档附件没接下载/保存面板"
+  grep -qF 'AttachmentTapAction.EXPIRED ->' <<< "$MSG108" || missing="$missing 失效附件点击没有明确提示分支（会点击无反应）"
+  grep -qF '附件已失效，无法打开' <<< "$MSG108" || missing="$missing 失效附件提示文案缺失"
+  grep -qF 'attachments = msg.attachments,' <<< "$MSG108" || missing="$missing 内联编辑框没把原消息附件带进同一卡片口径"
+  grep -qF 'attachments = tail.userMsg.attachments,' <<< "$MSG108" || missing="$missing 回滚编辑对话框没把原消息附件带进同一卡片口径"
+fi
+EDITBOX108=$(awk '/private fun MessageEditBox\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+grep -qF 'AttachmentCard(' <<< "$EDITBOX108" || missing="$missing MessageEditBox 没复用 AttachmentCard"
+grep -qF 'onRemove = { kept = kept - att }' <<< "$EDITBOX108" || missing="$missing MessageEditBox 附件不可移除"
+grep -qF 'onSubmit(value, kept)' <<< "$EDITBOX108" || missing="$missing MessageEditBox 提交没带上保留的附件"
+ROLLBACK108=$(awk '/private fun RollbackEditDialog\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+grep -qF 'AttachmentCard(' <<< "$ROLLBACK108" || missing="$missing RollbackEditDialog 没复用 AttachmentCard"
+grep -qF 'onSubmit(value, kept)' <<< "$ROLLBACK108" || missing="$missing RollbackEditDialog 提交没带上保留的附件"
+for needle108 in 'fun recordQueuedAttachments(' 'fun queuedAttachmentSnapshot(' 'fun dropQueuedAttachments(' \
+                  'fun removedQueueTexts(' 'fun restoredQueuedAttachments('; do
+  grep -qF "$needle108" "$QO" || missing="$missing QueueOps.kt 缺 $needle108"
+done
+DQP108=$(awk 'index($0,"fun dequeuePlan("){b=1} b{print} b && /^}$/{exit}' "$QO")
+grep -qF 'records: List<QueuedAttachmentRecord> = emptyList()' <<< "$DQP108" || missing="$missing dequeuePlan 没接附件登记 records（R12-1）"
+grep -qF 'tailPaths = tailPaths,' <<< "$DQP108" || missing="$missing dequeuePlan 没返回尾注路径 tailPaths"
+grep -qF 'attachments = attachments,' <<< "$DQP108" || missing="$missing dequeuePlan 没返回登记附件 attachments"
+gen108=$(vm_fn_body enqueuePrompt)
+[ -n "$gen108" ] || missing="$missing 抽不到 ViewModel.enqueuePrompt"
+grep -qF 'recordQueuedAttachments(queuedAttachments, id, composed.text' <<< "$gen108" || missing="$missing enqueuePrompt 没登记排队附件"
+grep -qF 'optString("disposition") == "queued"' <<< "$gen108" || missing="$missing enqueuePrompt 没按 disposition==queued 登记（对齐 web）"
+grep -qF 'restorePendingAttachments(atts)' <<< "$gen108" || missing="$missing enqueuePrompt 失败没把附件还回输入区"
+for fn108 in queueEdit queueEditAll abort; do
+  b108=$(vm_fn_body "$fn108")
+  [ -n "$b108" ] || missing="$missing 抽不到 ViewModel.$fn108"
+  grep -qF 'restoredPendingAttachments(plan)' <<< "$b108" || missing="$missing ViewModel.$fn108 取回没把附件登记回输入区"
+  grep -qF 'dropQueuedAttachments(queuedAttachments, id' <<< "$b108" || missing="$missing ViewModel.$fn108 没消费附件登记"
+done
+rm108=$(vm_fn_body queueRemove)
+grep -qF 'dropQueuedAttachments(queuedAttachments, id' <<< "$rm108" || missing="$missing ViewModel.queueRemove 没消费附件登记"
+APPLY108=$(awk '/private fun applyEvent\(session: SseSession, e: JSONObject\)/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+grep -qF 'queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed)' <<< "$APPLY108" || missing="$missing applyEvent 的 queue 帧没消费消失项的附件登记"
+EDIT108=$(vm_fn_body editAndResend)
+grep -qF 'attachments: List<MessageAttachment> = emptyList()' <<< "$EDIT108" || missing="$missing editAndResend 没接回滚编辑保留的附件"
+grep -qF 'send(typed)' <<< "$EDIT108" || missing="$missing editAndResend 丢了 send(typed)（#97 口径破坏）"
+if [ -f "$ATT_T108" ]; then
+  n_att108=$(grep -c '@Test' "$ATT_T108")
+  [ "${n_att108:-0}" -ge 9 ] || missing="$missing AttachmentInteractionTest @Test=$n_att108<9"
+  for t108 in '卡片点击去向真值表：图片预览、文档下载面板、本地打开、已失效' \
+               '已发送附件沿用同一去向判据' \
+               '排队附件登记：没有附件不占位，按会话隔离' \
+               '排队附件登记按同文本 FIFO 消费，快照副本与源表隔离' \
+               '队列帧前后差异按出现次数给出被撤文本' \
+               'dequeuePlan 带回登记附件与尾注路径，文本口径不变' \
+               'restoredQueuedAttachments 去重：登记文档与尾注同路径不堆两张，尾注补漏' \
+               '源码锚点：enqueuePrompt 登记、三条取回路径回填、queue 帧与撤回消费登记' \
+               '源码锚点：输入区卡片可点可移除，已发送与编辑框共用同一去向判据'; do
+    grep -qF "$t108" "$ATT_T108" || missing="$missing AttachmentInteractionTest 缺「$t108」用例"
+  done
+else
+  missing="$missing 缺单测 AttachmentInteractionTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#108 dispatch-r13 A-ATT：附件输入区/撤回编辑/已发送附件点击交互统一（AttachmentCard 可点可移除 + 去向纯函数 attachmentTapAction；队列附件登记 record/snapshot/FIFO drop/dequeuePlan 带回 + 三条取回路径回填 + enqueuePrompt 按 disposition:queued 登记；已发送附件含历史尾注走查看器/下载面板/明确失效提示；AttachmentInteractionTest 9 条在册）"
+else
+  fail "#108 附件交互统一缺:$missing"
+fi
+
+# ---------- #109 dispatch-r13 lane A-LIVE：U4 安卓侧 — 全局事件流 `GET /v1/events`（不依赖 peek.follow / 当前会话） ----------
+#   口径（PLAN dispatch-r13 §1.2 + LANE-S-LIVE.md §5）：服务端新增契约端点 `global-events`（`GET /v1/events`），
+#   连接即发 `live` 边界 + `live_sessions` 快照，随后只推 `session_live/live_sessions/session_added/session_deleted`
+#   （无 since/seq/回放）。安卓侧：
+#   ① Api.kt `globalEvents` 走 `ProtocolPaths.path("global-events")` + 复用共用读循环 readSseStream
+#      （认证/callTimeout=0/SseStreamParser 边界同口径），Api 内不得出现 `/v1/events` 路径字面量；
+#   ② ViewModel `startGlobalSse` 在 connect 起流（不依赖 peek.follow / currentId，不喊当前会话 SSE），
+#      切主机（selectHost）/换地址（applyEffectiveAddress）/删光主机/退后台/onCleared 断开，回前台重起；
+#      `applyGlobalEvent` 只分四类全局帧（`globalFrameKind`），不碰 messages（不串会话消息）；
+#   ③ LiveFrame.kt `globalFrameKind` 真值表 + `applyLiveStatusFrameToState`（无当前会话也落行/更新活跃清单）
+#      + GlobalLiveSseTest 单测（含 SSE 握手/源码锚点）在册；ProtocolPathsTest 含 `global-events`（78→79）。
+#   阴性控制（实测见 .pi/plans/dispatch-r13/LANE-A-LIVE.md）：
+#     a) 改回仅 peek.follow 建流（connect 不调 startGlobalSse）⇒ #109 + GlobalLiveSseTest 必红；
+#     b) Api 去掉 `globalEvents` / 不走 `ProtocolPaths.path("global-events")` ⇒ #109 必红；
+#     c) `globalFrameKind` 把 `text_delta` 也归成 LIVE（串会话消息）⇒ 本判据 + GlobalLiveSseTest 必红。
+missing=""
+API109="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+LF109="$REPO/app/src/main/java/dev/pi/hub/LiveFrame.kt"
+GLSSE_T109="$HUB_TESTS/GlobalLiveSseTest.kt"
+PROT_T109="$HUB_TESTS/ProtocolPathsTest.kt"
+GE109=$(awk '/suspend fun globalEvents\(/{b=1} b{print} b && /^    }$/{exit}' "$API109")
+# globalEvents 是表达式体（= readSseStream(...)），抽到下一个私有函数 / 类尾
+[ -n "$GE109" ] || GE109=$(awk '/suspend fun globalEvents\(/{b=1} b{print} b && /private suspend fun readSseStream\(/{exit}' "$API109")
+if [ -z "$GE109" ]; then
+  missing="$missing Api.kt 缺 globalEvents（全局事件流没入口）"
+else
+  grep -qF 'ProtocolPaths.path("global-events")' <<< "$GE109" || missing="$missing globalEvents 没走 ProtocolPaths.path(\"global-events\")"
+  grep -qF 'readSseStream(' <<< "$GE109" || missing="$missing globalEvents 没复用共用 SSE 读循环"
+  grep -qF 'firstConnect = true' <<< "$GE109" || missing="$missing globalEvents 没按连接即边界（firstConnect=true）"
+fi
+grep -qF '"/v1/events"' "$API109" && missing="$missing Api.kt 仍有 /v1/events 路径字面量（应走契约生成物）"
+READ109=$(awk '/private suspend fun readSseStream\(/{b=1} b{print} b && /^    }$/{exit}' "$API109")
+[ -n "$READ109" ] || missing="$missing Api.kt 缺共用读循环 readSseStream"
+grep -qF 'SseStreamParser(firstConnect)' <<< "$READ109" || missing="$missing readSseStream 没用同一个 SseStreamParser 边界解析器"
+grep -qF 'callTimeout(0, TimeUnit.MILLISECONDS)' <<< "$READ109" || missing="$missing readSseStream 弄丢了 callTimeout(0)（#44 口径）"
+CONN109=$(vm_fn_body connect)
+grep -qF 'startGlobalSse()' <<< "$CONN109" || missing="$missing connect 没起全局事件流（U4：无会话时收不到全局帧）"
+START109=$(vm_fn_body startGlobalSse)
+if [ -z "$START109" ]; then
+  missing="$missing 抽不到 ViewModel.startGlobalSse"
+else
+  grep -qF 'apiNow.globalEvents(' <<< "$START109" || missing="$missing startGlobalSse 没调 apiNow.globalEvents"
+  grep -qF 'applyGlobalEvent(obj)' <<< "$START109" || missing="$missing startGlobalSse 没把帧交给 applyGlobalEvent"
+  grep -qF 'sseBackoffMs(fails)' <<< "$START109" || missing="$missing startGlobalSse 断了没退避重连"
+  grep -qF 'shouldGiveUp(code)' <<< "$START109" || missing="$missing startGlobalSse 旧服务端 404 没静默停订"
+  grep -qF 'peek' <<< "$START109" && missing="$missing startGlobalSse 又依赖 peek.follow（U4 根因）"
+  grep -qF 'currentId' <<< "$START109" && missing="$missing startGlobalSse 又依赖当前会话（U4 根因）"
+fi
+[ -n "$(vm_fn_body stopGlobalSse)" ] || missing="$missing ViewModel 缺 stopGlobalSse"
+APPLYGL=$(vm_fn_body applyGlobalEvent)
+if [ -z "$APPLYGL" ]; then
+  missing="$missing 抽不到 ViewModel.applyGlobalEvent"
+else
+  for k109 in 'GlobalFrameKind.LIVE' 'GlobalFrameKind.SNAPSHOT' 'GlobalFrameKind.ADDED' 'GlobalFrameKind.DELETED'; do
+    grep -qF "$k109" <<< "$APPLYGL" || missing="$missing applyGlobalEvent 缺 $k109 分流"
+  done
+  grep -qF 'messages' <<< "$APPLYGL" && missing="$missing applyGlobalEvent 碰了 messages（全局流会串会话消息）"
+fi
+for pair109 in 'selectHost:stopGlobalSse()' 'deleteHost:stopGlobalSse()' 'applyEffectiveAddress:stopGlobalSse()' \
+                'setAppResumed:startGlobalSse()' 'setAppResumed:stopGlobalSse()'; do
+  fn109=${pair109%%:*}; want109=${pair109#*:}
+  body109=$(vm_fn_body "$fn109")
+  grep -qF "$want109" <<< "$body109" || missing="$missing $fn109 没调 $want109（全局流生命周期/切主机断开重连）"
+done
+ONCLEARED109=$(awk '/override fun onCleared\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+grep -qF 'stopGlobalSse()' <<< "$ONCLEARED109" || missing="$missing onCleared 没调 stopGlobalSse()（进程回收要断全局流）"
+for needle109 in 'internal enum class GlobalFrameKind' 'internal fun globalFrameKind(type: String?): GlobalFrameKind' \
+                  'internal fun applyLiveStatusFrameToState(st: UiState, raw: String): UiState'; do
+  grep -qF "$needle109" "$LF109" "$VM" 2>/dev/null || grep -rqF "$needle109" "$HUB_SRC" || missing="$missing 缺纯函数 $needle109"
+done
+if [ -f "$GLSSE_T109" ]; then
+  n_gl109=$(grep -c '@Test' "$GLSSE_T109")
+  [ "${n_gl109:-0}" -ge 5 ] || missing="$missing GlobalLiveSseTest @Test=$n_gl109<5"
+  for t109 in '全局流只认四类全局帧，会话增量与未知帧一律忽略' \
+               '没有当前会话时 live_sessions 快照也更新活跃清单与组头蓝转圈' \
+               'session_live 增量在无当前会话时同样落行，live false 从活跃清单删行' \
+               '全局流握手：live 注释与边界帧之后的无 id 帧照常交付' \
+               '源码锚点：Api 走契约 id 且不留路径字面量' \
+               '源码锚点：connect 起全局流，不依赖 peek follow；切主机与退出断开'; do
+    grep -qF "$t109" "$GLSSE_T109" || missing="$missing GlobalLiveSseTest 缺「$t109」用例"
+  done
+else
+  missing="$missing 缺单测 GlobalLiveSseTest.kt"
+fi
+grep -qF '"global-events"' "$PROT_T109" || missing="$missing ProtocolPathsTest 端点 id 列表没补 global-events（78→79）"
+grep -qF '79 条' "$PROT_T109" || missing="$missing ProtocolPathsTest 端点计数注释没更新为 79 条"
+if [ -z "$missing" ]; then
+  pass "#109 dispatch-r13 A-LIVE：全局事件流 GET /v1/events（契约 id global-events）——Api.globalEvents 走 ProtocolPaths + 复用 readSseStream（认证/callTimeout=0/边界解析同口径，无路径字面量）+ ViewModel.startGlobalSse 在 connect 起流（不依赖 peek.follow/currentId，心跳判死/退避重连/404 静默）+ 切主机/换地址/删光主机/退后台/onCleared 断开、回前台重起 + applyGlobalEvent 只分四类全局帧不碰 messages + LiveFrame globalFrameKind + applyLiveStatusFrameToState（无当前会话也落行/liveCount/组头蓝转圈）+ GlobalLiveSseTest 6 条 + ProtocolPathsTest 78→79 在册"
+else
+  fail "#109 全局事件流（U4 安卓侧）缺:$missing"
+fi
+
+# ---------- #110 dispatch-r14 lane A-PROCESS：U1 历史 blocks 保序 + U3 组级自动展开闩锁 ----------
+#   U1（RESEARCH.md §1）：parseHistoryMessages 历史 assistant 消息按服务端保序 `blocks` 输出（text/thinking
+#   合进 assistant、toolCall 各自成 tool 行）；无 blocks 的旧形状按「先 assistant(text/thinking)，再 toolCalls」
+#   顺序（先 tool 后 assistant 会把正文后的 tool 折进旧过程组 grp:0）。纯函数 historyAssistantRows /
+#   legacyHistoryBlocks 承接顺序口径（JVM 可测）+ HistoryBlocksTest 6 条（含旧顺序必红阴控 + 源码变异锚点）。
+#   U3（RESEARCH.md §2）：Ui.kt autoExpandedTurns（轮级闩锁）删除 → autoShownGroups 按 group.key 组级闩锁
+#   （每段自动展开一次，用户手动覆盖 override 优先；收起本轮/foldedAll 仍压住）；ProcessExpand.planAutoExpand
+#   纯函数 + ProcessGroupTest U3 用例 + ProcessExpandTest 真值表 + ProcessFoldTest 阴控 4 在册。
+#   阴性控制：a) 把 autoShownGroups 改回按 turnKey/加回 autoExpandedTurns/丢掉 override ⇒ 本条 + ProcessFoldTest 红；
+#   b) parseHistoryMessages 不读 blocks 或退回旧顺序 ⇒ 本条 + HistoryBlocksTest 红。
+missing=""
+API110="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+PE110="$REPO/app/src/main/java/dev/pi/hub/ProcessExpand.kt"
+HBT110="$HUB_TESTS/HistoryBlocksTest.kt"
+PGT110="$HUB_TESTS/ProcessGroupTest.kt"
+PET110="$HUB_TESTS/ProcessExpandTest.kt"
+PFT110="$HUB_TESTS/ProcessFoldTest.kt"
+PH110=$(awk '/^internal fun parseHistoryMessages\(/{b=1} b{print}' "$API110")
+if [ -z "$PH110" ]; then
+  missing="$missing 抽不到 Api.kt#parseHistoryMessages"
+else
+  for tok110 in 'optJSONArray("blocks")' 'historyAssistantRows(' 'legacyHistoryBlocks(' \
+                'val (rows, nextKey) = historyAssistantRows(key, blocks, template)'; do
+    grep -qF "$tok110" <<< "$PH110" || missing="$missing parseHistoryMessages 缺 $tok110"
+  done
+  I_BLOCKS110=$(grep -n -F 'optJSONArray("blocks")' <<< "$PH110" | head -1 | cut -d: -f1)
+  I_LEGACY110=$(grep -n -F 'legacyHistoryBlocks(' <<< "$PH110" | head -1 | cut -d: -f1)
+  I_ROWS110=$(grep -n -F 'historyAssistantRows(' <<< "$PH110" | head -1 | cut -d: -f1)
+  if [ -n "$I_BLOCKS110" ] && [ -n "$I_LEGACY110" ] && [ -n "$I_ROWS110" ]; then
+    [ "$I_BLOCKS110" -lt "$I_LEGACY110" ] && [ "$I_LEGACY110" -lt "$I_ROWS110" ] ||
+      missing="$missing parseHistoryMessages 接线顺序不是 blocks→legacy→historyAssistantRows（U1 保序）"
+  else
+    missing="$missing parseHistoryMessages 保序接线行号抽不到"
+  fi
+fi
+for fn110 in 'internal fun historyAssistantRows(' 'internal fun legacyHistoryBlocks('; do
+  grep -qF "$fn110" "$API110" || missing="$missing Api.kt 缺 $fn110"
+done
+if [ -f "$HBT110" ]; then
+  n_hbt110=$(grep -c '@Test' "$HBT110")
+  [ "${n_hbt110:-0}" -ge 6 ] || missing="$missing HistoryBlocksTest @Test=$n_hbt110<6"
+  for t110 in 'blocks 保序：正文后的 toolCall 排在 assistant 之后（不折回旧过程组）' \
+               'blocks 多段：toolCall 切断 assistant，后段思考与正文独立成条' \
+               '无 blocks 旧形状：先 assistant(text thinking) 再 toolCalls' \
+               '阴性控制_旧顺序 tool 在前时展示层判据必红' \
+               '源码锚点：parseHistoryMessages 读 blocks 保序并在缺省时走 legacy 顺序'; do
+    grep -qF "$t110" "$HBT110" || missing="$missing HistoryBlocksTest 缺「$t110」用例"
+  done
+else
+  missing="$missing 缺单测 HistoryBlocksTest.kt"
+fi
+# U3：组级自动展开闩锁 + 用户手动优先
+if [ -f "$PE110" ]; then
+  grep -qF 'internal fun planAutoExpand(' "$PE110" || missing="$missing ProcessExpand.kt 缺纯函数 planAutoExpand"
+  grep -qF 'override == null && shouldAutoExpand(' "$PE110" || missing="$missing planAutoExpand 丢掉用户手动优先（override == null 前置）"
+else
+  missing="$missing 缺 ProcessExpand.kt"
+fi
+if [ -z "$ML_BODY89" ]; then
+  missing="$missing 抽不到 MessageList 函数体（U3 自动展开闩锁）"
+else
+  grep -qF 'autoShownGroups' <<< "$ML_BODY89" || missing="$missing MessageList 缺 autoShownGroups（组级自动展开闩锁）"
+  grep -qF 'autoShownGroups[groupKey] == true' <<< "$ML_BODY89" || missing="$missing autoExpandedOnce 没按 group.key 读 autoShownGroups"
+  grep -qF 'autoShownGroups[groupKey] = true' <<< "$ML_BODY89" || missing="$missing autoExpandedOnce 没按 group.key 记 autoShownGroups"
+  grep -qF 'override = expandedGroups[groupKey],' <<< "$ML_BODY89" || missing="$missing autoExpandedOnce 没传用户覆盖 override（用户手动优先）"
+  grep -qF 'planAutoExpand(' <<< "$ML_BODY89" || missing="$missing autoExpandedOnce 没走 planAutoExpand"
+  grep -qF 'autoExpandedTurns' <<< "$ML_BODY89" && missing="$missing MessageList 仍残留轮级 autoExpandedTurns 闩锁"
+fi
+[ "$(grep -cF 'autoExpandedTurns' "$UI_MAIN")" -eq 0 ] ||
+  missing="$missing Ui.kt 仍残留 autoExpandedTurns（轮级闩锁应改为按 group.key 的 autoShownGroups）"
+for t110 in 'U3：同轮两段过程组 key 独立，组级自动展开每段一次（不共用轮级闩锁）'; do
+  grep -qF "$t110" "$PGT110" 2>/dev/null || missing="$missing ProcessGroupTest 缺「$t110」用例"
+done
+grep -qF '组级自动展开：每段一次、用户手动覆盖优先、收起本轮与 foldedAll 压住' "$PET110" 2>/dev/null ||
+  missing="$missing ProcessExpandTest 缺组级自动展开真值表用例"
+grep -qF '阴性控制_自动展开退回轮级闩锁或丢掉用户优先必红' "$PFT110" 2>/dev/null ||
+  missing="$missing ProcessFoldTest 缺 U3 阴性控制用例"
+if [ -z "$missing" ]; then
+  pass "#110 dispatch-r14 A-PROCESS U1/U3：parseHistoryMessages 历史 assistant 按 blocks 保序（无 blocks 先 assistant 后 toolCalls；historyAssistantRows/legacyHistoryBlocks 纯函数 + HistoryBlocksTest 6 条含旧顺序阴控）+ Ui.kt autoExpandedTurns 轮级闩锁→autoShownGroups 组级闩锁（每段一次、override 手动优先、planAutoExpand 纯函数、ProcessGroupTest/ProcessExpandTest/ProcessFoldTest 阴控在册）"
+else
+  fail "#110 安卓过程组 U1/U3 对齐缺:$missing"
 fi
 
 rm -f "$UI_ALL"

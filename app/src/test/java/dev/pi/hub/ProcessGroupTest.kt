@@ -1,6 +1,7 @@
 package dev.pi.hub
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -312,5 +313,45 @@ class ProcessGroupTest {
         // 轮内序号不会溢出到下一轮（1024 = 低价 10 bit 的上界）
         assertTrue(processGroupKey(7L, 1023) != nextTurn)
         assertEquals(-((7L shl 10) + 1023), processGroupKey(7L, 1023))
+    }
+
+    // ---------- dispatch-r14 A-PROCESS U3：组级自动展开闩锁（按 group.key，每段一次） ----------
+
+    @Test
+    fun `U3：同轮两段过程组 key 独立，组级自动展开每段一次（不共用轮级闩锁）`() {
+        val u = msg("user", "干两段活")
+        val a = msg("assistant", "中间汇报", reasoning = "第一段想")
+        val call = msg("tool", toolName = "bash", toolDone = true)
+
+        // 第一帧：首段是尾部组（active=true）
+        val first = process(buildDisplayItems(listOf(u, a), streaming = true))
+        assertEquals(1, first.size)
+        assertTrue(first[0].active)
+        // 第二帧：正文之后追加工具（同轮第二段），两段各有独立组 key、互不相撞
+        val second = process(buildDisplayItems(listOf(u, a, call), streaming = true))
+        assertEquals(listOf(processGroupKey(u.key, 0), processGroupKey(u.key, 1)), second.map { it.key })
+        assertFalse(second[0].active)
+        assertTrue(second[1].active)
+
+        // 组级闩锁：每段自动展开一次（旧轮级闩锁会在首段记过之后拒绝第二段）
+        val shown = mutableSetOf<Long>()
+        val overrides = mutableMapOf<Long, Boolean>()
+        fun autoExpand(group: ProcessGroup): Boolean {
+            val ok = planAutoExpand(
+                override = overrides[group.key],
+                autoShown = group.key in shown,
+                turnCollapsed = false,
+                active = group.active,
+            )
+            if (ok) {
+                shown += group.key
+                overrides[group.key] = true
+            }
+            return ok
+        }
+        assertTrue("首段应自动展开", autoExpand(first[0]))
+        assertFalse("首段已展开过不重复", autoExpand(second[0]))
+        assertTrue("第二段应各自获得一次自动展开（组级闩锁）", autoExpand(second[1]))
+        assertEquals(setOf(processGroupKey(u.key, 0), processGroupKey(u.key, 1)), shown)
     }
 }

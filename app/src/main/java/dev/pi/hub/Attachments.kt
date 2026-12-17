@@ -10,12 +10,21 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -24,7 +33,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -37,7 +49,106 @@ data class PendingAttachment(
     val name: String,
     val isImage: Boolean,
     val size: Long,
+    /** 文档上传后的 hub 路径（撤回编辑/回滚编辑重挂时复用，避免重新上传；空 = 本地新选）。 */
+    val hubPath: String? = null,
 )
+
+/* ---------- dispatch-r13 A-ATT：附件卡片点击去向（输入区 / 已发送 / 编辑框共用口径） ---------- */
+
+/** 点一张附件卡片的去向：页内看图片 / 走文件下载面板 / 系统打开本地文件 / 已失效提示（绝不无反应）。 */
+internal enum class AttachmentTapAction { PREVIEW_IMAGE, DOWNLOAD_SHEET, OPEN_LOCAL, EXPIRED }
+
+/**
+ * 卡片点击去向的唯一判据（纯函数，单测 [AttachmentInteractionTest] 钉住全部真值表）：
+ * 图片有本地 uri ⇒ 全屏预览；有 hub 路径 ⇒ 下载/保存面板；本地 uri ⇒ 用其他应用打开/预览；都没有 ⇒ 明确提示已失效。
+ */
+internal fun attachmentTapAction(isImage: Boolean, uri: String?, hubPath: String?): AttachmentTapAction = when {
+    isImage && !uri.isNullOrBlank() -> AttachmentTapAction.PREVIEW_IMAGE
+    !hubPath.isNullOrBlank() -> AttachmentTapAction.DOWNLOAD_SHEET
+    !uri.isNullOrBlank() -> AttachmentTapAction.OPEN_LOCAL
+    else -> AttachmentTapAction.EXPIRED
+}
+
+internal fun pendingAttachmentTap(att: PendingAttachment): AttachmentTapAction =
+    attachmentTapAction(att.isImage, att.uri.toString(), att.hubPath)
+
+internal fun messageAttachmentTap(att: MessageAttachment): AttachmentTapAction =
+    attachmentTapAction(att.isImage, att.uri, att.hubPath)
+
+/* ---------- dispatch-r13 A-ATT：队列取回/回滚编辑的附件重挂（R12-1 补齐） ---------- */
+
+internal fun PendingAttachment.toQueuedEntry(): QueuedAttachmentEntry =
+    QueuedAttachmentEntry(id, uri.toString(), name, isImage, size, hubPath)
+
+internal fun QueuedAttachmentEntry.toPendingAttachment(): PendingAttachment =
+    PendingAttachment(
+        id = id,
+        uri = uri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) } ?: Uri.EMPTY,
+        name = name,
+        isImage = isImage && uri.isNotBlank(),
+        size = size,
+        hubPath = hubPath?.takeIf { it.isNotBlank() },
+    )
+
+/** 已发送消息的附件 → 可重挂的待发件；没有 uri 也没有 hub 路径的旧附件无法重发，返回 null 跳过。 */
+internal fun messageAttachmentToPending(att: MessageAttachment, id: Long): PendingAttachment? {
+    val uriText = att.uri?.takeIf { it.isNotBlank() }
+    val hub = att.hubPath?.takeIf { it.isNotBlank() }
+    if (uriText == null && hub == null) return null
+    return PendingAttachment(
+        id = id,
+        uri = uriText?.let { Uri.parse(it) } ?: Uri.EMPTY,
+        name = att.name,
+        isImage = att.isImage && uriText != null,
+        size = att.size,
+        hubPath = hub,
+    )
+}
+
+internal fun pendingAttachmentsOf(attachments: List<MessageAttachment>): List<PendingAttachment> {
+    val base = System.currentTimeMillis() % 100000
+    return attachments.mapIndexedNotNull { index, att ->
+        messageAttachmentToPending(att, id = base + index + 1)
+    }
+}
+
+/** 取回计划里登记/尾注的附件 → 输入区待发件（id 从 [idBase] 起递增，避免与现有附件撞号）。 */
+internal fun restoredPendingAttachments(
+    plan: DequeuePlan,
+    idBase: Long = System.currentTimeMillis() % 100000,
+): List<PendingAttachment> =
+    restoredQueuedAttachments(plan).mapIndexed { index, entry ->
+        entry.copy(id = idBase + index + 1).toPendingAttachment()
+    }
+
+/** 合并回填附件：restored 排在当前附件之前，同 hub 路径/同本地 uri 的不重复堆两张。 */
+internal fun mergePendingAttachments(
+    current: List<PendingAttachment>,
+    restored: List<PendingAttachment>,
+): List<PendingAttachment> {
+    if (restored.isEmpty()) return current
+    fun keyOf(att: PendingAttachment): String =
+        att.hubPath?.takeIf { it.isNotBlank() }?.let { "p:$it" } ?: "u:${att.uri}:${att.name}:${att.isImage}"
+    val seen = current.map(::keyOf).toMutableSet()
+    val extra = restored.filter { seen.add(keyOf(it)) }
+    return extra + current
+}
+
+/** 把文档上传后的 hub 路径按顺序插回附件（非图片逐条对应 `paths`；已有 hubPath 的原样保留）。 */
+internal fun attachPendingHubPaths(
+    atts: List<PendingAttachment>,
+    paths: List<String>,
+): List<PendingAttachment> {
+    if (paths.isEmpty()) return atts
+    var docIndex = 0
+    return atts.map { att ->
+        if (att.isImage) att else {
+            val hub = paths.getOrNull(docIndex)?.takeIf { it.isNotBlank() } ?: att.hubPath
+            docIndex++
+            if (hub.isNullOrBlank() || hub == att.hubPath) att else att.copy(hubPath = hub)
+        }
+    }
+}
 
 /**
  * 附件配额：一次最多 5 个附件、其中图片最多 4 张、文档单文件 ≤32 MB。
@@ -205,6 +316,72 @@ suspend fun loadThumbnail(context: Context, uri: Uri, px: Int = 180): Bitmap? = 
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
     }.getOrNull()
+}
+
+/**
+ * 输入区 / 编辑框共用的附件卡片：缩略图（图片）或文件图标 + 文件名 + 可选移除键，整卡片可点。
+ * 维持旧版输入区卡片形态（圆角块 + 名字 + 移除），但补上点击预览/下载入口。
+ */
+@Composable
+fun AttachmentCard(
+    name: String,
+    uri: String?,
+    isImage: Boolean,
+    onClick: () -> Unit,
+    onRemove: (() -> Unit)? = null,
+    thumbSize: Int = 40,
+) {
+    val context = LocalContext.current
+    val colors = LocalPiColors.current
+    val bitmap by produceState<Bitmap?>(initialValue = null, uri, isImage) {
+        value = if (isImage && !uri.isNullOrBlank()) {
+            loadThumbnail(context, Uri.parse(uri), px = maxOf(180, thumbSize * 3))
+        } else null
+    }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceVariant)
+            .clickable { onClick() }
+            .padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(thumbSize.dp).clip(RoundedCornerShape(10.dp)).background(androidx.compose.ui.graphics.Color(0xFFEDEFF3)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val bmp = bitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(thumbSize.dp),
+                )
+            } else {
+                Icon(
+                    Icons.Outlined.Description,
+                    contentDescription = name,
+                    modifier = Modifier.size(22.dp),
+                    tint = androidx.compose.ui.graphics.Color(0xFF6B7280),
+                )
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(
+            name,
+            fontSize = 11.sp,
+            color = colors.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 96.dp),
+        )
+        if (onRemove != null) {
+            IconButton(onClick = onRemove, modifier = Modifier.size(22.dp)) {
+                Icon(Icons.Outlined.Close, contentDescription = "移除", tint = colors.secondary, modifier = Modifier.size(13.dp))
+            }
+        }
+    }
 }
 
 @Composable

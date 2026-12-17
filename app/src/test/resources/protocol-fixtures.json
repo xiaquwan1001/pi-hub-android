@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "c22fbb68429f1aca9d4956399b8ba4d0132884cc1d7246eab4749940438d05a1",
+  "sha256": "7ecce891ec9e982e1eb885648dff44aea0a8207890f97902533220eda3fe8ba5",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -1064,7 +1064,9 @@
             "isStreaming": true,
             "isCompacting": false,
             "updatedAt": "2026-12-16T10:00:00.000Z",
-            "parked": true
+            "parked": false,
+            "liveness": "active",
+            "inactive": false
           }
         ]
       }
@@ -1202,7 +1204,9 @@
         "isCompacting": false,
         "updatedAt": "2026-12-16T10:00:00.000Z",
         "ts": 1797410000000,
-        "parked": true
+        "parked": false,
+        "liveness": "active",
+        "inactive": false
       }
     },
     {

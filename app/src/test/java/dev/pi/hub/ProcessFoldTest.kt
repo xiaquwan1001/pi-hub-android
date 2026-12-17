@@ -9,7 +9,7 @@ import org.junit.Test
 /**
  * protocol-ui-unify-r1 C-U1（意图 I-4）：`ProcessFold.kt` 纯函数真值表 + 两条阴性控制（变异断言）。
  *
- * 真值表覆盖：`foldedAll` 最高优先级（压过 autoExpandedTurns / 单组 expandedGroups）、自动展开被压、
+ * 真值表覆盖：`foldedAll` 最高优先级（压过 autoShownGroups / 单组 expandedGroups）、自动展开被压、
  * 流式新组继承折叠、切换后标签/状态、坏 prefs 值回落。
  * 阴性控制以**源码变异断言**体现：把关键优先级/接线删掉时对应的判定谓词必红（不依赖真机/真 Compose）。
  */
@@ -179,9 +179,12 @@ class ProcessFoldTest {
         val topBar = blockOf(uiSource, "private fun ChatTopBar(")
         val applyBody = blockOf(uiSource, "fun applyProcessFold(")
         val listBody = blockOf(uiSource, "private fun MessageList(")
-        return topBar.contains("// intent:I-4") &&
-            topBar.contains("processFoldLabel(processFolded)") &&
-            topBar.contains("onToggleProcessFold()") &&
+        // dispatch-r14：顶栏固定入口（⋯ / processFoldLabel / onToggleProcessFold）已移除；本轮收起只走 I-5 浮动 pill。
+        return !topBar.contains("MoreVert") &&
+            !topBar.contains("DropdownMenu(") &&
+            !topBar.contains("processFoldLabel(") &&
+            !topBar.contains("onToggleProcessFold") &&
+            !uiSource.contains("onToggleProcessFold = { vm.toggleProcessFold() }") &&
             applyBody.contains("expandJob.value?.cancel()") &&
             applyBody.contains("processFoldOpenStates(") &&
             applyBody.contains("listState.scrollToItem(restore.index, restore.offsetPx)") &&
@@ -192,11 +195,14 @@ class ProcessFoldTest {
     @Test
     fun `阴性控制_删掉顶栏文案或回锚接线必红`() {
         val source = mainSource("Ui.kt")
-        assertTrue("Ui.kt 的 I-4 菜单/回锚接线应齐全", foldAllWiringPresent(source))
+        assertTrue("Ui.kt 顶栏已移除 I-4 固定入口且内部回锚接线仍完整", foldAllWiringPresent(source))
 
-        // 变异 a：顶栏菜单项不再走 processFoldLabel(processFolded)（写死文案）⇒ 必红。
-        val mutatedLabel = source.replace("processFoldLabel(processFolded)", "\"收起全部过程\"")
-        assertFalse("菜单文案不走纯函数时谓词应失败", foldAllWiringPresent(mutatedLabel))
+        // 变异 a：顶栏重新加回 ⋯ 菜单/收起全部过程入口 ⇒ 必红（用户要求固定键不回来）。
+        val mutatedMenu = source.replace(
+            "Icon(Icons.Outlined.Add, contentDescription = \"新对话\", tint = c.onBackground)",
+            "Icon(Icons.Outlined.Add, contentDescription = \"新对话\", tint = c.onBackground)\n            Icon(Icons.Outlined.MoreVert, contentDescription = \"更多\", tint = c.onBackground)",
+        )
+        assertFalse("顶栏重新出现 ⋯ 入口时谓词应失败", foldAllWiringPresent(mutatedMenu))
         // 变异 b：applyProcessFold 不做一次性回锚（去掉 scrollToItem）⇒ 必红（R4：落点交给列表自己决定）。
         val mutatedAnchor = source.replace(
             "runCatching { listState.scrollToItem(restore.index, restore.offsetPx) }",
@@ -228,5 +234,42 @@ class ProcessFoldTest {
             "processFoldTick = it.processFoldTick",
         )
         assertFalse("不递增 tick 时谓词应失败", foldAllStateWiringPresent(mutatedTick))
+    }
+
+    // ---------- ⑩ 阴性控制 4：自动展开退回轮级闩锁或丢掉用户优先必红（dispatch-r14 A-PROCESS U3） ----------
+
+    private fun groupAutoShowWiringPresent(uiSource: String): Boolean {
+        val listBody = blockOf(uiSource, "private fun MessageList(")
+        return listBody.contains("autoShownGroups") &&
+            !uiSource.contains("autoExpandedTurns") &&
+            listBody.contains("autoShownGroups[groupKey] == true") &&
+            listBody.contains("autoShownGroups[groupKey] = true") &&
+            listBody.contains("override = expandedGroups[groupKey]") &&
+            listBody.contains("planAutoExpand(")
+    }
+
+    @Test
+    fun `阴性控制_自动展开退回轮级闩锁或丢掉用户优先必红`() {
+        val source = mainSource("Ui.kt")
+        assertTrue("Ui.kt 应按 group.key 组级闩锁且用户覆盖优先", groupAutoShowWiringPresent(source))
+        // 变异 a：把 autoShownGroups 改回按 turnKey 记（轮级闩锁）⇒ 必红。
+        val mutatedTurn = source.replace(
+            "autoShownGroups[groupKey] == true",
+            "autoShownGroups[turnKey] == true",
+        )
+        assertFalse("按轮记自动展开闩锁时谓词应失败", groupAutoShowWiringPresent(mutatedTurn))
+        // 变异 b：把轮级变量 autoExpandedTurns 加回来 ⇒ 必红。
+        val mutatedOld = source.replace(
+            "val autoShownGroups = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }",
+            "val autoShownGroups = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }\n" +
+                "    val autoExpandedTurns = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }",
+        )
+        assertFalse("轮级 autoExpandedTurns 残留时谓词应失败", groupAutoShowWiringPresent(mutatedOld))
+        // 变异 c：不传 override（用户手动覆盖不优先）⇒ 必红。
+        val mutatedOverride = source.replace("override = expandedGroups[groupKey],", "override = null,")
+        assertFalse("丢掉 override 时谓词应失败", groupAutoShowWiringPresent(mutatedOverride))
+        // 真值表负向：旧轮级语义下第二段（autoShown 以轮记）不得自动展开；组级口径应放行第二段。
+        assertFalse(planAutoExpand(override = null, autoShown = true, turnCollapsed = false, active = true))
+        assertTrue(planAutoExpand(override = null, autoShown = false, turnCollapsed = false, active = true))
     }
 }

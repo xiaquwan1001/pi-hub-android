@@ -39,6 +39,8 @@ class ProtocolPathsTest {
         assertEquals("/v1/health", ProtocolPaths.path("health"))
         assertEquals("/v1/models", ProtocolPaths.path("models"))
         assertEquals("/v1/workspaces", ProtocolPaths.path("workspaces"))
+        // dispatch-r13 S-LIVE/A-LIVE：全局事件流（不依附会话，无占位符）
+        assertEquals("/v1/events", ProtocolPaths.path("global-events"))
     }
 
     @Test
@@ -90,7 +92,8 @@ class ProtocolPathsTest {
 
     @Test
     fun `ENDPOINT_PATHS 覆盖契约全部端点 id 且模板可拼装`() {
-        // 契约 endpoints[].id 全量（78 条，按契约顺序；契约增删端点时生成物与这里同步更新）。
+        // 契约 endpoints[].id 全量（79 条，按契约顺序；契约增删端点时生成物与这里同步更新；
+        // dispatch-r13 新增 global-events；78→79）。
         val contractIds = listOf(
             "health",
             "web-login",
@@ -143,6 +146,7 @@ class ProtocolPathsTest {
             "session-state",
             "session-thinking-get",
             "session-events",
+            "global-events",
             "session-prompt",
             "session-follow-up",
             "session-steer",

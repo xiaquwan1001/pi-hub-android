@@ -349,7 +349,11 @@ private fun VersionNoticeDialog(notice: VersionNotice, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("已更新到 v${notice.version}", fontSize = 16.sp) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // dispatch-r14 A-PROCESS C6：内容超出弹窗高度时可滚动翻阅（用户 2026-12-17 截图报截断不可滚）。
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 if (notice.items.isEmpty()) {
                     Text("这版没有可显示的更新条目（设置 → 关于与教程 里可以看完整记录）。", fontSize = 13.sp)
                 } else {
@@ -1064,8 +1068,6 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         statusText = topBarStatusText(st.statusText, st.streaming),
                         autoRead = st.autoRead,
                         onToggleAutoRead = { vm.toggleAutoRead() },
-                        processFolded = processFoldedFor(st.processFoldedSessions, st.currentId),
-                        onToggleProcessFold = { vm.toggleProcessFold() },
                         onMenu = { scope.launch { drawerState.open() } },
                         onNew = { vm.newChat(null) },
                     )
@@ -1137,6 +1139,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         },
                         onAddFile = { filePicker.launch(arrayOf("*/*")) },
                         onRemoveAttachment = { vm.removeAttachment(it) },
+                        onOpenFile = { vm.openFileSheet(it) },
                         peekNote = st.peekNote,
                         onSend = {
                             val text = input
@@ -1501,14 +1504,10 @@ private fun ChatTopBar(
     statusText: String? = null,
     autoRead: Boolean,
     onToggleAutoRead: () -> Unit,
-    /** 当前会话是否处于「收起全部过程」（意图 I-4；文案由 processFoldLabel 给）。 */
-    processFolded: Boolean,
-    onToggleProcessFold: () -> Unit,
     onMenu: () -> Unit,
     onNew: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    var moreMenu by remember { mutableStateOf(false) }
     // PLAN ui-r11 E3：只留 菜单 / 标题 / 自动朗读 / 新对话一行。原来的副行（cwd · model · status + 连接状态点 +
     // 状态 spinner）整行删除：它是常驻固定栏，把首屏消息区挤掉一行多的高度；
     // mobile-r12 F2：全局自动朗读开关回到顶栏（新建对话左边），不再只能从抽屉 ⋯ 菜单进——
@@ -1609,24 +1608,8 @@ private fun ChatTopBar(
             IconButton(onClick = onNew) {
                 Icon(Icons.Outlined.Add, contentDescription = "新对话", tint = c.onBackground)
             }
-            // intent:I-4
-            // 顶栏 ⋯ 菜单：「收起全部过程 / 展开全部过程」（会话级偏好，client-intent-r1 I-4）。
-            // 文案由纯函数 processFoldLabel(folded) 给；状态落 prefs（按会话 id 记，坏值回落）。
-            // 点击走 onToggleProcessFold → vm.toggleProcessFold()（落盘 + 重算全部过程组 + 回锚）。
-            Box {
-                IconButton(onClick = { moreMenu = true }) {
-                    Icon(Icons.Outlined.MoreVert, contentDescription = "更多", tint = c.onBackground)
-                }
-                DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(processFoldLabel(processFolded), fontSize = 13.sp, color = c.onBackground) },
-                        onClick = {
-                            moreMenu = false
-                            onToggleProcessFold()
-                        },
-                    )
-                }
-            }
+            // dispatch-r14 A-FOLD：用户 2026-12-17 要求移除右上角 ⋯ 里的固定「收起/展开全部过程」入口
+            // （与左侧浮动 pill「收起本轮」功能重合且干扰气泡模式）；本轮收起统一走 I-5 浮动 pill。
         }
     }
 }
@@ -2388,24 +2371,28 @@ private fun MessageList(
     // 折叠意图按**轮**记（chat-scroll-r2 B1）：用户手动折叠过某一轮 ⇒ 本轮后续新工具换出来的新组 key
     // 也继承折叠，不再被「运行中默认展开」重新拉开（抽搮根因）。跨轮天然重置（新轮 = 新 turnKey）。
     val collapsedTurns = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }
-    // 自动展开每轮最多一次（同 B1：用户没表态时允许一次，之后新组不再自动展开）。
-    val autoExpandedTurns = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }
+    // 自动展开按**组**闩锁（dispatch-r14 A-PROCESS U3）：每条过程段（group.key）各自最多自动展开一次，
+    // 不再用轮级闩锁（U1 修好后同一轮可有多段，轮级闩锁会让第二段起吃不到自动展开）；
+    // 用户手动覆盖（expandedGroups 已有该 key）优先，自动逻辑不抢。
+    val autoShownGroups = remember(st.currentId) { mutableStateMapOf<Long, Boolean>() }
     // 会话级「收起全部过程」（意图 I-4，protocol-ui-unify-r1 C-U1）：按**会话 id** 读偏好（坏的 prefs
-    // 值已由 parseProcessFolded 回落）。foldedAll 是最高优先级：压过 autoExpandedTurns 与单组
+    // 值已由 parseProcessFolded 回落）。foldedAll 是最高优先级：压过 autoShownGroups 与单组
     // expandedGroups，流式新组也继承折叠（同 `ProcessExpand.resolveGroupExpanded` / shouldAutoExpand）。
     val processFolded = processFoldedFor(st.processFoldedSessions, st.currentId)
     // autoExpandedOnce 语义（r14 #2 + B1）：运行中自动展开过一次就不再自动折叠，免得写到一半整段收起
-    // 把阅读位置顶飞；写入与否由 `shouldAutoExpand`（按轮记一次）裁决；收起全部过程时（foldedAll）一律不给。
+    // 把阅读位置顶飞；写入与否由 `planAutoExpand`（按 group.key 记一次，用户手动优先）裁决；
+    // 收起全部过程时（foldedAll）一律不给。
     val autoExpandedOnce: (Long, Long) -> Unit = { turnKey, groupKey ->
-        if (shouldAutoExpand(
+        if (planAutoExpand(
+                override = expandedGroups[groupKey],
+                autoShown = autoShownGroups[groupKey] == true,
                 turnCollapsed = collapsedTurns[turnKey] == true,
-                alreadyAutoExpanded = autoExpandedTurns[turnKey] == true,
                 active = true,
                 foldedAll = processFolded,
             )
         ) {
-            autoExpandedTurns[turnKey] = true
-            if (groupKey !in expandedGroups) expandedGroups[groupKey] = true
+            autoShownGroups[groupKey] = true
+            expandedGroups[groupKey] = true
         }
     }
     // 组头上一次测到的窗口 y（按 ProcessGroup.key 索引）：展开补偿的 before 值。
@@ -2681,11 +2668,11 @@ private fun MessageList(
                             onUsage = { vm.showUsage() },
                             tail = tailsByMsg[item.msg.key],
                             contextWindow = contextWindow,
-                            onEditTurnUser = { text -> vm.editAndResend(tailsByMsg[item.msg.key]?.rollbackEntryId, text) },
+                            onEditTurnUser = { text, atts -> vm.editAndResend(tailsByMsg[item.msg.key]?.rollbackEntryId, text, atts) },
                             editing = st.editingMessageKey == item.msg.key,
                             onStartEdit = { vm.startEditMessage(item.msg) },
                             onCancelEdit = { vm.cancelEditMessage() },
-                            onSubmitEdit = { text -> vm.editAndResend(item.msg.entryId, text) },
+                            onSubmitEdit = { text, atts -> vm.editAndResend(item.msg.entryId, text, atts) },
                             onOpenFile = { vm.openFileSheet(it) },
                         )
                         is DisplayItem.Process -> {
@@ -2935,12 +2922,12 @@ private fun MessageItem(
     tail: TurnTail? = null,
     /** 本轮上下文窗口（mobile-r14 #7）：用量行 `本轮上下文 10.0k/200.0k` 的分母；0 = 未知。 */
     contextWindow: Long = 0L,
-    /** 「回滚编辑」提交：从该轮 user 消息的 entryId 分叉并重发（文本由编辑器给）。 */
-    onEditTurnUser: (String) -> Unit = {},
+    /** 「回滚编辑」提交：从该轮 user 消息的 entryId 分叉并重发（文本 + 编辑器里保留的附件）。 */
+    onEditTurnUser: (String, List<MessageAttachment>) -> Unit = { _, _ -> },
     editing: Boolean = false,
     onStartEdit: () -> Unit = {},
     onCancelEdit: () -> Unit = {},
-    onSubmitEdit: (String) -> Unit = {},
+    onSubmitEdit: (String, List<MessageAttachment>) -> Unit = { _, _ -> },
     /** 正文里认出的文件引用被点击（PLAN file-download-r1 §2.3）→ 打开下载面板。 */
     onOpenFile: (FileRef) -> Unit = {},
 ) {
@@ -2958,6 +2945,25 @@ private fun MessageItem(
     val view = if (streamDraft?.key == msg.key) {
         msg.copy(text = streamDraft!!.text, reasoning = streamDraft!!.reasoning)
     } else msg
+    // 附件预览/打开的统一入口（dispatch-r13 A-ATT）：输入区、已发送气泡、回滚编辑框共用同一去向判据
+    // [messageAttachmentTap]；页内能看的图片走全屏查看器，其余走下载/保存面板或本地打开，绝不点击无反应。
+    var viewerTarget by remember(msg.key) { mutableStateOf<MessageAttachment?>(null) }
+    fun openSentAttachment(att: MessageAttachment) {
+        when (messageAttachmentTap(att)) {
+            AttachmentTapAction.PREVIEW_IMAGE -> viewerTarget = att
+            AttachmentTapAction.DOWNLOAD_SHEET -> att.hubPath?.takeIf { it.isNotBlank() }?.let { path ->
+                onOpenFile(FileRef(raw = path, path = path, name = att.name))
+            }
+            AttachmentTapAction.OPEN_LOCAL -> {
+                val uri = att.uri
+                if (uri == null || !openLocalAttachment(context, uri)) {
+                    Toast.makeText(context, "附件已失效，无法打开：${att.name}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            AttachmentTapAction.EXPIRED ->
+                Toast.makeText(context, "附件已失效，无法打开：${att.name}", Toast.LENGTH_SHORT).show()
+        }
+    }
     when (msg.role) {
         "user" -> {
             // pi-plugins 注入的消息以 `【pi:<source>[:<kind>]】` 开头（语法冻结，PLAN r6-compat §6 第 5 条）：
@@ -2970,8 +2976,6 @@ private fun MessageItem(
             val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.8f).dp
             var menuOpen by remember(msg.key) { mutableStateOf(false) }
             val press = remember(msg.key) { PressPointTracker() }
-            // 图片附件点开全屏看（mobile-r13 #3）：非 null = 正在看哪一张
-            var viewerTarget by remember(msg.key) { mutableStateOf<MessageAttachment?>(null) }
             val images = msg.attachments.filter { it.isImage }
             val docs = msg.attachments.filterNot { it.isImage }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -2979,8 +2983,11 @@ private fun MessageItem(
                     // 「编辑并发送」（r11 F1）：气泡原地换成多行编辑器，提交 = 在这条 entryId 上
                     // fork 出新分支并重发（只对带 entryId 的 user 消息开放）。
                     if (editing) {
+                        // 回滚/行内编辑与正常输入区共用附件卡片口径（可点预览/下载、可移除）。
                         MessageEditBox(
                             text = msg.text,
+                            attachments = msg.attachments,
+                            onOpenAttachment = { openSentAttachment(it) },
                             onSubmit = onSubmitEdit,
                             onCancel = onCancelEdit,
                         )
@@ -3004,7 +3011,7 @@ private fun MessageItem(
                             if (images.isNotEmpty()) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     images.forEach { att ->
-                                        UserAttachmentThumb(att, size = 72) { viewerTarget = att }
+                                        UserAttachmentThumb(att, size = 72) { openSentAttachment(att) }
                                     }
                                 }
                                 if (msg.text.isNotBlank()) Spacer(Modifier.height(8.dp))
@@ -3042,18 +3049,7 @@ private fun MessageItem(
                                 val docRefs = docs.map { it.asFileRef() }
                                 FileChipRow(docRefs, onOpen = { ref ->
                                     val doc = docs.firstOrNull { it.asFileRef() == ref }
-                                    when {
-                                        doc == null -> Unit
-                                        doc.hubPath != null -> onOpenFile(
-                                            FileRef(raw = doc.hubPath, path = doc.hubPath, name = doc.name),
-                                        )
-                                        doc.uri != null && openLocalAttachment(context, doc.uri) -> Unit
-                                        else -> Toast.makeText(
-                                            context,
-                                            "附件已失效，无法打开：${doc.name}",
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
+                                    if (doc == null) onOpenFile(ref) else openSentAttachment(doc)
                                 })
                             }
                         }
@@ -3080,15 +3076,6 @@ private fun MessageItem(
                         )
                     }
                 }
-            }
-            // 全屏查看（r13 #3）：双指缩放 + 单指平移 + 点空白关闭；图已失效时给提示不崩
-            viewerTarget?.let { target ->
-                FullScreenImage(
-                    context = context,
-                    uri = target.uri,
-                    title = target.name,
-                    onDismiss = { viewerTarget = null },
-                )
             }
         }
 
@@ -3196,9 +3183,11 @@ private fun MessageItem(
             if (rollbackOpen && tail != null && tail.userMsg != null) {
                 RollbackEditDialog(
                     text = tail.userMsg.text,
-                    onSubmit = { text ->
+                    attachments = tail.userMsg.attachments,
+                    onOpenAttachment = { openSentAttachment(it) },
+                    onSubmit = { text, atts ->
                         rollbackOpen = false
-                        onEditTurnUser(text)
+                        onEditTurnUser(text, atts)
                     },
                     onDismiss = { rollbackOpen = false },
                 )
@@ -3217,6 +3206,15 @@ private fun MessageItem(
                 modifier = Modifier.padding(12.dp),
             )
         }
+    }
+    // 全屏查看（r13 #3 / A-ATT）：双指缩放 + 单指平移 + 点空白关闭；图已失效时给提示不崩。
+    viewerTarget?.let { target ->
+        FullScreenImage(
+            context = context,
+            uri = target.uri,
+            title = target.name,
+            onDismiss = { viewerTarget = null },
+        )
     }
 }
 
@@ -3238,7 +3236,7 @@ private fun ProcessItem(
     /** 会话级「收起全部过程」（意图 I-4）：最高优先级，压过单组 override / 自动展开，流式新组也继承。 */
     foldedAll: Boolean,
     onToggleGroup: (Long) -> Unit,
-    /** autoExpandedOnce 语义：运行中自动展开过一次就不再自动折叠（状态已上提；按轮限一次）。 */
+    /** autoExpandedOnce 语义：运行中自动展开过一次就不再自动折叠（状态已上提；按 group.key 限一次，用户手动优先）。 */
     onAutoExpand: (Long, Long) -> Unit,
     /** 组头上边缘在窗口里的 y：展开补偿的合法性判据（mobile-r15 §1.1）。 */
     onHeaderTop: (Float) -> Unit,
@@ -3583,15 +3581,21 @@ private fun copyTextToClipboard(context: android.content.Context, text: String) 
     Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
 }
 
-/** 「回滚编辑」对话框（mobile-r12 F1）：预填该轮 user 原文；提交 = 从那条 entryId 分叉并重发。 */
+/**
+ * 「回滚编辑」对话框（mobile-r12 F1 + dispatch-r13 A-ATT）：预填该轮 user 原文与附件卡片；
+ * 附件卡片与输入区共用 [AttachmentCard]（可点预览/下载、可移除），提交 = 从那条 entryId 分叉并重发。
+ */
 @Composable
 private fun RollbackEditDialog(
     text: String,
-    onSubmit: (String) -> Unit,
+    attachments: List<MessageAttachment> = emptyList(),
+    onOpenAttachment: (MessageAttachment) -> Unit = {},
+    onSubmit: (String, List<MessageAttachment>) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = LocalPiColors.current
     var value by remember(text) { mutableStateOf(text) }
+    var kept by remember(attachments) { mutableStateOf(attachments) }
     val canSend = value.trim().isNotBlank()
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -3603,6 +3607,24 @@ private fun RollbackEditDialog(
                     fontSize = 12.sp,
                     color = c.secondary,
                 )
+                if (kept.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        kept.forEach { att ->
+                            AttachmentCard(
+                                name = att.name,
+                                uri = att.uri,
+                                isImage = att.isImage,
+                                onClick = { onOpenAttachment(att) },
+                                onRemove = { kept = kept - att },
+                                thumbSize = 36,
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = value,
@@ -3615,7 +3637,7 @@ private fun RollbackEditDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSubmit(value) }, enabled = canSend) {
+            TextButton(onClick = { onSubmit(value, kept) }, enabled = canSend) {
                 Text("发送", color = if (canSend) c.primary else c.outline)
             }
         },
@@ -3632,12 +3654,15 @@ private fun RollbackEditDialog(
 @Composable
 private fun MessageEditBox(
     text: String,
-    onSubmit: (String) -> Unit,
+    attachments: List<MessageAttachment> = emptyList(),
+    onOpenAttachment: (MessageAttachment) -> Unit = {},
+    onSubmit: (String, List<MessageAttachment>) -> Unit,
     onCancel: () -> Unit,
 ) {
     val c = LocalPiColors.current
     // 预填原文：换消息（key 变）才重置，输入过程中重组不回退。
     var value by remember(text) { mutableStateOf(text) }
+    var kept by remember(attachments) { mutableStateOf(attachments) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val canSend = value.trim().isNotBlank()
@@ -3648,6 +3673,24 @@ private fun MessageEditBox(
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text("编辑并发送 · 会从这条开一个新分支", fontSize = 11.sp, color = c.secondary)
+            if (kept.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    kept.forEach { att ->
+                        AttachmentCard(
+                            name = att.name,
+                            uri = att.uri,
+                            isImage = att.isImage,
+                            onClick = { onOpenAttachment(att) },
+                            onRemove = { kept = kept - att },
+                            thumbSize = 36,
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(6.dp))
             BasicTextField(
                 value = value,
@@ -3663,7 +3706,7 @@ private fun MessageEditBox(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onCancel) { Text("取消", fontSize = 13.sp, color = c.secondary) }
-                TextButton(onClick = { onSubmit(value) }, enabled = canSend) {
+                TextButton(onClick = { onSubmit(value, kept) }, enabled = canSend) {
                     Text("发送", fontSize = 13.sp, color = if (canSend) c.primary else c.outline)
                 }
             }
@@ -4091,6 +4134,8 @@ private fun InputBar(
     onAddImage: () -> Unit,
     onAddFile: () -> Unit,
     onRemoveAttachment: (Long) -> Unit,
+    /** 输入区附件（带 hub 路径的文档）点开下载/保存面板（与已发送附件同一链路，A-ATT）。 */
+    onOpenFile: (FileRef) -> Unit,
     /** 输入区常驻只读提示（peek-mode-r1）：空串 = 不挂。文案由 [peekState] 给。 */
     peekNote: String,
     onSend: () -> Unit,
@@ -4098,6 +4143,23 @@ private fun InputBar(
 ) {
     val c = LocalPiColors.current
     val context = LocalContext.current
+    // 输入区附件预览（dispatch-r13 A-ATT）：图片点开走既有全屏查看器；文档走 system 打开/下载面板。
+    var pendingViewer by remember { mutableStateOf<PendingAttachment?>(null) }
+    fun openPendingAttachment(att: PendingAttachment) {
+        when (pendingAttachmentTap(att)) {
+            AttachmentTapAction.PREVIEW_IMAGE -> pendingViewer = att
+            AttachmentTapAction.DOWNLOAD_SHEET -> att.hubPath?.takeIf { it.isNotBlank() }?.let { path ->
+                onOpenFile(FileRef(raw = path, path = path, name = att.name))
+            }
+            AttachmentTapAction.OPEN_LOCAL -> {
+                if (!openLocalAttachment(context, att.uri.toString())) {
+                    Toast.makeText(context, "附件已失效，无法打开：${att.name}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            AttachmentTapAction.EXPIRED ->
+                Toast.makeText(context, "附件已失效，无法打开：${att.name}", Toast.LENGTH_SHORT).show()
+        }
+    }
     // 空态提交规则（UI-CONVENTIONS §2）：trim() 非空才可发送。
     val canSend = value.trim().isNotBlank()
     // 执行中发送方式（r11 契约 B）：默认「插队」= steer（本轮立即生效），点一下切「排队」= followUp。
@@ -4126,28 +4188,17 @@ private fun InputBar(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // 附件卡片（A-ATT）：整卡可点（图片全屏预览 / 文档打开或下载面板）+ 移除键（与编辑框共用
+                // AttachmentCard 同一交互口径）。
                 attachments.forEach { att ->
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(c.surfaceVariant)
-                            .padding(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AttachmentThumb(context, att, size = 40)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            att.name,
-                            fontSize = 11.sp,
-                            color = c.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 96.dp),
-                        )
-                        IconButton(onClick = { onRemoveAttachment(att.id) }, modifier = Modifier.size(22.dp)) {
-                            Icon(Icons.Outlined.Close, contentDescription = "移除", tint = c.secondary, modifier = Modifier.size(13.dp))
-                        }
-                    }
+                    AttachmentCard(
+                        name = att.name,
+                        uri = att.uri.toString(),
+                        isImage = att.isImage,
+                        onClick = { openPendingAttachment(att) },
+                        onRemove = { onRemoveAttachment(att.id) },
+                        thumbSize = 40,
+                    )
                 }
             }
         }
@@ -4352,6 +4403,14 @@ private fun InputBar(
                 }
             }
         }
+    }
+    pendingViewer?.let { att ->
+        FullScreenImage(
+            context = context,
+            uri = att.uri.toString(),
+            title = att.name,
+            onDismiss = { pendingViewer = null },
+        )
     }
 }
 

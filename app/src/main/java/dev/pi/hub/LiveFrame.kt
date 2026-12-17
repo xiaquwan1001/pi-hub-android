@@ -62,6 +62,22 @@ internal sealed interface LiveStatusFrame {
 }
 
 /**
+ * 全局事件流（`GET /v1/events`，契约 id `global-events`）只该消费的四类帧（dispatch-r13 A-LIVE）。
+ * 其余帧（`text_delta` / `status` / `user_message` / `closed` / `heartbeat` …）全局流不投递，
+ * 真收到也一律 [IGNORED]：全局流不带会话增量，绝不能串进当前会话的 messages/缓冲。
+ */
+internal enum class GlobalFrameKind { LIVE, SNAPSHOT, ADDED, DELETED, IGNORED }
+
+/** 把一帧 `type` 映射成全局事件流的消费类别（纯函数，单测 `GlobalLiveSseTest`）。 */
+internal fun globalFrameKind(type: String?): GlobalFrameKind = when (type?.trim()) {
+    ProtocolConst.EVENT_SESSION_LIVE -> GlobalFrameKind.LIVE
+    ProtocolConst.EVENT_LIVE_SESSIONS -> GlobalFrameKind.SNAPSHOT
+    ProtocolConst.EVENT_SESSION_ADDED -> GlobalFrameKind.ADDED
+    ProtocolConst.EVENT_SESSION_DELETED -> GlobalFrameKind.DELETED
+    else -> GlobalFrameKind.IGNORED
+}
+
+/**
  * 有效判活状态（纯函数）：返回值恒为 [LIVENESS_ACTIVE] / [LIVENESS_PARKED] / [LIVENESS_INACTIVE] 之一。
  *
  * 优先级：非 live ⇒ inactive；active 证据（isStreaming / isCompacting / active status / lastStatus=running /

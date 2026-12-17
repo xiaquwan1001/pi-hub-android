@@ -554,6 +554,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var api: HubApi? = null
     private var sseJob: Job? = null
+    /**
+     * 全局事件流（`GET /v1/events`，dispatch-r13 A-LIVE）：与当前会话 SSE（[sseJob]）**各一条**，
+     * 不依附 peek.follow / 当前会话，只吃 `live_sessions`/`session_live`/`session_added`/`session_deleted`。
+     */
+    private var globalSseJob: Job? = null
+    /** 全局流正在读的 Call（判死/切主机时要主动 cancel，与 [SseSession.call] 同口径）。 */
+    @Volatile
+    private var globalSseCall: Call? = null
+    /** 全局流最后一次收到帧的时刻（心跳判死用，服务端 15 s 一帧 ping）。 */
+    @Volatile
+    private var globalSseLastFrameAt: Long = 0L
+    /** 全局流归属的主机世代（-1 = 无连接）：切主机/退出后旧流的迟到帧与重连一律作废。 */
+    private var globalSseEpoch = -1
     /** 联想请求代次（连打输入框时只应用最后一次的结果）。 */
     private var pathListingSeq = 0
     private var pathListingJob: Job? = null
@@ -655,6 +668,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var sentAttachments: Map<String, List<MessageAttachment>> = emptyMap()
 
     /**
+     * 排队消息附件登记（dispatch-r13 A-ATT / DUAL-CLIENT-ALIGN R12-1，对齐 web `state.queuedAttachments`）：
+     * 会话 id → `[{text, attachments}]`（按发送顺序）。`queue` 帧/`queue/clear` 只回文本，
+     * 撤回并编辑/停止取回时靠这份登记把附件原样放回输入区；纯撤回/落地/帧消失时按同文本 FIFO 消费。
+     */
+    private var queuedAttachments: Map<String, List<QueuedAttachmentRecord>> = emptyMap()
+
+    /**
      * 当前生效的 SSE 订阅（每次 [startSse] 重建，[stopSse] 置 null）。
      * 帧时间戳/增量缓冲/正在读的 Call 都归属于它（A2-P0-1：旧连接不能串到新会话）。
      */
@@ -698,6 +718,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(configured = true, checking = true, error = null) }
         // 连上就按保留档位清一次「长期没打开」的本地缓存（开关关掉时什么都不做）
         maybePruneCache()
+        // 连接目标就绪 ⇒ 全局事件流跟着起（不依赖打开会话/peek.follow）：工作区组头蓝转圈与
+        // 不活跃标记在首屏/未打开会话/只读历史会话时也能实时更新（dispatch-r13 U4）。
+        startGlobalSse()
         val epoch = hostEpoch
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -825,6 +848,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (normalized.isBlank()) return
         prefs.baseUrl = normalized
         api = null
+        // 地址/链路换了：全局事件流的旧连接也死在新地址上，断掉重建（由 connect 里的 startGlobalSse 按新 api 重起）。
+        stopGlobalSse()
         _state.update { it.copy(baseUrl = normalized) }
         connect(silent = silent)
         // 切链路后旧 SSE 死在新地址上（典型：校园网 ↔ Tailscale 自动选路）：
@@ -970,6 +995,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // api 必须丢掉：它缓存了旧主机的地址与凭据（ensureApi 只按 HubConfig 相等复用）。
         api = null
         stopSse()
+        // 切主机：全局事件流也跟着断（旧主机的 live 帧不能落到新主机的抽屉）；新主机由 connect() 重起。
+        stopGlobalSse()
         stopLeaseLoop()
         stopSubagentPoll()
         clearUiRequests()
@@ -1151,6 +1178,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.activeCwd = ""
             api = null
             stopSse()
+            stopGlobalSse()
             stopLeaseLoop()
             clearUiRequests()
             resetPendingDeltas()
@@ -3550,6 +3578,86 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * 建立/保持**全局**事件流（`GET /v1/events`，契约 id `global-events`，dispatch-r13 S-LIVE/A-LIVE）。
+     *
+     * 为什么不挂在 [startSse] 上：U4 的根因就是全局 live 帧只投递给「已有一条 per-session SSE」的
+     * 客户端，而安卓只在 `peek.follow` 的当前会话才 [startSse]。这里起一条**不依附任何会话**的流：
+     * 首屏、没开会话、只读打开历史会话时也收 `live_sessions` 快照与 `session_live`/`session_added`/
+     * `session_deleted`，工作区组头蓝转圈与不活跃标记（[workspaceGroupIndicator]）才能实时变。
+     *
+     * 与 per-session SSE 各一条、互不 cancel；同一帧从两条流都到达也无害：
+     * [applyLiveFrameToSessions] / [reduceLiveRows] 无变化时返回同一实例，`StateFlow` 相等不发射。
+     * 幂等：同一主机世代已有活连接就直接返回；`hostEpoch` 变了旧流自断。
+     */
+    private fun startGlobalSse() {
+        if (!prefs.hasConfig()) return
+        if (globalSseJob?.isActive == true && globalSseEpoch == hostEpoch) return
+        stopGlobalSse()
+        globalSseEpoch = hostEpoch
+        globalSseJob = viewModelScope.launch {
+            // 心跳判死（与 startSse 同口径）：服务端每 15 s 一帧 ping，75 s 没帧 ⇒ 主动 cancel 重连。
+            launch {
+                while (isActive) {
+                    delay(FRAME_CHECK_MS)
+                    val seen = globalSseLastFrameAt
+                    if (seen > 0 && System.currentTimeMillis() - seen > FRAME_SILENCE_MS) {
+                        globalSseCall?.cancel()
+                    }
+                }
+            }
+            var fails = 0
+            while (isActive && globalSseEpoch == hostEpoch) {
+                val apiNow = ensureApi()
+                globalSseLastFrameAt = System.currentTimeMillis()
+                try {
+                    // 全局流无 since/seq/回放：每次重连只要新的边界 + live_sessions 快照。
+                    apiNow.globalEvents(
+                        onEvent = { _, obj -> applyGlobalEvent(obj) },
+                        onFrame = { globalSseLastFrameAt = System.currentTimeMillis() },
+                        onCallStarted = { call -> globalSseCall = call },
+                    )
+                    fails = 0
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val code = (e as? HubHttpException)?.code
+                    android.util.Log.w("pi-hub-sse", "global events 断开 code=$code: ${e.message}")
+                    // 旧服务端没有全局端点（404）⇒ 静默停订（per-session SSE 照旧），不报错。
+                    if (shouldGiveUp(code)) break
+                }
+                globalSseCall = null
+                if (!isActive || globalSseEpoch != hostEpoch) break
+                fails++
+                if (fails >= SSE_MAX_FAILS) break
+                delay(sseBackoffMs(fails))
+            }
+        }
+    }
+
+    /** 断开全局事件流（切主机/删光主机/退后台/进程回收）；只收自己那条，不碰 per-session SSE。 */
+    private fun stopGlobalSse() {
+        globalSseEpoch = -1
+        globalSseCall?.cancel()
+        globalSseCall = null
+        globalSseJob?.cancel()
+        globalSseJob = null
+    }
+
+    /**
+     * 全局事件流（`GET /v1/events`）一帧的分流：只认四类全局帧（[globalFrameKind]），其余一律忽略。
+     * 全局流不投递会话增量，所以**不碰** messages / streaming / lastSeq / 用户输入缓冲（不串会话消息）；
+     * 四类帧都复用 per-session SSE 那份处理器（[onLiveStatusFrame] / [onSessionAdded] / [onSessionDeleted]）。
+     */
+    private fun applyGlobalEvent(e: JSONObject) {
+        when (globalFrameKind(e.optString("type"))) {
+            GlobalFrameKind.LIVE, GlobalFrameKind.SNAPSHOT -> onLiveStatusFrame(e)
+            GlobalFrameKind.ADDED -> onSessionAdded(e)
+            GlobalFrameKind.DELETED -> onSessionDeleted(e)
+            GlobalFrameKind.IGNORED -> Unit
+        }
+    }
+
+    /**
      * 「发送即接管」（peek-mode-r1）：`prompt` 成功 ⇒ 本端是写者。收掉只读提示，没流就把流接上。
      * 幂等：已经有同一会话的流时只收提示行，不重建连接（双流会让 seq 去重看到双源）。
      */
@@ -3827,18 +3935,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 并把 `live.count` 跟着清单长度重算（live:false 删行会倒数）。未知帧/缺 id ⇒ 整帧忽略。
      */
     private fun onLiveStatusFrame(e: JSONObject) {
-        val frame = parseLiveStatusFrame(e.toString()) ?: return
-        _state.update { st ->
-            val nextSessions = applyLiveFrameToSessions(st.sessions, frame)
-            val aset = st.activeSettings
-            val patchActive = aset.hostId == st.activeHostId && (aset.settings != null || frame is LiveStatusFrame.Snapshot)
-            val nextLive = if (patchActive) reduceLiveRows(aset.liveSessions, frame) else aset.liveSessions
-            val settings = aset.settings
-            val nextSettings = if (patchActive && settings != null) settings.copy(liveCount = nextLive.size) else settings
-            val nextActive = if (patchActive) aset.copy(liveSessions = nextLive, settings = nextSettings) else aset
-            if (nextSessions === st.sessions && nextActive === aset) st
-            else st.copy(sessions = nextSessions, activeSettings = nextActive)
-        }
+        val raw = e.toString()
+        _state.update { applyLiveStatusFrameToState(it, raw) }
     }
 
     /** SSE 断开期间每 30 s 打一次 `/lease`；回 `live:false` 说明会话已被服务端回收，停止打点。 */
@@ -3965,6 +4063,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun setAppResumed(resumed: Boolean) {
         appResumed = resumed
+        // dispatch-r13 A-LIVE（U4）：退后台断开全局事件流（不白烧电/连接），回前台重新连一次 ——
+        // 重连即拿到新的 live_sessions 快照，后台期间的变化一次补上；per-session SSE 不受影响。
+        if (resumed) startGlobalSse() else stopGlobalSse()
         // C4（PLAN session-order-r1 §1.2）：回前台与「抽屉打开」同口径，重新提交一次顺序。
         // 抽屉正开着时按 §1.2 的硬约束只挂 pending，不把用户正在看的列表挪走。
         if (resumed && !drawerOpen) commitSessionOrder()
@@ -4334,8 +4435,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val docs = atts.filterNot { it.isImage }
         val paths = withContext(Dispatchers.IO) {
             docs.map { att ->
-                val bytes = readBytes(getApplication(), att.uri)
-                apiNow.upload(att.name, bytes)
+                // 撤回编辑/回滚编辑重挂的文档已带 hub 路径（R12-1）：直接复用，不再重新上传。
+                val existing = att.hubPath?.takeIf { it.isNotBlank() }
+                if (existing != null) existing else {
+                    val bytes = readBytes(getApplication(), att.uri)
+                    apiNow.upload(att.name, bytes)
+                }
             }
         }
         var promptText = body
@@ -4353,7 +4458,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (atts.isEmpty()) return emptyList()
         atts.forEach { persistReadPermission(it.uri) }
         val meta = atts.map {
-            MessageAttachment(name = it.name, uri = it.uri.toString(), isImage = it.isImage, size = it.size)
+            MessageAttachment(
+                name = it.name,
+                uri = it.uri.toString().takeIf { s -> s.isNotBlank() },
+                isImage = it.isImage,
+                size = it.size,
+                hubPath = it.hubPath,
+            )
         }
         sentAttachments = sentAttachments + (attachmentBodyKey(body) to meta)
         return meta
@@ -4382,7 +4493,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }.toMap()
         if (byUri.isEmpty()) return
         fun patch(list: List<MessageAttachment>) =
-            list.map { m -> byUri[m.uri]?.let { m.copy(hubPath = it) } ?: m }
+            list.map { m -> if (m.hubPath != null) m else byUri[m.uri]?.let { m.copy(hubPath = it) } ?: m }
         val key = attachmentBodyKey(body)
         sentAttachments = sentAttachments.mapValues { (k, v) -> if (k == key) patch(v) else v }
         _state.update { s ->
@@ -4423,20 +4534,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val composed = composePrompt(apiNow, body, atts) { }
                 applyHubPaths(body, atts, composed.docPaths)
                 persistSentAttachments(id)
-                withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
+                val response = withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
                     // 执行中发送：必须带 streamingBehavior（服务端只认 steer/followUp，不传 409 prompt_rejected）。
                     withContext(Dispatchers.IO) {
                         apiNow.prompt(id, composed.text, composed.images, streamingBehavior = sendMode)
                     }
-                } ?: run {
-                    // 发送失败不能把用户刚打的字吞掉：回填到该会话草稿（输入框由 Ui 的 draftRestore 接）。
+                }
+                if (response == null) {
+                    // 发送失败不能把用户刚打的字/附件吞掉：回填到该会话草稿（输入框由 Ui 的 draftRestore 接）。
                     _state.update {
                         it.copy(
                             draftRestore = body,
                             error = "发送超时（${PROMPT_TIMEOUT_MS / 60_000} 分钟无响应），请检查服务端",
                         )
                     }
+                    restorePendingAttachments(atts)
                     return@launch
+                }
+                // 真的进了队列才登记附件（对齐 web composer.js：`disposition === "queued"`）；
+                // `queue` 帧只带文本，撤回编辑时靠这份登记把附件放回输入区（R12-1）。
+                if (response.optString("disposition") == "queued") {
+                    val entries = attachPendingHubPaths(atts, composed.docPaths).map { it.toQueuedEntry() }
+                    queuedAttachments = recordQueuedAttachments(queuedAttachments, id, composed.text, entries)
                 }
                 _state.update {
                     it.copy(
@@ -4448,9 +4567,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 // 只上错误横幅 + 回填文字：往正在流的列表里插 error 气泡会打断当前回合的呈现，
-                // 但用户刚打的字也不能吞（F9 复核补强）。
+                // 但用户刚打的字/附件也不能吞（F9 复核补强）。
                 _state.update { it.copy(draftRestore = body, error = e.message ?: "执行中发送失败") }
+                restorePendingAttachments(atts)
             }
+        }
+    }
+
+    /** 发送/取回失败时把附件放回当前草稿键的输入区（restored 在前，不覆盖已有附件）。 */
+    private fun restorePendingAttachments(atts: List<PendingAttachment>) {
+        if (atts.isEmpty()) return
+        _state.update { s ->
+            s.setPendingAttachments(mergePendingAttachments(s.pendingAttachments(), atts))
         }
     }
 
@@ -4460,11 +4588,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun queueRemove(kind: String, index: Int) {
         val id = _state.value.currentId ?: return
+        val prevSteering = _state.value.queueSteering
+        val prevFollowUp = _state.value.queueFollowUp
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().queueRemove(id, kind, index) }
             }
             result.onSuccess { q ->
+                val removed = removedQueueTexts(prevSteering, prevFollowUp, q.steering, q.followUp)
+                val fallback = queuedMessages(prevSteering, prevFollowUp)
+                    .firstOrNull { it.kind == kind && it.index == index }?.text
+                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed.ifEmpty { listOfNotNull(fallback) })
                 _state.update { it.copy(queueSteering = q.steering, queueFollowUp = q.followUp) }
             }.onFailure { e ->
                 _state.update { it.copy(uiNotice = "撤回排队消息失败：${e.message ?: "未知错误"}") }
@@ -4480,12 +4614,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun queueEdit(kind: String, index: Int, text: String) {
         val id = _state.value.currentId ?: return
         viewModelScope.launch {
+            val records = queuedAttachmentSnapshot(queuedAttachments, id)
+            val prevSteering = _state.value.queueSteering
+            val prevFollowUp = _state.value.queueFollowUp
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().queueRemove(id, kind, index) }
             }
             result.onSuccess { q ->
                 val draft = draftOf(draftKey())
-                val plan = dequeuePlan(listOf(text), emptyList(), draft)
+                val plan = dequeuePlan(listOf(text), emptyList(), draft, records)
+                val removed = removedQueueTexts(prevSteering, prevFollowUp, q.steering, q.followUp)
+                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed.ifEmpty { listOf(text) })
+                restorePendingAttachments(restoredPendingAttachments(plan))
                 _state.update {
                     it.copy(
                         queueSteering = q.steering,
@@ -4509,16 +4649,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun queueEditAll() {
         val id = _state.value.currentId ?: return
         viewModelScope.launch {
+            val records = queuedAttachmentSnapshot(queuedAttachments, id)
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().clearQueue(id) }
             }
             result.onSuccess { q ->
                 val draft = draftOf(draftKey())
-                val plan = dequeuePlan(q.steering, q.followUp, draft)
+                val plan = dequeuePlan(q.steering, q.followUp, draft, records)
                 if (plan.count == 0) {
                     _state.update { it.copy(uiNotice = "没有可撤回的排队消息") }
                     return@onSuccess
                 }
+                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, records.map { it.text })
+                restorePendingAttachments(restoredPendingAttachments(plan))
                 _state.update {
                     it.copy(
                         queueSteering = emptyList(),
@@ -4537,14 +4680,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun abort() {
         val id = _state.value.currentId ?: return
         viewModelScope.launch {
+            val records = queuedAttachmentSnapshot(queuedAttachments, id)
             val snapshot = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().clearQueue(id) }.getOrNull()
             }
             // queue-parity-r1：与「撤回并编辑（全部）」共用 [dequeuePlan] 纯函数（steering 在前、
             // followUp 在后、`\n\n` 分隔、排在当前草稿之前、剥掉 `[附件]` 尾注）；服务端队列已清，本地同步清。
             val draft = draftOf(draftKey())
-            val plan = dequeuePlan(snapshot?.steering.orEmpty(), snapshot?.followUp.orEmpty(), draft)
+            val plan = if (records.isEmpty()) {
+                dequeuePlan(snapshot?.steering.orEmpty(), snapshot?.followUp.orEmpty(), draft)
+            } else {
+                dequeuePlan(snapshot?.steering.orEmpty(), snapshot?.followUp.orEmpty(), draft, records)
+            }
             if (plan.count > 0) {
+                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, records.map { it.text })
+                restorePendingAttachments(restoredPendingAttachments(plan))
                 _state.update {
                     it.copy(
                         draftRestore = plan.text,
@@ -5491,8 +5641,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { out += it }
                     return out
                 }
+                val nextSteering = texts("steering")
+                val nextFollowUp = texts("followUp")
+                // 队列帧消失的项（已落地/被撤回）：按同文本 FIFO 消费附件登记（对齐 web applyQueueFrame）。
+                val removed = removedQueueTexts(
+                    _state.value.queueSteering, _state.value.queueFollowUp, nextSteering, nextFollowUp,
+                )
+                if (removed.isNotEmpty()) queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed)
                 _state.update {
-                    it.copy(queueSteering = texts("steering"), queueFollowUp = texts("followUp"))
+                    it.copy(queueSteering = nextSteering, queueFollowUp = nextFollowUp)
                 }
             }
 
@@ -5869,14 +6026,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 失败（409 busy / 400 锚点或扩展缺失 / 网络 / 超时）都不吞输入：文本回到该会话草稿，
      * 给一行明确原因，不发 prompt、不切会话（保留既有失败回填语义）。
      */
-    fun editAndResend(entryId: String?, newText: String) {
+    fun editAndResend(entryId: String?, newText: String, attachments: List<MessageAttachment> = emptyList()) {
         val typed = newText.trim()
         if (typed.isEmpty()) return
         // 草稿键先记下：回滚失败时 currentId 还是这个会话，文本才能回到用户刚才打字的那个输入框。
         val draftKeyBefore = draftKey()
+        // 编辑器里保留的附件（dispatch-r13 A-ATT）：编辑重发随原文一起带上；失败时回填输入区。
+        val editPending = pendingAttachmentsOf(attachments)
         val plan = editResendPlan("user", entryId, _state.value.streaming, rewound = false)
         if (plan.mode != EditResendMode.REWIND || !plan.needRewind) {
             setDraft(draftKeyBefore, typed)
+            restorePendingAttachments(editPending)
             _state.update {
                 it.copy(editingMessageKey = null, warnBanner = plan.hint, warnLevel = BannerLevel.WARN)
             }
@@ -5885,6 +6045,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val id = _state.value.currentId
         if (id == null) {
             setDraft(draftKeyBefore, typed)
+            restorePendingAttachments(editPending)
             _state.update {
                 it.copy(
                     editingMessageKey = null,
@@ -5916,6 +6077,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     else -> "服务端没有响应（取消或超时）"
                 }
                 setDraft(draftKeyBefore, typed)
+                restorePendingAttachments(editPending)
                 _state.update {
                     it.copy(
                         statusText = null,
@@ -5942,7 +6104,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 saveCache(id, page.raw, page.hasMore, page.total)
             }
             // /tree 已成功：历史刷新失败也不能吞掉编辑后的文本，照常在当前会话发送。
+            // 编辑保留的附件临时挂到当前草稿键上交给 send 消费，发完把原输入区的附件还原回去。
+            val savedPending = _state.value.pendingAttachments()
+            _state.update { it.setPendingAttachments(editPending) }
             send(typed)
+            _state.update { it.setPendingAttachments(savedPending) }
         }
     }
 
@@ -6429,6 +6595,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ids.filter { id -> runCatching { ensureApi().delete(id) }.isSuccess }
             }
             _state.update { it.dropAttachmentsOfSessions(deleted) }
+            if (deleted.isNotEmpty()) queuedAttachments = queuedAttachments - deleted.toSet()
             val cur = _state.value.currentId
             if (cur != null && ids.contains(cur)) newChat()
             _state.update { it.copy(sessionSelection = false, selectedSessionIds = emptySet()) }
@@ -6478,6 +6645,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             val cur = _state.value.currentId
+            queuedAttachments = queuedAttachments - (ids - failed.toSet()).toSet()
             _state.update {
                 it.copy(
                     workspaces = mergeWorkspaces(it.sessions, prefs.workspaces),
@@ -6605,6 +6773,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         // 退到后台/进程回收也要关掉阻塞中的 SSE，否则连接会跟着进程下次启动前一直挂着。
         stopSse()
+        stopGlobalSse()
         flushJob?.cancel()
         stopLeaseLoop()
         ttsEngine?.shutdown()
@@ -7130,4 +7299,26 @@ internal fun sseBackoffMs(fails: Int): Long {
 internal fun shouldGiveUp(code: Int?): Boolean {
     if (code == 401 || code == 403 || code == 404) return true
     return false
+}
+
+/**
+ * 一帧 `session_live` / `live_sessions`（原始 JSON 文本 [raw]）应用到 [UiState]（纯函数，
+ * dispatch-r13 A-LIVE 从 [onLiveStatusFrame] 抽出）：抽屉 `sessions` 行 + 设置页「活跃会话」
+ * 清单（[reduceLiveRows]）+ `liveCount` 一并重算。
+ *
+ * 为什么单独抽出来：org.json 在 JVM 单测里是桩，喂原始文本才能断言「**没有当前会话 / 没有
+ * per-session SSE** 时收到全局帧依旧更新活跃清单与组头数据源」（全局流与 per-session SSE 共用）。
+ * 未知帧 / 缺 id ⇒ 返回同一实例（幂等，不产生无意义的状态发射）。
+ */
+internal fun applyLiveStatusFrameToState(st: UiState, raw: String): UiState {
+    val frame = parseLiveStatusFrame(raw) ?: return st
+    val nextSessions = applyLiveFrameToSessions(st.sessions, frame)
+    val aset = st.activeSettings
+    val patchActive = aset.hostId == st.activeHostId && (aset.settings != null || frame is LiveStatusFrame.Snapshot)
+    val nextLive = if (patchActive) reduceLiveRows(aset.liveSessions, frame) else aset.liveSessions
+    val settings = aset.settings
+    val nextSettings = if (patchActive && settings != null) settings.copy(liveCount = nextLive.size) else settings
+    val nextActive = if (patchActive) aset.copy(liveSessions = nextLive, settings = nextSettings) else aset
+    if (nextSessions === st.sessions && nextActive === aset) return st
+    return st.copy(sessions = nextSessions, activeSettings = nextActive)
 }

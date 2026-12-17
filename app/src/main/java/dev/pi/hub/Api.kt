@@ -1934,6 +1934,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
      *
      * `onFrame` 每读到一行（含 `: ping` 注释帧与无 `id:` 行的 data 帧）回调一次，
      * 调用方据此做静默判死；`onCallStarted` 交出 okhttp Call，判死后主动 cancel 断链。
+     *
+     * 这是单会话流（`session-events`）入口；读循环本身在 [readSseStream]，全局流 [globalEvents] 共用。
      */
     suspend fun events(
         id: String,
@@ -1944,11 +1946,54 @@ class HubApi(@Volatile var cfg: HubConfig) {
         onGap: (JSONObject) -> Unit = {},
         onFrame: () -> Unit = {},
         onCallStarted: (Call) -> Unit = {},
+    ) = readSseStream(
+        pathAndQuery = ProtocolPaths.path("session-events", "id" to id) + "?since=$since",
+        firstConnect = firstConnect,
+        onLive = onLive,
+        onEvent = onEvent,
+        onGap = onGap,
+        onFrame = onFrame,
+        onCallStarted = onCallStarted,
+    )
+
+    /**
+     * 阻塞读取**全局**事件流（契约端点 id `global-events` → `GET /v1/events`，dispatch-r13 S-LIVE/A-LIVE）。
+     *
+     * 不依附任何会话（不 spawn、无 `since`/seq/回放）：连接先握手 `live` 边界（`: live` 注释 +
+     * data `{"type":"live","epoch":null}`）与一帧 `live_sessions` 全量快照，随后只推
+     * `session_live` / `live_sessions` / `session_added` / `session_deleted`。
+     * 连接 / 超时 / 认证 / 解析全部复用 [readSseStream]；`firstConnect=true` 保证边界之后才交付帧。
+     */
+    suspend fun globalEvents(
+        onLive: (since: Long?, epoch: String?) -> Unit = { _, _ -> },
+        onEvent: (Long, JSONObject) -> Unit,
+        onGap: (JSONObject) -> Unit = {},
+        onFrame: () -> Unit = {},
+        onCallStarted: (Call) -> Unit = {},
+    ) = readSseStream(
+        pathAndQuery = ProtocolPaths.path("global-events"),
+        firstConnect = true,
+        onLive = onLive,
+        onEvent = onEvent,
+        onGap = onGap,
+        onFrame = onFrame,
+        onCallStarted = onCallStarted,
+    )
+
+    /** [events] / [globalEvents] 共用的 SSE 读循环（路径 + 查询串由调用方按契约拼好）。 */
+    private suspend fun readSseStream(
+        pathAndQuery: String,
+        firstConnect: Boolean,
+        onLive: (since: Long?, epoch: String?) -> Unit,
+        onEvent: (Long, JSONObject) -> Unit,
+        onGap: (JSONObject) -> Unit,
+        onFrame: () -> Unit,
+        onCallStarted: (Call) -> Unit,
     ) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val selfJob = coroutineContext[kotlinx.coroutines.Job]
         fun cancelled() = selfJob?.isActive == false
         val request = Request.Builder()
-            .url(cfg.baseUrl + ProtocolPaths.path("session-events", "id" to id) + "?since=$since")
+            .url(cfg.baseUrl + pathAndQuery)
             .header("authorization", "Bearer ${cfg.token}")
             .header("accept", "text/event-stream")
             .build()
@@ -3219,6 +3264,79 @@ internal fun planUserEcho(
 }
 
 /**
+ * 一条历史 assistant 消息解析后的保序块（服务端 `blocks` 的已解码形态）。
+ * `type`: "text" | "thinking" | "toolCall"；thinking 的正文复用 [text] 键（与服务端投影同口径）。
+ */
+internal data class HistoryBlock(
+    val type: String,
+    val text: String = "",
+    val toolId: String? = null,
+    val toolName: String? = null,
+    val toolArgs: String? = null,
+)
+
+/**
+ * 把一条历史 assistant 消息的保序块展开成展示行（纯函数，单测 `HistoryBlocksTest`）。
+ *
+ * 口径（dispatch-r14 A-PROCESS U1）：
+ * - 按 [blocks] 顺序输出：连续 text/thinking 合并成同一条 assistant（文字进 text、思考进 reasoning），
+ *   toolCall 各自成一条已完成的 tool 行；正文之后的 tool 必须排在 assistant 之后，不能被折回正文前的旧过程组；
+ * - 空块/空白正文忽略；key 从 [keyStart] 起递增，返回 (行列表, 下一个 key)。
+ */
+internal fun historyAssistantRows(
+    keyStart: Long,
+    blocks: List<HistoryBlock>,
+    assistant: ChatMessage = ChatMessage(key = 0L, role = "assistant"),
+): Pair<List<ChatMessage>, Long> {
+    val rows = ArrayList<ChatMessage>()
+    var key = keyStart
+    val textParts = ArrayList<String>()
+    val reasoningParts = ArrayList<String>()
+    fun flushAssistant() {
+        if (textParts.isEmpty() && reasoningParts.isEmpty()) return
+        rows += assistant.copy(
+            key = key++,
+            text = textParts.joinToString("\n"),
+            reasoning = reasoningParts.joinToString("\n"),
+        )
+        textParts.clear()
+        reasoningParts.clear()
+    }
+    for (b in blocks) {
+        when (b.type) {
+            "text" -> if (b.text.isNotBlank()) textParts += b.text
+            "thinking" -> if (b.text.isNotBlank()) reasoningParts += b.text
+            "toolCall" -> {
+                flushAssistant()
+                rows += ChatMessage(
+                    key++, "tool",
+                    toolId = b.toolId,
+                    toolName = b.toolName ?: "tool",
+                    toolArgs = b.toolArgs?.takeIf { it.isNotBlank() },
+                    toolDone = true,
+                )
+            }
+        }
+    }
+    flushAssistant()
+    return rows to key
+}
+
+/**
+ * 无 `blocks` 的旧服务端/旧夹具：把 text/thinking 放在前、toolCalls 放在后的旧字段装成保序块。
+ * 顺序与 web/新版一致：先 assistant(text/thinking)，再各条 tool（dispatch-r14 A-PROCESS U1）。
+ */
+internal fun legacyHistoryBlocks(
+    text: String,
+    thinking: String,
+    toolCalls: List<HistoryBlock> = emptyList(),
+): List<HistoryBlock> = buildList {
+    if (thinking.isNotBlank()) add(HistoryBlock("thinking", text = thinking))
+    if (text.isNotBlank()) add(HistoryBlock("text", text = text))
+    addAll(toolCalls)
+}
+
+/**
  * 把服务端历史（原始 JSON 文本，按时间升序）解析成展示用行。
  * `keyStart` 只影响分配出来的 key 起点：分页往前插入时一次性重排成更小的 key（见 ViewModel.loadEarlier）。
  * 放在顶层（不在 HubApi 里）：读本地缓存时没有 API 实例，也要能解析。
@@ -3261,30 +3379,48 @@ internal fun parseHistoryMessages(raw: List<String>, keyStart: Long = 1L): List<
         when (role) {
             "user" -> if (text.isNotBlank()) out += ChatMessage(key++, "user", text, entryId = entryId)
             "assistant" -> {
-                if (calls != null) {
-                    for (j in 0 until calls.length()) {
-                        val c = calls.optJSONObject(j) ?: continue
-                        out += ChatMessage(
-                            key++, "tool",
-                            toolId = c.optStringOrNull("id"),
-                            toolName = c.optStringOrNull("name") ?: "tool",
-                            toolArgs = toolArgsText(c.opt("args")).takeIf { it.isNotBlank() },
-                            toolDone = true,
-                        )
+                // 优先按服务端保序 `blocks` 展开；缺省（旧服务端/旧夹具）走旧字段但保持同一顺序口径：
+                // 先 assistant(text/thinking)，再 toolCalls 的 tool 行（U1：反过来会把正文后的 tool 折进旧组）。
+                val blocksJson = m.optJSONArray("blocks")
+                val blocks = ArrayList<HistoryBlock>()
+                if (blocksJson != null) {
+                    for (j in 0 until blocksJson.length()) {
+                        val b = blocksJson.optJSONObject(j) ?: continue
+                        when (val type = b.optString("type")) {
+                            "text", "thinking" -> blocks += HistoryBlock(type, text = b.optString("text"))
+                            "toolCall" -> blocks += HistoryBlock(
+                                type = type,
+                                toolId = b.optStringOrNull("id"),
+                                toolName = b.optStringOrNull("name"),
+                                toolArgs = toolArgsText(b.opt("args")).takeIf { it.isNotBlank() },
+                            )
+                        }
                     }
                 }
-                if (text.isNotBlank()) out += ChatMessage(
-                    key++, "assistant", text,
-                    // 思考跟着它所在的那条 assistant 走：重开会话后「过程」折叠块里仍有思考正文
-                    reasoning = thinking,
+                if (blocks.isEmpty()) {
+                    val toolBlocks = ArrayList<HistoryBlock>()
+                    if (calls != null) {
+                        for (j in 0 until calls.length()) {
+                            val c = calls.optJSONObject(j) ?: continue
+                            toolBlocks += HistoryBlock(
+                                type = "toolCall",
+                                toolId = c.optStringOrNull("id"),
+                                toolName = c.optStringOrNull("name"),
+                                toolArgs = toolArgsText(c.opt("args")).takeIf { it.isNotBlank() },
+                            )
+                        }
+                    }
+                    blocks += legacyHistoryBlocks(text, thinking, toolBlocks)
+                }
+                val template = ChatMessage(
+                    key = 0L, role = "assistant",
                     entryId = entryId, usage = usage, model = model,
                     provider = provider, durationMs = durationMs,
                     turnIndex = m.optIntOrNull("turnIndex"), messageIndex = m.optIntOrNull("messageIndex"),
-                ) else if (thinking.isNotBlank()) out += ChatMessage(
-                    // 只带思考/工具的那条中间消息：自己占一行（无正文），由展示层折进「过程」
-                    key++, "assistant", reasoning = thinking, entryId = entryId,
-                    turnIndex = m.optIntOrNull("turnIndex"), messageIndex = m.optIntOrNull("messageIndex"),
                 )
+                val (rows, nextKey) = historyAssistantRows(key, blocks, template)
+                out += rows
+                key = nextKey
             }
             "toolResult" -> if (text.isNotBlank()) {
                 // 按 toolCallId 并回对应的工具卡片（没有 id 的旧会话才回落到「上一个工具」），
