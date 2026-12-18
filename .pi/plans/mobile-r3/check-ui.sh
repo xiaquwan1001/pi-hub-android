@@ -837,19 +837,23 @@ missing=""
 # 1) 组外不再有第二个折叠头
 grep -qF 'ReasoningBlock' "$UI" && missing="$missing Ui.kt:仍存在 ReasoningBlock"
 grep -qF 'private fun ProcessReasoning(' "$UI" || missing="$missing ProcessReasoning"
-awk '/private fun ProcessItem\(/,/^\/\*\*$/' "$UI" > /tmp/ci31-proc.txt
-[ "$(grep -c 'Surface(' /tmp/ci31-proc.txt)" = "1" ] || missing="$missing 组内折叠卡数≠1"
-grep -qF 'drawBehind' /tmp/ci31-proc.txt || missing="$missing 组体缺竖线"
-grep -qF 'padding(start = 9.dp, top = 6.dp)' /tmp/ci31-proc.txt || missing="$missing 组体缩进"
+PROC31=$(mktemp)
+REA31=$(mktemp)
+TOOL31=$(mktemp)
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$PR" "$PROC31" "$REA31" "$TOOL31"' EXIT
+awk '/private fun ProcessItem\(/,/^\/\*\*$/' "$UI" > "$PROC31"
+[ "$(grep -c 'Surface(' "$PROC31")" = "1" ] || missing="$missing 组内折叠卡数≠1"
+grep -qF 'drawBehind' "$PROC31" || missing="$missing 组体缺竖线"
+grep -qF 'padding(start = 9.dp, top = 6.dp)' "$PROC31" || missing="$missing 组体缩进"
 # 2) 思考行（组内子行）：小字号 + 淡色字数（度量比标签更淡一档）
-awk '/private fun ProcessReasoning\(/,/^}/' "$UI" > /tmp/ci31-rea.txt
-grep -qF 'fontSize = 11.sp, color = c.secondary' /tmp/ci31-rea.txt || missing="$missing 思考标签字号"
-grep -qF 'color = c.outline' /tmp/ci31-rea.txt || missing="$missing 思考字数未降权"
+awk '/private fun ProcessReasoning\(/,/^}/' "$UI" > "$REA31"
+grep -qF 'fontSize = 11.sp, color = c.secondary' "$REA31" || missing="$missing 思考标签字号"
+grep -qF 'color = c.outline' "$REA31" || missing="$missing 思考字数未降权"
 # 3) 工具卡：更深缩进 + 分隔线
 grep -qF 'private fun ToolRow(' "$UI" || missing="$missing ToolRow"
-awk '/private fun ToolRow\(/,/^}/' "$UI" > /tmp/ci31-tool.txt
-grep -qF 'padding(start = 8.dp' /tmp/ci31-tool.txt || missing="$missing 工具卡缩进"
-grep -qF 'drawBehind' /tmp/ci31-tool.txt || missing="$missing 工具卡分隔线"
+awk '/private fun ToolRow\(/,/^}/' "$UI" > "$TOOL31"
+grep -qF 'padding(start = 8.dp' "$TOOL31" || missing="$missing 工具卡缩进"
+grep -qF 'drawBehind' "$TOOL31" || missing="$missing 工具卡分隔线"
 # 4) 纯函数：思考并入组 + 键不撞车 + 组头计数文案（process-stats-dividers-r1：跨端 X7）
 VM="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
 grep -qF 'msg.role == "assistant" && msg.reasoning.isNotBlank()' "$VM" || missing="$missing ViewModel:思考进组"
@@ -977,7 +981,7 @@ fi
 EXPAND="$REPO/app/src/main/java/dev/pi/hub/ExpandAnchor.kt"
 EXPAND_TEST="$REPO/app/src/test/java/dev/pi/hub/ExpandAnchorTest.kt"
 PROC2=$(mktemp)
-trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$PR" "$PROC2"' EXIT
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$PR" "$PROC2" "$PROC31" "$REA31" "$TOOL31"' EXIT
 awk '/private fun ProcessItem\(/,/^\/\*\*$/' "$UI" > "$PROC2"
 missing=""
 [ -f "$EXPAND" ] || missing="$missing ExpandAnchor.kt"
