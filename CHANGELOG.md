@@ -5,6 +5,14 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.52.0 — 2026-12-18（versionCode 80）
+
+**悬浮 pill 方向/中部收口：不再常驻占视野（用户 2026-12-18 反馈）**
+
+- **「↑ 最早 / ↓ 最新」跟最近一次真实滚动方向走**：往上滚（朝更早）只弹 `↑ 最早`，往下滚（朝更新）只弹 `↓ 最新`；贴底/跟随中/未滚动/点击跳转与进度条 seek 后一律收起（`JumpControls.kt` `JumpDirection` 真值表 + 阴性控制单测）。子代理只读正文同样接方向。
+- **「收起本轮」只在展开过程组的中部弹出**：新增 `ProcessViewport.kt#viewportInExpandedProcessMiddle` 纯函数，按 `visibleItemsInfo` 几何判定某展开组是否两端都越过视口（组头可点收起、组尾「收起过程」均在视口内时不弹）；`collapseRunVisibility` 增第二入参，MessageList 用 `derivedStateOf` 接布局变化。
+- **单测/机检**：`JumpControlsTest` 7 条、`ProcessViewportTest` 4 条、`RunCollapseTest` 9 条、`SubagentPanelTest` 29 条；`check-ui.sh` #120 新增（含旧 #90/#93/#109/#112 锚点同步，fails=0 skips=0）；真机复验记录见 `.pi/plans/mobile-r3/DEVICE-VERIFY.md`。
+
 ## v0.51.0 — 2026-12-18（versionCode 79）
 
 **automation-boundaries-r1：同步协议生成物与端点表（usage 端点，协议包 1.10.0）**
