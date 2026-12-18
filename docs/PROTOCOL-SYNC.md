@@ -57,7 +57,7 @@
    实际那份契约）再提交；CI 随后用 `npm i pi-hub-protocol`（当前 `^1.11.0`）+ `--require-contract` 复核。
 
 > 本批（`client-intent-r1`）**不动契约端点**：`protocolVersion` 仍 1；`packageVersion` 由发布 lane
-> 从 1.0.0 提到 1.1.0 并重发 npm 包（见下一节；当前最新为 1.10.x）。
+> 从 1.0.0 提到 1.1.0 并重发 npm 包（见下一节；当前最新为 1.11.x）。
 
 ## 6. 发版硬线：契约一变就必须重发协议包
 
