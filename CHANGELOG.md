@@ -5,6 +5,21 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.53.0 — 2026-12-18（versionCode 82）
+
+**i18n 全量清零（硬编码 CJK 923 → 0）+ locale 格式化；协议锁同步 `pi-hub-protocol@1.11.0`**
+
+- **用户可见面硬编码 CJK 全表归零**：`HARDCODE_BASELINE` 31 个源文件全降 0，`Ui.kt`/`Settings.kt`/`ViewModel.kt`/`Tutorial.kt` 等全部改走 `t("键")`
+  （组合期读 `LocalStrings`，纯函数/延迟 lambda 读 `Strings.t`）；两表 zh-CN = EN = 995 键（EN 真翻译，仅 4 白名单同值键：语言自称、`[附件]` 冻结前缀、无文字日期模板）；
+  `check-i18n --android --strict-zero` + `--selftest` 阴控绿。
+- **新增 `LocaleFormat.kt`（与 web `locale-format.js` 同口径）**：`formatDecimal` / `formatNumber` / `formatPercent` / `formatCost` /
+  `formatFileSizeLocale`（<10 保留 1 位、其余取整）/ `formatDateParts`（zh-CN `HH:MM`、en `h:mm a`）/ `relativeTimeSlot`（阈值 60_000 / 3_600_000 / 86_400_000 与 web 逐值一致）；
+  接线 `formatTimeRelMs` / `FileDownload.formatFileSize` / `TurnActions`；`LocaleFormatTest` 9 条 + `StringsTest` +6 条。
+- **双端交互统一（X17/X18）**：`INTERACTION-SPEC` X17（i18n 二期/locale 格式化）收口为「已统一」，X18 悬浮 pill 方向 / 过程中部经 WEB2 同步后改「已统一」；
+  本仓 `JumpControls.kt` / `ProcessViewport.kt` / `RunCollapse.kt` 口径未变，`check-ui.sh` 追加 `#121` i18n 段（键表 / 走键 / 冻结键 / LocaleFormat / 注入 CJK 阴控）。
+- **解耦/发布形态与文档**：`protocol.lock.json` `packageVersion` 1.10.1 → **1.11.0**（`contractSha256` 不变，契约零变更）；
+  `pi-hub-server/scripts/check-compat.mjs`（C7/C8）把本仓锁与 `ProtocolGenerated.VERSION` 纳入单一兼容门；README/docs 校订到 v0.53.0 / `^1.11.0`。
+
 ## v0.52.1 — 2026-12-18（versionCode 81）
 
 **同步协议生成物锁到 `pi-hub-protocol@1.10.1`**（`boot_config_invalid` 标 legacy；`contractSha256` `2537e57b…`）
