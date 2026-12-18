@@ -77,7 +77,7 @@
 
 ## 截图
 
-真机（ELS-AN00，1200×2640）实拍，历史截图（版本 `v0.2.0`；当前 0.54.x 的语言设置、悬浮 pill 等界面以实际构建为准）：
+真机（ELS-AN00，1200×2640）实拍，历史截图（版本 `v0.2.0`；当前 0.55.x 的语言设置、悬浮 pill 等界面以实际构建为准）：
 
 | 会话页（Markdown 表格） | 会话抽屉（多工作区） | 关于页（版本 / 更新检查） | 搜索会话 |
 |---|---|---|---|
@@ -93,7 +93,7 @@
 每次 CI 的 `app-debug-apk` artifact 也能从 Actions 页面下载（debug 签名，仅供自用；与 release 签名不同，不能直接覆盖）。
 
 版本与 tag、`versionName` 三者一一对应，**以 [`CHANGELOG.md`](CHANGELOG.md) 与 Releases 页为准**
-（本 README 校订时为 **v0.54.0**，versionCode 83）；发版时先改 `app/build.gradle.kts` 的 `versionName/versionCode`，再打同名 tag。
+（本 README 校订时为 **v0.55.0**，versionCode 84）；发版时先改 `app/build.gradle.kts` 的 `versionName/versionCode`，再打同名 tag。
 
 ## 从源码构建
 

@@ -5,6 +5,14 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.55.0 — 2026-12-18（versionCode 84）
+
+**渲染层隐藏 acceptance-report 报告块 + 0.54.0 真机取证落盘**
+
+- **用户视图不暴露 acceptance-report 块**：`Markdown.kt#parseMarkdown` 遇到已闭合的 ```` ```acceptance-report ```` 围栏（lang 大小写不敏感、去空白）整块跳过、不渲染代码卡片；未闭合围栏按普通代码块渲染到文末，不吞后文；与 web `markdown.js` 同口径，原始会话文件不动。
+- **单测**：新增 `MarkdownTest`（4 条：普通 `json` 代码块照常渲染 / 小写围栏隐藏 / 大写含空白隐藏 / 未闭合不吞后文）。
+- **真机取证落盘**：`.pi/plans/mobile-r3/DEVICE-VERIFY.md` 补 v0.54.0 段，`r054-01..12-*.png` 12 张截图入库。
+
 ## v0.54.0 — 2026-12-18（versionCode 83）
 
 **平台可移植性门 + 纯函数抽离（A14 存量清零）+ 协议自足默认转绿**
