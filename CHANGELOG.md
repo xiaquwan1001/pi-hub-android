@@ -5,6 +5,14 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.51.0 — 2026-12-18（versionCode 79）
+
+**automation-boundaries-r1：同步协议生成物与端点表（usage 端点，协议包 1.10.0）**
+
+- **协议生成物/锁同步**：`ProtocolGenerated.kt` 增 `GET /v1/usage` 端点与 `invalid_since` 错误码常量；
+  `protocol-fixtures.json` / `protocol.lock.json` 随 `pi-hub-protocol@1.10.0` 更新（`packageVersion` 1.9.1 → 1.10.0）；
+- **单测**：`ProtocolPathsTest.kt` 端点表加 `usage`（79 → 80）；无产品逻辑/UI 行为变更。
+
 ## v0.50.0 — 2026-12-18（versionCode 78）
 
 **dispatch-r17：重启/更新续接默认开 + parentSessionId null 伪血缘修复 + 交棒提示按观察工作区收口（协议包 1.9.1）**
