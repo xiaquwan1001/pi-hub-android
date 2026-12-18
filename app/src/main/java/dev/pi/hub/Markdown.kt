@@ -73,7 +73,11 @@ fun parseMarkdown(input: String): List<MdBlock> {
                 code.append(lines[i])
                 i++
             }
-            if (i < lines.size) i++
+            val closed = i < lines.size
+            if (closed) i++
+            // 子代理 acceptance 模式的报告块是流水线元数据，不是给用户的正文：整块不渲染。
+            // 只隐藏**闭合**的围栏：未闭合的按普通代码块渲染到文末，避免把后文误吞掉。
+            if (closed && lang.equals("acceptance-report", ignoreCase = true)) continue
             blocks += MdBlock.Code(code.toString(), lang)
             continue
         }

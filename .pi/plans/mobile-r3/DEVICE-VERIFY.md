@@ -1144,3 +1144,61 @@ tappable/caption` 全 0），`bottomNavInset()` 只会走「48dp 兜底」那一
 - **上滚才出「↑ 最早」**：手指下拖（朝更早方向）一帧后 dump 仅 `↑ 最早`（截图 `pill-01-scroll-up.png` / `pill-05-middle-oldest.png`）；反向（手指上拖朝更新方向）后 dump 仅 `↓ 最新`（`pill-03-latest-pill.png` / `pill-06-latest.png`），两者不同时出现。
 - **「收起本轮」只看展开过程组的中部**：在当前轮展开态过程组里，组尾 `收起过程` 仍在视口内时 dump 只有 `收起过程`、无 `收起本轮`（`before_scroll` 读数）；往更早方向滚到组头/组尾都出视口后 dump 出现 `↑ 最早` + `收起本轮`（`pill-08-middle-collapse.png` 真机截图）；组头 `过程 · 思考 31 轮、调用工具 44 次` 刚展开可见时 dump 无 `收起本轮`（`expanded_header_visible` 读数）。
 - 读数取自 `adb shell uiautomator dump` 文本匹配（正则含 `最早|最新|收起本轮|收起过程`）与 `/tmp/pi-hub-ui-r3/pill-0*.png` 截图；未改生产 hub 配置、未动 systemd。
+
+---
+
+## v0.54.0 真机验收（2026-12-18 21:55–22:02，ELS-AN00 / MDX5T20730009849）
+
+- 设备：P40 Pro `MDX5T20730009849`（dev-lease `pi-hub:p3-lane-c-054`；全部 adb 带 `-s`）。无锁屏密码：`input keyevent KEYCODE_WAKEUP` + 上滑即解锁（本轮未用人工）。
+- 安装包：GitHub Release `v0.54.0` 资产 `pi-hub-android-v0.54.0-release.apk`（`gh release download` 落 `/tmp/pi-hub-ui-r3/`，`sha256sum` = `842e505b1cd9857b460e83f6278cc5c8e50303e78d1e6ec09fdd37c296414ca4`，与 Release 资产 `digest` 一致；CI 签名，未重签）。
+- 安装读数（`dumpsys package dev.pi.hub`）：`versionCode=83`、`versionName=0.54.0`、`flags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]`（非 DEBUGGABLE）、`firstInstallTime=lastUpdateTime=2026-12-18 21:55:14`。
+  - 装前设备上是 **0.51.0 debug 包**（versionCode 79，`flags=[ DEBUGGABLE …]`），`install -r` 报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match`（与 `DEVICE-VERIFY-PAIRING.md` 记的历史一致）；`uninstall dev.pi.hub` 后 `install` = `Success`。旧 App 数据随之清空，重新配对。
+- 配对（`DEVICE-VERIFY-PAIRING.md` 口径）：`adb reverse tcp:6768 tcp:6768` + `pi-hub token --pair` 一次性码（生成于生产 hub 6768）。App 引导页默认地址 `http://127.0.0.1:6768` → 输入 6 位码 → 点「配对」。
+  - 服务端 `journalctl --user -u pi-hub`：`21:56:21.465Z pair claim d3a38b5d-8e9f-43d5-9bd3-7d79c1e15c71 ELS-AN00` + `access POST /v1/pair/claim 200`；`~/.config/pi-hub/devices.json` 出现 `id=d3a38b5d… / name=ELS-AN00 / source=code / createdAt 21:56:21`（`lastSeenAt 22:02:27` 随轮询刷新）。
+  - 踩坑一次：键盘弹起时 `input tap` 落在 IME 窗口（`dumpsys input_method` `mInputShown=true`、IME 窗口 frame 盖到底），先 `keyevent 4` 收起键盘再点「配对」才发出 claim。配对页/「已更新」对话框为 FLAG_SECURE：`screencap` **0 字节**，这两处只用 uiautomator XML（`/tmp/pi-hub-ui-r3/r054-00-first.xml`、`r054-02-code-entered.xml`、`r054-06-paired.xml`），不伪造截图。
+- 只读约束：全程**未发送消息、未新建会话、未删除会话、未在 steer 输入框输入、未登录参考 App（com.deepseek.chat）、未录音**；`adb reverse` 与设备配对正常（生产 hub 已建立设备 d3a38b5d）。
+
+### 判据逐条
+
+| # | 判据（v0.54.0 改动面） | 真机读数 | 结论 |
+|---|---|---|---|
+| 1 | 安装包版本实读 | `dumpsys package dev.pi.hub` → `versionName=0.54.0` / `versionCode=83` / 非 DEBUGGABLE；首启弹「已更新到 v0.54.0」对话框（XML `r054-00-first.xml`：标题 `已更新到 v0.54.0`，正文三段 A14/多选/平台层棘轮） | **PASS** |
+| 2 | 首次启动新装（已卸载重装）+ 配对 6768 | 引导页 `未配对` → 输码 → 点「配对」→ 跳主屏空态（`r054-02-paired-home.png`）；journal `pair claim d3a38b5d… ELS-AN00` | **PASS** |
+| 3 | 多选进入 + 工具条显隐（`Selection.kt` `selectionToolbarVisible`/`sessionRowTap`） | 抽屉长按会话行 → 上下文菜单 `多选（选择会话）` → `已选 1` / `全选` / `取消` 工具条 + 底部 `生成分享内容` / `删除选中` / `取消`；行前出现 `已选中`/`未选中` 复选（XML `r054-05-multiselect-on.xml`，截图 `r054-02-multiselect-on.png`） | **PASS** |
+| 4 | **取消最后一项自动退出多选态**（`sessionSelectionAfterToggle`） | 点掉唯一选中行 → dump 中 `已选` / `全选` / `已选中` / `未选中` / `生成分享内容` / `删除选中` 命中数全为 **0**，抽屉回到常规列表（截图 `r054-03-multiselect-autoexit.png`，XML `r054-06-multiselect-off.xml`） | **PASS** |
+| 5 | 全选范围（`selectAllTargets`） | pi-plugins 组内点 `全选` → `已选 1665`（截图 `r054-10-selectall.png`，XML `r054-24-selectall.xml`）；点 `取消` 退出多选（后续 dump 0 命中）。**观测**：1665 是抽屉已加载的全部会话（跨组），与 `Selection.kt` 注释「全选范围 = 当前组」字面不一致（`Ui.kt:5123` 传的是 `groups.flatMap{…}`）；非本轮判据，只登记未改代码 | 观测（未判 FAIL） |
+| 6 | ＋ 面板有「子代理」行（带计数） | 会话内点 ＋ → 面板行：`图片 / 文件 / 用量 / 排队 无 / 推理强度 [关 低 高 最大] / 模型 …/deepseek-flash / 子代理 3 个（在跑 3） / 插件`（截图 `r054-04-composer-panel.png`，XML `r054-12-panel.xml` 未含弹窗窗口，读数取截图） | **PASS** |
+| 7 | 子代理只读视图（列表 + 正文同屏、无父会话输入栏） | 点「子代理」行 → 页头 `子代理 · p3-device-054` / meta `运行中 · worker · 1 步`；顶部横向列表 3 项（`p3-device-054`、`p1-orphan-reap`、`p2-baseline-archive`，均 `运行中 · worker · 1 步`）；下方正文（`思考` + 工具行 `bash · 完成 · 166ms` / `read · 完成 · 64ms`）；无「给 Pi 发送消息…」父会话输入栏；有 `返回父会话` 与 `steer 输入框`（hub `caps` 含 `subagent-steer`）。截图 `r054-05-subagent-view.png`，XML `r054-13-subagent-list.xml` | **PASS** |
+| 8 | 子代理视图就地切换正文 | 点列表第二项 `p1-orphan-reap` → 页头 `子代理 · p1-orphan-reap`，正文换为 p1 的内容（`bash · 完成 · 2.1s` / `EXIT null SIGKILL`），未回父会话。截图 `r054-06-subagent-switch.png`，XML `r054-14-subagent-switch.xml` | **PASS** |
+| 9 | 组头状态指示器（`workspaceHeaderIndicator`：活跃蓝转圈 / 已完成未读绿点 / 无） | pi-plugins 组（组内 4cdd1ff9 `liveness=active`）组头在标题与折叠箭头之间显示**蓝色转圈**（12dp `CircularProgressIndicator`，截图 `r054-09-group-header-spinner.png`）；同组行内徽标 `生成中`；无活跃组头（xuqianhui / y700-elden）该槽为空；另一张抽屉截图见连接点绿点（Pi 右侧） | **PASS** |
+| 10 | 状态展示（行内文字徽标） | 抽屉内可见：`生成中`（active，截图 `r054-09-group-header-spinner.png` / XML `r054-drawer-subbadge.xml`）、`待唤醒`（parked，XML `r054-drawer-parked.xml`）、`不活跃`（inactive，XML `r054-20-elden-open.xml`）、`子代理 3 个（在跑 3）` 行内徽标（截图 `r054-11-drawer-subbadge.png`，XML `r054-drawer-subbadge.xml`）；搜索工作区行 `161 个会话 · 最后使用 刚刚 · 运行中`（截图 `r054-12-search-running.png`，XML `r054-09-search-elden.xml`） | **PASS** |
+| 11 | 附件点击（`AttachmentIntent.kt` `messageAttachmentTap` / `attachmentTapAction`） | 打开既有会话 `4ac5762d`（含 `[附件]` 用户消息）→ 滚到顶部可见附件 chip `mxsrsjo5-c8272a-截图 2026-12-18 17-12-29.png`（截图 `r054-07-attachment-chip.png`，XML `r054-17-top.xml`）→ 点 chip 弹出底部面板：文件名 / 路径 `~/…/uploads/…` / 提示 `点「保存到下载」把文件存到本机` / `保存到下载` / `用其他应用打开` / `复制路径` / `关闭`（截图 `r054-08-attachment-sheet.png`，XML `r054-18-attach-tap.xml`）。未点「保存到下载」（写操作），点「关闭」收尾 | **PASS** |
+| 12 | 交棒/血缘行与页头面包屑（回归） | 抽屉内 `⇄ 交棒自 …` / `⇄ 交棒给 …` 行正常、无 `null` 伪血缘（XML `r054-20-elden-open.xml`、`r054-drawer-parked.xml`）；会话页头面包屑 `…ial mobile路线 › …y700-elden 的 D…`（XML `r054-21-active-session.xml`） | **PASS** |
+
+### 截图落盘（`pi-hub-android/.pi/plans/mobile-r3/`）
+
+| 文件 | 内容 |
+|---|---|
+| `r054-01-drawer-paired.png` | 配对后抽屉首屏（Pi + 绿点、工作区组、会话行） |
+| `r054-02-multiselect-on.png` | 会话多选态：`已选 1` / `全选` / `取消` + 复选 + 底部操作条 |
+| `r054-03-multiselect-autoexit.png` | 取消最后一项后自动退出多选态（无工具条/无复选） |
+| `r054-04-composer-panel.png` | ＋ 扩展面板：`子代理 3 个（在跑 3）` 等行 |
+| `r054-05-subagent-view.png` | 子代理只读视图（页头 + 列表 + 正文同屏） |
+| `r054-06-subagent-switch.png` | 点另一子代理行就地切换正文（`p1-orphan-reap`） |
+| `r054-07-attachment-chip.png` | 已发用户消息里的附件 chip |
+| `r054-08-attachment-sheet.png` | 点附件 chip 弹出的动作面板（保存到下载/用其他应用打开/复制路径/关闭） |
+| `r054-09-group-header-spinner.png` | 组头蓝色转圈（pi-plugins 有 active 会话）+ 行内 `生成中` |
+| `r054-10-selectall.png` | `全选` 后 `已选 1665` |
+| `r054-11-drawer-subbadge.png` | 抽屉 `子代理 3 个（在跑 3）` 行内徽标 |
+| `r054-12-search-running.png` | 搜索 `elden`：工作区行 `… · 运行中` |
+
+原始 XML dump 与未裁切截图全部在 `/tmp/pi-hub-ui-r3/r054-*`。
+
+### 未做项（诚实记录）
+
+- **未做写操作**：未点 `删除选中` / `生成分享内容`、未点附件 `保存到下载` / `用其他应用打开`、未在子代理 `steer 输入框` 输入或发送、未发送任何消息、未新建会话。
+- **未在真机做纯函数/平台门复核**：`platform-layer-check.mjs`、`protocol-check.mjs`、`ParityFixtureTest.kt` 属仓内机检/单测（v0.54.0 发布说明已列 CI 绿），真机不承载这些判据。
+- **两条只读/不适用项**：`WorkspaceHeaderIndicator.UNREAD`（绿点）未在本轮真实触发（没有「最新一条已完成且未读」的组；需要用另一台客户端造未读），组头只实测到蓝转圈与空槽两种；「已更新到 v0.54.0」与配对页因 FLAG_SECURE 无截图（只有 XML）。
+- **观测未改**：`全选` 选中 1665（跨组全部已加载会话），与 `Selection.kt` 注释「全选范围 = 当前组」字面不一致——非本轮判据，仅登记。
+- **副作用登记**：`uninstall dev.pi.hub`（装前 0.51.0 debug 包签名不匹配所致）清掉了旧 App 数据；本轮重新配对为 `d3a38b5d`。期间只读打开了 3 个既有会话（`ee2ad60d`、`9474a9db`、`4ac5762d`）；`9474a9db` 的 `liveness` 在 22:00 后由 `active` 变为 `inactive`（可能为 auto-status 自动回收，未追因，未改任何状态）。
+- **未动**：未改生产 hub 配置、未动 systemd（`systemctl --user is-active pi-hub` 全程 `active`，pid 2403915 未受信号）、`adb reverse` 仍保留 `tcp:6768 tcp:6768`（如需清理：`adb -s MDX5T20730009849 reverse --remove-all`）。设备上现装 **v0.54.0 签名包（versionCode 83）**，已配对生产 hub 6768。
