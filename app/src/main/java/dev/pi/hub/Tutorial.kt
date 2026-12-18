@@ -93,15 +93,15 @@ fun TutorialScreen(
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Outlined.ArrowBack, contentDescription = "返回", tint = c.onBackground)
+                Icon(Icons.Outlined.ArrowBack, contentDescription = t("common.back"), tint = c.onBackground)
             }
-            Text("使用教程", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
+            Text(t("settings.tutorial"), fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
         }
         Spacer(Modifier.height(8.dp))
-        Text("从易到难：不同网络下怎么接、怎么配对", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
+        Text(t("tutorial.tagline"), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
         Spacer(Modifier.height(6.dp))
         Text(
-            "当前服务器地址：" + serverAddress.ifBlank { "（还没填）" },
+            t("tutorial.currentServer") + serverAddress.ifBlank { t("tutorial.notFilled") },
             fontSize = 12.sp,
             color = c.secondary,
             fontFamily = FontFamily.Monospace,
@@ -119,7 +119,7 @@ fun TutorialScreen(
         TokenSourceCard()
         Spacer(Modifier.height(10.dp))
         Text(
-            "命令都在电脑上执行；更全的网页版：电脑上跑 pi-hub web --tutorial（含反代与换端口细节）。",
+            t("tutorial.moreOnline"),
             fontSize = 12.sp,
             color = c.secondary,
             lineHeight = 17.sp,
@@ -151,107 +151,107 @@ private data class TutorialScenario(
  * 与网页教程 web/tutorial.html 的 §1–§5 同一顺序（服务端 docs/FIRST-RUN.md 是这份顺序的详版）。
  * 文案短句，窄屏只换行不截断；对错都由 server 侧真实实现兜底。
  */
-private val TUTORIAL_SCENARIOS = listOf(
+private val TUTORIAL_SCENARIOS: List<TutorialScenario> get() = listOf(
     TutorialScenario(
         id = "lan",
-        level = "简单",
-        title = "同一 WiFi",
-        whenToUse = "手机和电脑连同一个路由器",
+        level = Strings.t("tutorial.level.easy"),
+        title = Strings.t("tutorial.lan.title"),
+        whenToUse = Strings.t("tutorial.lan.when"),
         host = listOf(
-            "pi-hub install --host 0.0.0.0 --port 6768   # 长期生效：写进 hub.env",
+            Strings.t("tutorial.lan.host.install"),
             "pi-hub restart",
-            "hostname -I   # 查电脑的局域网 IP",
-            "pi-hub token --pair   # 打印 6 位配对码",
+            Strings.t("tutorial.lan.host.ip"),
+            Strings.t("tutorial.lan.host.pair"),
         ),
-        phone = "地址填 http://<电脑局域网 IP>:6768 —— 端口直接写在地址里（设置页没有单独的端口框）。",
-        pairing = "设置页「设备与配对」输 6 位配对码，点「配对」。",
-        security = "明文 HTTP，同网段可被嗅探；只在自己家的网络里这样用。",
+        phone = Strings.t("tutorial.lan.phone"),
+        pairing = Strings.t("tutorial.lan.pairing"),
+        security = Strings.t("tutorial.lan.security"),
         checks = listOf(
-            "电脑上 curl http://<IP>:6768/v1/health 回 401 就是通的（没带令牌）。",
-            "ss -ltnp | grep :6768 要看到 0.0.0.0:6768；看到 127.0.0.1 说明没重启。",
-            "访客 WiFi / AP 隔离会让两台设备互相看不见。",
-            "系统防火墙可能拦了入站 6768。",
+            Strings.t("tutorial.lan.check.health"),
+            Strings.t("tutorial.lan.check.listen"),
+            Strings.t("tutorial.lan.check.isolation"),
+            Strings.t("tutorial.lan.check.firewall"),
         ),
         defaultOpen = true,
     ),
     TutorialScenario(
         id = "hotspot",
-        level = "简单",
-        title = "手机热点（没有共同 WiFi 时）",
-        whenToUse = "没有共同 WiFi，用手机开热点给电脑",
+        level = Strings.t("tutorial.level.easy"),
+        title = Strings.t("tutorial.hotspot.title"),
+        whenToUse = Strings.t("tutorial.hotspot.when"),
         host = listOf(
             "pi-hub install --host 0.0.0.0 --port 6768",
             "pi-hub restart",
-            "hostname -I   # 卡在手机网段的那条，通常是 192.168.x.x",
+            Strings.t("tutorial.hotspot.host.ip"),
             "pi-hub token --pair",
         ),
-        phone = "地址填 http://<电脑在热点网段的 IP>:6768（端口写在地址里）。",
-        pairing = "输 6 位配对码；换网络后要重新填地址（令牌不用重配）。",
-        security = "热点没有密码时同网段任何人可连，务必给热点设密码。",
+        phone = Strings.t("tutorial.hotspot.phone"),
+        pairing = Strings.t("tutorial.hotspot.pairing"),
+        security = Strings.t("tutorial.hotspot.security"),
         checks = listOf(
-            "先用浏览器打开同一地址确认网页能出登录页。",
-            "电脑的默认路由可能还走原来的网卡，导致手机连不上：确认地址用的是热点网段那条。",
+            Strings.t("tutorial.hotspot.check.browser"),
+            Strings.t("tutorial.hotspot.check.route"),
         ),
     ),
     TutorialScenario(
         id = "tailscale",
-        level = "中等",
-        title = "Tailscale / 组网（外网也能连）",
-        whenToUse = "不在同一网络，手机电脑都装了 Tailscale",
+        level = Strings.t("tutorial.level.medium"),
+        title = Strings.t("tutorial.tailscale.title"),
+        whenToUse = Strings.t("tutorial.tailscale.when"),
         host = listOf(
-            "tailscale ip -4   # 形如 100.126.217.90",
+            Strings.t("tutorial.tailscale.host.ip"),
             "pi-hub install --host 0.0.0.0 --port 6768",
             "pi-hub restart",
         ),
-        phone = "地址填 http://100.x.y.z:6768（tailscale ip -4 的输出）。",
-        pairing = "输 6 位配对码（电脑上 pi-hub token --pair 打印）。",
-        security = "链路是 WireGuard 加密的，但 hub 自身仍是 HTTP：不要把这个端口映射到公网。",
+        phone = Strings.t("tutorial.tailscale.phone"),
+        pairing = Strings.t("tutorial.tailscale.pairing"),
+        security = Strings.t("tutorial.tailscale.security"),
         checks = listOf(
-            "tailscale status 看两台设备是否都在线、同一个 tailnet。",
-            "tailscale ping <手机名> 打不通是组网问题，不是 App 的问题。",
-            "手机地址别填 127.0.0.1（那指手机自己）。",
+            Strings.t("tutorial.tailscale.check.status"),
+            Strings.t("tutorial.tailscale.check.ping"),
+            Strings.t("tutorial.tailscale.check.loopback"),
         ),
     ),
     TutorialScenario(
         id = "tunnel",
-        level = "中等",
-        title = "USB 数据线（adb reverse）",
-        whenToUse = "电脑只听回环、手机就在手边：一根线，一个端口都不用对外开",
+        level = Strings.t("tutorial.level.medium"),
+        title = Strings.t("tutorial.usb.title"),
+        whenToUse = Strings.t("tutorial.usb.when"),
         host = listOf(
             "pi-hub install --host 127.0.0.1 --port 6768",
             "pi-hub restart",
-            "adb reverse tcp:6768 tcp:6768   # 手机 USB 连着时",
+            Strings.t("tutorial.usb.host.reverse"),
             "pi-hub token --pair",
         ),
-        phone = "地址填 http://127.0.0.1:6768（走 USB 反向转发）。",
-        pairing = "输 6 位配对码；USB 断开后转发失效，重新插上要再 adb reverse。",
-        security = "不开任何监听端口，链路由 USB/SSH 保护；会话结束即失效。",
+        phone = Strings.t("tutorial.usb.phone"),
+        pairing = Strings.t("tutorial.usb.pairing"),
+        security = Strings.t("tutorial.usb.security"),
         checks = listOf(
-            "adb devices 确认设备在线；多设备时命令要带 -s <serial>。",
-            "adb reverse --list 看转发是否还在。",
-            "App 报连接被拒：先在电脑上看 pi-hub status 是否真的在跑、端口是否对得上。",
+            Strings.t("tutorial.usb.check.devices"),
+            Strings.t("tutorial.usb.check.list"),
+            Strings.t("tutorial.usb.check.refused"),
         ),
     ),
     TutorialScenario(
         id = "proxy",
-        level = "较难",
-        title = "公网反代 / Tailscale Funnel（HTTPS）",
-        whenToUse = "要在任何网络下用、或临时给别人用：必须走 https 域名",
+        level = Strings.t("tutorial.level.hard"),
+        title = Strings.t("tutorial.funnel.title"),
+        whenToUse = Strings.t("tutorial.funnel.when"),
         host = listOf(
             "pi-hub install --host 127.0.0.1 --port 6768",
-            "# hub.env 里加：PI_HUB_TRUST_FORWARDED_FOR=1 与 PI_HUB_PROXY_CIDRS=127.0.0.1/32",
+            Strings.t("tutorial.funnel.host.env"),
             "pi-hub restart",
-            "tailscale serve --bg http://127.0.0.1:6768   # 只给 tailnet 内",
-            "tailscale funnel --bg http://127.0.0.1:6768  # 给公网（会同时开 serve）",
-            "pi-hub token --pair   # 必须在电脑本机执行",
+            Strings.t("tutorial.funnel.host.serve"),
+            Strings.t("tutorial.funnel.host.funnel"),
+            Strings.t("tutorial.funnel.host.pair"),
         ),
-        phone = "地址填 https://<机器名>.<tailnet>.ts.net/ 或自己的 https://<域名>/（端口就是 443，不写）。",
-        pairing = "输 6 位配对码；浏览器用 pi-hub web 打印的一次性码登录。",
-        security = "TLS 只在反代终止；公网暴露等于把 shell 挂出去，建议同时开 TOTP 与访问控制。",
+        phone = Strings.t("tutorial.funnel.phone"),
+        pairing = Strings.t("tutorial.funnel.pairing"),
+        security = Strings.t("tutorial.funnel.security"),
         checks = listOf(
-            "403 ip_not_allowed：来源不在 PI_HUB_ALLOW_CIDRS。",
-            "403 local_only：你通过反代调了配对/一次性码管理接口，改到电脑本机执行。",
-            "429 rate_limited 且所有人都被限：没开 PI_HUB_TRUST_FORWARDED_FOR。",
+            Strings.t("tutorial.funnel.check.ip"),
+            Strings.t("tutorial.funnel.check.local"),
+            Strings.t("tutorial.funnel.check.rate"),
         ),
     ),
 )
@@ -267,15 +267,15 @@ private fun QuickStartCard(paired: Boolean) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("三步走", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
-            StepLine("1", "电脑上起服务：pi-hub start（长期配置用 pi-hub install --host … --port … 再 pi-hub restart）")
-            StepLine("2", "电脑上生成 6 位码：pi-hub token --pair")
-            StepLine("3", "手机设置页 →「连接与地址」添加服务器地址（端口写在地址里）→ 一键测速 → 保存连接；配对码在「设备与配对」里输")
+            Text(t("tutorial.quick.title"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
+            StepLine("1", t("tutorial.quick.step1"))
+            StepLine("2", t("tutorial.quick.step2"))
+            StepLine("3", t("tutorial.quick.step3"))
             Text(
                 if (paired) {
-                    "本机已配对：换网络只需要改地址，设备令牌不用重新配。"
+                    t("tutorial.quick.pairedNote")
                 } else {
-                    "主令牌（设置页「访问令牌」）是回退路径：配对出问题时用它还能连回来。"
+                    t("tutorial.quick.unpairedNote")
                 },
                 fontSize = 12.sp,
                 color = if (paired) c.success else c.secondary,
@@ -323,29 +323,29 @@ private fun ScenarioCard(scenario: TutorialScenario, paired: Boolean) {
                 }
                 Icon(
                     if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = if (open) "收起" else "展开",
+                    contentDescription = if (open) t("subagent.collapse") else t("subagent.expand"),
                     tint = c.secondary,
                     modifier = Modifier.size(20.dp),
                 )
             }
             if (open) {
                 Spacer(Modifier.height(10.dp))
-                FieldLabel("主机做什么")
+                FieldLabel(t("tutorial.field.host"))
                 scenario.host.forEach { cmd ->
                     CommandRow(cmd)
                     Spacer(Modifier.height(4.dp))
                 }
                 Spacer(Modifier.height(4.dp))
-                FieldLabel("手机填什么")
+                FieldLabel(t("tutorial.field.phone"))
                 BodyText(scenario.phone)
                 Spacer(Modifier.height(8.dp))
-                FieldLabel("怎么配对")
-                BodyText(if (paired) scenario.pairing + "（本机已配对，换网络通常不用重配）" else scenario.pairing)
+                FieldLabel(t("tutorial.field.pairing"))
+                BodyText(if (paired) scenario.pairing + t("tutorial.field.pairedSuffix") else scenario.pairing)
                 Spacer(Modifier.height(8.dp))
-                FieldLabel("安全提示")
+                FieldLabel(t("tutorial.field.security"))
                 BodyText(scenario.security, emphasize = true)
                 Spacer(Modifier.height(8.dp))
-                FieldLabel("连不上怎么查")
+                FieldLabel(t("tutorial.field.checks"))
                 scenario.checks.forEach { line -> BulletLine(line) }
             }
         }
@@ -361,12 +361,12 @@ private fun TokenSourceCard() {
         modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(14.dp)),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("令牌从哪来", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
-            TokenRow("6 位配对码（推荐）", "pi-hub token --pair", "5 分钟、一次性；手机自己生成令牌，服务端只存哈希")
-            TokenRow("一次性登录码（浏览器）", "pi-hub web", "8 位、2 分钟、单次；只能在电脑本机生成")
-            TokenRow("主令牌（回退 / curl）", "pi-hub token", "长期有效；配对出问题时用它，不会被锁在外面")
+            Text(t("tutorial.token.title"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
+            TokenRow(t("tutorial.token.pairCode.title"), "pi-hub token --pair", t("tutorial.token.pairCode.note"))
+            TokenRow(t("tutorial.token.oneTime.title"), "pi-hub web", t("tutorial.token.oneTime.note"))
+            TokenRow(t("tutorial.token.main.title"), "pi-hub token", t("tutorial.token.main.note"))
             Text(
-                "吊销：电脑上 pi-hub token --devices --revoke <id|name>；丢手机就吊销那台，再重新配对。",
+                t("tutorial.token.revoke"),
                 fontSize = 12.sp,
                 color = c.secondary,
                 lineHeight = 17.sp,
@@ -440,13 +440,13 @@ private fun CommandRow(text: String) {
         IconButton(
             onClick = {
                 clipboard.setText(AnnotatedString(text))
-                Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
             },
             modifier = Modifier.size(32.dp),
         ) {
             Icon(
                 Icons.Outlined.ContentCopy,
-                contentDescription = "复制命令",
+                contentDescription = t("tutorial.copyCommand"),
                 tint = c.secondary,
                 modifier = Modifier.size(15.dp),
             )

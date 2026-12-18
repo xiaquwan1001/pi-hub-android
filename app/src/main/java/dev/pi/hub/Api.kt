@@ -93,7 +93,7 @@ data class SessionItem(
             .mapNotNull { raw -> raw?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } }
             .firstOrNull()
             ?.let { if (it.length > 40) it.take(40) + "…" else it }
-            ?: "新会话"
+            ?: Strings.t("session.untitled")
 
     /**
      * `updatedAt` 的毫秒值：**每实例只解析一次**（drawer-jank-r1 H1）。
@@ -588,8 +588,7 @@ class HubHttpException(
  * 「证书指纹不匹配」+ 电脑端核对办法），不许被调用方的「连接失败」兜底吞掉。
  */
 class HubTlsPinException(val host: String, cause: Throwable) : IOException(
-    "证书指纹不匹配：$host 的证书与配对时记录的不一致。可能是中间人，请核对电脑端 `pi-hub token --pair` / " +
-        "/v1/pair/status 显示的指纹",
+    Strings.t("error.client.tlsPinMismatch", "host" to host),
     cause,
 )
 
@@ -875,7 +874,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 失败一律抛 [HubHttpException]：409 `busy`（已有 restart/update 在跑）、403（鉴权不够）。
      */
     fun adminRestart(confirm: String = "restart", resume: Boolean = true, reason: String? = null): RestartState {
-        require(confirm == "restart") { "adminRestart 需要 confirm=\"restart\"" }
+        require(confirm == "restart") { Strings.t("api.adminRestartNeedsConfirm") }
         val body = JSONObject().put("confirm", confirm).put("resume", resume)
         if (!reason.isNullOrBlank()) body.put("reason", reason)
         val obj = execute(req(ProtocolPaths.path("admin-restart"), "POST", body))
@@ -896,7 +895,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 回 403 `self_update_disabled` + `hint`（[HubHttpException.errorCode] 可判）。
      */
     fun adminUpdate(confirm: String = "update", restart: Boolean = true, resume: Boolean = true): UpdateState {
-        require(confirm == "update") { "adminUpdate 需要 confirm=\"update\"" }
+        require(confirm == "update") { Strings.t("api.adminUpdateNeedsConfirm") }
         val body = JSONObject().put("confirm", confirm).put("restart", restart).put("resume", resume)
         val obj = execute(req(ProtocolPaths.path("admin-update"), "POST", body))
         return UpdateState(
@@ -986,7 +985,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             .put("token", token)
         val obj = execute(req(ProtocolPaths.path("pair-claim"), "POST", body))
         val deviceId = obj.optString("deviceId")
-        if (deviceId.isBlank()) throw IOException("配对成功但服务端没回 deviceId，请重试")
+        if (deviceId.isBlank()) throw IOException(Strings.t("api.pairClaimNoDeviceId"))
         return PairClaimResult(
             deviceId = deviceId,
             deviceName = obj.optStringOrNull("deviceName"),
@@ -1454,7 +1453,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             .build()
         val obj = execute(request)
         val path = obj.optString("path")
-        if (path.isBlank()) throw IOException("上传失败：服务端未返回路径")
+        if (path.isBlank()) throw IOException(Strings.t("api.uploadNoPath"))
         return path
     }
 
@@ -1664,7 +1663,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
     fun exportSession(id: String): ExportResult {
         val obj = execute(req(ProtocolPaths.path("session-export", "id" to id), "POST", JSONObject()))
         val path = obj.optString("path")
-        if (path.isBlank()) throw IOException("导出失败：服务端未返回路径")
+        if (path.isBlank()) throw IOException(Strings.t("api.exportNoPath"))
         return ExportResult(path = path, size = obj.optLong("size", 0))
     }
 
@@ -1720,7 +1719,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             val raw = runCatching { resp.body?.string() }.getOrNull().orEmpty()
             throw httpError(resp.code, raw)
         }
-        val body = resp.body ?: throw IOException("空文件")
+        val body = resp.body ?: throw IOException(Strings.t("api.emptyBody"))
         val total = body.contentLength()
         dest.parentFile?.mkdirs()
         var written = 0L
@@ -1858,8 +1857,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 val e = a.optJSONObject(i) ?: continue
                 val source = e.optString("source").ifBlank { e.optString("name") }
                 settings += HostPluginEntry(
-                    name = source.ifBlank { "(未命名)" },
-                    kind = "settings 包",
+                    name = source.ifBlank { Strings.t("common.untitled") },
+                    kind = Strings.t("plugin.kind.settings"),
                     detail = e.optStringOrNull("scope"),
                     exists = e.optBoolean("exists", true),
                 )
@@ -1872,7 +1871,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 val path = e.optString("path")
                 ext += HostPluginEntry(
                     name = e.optStringOrNull("name") ?: path.substringAfterLast('/').ifBlank { path },
-                    kind = "扩展·" + (e.optStringOrNull("kind") ?: "unknown"),
+                    kind = Strings.t("plugin.kind.extensionPrefix") + (e.optStringOrNull("kind") ?: "unknown"),
                     detail = path,
                     exists = e.optBoolean("exists", true),
                 )
@@ -1883,8 +1882,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
             for (i in 0 until a.length()) {
                 val e = a.optJSONObject(i) ?: continue
                 npm += HostPluginEntry(
-                    name = e.optString("name").ifBlank { "(未命名)" },
-                    kind = "npm 包",
+                    name = e.optString("name").ifBlank { Strings.t("common.untitled") },
+                    kind = Strings.t("plugin.kind.npm"),
                     detail = e.optStringOrNull("version"),
                 )
             }
@@ -1896,7 +1895,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 val path = e.optString("path")
                 local += HostPluginEntry(
                     name = e.optStringOrNull("name") ?: path.substringAfterLast('/').ifBlank { path },
-                    kind = "本地包",
+                    kind = Strings.t("plugin.kind.local"),
                     detail = path,
                 )
             }
@@ -3119,8 +3118,11 @@ class Prefs(context: Context) {
 /** 客户端乐观气泡的附件尾注前缀（`send()` 曾经拼的 `📎 name`）；现在只用于**剥**，不再拼。 */
 private const val ATTACHMENT_THUMB_PREFIX = "📎"
 
-/** 服务端回显里文档附件的尾注前缀（`composePrompt` 交给 `prompt` 的 `[附件] /path`）。 */
-private const val ATTACHMENT_PATH_PREFIX = "[附件]"
+/**
+ * 服务端回显里文档附件的尾注前缀（`composePrompt` 交给 `prompt` 的 `[附件] /path`）。
+ * **协议冻结**：两表同值（`protocol.attachmentPrefix`），绝不随 locale 翻译。
+ */
+private val ATTACHMENT_PATH_PREFIX: String get() = Strings.t("protocol.attachmentPrefix")
 
 private fun isAttachmentTailLine(line: String): Boolean {
     val t = line.trim()

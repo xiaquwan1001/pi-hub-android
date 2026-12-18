@@ -325,7 +325,7 @@ fi
 # 8) 联想候选（1c/1d）：共享输入组件 + 降级文案 + 粘贴入口
 missing=""
 for needle in 'private fun PathField(' 'private fun PathSuggestionList(' 'private fun PathCandidateRow(' \
-              'internal fun pathInputDir(' '未开启主机目录联想' '已退化为本地候选' '粘贴路径' '点一下补全'; do
+              'internal fun pathInputDir(' 'ui.listingHostDisabled' 'ui.listingHostFallback' 'ui.pastePath' 'ui.candidatesHint'; do
   grep -qF "$needle" "$UI" || missing="$missing $needle"
 done
 n_field=$(grep -cF 'PathField(' "$UI")
@@ -350,7 +350,7 @@ missing=""
 grep -qF 'serverStatusColor(st, c)' "$UI" || missing="$missing 没有三色状态点函数（serverStatusColor）"
 grep -qF 'background(statusColor)' <<< "$HEADER_DUMP" || missing="$missing 标题行没有常驻连接状态点"
 grep -qF 'clickable { showServerStatus = true }' <<< "$HEADER_DUMP" || missing="$missing 状态点没接「服务器状态」详情"
-grep -qF 'contentDescription = "服务器状态"' <<< "$HEADER_DUMP" || missing="$missing 状态点缺无障碍文案「服务器状态」"
+grep -qF 'contentDescription = Strings.t("ui.serverStatus")' <<< "$HEADER_DUMP" || missing="$missing 状态点缺无障碍文案「服务器状态」"
 grep -qF 'DrawerOverflowMenu(onSettings = onSettings)' <<< "$HEADER_DUMP" || missing="$missing 标题行没挂直连设置的 ⋮"
 grep -qF 'DropdownMenu(' "$MENU_DUMP" && missing="$missing ⋮ 仍是下拉菜单（应直接进服务器设置）"
 grep -qF 'DropdownMenuItem' "$MENU_DUMP" && missing="$missing ⋮ 仍有菜单项（应直接进服务器设置）"
@@ -358,7 +358,7 @@ grep -qF 'Text("服务器设置"' "$MENU_DUMP" && missing="$missing ⋮ 仍画�
 grep -qF 'Text("服务器状态"' "$MENU_DUMP" && missing="$missing ⋮ 仍画「服务器状态」菜单行"
 grep -qF 'onClick = onSettings' "$MENU_DUMP" || missing="$missing ⋮ 的 onClick 没直连 onSettings"
 grep -qF 'Text("文件"' "$MENU_DUMP" && missing="$missing ⋮ 内仍有已失效的「文件」入口"
-grep -qF '导出会话（HTML）' "$UI" || missing="$missing 会话长按菜单丢了导出会话（HTML）"
+grep -qF 'ui.exportHtml' "$UI" || missing="$missing 会话长按菜单丢了导出会话（HTML）"
 if [ "${bad_row:-0}" -eq 0 ] && [ -z "$missing" ]; then
   pass "9 抽屉标题行 = 常驻三色状态点（点开详情）+ ⋮ 直连服务器设置"
 else
@@ -393,7 +393,7 @@ else
   pass "10d 会话长按不再直接进选择模式"
 fi
 # r10 F6：「多选」仍是浮层里的一项（标签改名为「多选（选择会话）」），分享/删除已独立成项。
-if grep -qF '多选（选择会话）' "$UI"; then
+if grep -qF 'ui.multiSelectSessions' "$UI"; then
   pass "10e 「多选」是浮层里的一项"
 else
   fail "10e 浮层里没有「多选」项（期望「多选（选择会话）」）"
@@ -422,10 +422,14 @@ if [ -f "$TUT" ]; then
   missing=""
   for needle in '"lan"' '"hotspot"' '"tailscale"' '"tunnel"' '"proxy"' \
                 'pi-hub token --pair' 'pi-hub web' 'pi-hub token' \
-                'adb reverse tcp:6768 tcp:6768' 'PI_HUB_TRUST_FORWARDED_FOR=1' \
-                'pi-hub install --host' 'pi-hub restart' 'pi-hub status' \
+                'tutorial.usb.host.reverse' 'tutorial.funnel.host.env' \
+                'tutorial.lan.host.install' 'pi-hub restart' 'tutorial.usb.check.refused' \
                 'LocalClipboardManager' 'fun TutorialScreen('; do
     grep -qF "$needle" "$TUT" || missing="$missing $needle"
+  done
+  # i18n：含中文注释的命令行文案已迁 `StringsZhCn.kt`（tutorial.* 键）；命令本体在 zh-CN 表里逐字仍在。
+  for zh12 in 'adb reverse tcp:6768 tcp:6768' 'PI_HUB_TRUST_FORWARDED_FOR=1' 'pi-hub install --host' 'pi-hub status'; do
+    grep -qF "$zh12" "$STRINGS_ZH_KT" || missing="$missing zh-CN 教程文案缺命令 $zh12"
   done
   # 教程不许再教已退役的命令（help-surface.mjs 的 HELP_FORBIDDEN 同口径：listen/serve/pair-code/web-login）
   for dead in 'pi-hub pair-code' 'pi-hub web-login' 'pi-hub listen ' 'pi-hub serve' 'pi-hub devices --revoke'; do
@@ -526,8 +530,8 @@ print(s[start:end if end > start else len(s)])
 PYEOF
 n_sess_actions=$(grep -cF 'SheetAction(' "$SESS_DUMP")
 missing=""
-for label in '"重命名"' '"复制为新分支"' '"导出会话（HTML）"' '"分享"' '"删除"' '"压缩上下文"' '"多选（选择会话）"'; do
-  grep -qF "SheetAction($label" "$SESS_DUMP" || missing="$missing $label"
+for label in 'ui.rename' 'ui.forkAsBranch' 'ui.exportHtml' 'ui.share' 'common.delete' 'ui.compactContext' 'ui.multiSelectSessions'; do
+  grep -qF "SheetAction(t(\"$label\")" "$SESS_DUMP" || missing="$missing $label"
 done
 if [ "${n_sess_actions:-0}" -ge 7 ] && [ -z "$missing" ]; then
   pass "17 会话长按菜单 $n_sess_actions 项（重命名/复制为新分支/导出/分享/删除/压缩/多选 齐）"
@@ -543,9 +547,9 @@ grep -qF 'toolArgsText(' "$API" || missing="$missing toolArgsText"
 grep -qF 'isError = e.optBoolean("isError"' "$VM" || missing="$missing VM.tool_end.isError"
 grep -qF 'durationMs = durationMs ?: it[idx].durationMs' "$VM" || missing="$missing VM.tool_end.durationMs"
 grep -qF 'formatDurationLabel(' "$UI" || missing="$missing Ui.formatDurationLabel"
-grep -qF '"完成"' "$UI" || missing="$missing Ui.完成"
-grep -qF '"失败"' "$UI" || missing="$missing Ui.失败"
-grep -qF '"参数"' "$UI" || missing="$missing Ui.参数段"
+grep -qF 'subagent.tool.done' "$UI" || missing="$missing Ui.完成"
+grep -qF 'subagent.state.failed' "$UI" || missing="$missing Ui.失败"
+grep -qF 'subagent.tool.args' "$UI" || missing="$missing Ui.参数段"
 grep -qF 'msg.toolArgs' "$UI" || missing="$missing Ui.toolArgs渲染"
 if [ -z "$missing" ]; then
   pass "18 工具卡字段透传齐（durationMs/isError/toolArgs → 完成·耗时/失败红/参数段）"
@@ -668,7 +672,7 @@ else
   fail "24 本地缓存缺:$missing"
 fi
 missing=""
-for needle in '本地缓存会话' '自动清理' '7 天未用' '30 天未用' '不自动清理' '立即清理'; do
+for needle in 'settings.cache.title' 'settings.cache.autoClear' 'settings.cache.days7' 'settings.cache.days30' 'settings.cache.off' 'settings.cache.clearNow'; do
   grep -qF "$needle" "$UI" || missing="$missing $needle"
 done
 if [ -z "$missing" ]; then
@@ -785,8 +789,8 @@ grep -qF 'private fun ReplyQuickActions(' "$UI" || missing="$missing ReplyQuickA
 n_qk=$(grep -c 'ReplyQuickActions(' "$UI")
 [ "$n_qk" = "2" ] || missing="$missing ReplyQuickActions 调用点=$n_qk≠2(定义+1处)"
 # 六个键的 contentDescription 文案
-for label in '"复制"' '"转发"' '"朗读"' '"用量统计"' '"分叉会话"' '"回滚编辑"'; do
-  awk '/private fun ReplyQuickActions\(/,/^}/' "$UI" | grep -qF "$label" || missing="$missing 键$label"
+for label in 'common.copy' 'ui.forward' 'ui.readAloud' 'usage.title' 'ui.forkSession' 'ui.rollbackEdit'; do
+  awk '/private fun ReplyQuickActions\(/,/^}/' "$UI" | grep -qF "\"$label\"" || missing="$missing 键$label"
 done
 # 顶栏：自动朗读开关在 ChatTopBar 内、且与新对话同一 Row
 grep -qF 'onToggleAutoRead: () -> Unit,' "$UI" || missing="$missing ChatTopBar:autoRead"
@@ -851,7 +855,9 @@ VM="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
 grep -qF 'msg.role == "assistant" && msg.reasoning.isNotBlank()' "$VM" || missing="$missing ViewModel:思考进组"
 grep -qF 'key = -pending.first().key' "$VM" || missing="$missing ViewModel:负号命名空间"
 grep -qF 'val turnKey: Long = 0L' "$VM" || missing="$missing ViewModel:group.turnKey"
-grep -qF '过程 · 思考 ${group.reasoningCount} 轮、调用工具 ${group.toolCount} 次' "$VM" || missing="$missing ViewModel:过程组计数标题"
+grep -qF 'vm.processGroupTitle' "$VM" || missing="$missing ViewModel:过程组计数标题"
+grep -qF '"vm.processGroupTitle" to "过程 · 思考 {reasoning} 轮、调用工具 {tools} 次"' "$STRINGS_ZH_KT" ||
+  missing="$missing ViewModel:过程组计数标题 zh-CN 基准被改写"
 grep -qF 'internal fun liveProcessGroup(' "$VM" || missing="$missing ViewModel:流式实时计数"
 # 5) 单测：新语义（组+正文、键唯一、阈值常量）
 PGT="$REPO/app/src/test/java/dev/pi/hub/ProcessGroupTest.kt"
@@ -875,7 +881,7 @@ grep -qF 'val hiddenNorm = hidden.map(::normalizeCwd).toSet()' "$VM" || missing=
 grep -qF 'fun unhideWorkspace(path: String)' "$VM" || missing="$missing ViewModel:unhideWorkspace"
 grep -qF 'val hiddenWorkspaces: List<String> = emptyList()' "$VM" || missing="$missing UiState:hiddenWorkspaces"
 grep -qF 'onUnhideWorkspace(path)' "$UI" || missing="$missing Ui:取消隐藏入口"
-grep -qF '已隐藏的工作区' "$UI" || missing="$missing Ui:已隐藏工作区块"
+grep -qF 'settings.hidden.title' "$UI" || missing="$missing Ui:已隐藏工作区块"
 grep -qF 'resolveHomePath(cwd, _state.value.home).trim()' "$VM" || missing="$missing 主机详情:未展开 ~"
 grep -qF 'cwdText.isBlank() || resolveHomePath(cwdText, home).trim().startsWith("/")' "$UI" || missing="$missing 主机详情:未校验绝对路径"
 for t in '尾斜杠与重复斜杠合并' '点与点点按 POSIX 折叠' '幂等'; do
@@ -949,12 +955,12 @@ grep -qF 'PiFieldRow(label = null, value = value, onChange = onChange, mono = tr
 grep -qF 'trailing: (@Composable () -> Unit)?' "$SETTINGS_KT" && missing="$missing Settings:PiFieldRow 仍有同行 trailing 按钮"
 grep -qE '^[[:space:]]+singleLine = true,?$' "$SETTINGS_KT" && missing="$missing Settings:PiTextField 仍写死 singleLine"
 grep -qF 'maxLines = maxLines' "$SETTINGS_KT" || missing="$missing Settings:PiTextField 未透传 maxLines"
-grep -qF 'placeholder = "添加服务器地址",' "$SETTINGS_KT" && grep -qF 'maxLines = 3,' "$SETTINGS_KT" \
+grep -qF 'placeholder = t("settings.hostDetail.addAddress"),' "$SETTINGS_KT" && grep -qF 'maxLines = 3,' "$SETTINGS_KT" \
   || missing="$missing Settings:添加地址框未允许折行"
 grep -qF 'PortField(' "$SETTINGS_KT" && missing="$missing Settings:端口输入框回来了"
 grep -qF 'PortField(' "$UI_MAIN" && missing="$missing Ui:首连页端口输入框回来了"
-grep -qF '地址里不写端口就用 :' "$UI_MAIN" || missing="$missing Ui:首连页缺默认端口提示"
-grep -qF '不带端口的 http 地址会用 :' "$SETTINGS_KT" || missing="$missing Settings:缺默认端口提示"
+grep -qF 'ui.onboardingPortHint' "$UI_MAIN" || missing="$missing Ui:首连页缺默认端口提示"
+grep -qF 'settings.hostDetail.portHint' "$SETTINGS_KT" || missing="$missing Settings:缺默认端口提示"
 if [ -z "$missing" ]; then
   pass "36 地址编辑/添加整行宽+折行（不再被按钮挤成需要横向滚动）+ 端口改为提示"
 else
@@ -1094,19 +1100,19 @@ PROBE_DETAIL=$(awk '/fun probeDetailAddresses\(/{b=1} b{print} b && /^    }$/{ex
 grep -qF 'prefs.hostAddressesOf(id)' <<< "$PROBE_DETAIL" || missing="$missing 详情页测速未取该主机全表"
 grep -qF 'async {' "$API_KT" || missing="$missing probeAddresses 未并发"
 grep -qF 'urls.map { raw ->' "$API_KT" || missing="$missing probeAddresses 未遍历全部 url"
-grep -qF 'detail.probing -> "测速中…"' "$SETTINGS_KT" || missing="$missing 行内无测速中态"
+grep -qF 'detail.probing -> t("settings.hostDetail.probing")' "$SETTINGS_KT" || missing="$missing 行内无测速中态"
 # 地址段四个动作（host-settings-r1：添加 / 一键测速 / 使用最快地址（仅当前主机）/ 自动换线选最快）
-grep -qF 'text = if (detail.probing) "测速中…" else "一键测速"' "$SETTINGS_KT" || missing="$missing 测速按钮文案不是「一键测速」"
-grep -qF 'title = "自动换线选最快"' "$SETTINGS_KT" || missing="$missing 自动换线开关标题"
-grep -qF 'text = "使用最快地址",' "$SETTINGS_KT" || missing="$missing 地址段没有「使用最快地址」动作"
+grep -qF 'text = if (detail.probing) t("settings.hostDetail.probing") else t("settings.hostDetail.probeAll")' "$SETTINGS_KT" || missing="$missing 测速按钮文案不是「一键测速」"
+grep -qF 'title = t("settings.hostDetail.autoFailover")' "$SETTINGS_KT" || missing="$missing 自动换线开关标题"
+grep -qF 'text = t("settings.hostDetail.useFastest"),' "$SETTINGS_KT" || missing="$missing 地址段没有「使用最快地址」动作"
 grep -qF 'vm.addDetailAddress(newAddress)' "$SETTINGS_KT" || missing="$missing 地址段没有「添加」动作"
 grep -qF 'HintText("已连接"' "$SETTINGS_KT" && missing="$missing 地址页还留着重复的「已连接」"
 # 「智能推荐连接地址」旁必须有 ⓘ 能解释原理（不是只有结论）
 grep -qF 'Icons.Outlined.Info' "$SETTINGS_KT" || missing="$missing 推荐旁无 ⓘ 图标"
-grep -qF '推荐是怎么算出来的？' "$SETTINGS_KT" || missing="$missing ⓘ 没有解释弹窗"
-grep -qF '推荐从不静默换线' "$SETTINGS_KT" || missing="$missing 解释里没写「从不静默换线」"
-grep -qF 'append("已测 $total 个地址：${reachable.size} 个可达")' "$SETTINGS_KT" || missing="$missing 缺测速汇总行"
-grep -qF 'if (reachable.size < total) append("，${total - reachable.size} 个不可达")' "$SETTINGS_KT" \
+grep -qF 'settings.recommend.howTitle' "$SETTINGS_KT" || missing="$missing ⓘ 没有解释弹窗"
+grep -qF '推荐从不静默换线' "$STRINGS_ZH_KT" || missing="$missing 解释里没写「从不静默换线」"
+grep -qF 'settings.hostDetail.probeSummary' "$SETTINGS_KT" || missing="$missing 缺测速汇总行"
+grep -qF 'settings.hostDetail.probeUnreachable' "$SETTINGS_KT" \
   || missing="$missing 汇总行缺不可达计数"
 if [ -z "$missing" ]; then
   pass "#39 测速可见性 + 地址页四个动作 + 推荐ⓘ解释"
@@ -1149,9 +1155,9 @@ grep -qF 'add(INPUT_ACTION_PLUS)' "$UI_MAIN" && missing="$missing 顺序纯函�
 grep -qF 'internal fun sendModeDesc(steer: Boolean)' "$UI_MAIN" || missing="$missing 缺发送方式无障碍文案函数"
 grep -qF 'contentDescription = sendModeDesc(steer)' "$UI_MAIN" || missing="$missing 模式键没挂无障碍文案"
 grep -qF 'desc = "扩展面板"' "$UI_MAIN" && missing="$missing 动作列还在画 ＋ 格"
-grep -qF 'contentDescription = "扩展面板"' "$INPUTBAR_DUMP" || missing="$missing ＋ 浮标没挂「扩展面板」无障碍文案"
-for d in '停止' '发送'; do
-  grep -qF "desc = \"$d\"" "$UI_MAIN" || missing="$missing 「$d」键不在动作列"
+grep -qF 'contentDescription = Strings.t("ui.extensionPanel")' "$INPUTBAR_DUMP" || missing="$missing ＋ 浮标没挂「扩展面板」无障碍文案"
+for d in 'ui.stop' 'common.send'; do
+  grep -qF "desc = t(\"$d\")" "$UI_MAIN" || missing="$missing 「$d」键不在动作列"
 done
 # 模式键 icon-only（中文常驻小字已删）+ 单击弹 3 s 气泡（文案来自纯函数，不复用 uiNotice 横幅）
 grep -qF 'const val MODE_HINT_MS = 3000L' "$COMPOSER_PANEL" || missing="$missing 缺 MODE_HINT_MS=3000L"
@@ -1278,11 +1284,11 @@ fi
 # ---------- #49 pin-reorder-r1 §1.3：抽屉徽标 + 两个长按菜单项 ----------
 missing=""
 grep -qF 'import androidx.compose.material.icons.outlined.PushPin' "$UI_MAIN" || missing="$missing 没 import PushPin"
-grep -qF 'contentDescription = "已固定"' "$UI_MAIN" || missing="$missing 徽标没写「已固定」"
+grep -qF 'contentDescription = t("ui.pinned")' "$UI_MAIN" || missing="$missing 徽标没写「已固定」"
 grep -qF 'pinned: Boolean = false,' "$UI_MAIN" || missing="$missing 会话行/工作区头没 pinned 参数"
-grep -qF '"固定会话"' "$UI_MAIN" || missing="$missing 会话菜单没「固定会话」"
-grep -qF '"固定工作区"' "$UI_MAIN" || missing="$missing 工作区菜单没「固定工作区」"
-grep -qF '"取消固定"' "$UI_MAIN" || missing="$missing 菜单没按状态切到「取消固定」"
+grep -qF 'ui.pinSession' "$UI_MAIN" || missing="$missing 会话菜单没「固定会话」"
+grep -qF 'ui.pinWorkspace' "$UI_MAIN" || missing="$missing 工作区菜单没「固定工作区」"
+grep -qF 'ui.unpin' "$UI_MAIN" || missing="$missing 菜单没按状态切到「取消固定」"
 grep -qF 'leadingIcon = Icons.Outlined.PushPin' "$UI_MAIN" || missing="$missing 菜单项没用 PushPin 作 leadingIcon"
 grep -qF 'onTogglePinSession: (String) -> Unit' "$UI_MAIN" || missing="$missing 抽屉没接 togglePinSession"
 grep -qF 'onTogglePinWorkspace: (String) -> Unit' "$UI_MAIN" || missing="$missing 抽屉没接 togglePinWorkspace"
@@ -1308,7 +1314,7 @@ grep -qF 'composerPanelItems().forEach' "$UI_MAIN" || missing="$missing UI 没�
 grep -qF 'private fun ComposerPanel(' "$UI_MAIN" || missing="$missing 缺 ComposerPanel 实现"
 # ui-r16 R5 改写：＋ 从动作列格子变成输入框上方的面板开关，开合仍是同一个 panelExpanded。
 grep -qF '{ panelExpanded = !panelExpanded }' "$INPUTBAR_DUMP" || missing="$missing ＋ 不是面板开合开关"
-grep -qF 'contentDescription = "扩展面板"' "$UI_MAIN" || missing="$missing 面板没挂无障碍文案"
+grep -qF 'contentDescription = Strings.t("ui.extensionPanel")' "$UI_MAIN" || missing="$missing 面板没挂无障碍文案"
 [ -f "$COMPOSER_PANEL_T" ] || missing="$missing 缺 ComposerPanelTest.kt"
 grep -qF 'composerPanelItems()' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言六项顺序"
 # ui-r17 T2「用量」入口：面板行 → InputBar 回调 → 调用点走既有 showUsage（复用弹窗，不新造）。
@@ -1387,7 +1393,7 @@ grep -qF 'prefs.pendingModel = alias' <<< "$NO_SESSION" || missing="$missing 无
 grep -qF 'warnLevel = BannerLevel.INFO' <<< "$NO_SESSION" || missing="$missing 无会话横幅不是 INFO"
 grep -qF 'BannerLevel.WARN' <<< "$NO_SESSION" && missing="$missing 无会话仍弹 WARN"
 grep -q 'ensureApi()' <<< "$NO_SESSION" && missing="$missing 无会话分支仍发请求"
-grep -qF '已选 $alias，开新会话时生效' <<< "$NO_SESSION" || missing="$missing 无会话 INFO 横幅文案"
+grep -qF 'vm.modelSelected' <<< "$NO_SESSION" || missing="$missing 无会话 INFO 横幅文案"
 grep -qF '先开一个会话再切换模型' "$VM" && missing="$missing 旧的「先开一个会话」WARN 仍在"
 grep -qF 'fun createSession(cwd: String, model: String? = null): SessionItem' "$API" || missing="$missing Api.createSession(cwd, model?)"
 grep -qF 'body.put("model", model)' "$API" || missing="$missing createSession 未带 body.model"
@@ -1406,7 +1412,7 @@ grep -qF 'prefs.pendingModel = ""' <<< "$SET_MODEL" || missing="$missing setMode
 grep -A3 'onOpenModelSheet = {' "$UI_MAIN" | grep -qF 'vm.refreshExtensions()' || missing="$missing 打开模型弹层没补拉模型表"
 EXT=$(awk '/fun refreshExtensions\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
 grep -qF 'currentId == null' <<< "$EXT" && missing="$missing refreshExtensions 里又有「无会话早退」"
-grep -qF 'pluginsError = "未配置服务器地址或令牌"' <<< "$EXT" || missing="$missing refreshExtensions 未配置时没给错误文案"
+grep -qF 'pluginsError = Strings.t("vm.noServerConfig")' <<< "$EXT" || missing="$missing refreshExtensions 未配置时没给错误文案"
 if [ -z "$missing" ]; then
   pass "#54 无会话选模型（pendingModel 落盘 + INFO 横幅 + createSession 取 state.pendingModel + 成功块清空 + 弹层无早退）"
 else
@@ -1431,7 +1437,7 @@ grep -qF 'private fun ConnectionSettingsPage(' "$SETTINGS_KT" || missing="$missi
 grep -qF 'private fun HostsSection(' "$SETTINGS_KT" || missing="$missing HostsSection"
 grep -qF 'SettingsPage(title = t("settings.category.connection")' "$SETTINGS_KT" || missing="$missing 页面标题不是「连接与配对」键"
 grep -qF '"settings.category.connection" to "连接与配对"' "$STRINGS_ZH_KT" || missing="$missing 页面标题 zh-CN 基准不是「连接与配对」"
-grep -qF 'SectionLabel("主机")' "$SETTINGS_KT" || missing="$missing 页面缺「主机」段"
+grep -qF 'SectionLabel(t("settings.hosts.title"))' "$SETTINGS_KT" || missing="$missing 页面缺「主机」段"
 # ui-r16 R3（用户口径）：隐私窗口只罩**主机详情**（含配对/令牌），选主机列表层放开可真机截屏。
 # 判据两条：必须按 `inHostDetail` 开；**不得**再按整段 connection 开（旧口径，改回必红）。
 grep -qF 'SecureWindow(enabled = inHostDetail)' "$SETTINGS_KT" || missing="$missing 安全窗口没收到主机详情层（inHostDetail）"
@@ -1459,12 +1465,12 @@ grep -qF 'HostSettingsPage(vm, st, hostId' <<< "$CONN_PAGE" || missing="$missing
 grep -qF 'HostsSection(vm, st)' <<< "$CONN_PAGE" || missing="$missing 连接与配对页没挂主机列表"
 grep -qF 'openHostSettings(' <<< "$HOSTS_SEC" || missing="$missing 主机卡片点不进详情（没调 openHostSettings）"
 # 主机详情六段顺序（① 主机 → ② 服务器地址 → ③ 配对 → ④ 连接凭据 → ⑤ 服务器运维 → ⑥ 删除主机）
-idx_seg1=$(grep -nF 'SectionLabel("主机")' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
-idx_seg2=$(grep -nF 'SectionLabel("服务器地址")' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
-idx_seg3=$(grep -nF 'SectionLabel("配对")' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
-idx_seg4=$(grep -nF 'SectionLabel("连接凭据")' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
-idx_seg5=$(grep -nF 'SectionLabel("服务器运维")' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
-idx_seg6=$(grep -nF 'title = { Text("删除主机") }' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+idx_seg1=$(grep -nF 'SectionLabel(t("settings.hostDetail.host"))' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+idx_seg2=$(grep -nF 'SectionLabel(t("settings.hostDetail.serverAddress"))' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+idx_seg3=$(grep -nF 'SectionLabel(t("settings.hostDetail.pairing"))' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+idx_seg4=$(grep -nF 'SectionLabel(t("settings.hostDetail.credentials"))' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+idx_seg5=$(grep -nF 'SectionLabel(t("settings.hostDetail.admin"))' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
+idx_seg6=$(grep -nF 'title = { Text(t("settings.hostDetail.deleteHostTitle")) }' <<< "$DETAIL_PAGE" | head -1 | cut -d: -f1)
 if [ -z "$idx_seg1" ] || [ -z "$idx_seg2" ] || [ -z "$idx_seg3" ] || [ -z "$idx_seg4" ] ||
    [ -z "$idx_seg5" ] || [ -z "$idx_seg6" ] ||
    [ "$idx_seg1" -ge "$idx_seg2" ] || [ "$idx_seg2" -ge "$idx_seg3" ] ||
@@ -1772,11 +1778,11 @@ grep -qF 'hostPairedAt' <<< "$body" || missing="$missing 主机列表没读 host
 # 配对徽标必须是**去注释后的代码行**（复核 P1-3）：注释「缺 / 0 = 未配对」不算，
 # 真正的徽标行 `if (pairedAt > 0) Badge("已配对", …) else Badge("未配对", …)` 删掉必须红。
 hosts_code=$(grep -vE '^[[:space:]]*//' <<< "$body")
-grep -qE 'pairedAt > 0.*"已配对' <<< "$hosts_code" || missing="$missing 主机列表没有「pairedAt > 0 ⇒ 已配对」的代码行"
-grep -qF '"未配对"' <<< "$hosts_code" || missing="$missing 主机列表没有「未配对」的代码行"
+grep -qE 'pairedAt > 0.*settings.hosts.pairedTag' <<< "$hosts_code" || missing="$missing 主机列表没有「pairedAt > 0 ⇒ 已配对」的代码行"
+grep -qF 'settings.hosts.unpairedTag' <<< "$hosts_code" || missing="$missing 主机列表没有「未配对」的代码行"
 body=$(awk '/^private fun HostSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
 grep -qF 'pairedAt' <<< "$body" || missing="$missing 主机详情没显示 pairedAt"
-grep -qF 'if (detail.pairedAt > 0) "已配对 ${pairedAtLabel(detail.pairedAt)}" else "未配对"' <<< "$body" \
+grep -qF 'if (detail.pairedAt > 0) t("settings.hostDetail.pairedAt", "at" to pairedAtLabel(detail.pairedAt)) else t("settings.hostDetail.unpaired")' <<< "$body" \
   || missing="$missing 详情页配对态不是「0 ⇒ 未配对 / >0 ⇒ 已配对+时间」"
 # g) 令牌读取单入口（lane C 收口）：UI 不自建 Prefs 实例，只读 vm.hostTokenOf
 [ -n "$(grep -F 'fun hostTokenOf(hostId: String): String = prefs.hostTokenOf(hostId)' "$VM")" ] \
@@ -1841,7 +1847,10 @@ grep -qF 'SessionCache(getApplication())' "$VM" && missing="$missing VM 里还�
 body=$(settings_body SessionCacheSection)
 [ -n "$body" ] || missing="$missing 抽不到 SessionCacheSection 函数体"
 code=$(grep -vE '^[[:space:]]*//' <<< "$body")
-grep -qE '当前主机|这台主机' <<< "$code" || missing="$missing 数据与缓存页没标明缓存归属（切主机后看不出统计范围）"
+# i18n：归属文案走「当前主机」键（`settings.cache.statsWithAge` / `noCache`）；`settings_body` 抽到首个 `    }`
+# 就停了，所以「本页标明当前主机」用整文件 + 本段标题双锚。
+grep -qF 'settings.cache.statsWithAge' "$SETTINGS_KT" && grep -qF 'settings.cache.title' <<< "$code" ||
+  missing="$missing 数据与缓存页没标明缓存归属（切主机后看不出统计范围）"
 # e) 单测文件在
 [ -f "$HUB_TESTS/SessionCacheHostTest.kt" ] || missing="$missing 缺 SessionCacheHostTest.kt"
 if [ -z "$missing" ]; then
@@ -1865,7 +1874,7 @@ grep -qE 'UiCopy\.cwd' <<< "$CONNECT_BODY" && missing="$missing 首连页还在�
 grep -qF 'var cwd by rememberSaveable' <<< "$CONNECT_BODY" && missing="$missing 首连页还留着 cwd 输入状态"
 grep -qE 'Field\([^)]*cwd' <<< "$CONNECT_BODY" && missing="$missing 首连页还有 cwd 输入 Field"
 grep -qF 'resolveHomePath(' <<< "$CONNECT_BODY" && missing="$missing 首连页还在校验 cwd 绝对路径"
-grep -qF '主机详情' <<< "$CONNECT_BODY" || missing="$missing 首连页没说明目录在主机详情里配"
+grep -qF 'ui.onboardingWorkdirHint' <<< "$CONNECT_BODY" || missing="$missing 首连页没说明目录在主机详情里配"
 grep -qF 'onConnect: (String, String) -> Unit' <<< "$CONNECT_BODY" || missing="$missing onConnect 不是两参"
 grep -qF 'onConnect: (String, String, String)' <<< "$CONNECT_BODY" && missing="$missing onConnect 仍是三参"
 grep -qF 'vm.saveConfig(u, t)' "$UI_MAIN" || missing="$missing 首连页调用点不是 saveConfig(u, t)"
@@ -1878,11 +1887,11 @@ grep -qF 'HostProfile(DEFAULT_HOST_ID, labelFromUrl(url), url, cwd = "")' <<< "$
   missing="$missing 首建主机的 cwd 不是空（首连页不该再收集目录）"
 code=$(grep -vE '^[[:space:]]*//' <<< "$SAVE_BODY")
 grep -qF 'prefs.cwd =' <<< "$code" && missing="$missing saveConfig 还在写全局 prefs.cwd"
-grep -qF '还没有工作目录：先在「设置 → 连接与配对 → 主机详情」里给这台主机填一个' "$VM" ||
+grep -qF 'vm.noWorkdir' "$VM" ||
   missing="$missing 空目录提示没指向主机详情/抽屉工作区"
 SETTINGS_HOST_BODY=$(awk '/^private fun HostSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
 [ -n "$SETTINGS_HOST_BODY" ] || missing="$missing 抽不到 HostSettingsPage 函数体"
-grep -qF 'label = "默认工作目录"' <<< "$SETTINGS_HOST_BODY" || missing="$missing 主机详情没有「默认工作目录」（路径该归主机）"
+grep -qF 'label = t("settings.hostDetail.defaultCwd")' <<< "$SETTINGS_HOST_BODY" || missing="$missing 主机详情没有「默认工作目录」（路径该归主机）"
 if [ -z "$missing" ]; then
   pass "#61 首连页去全局目录（ConnectScreen 无 cwd 输入 + onConnect 两参 + saveConfig 两参/首建空目录 + 主机详情仍是唯一入口）"
 else
@@ -1948,7 +1957,9 @@ if [ -n "$SW_LN" ] && [ -n "$CPW_LN" ] && [ "$CPW_LN" -le "$SW_LN" ]; then
 fi
 # d) 可见报错：pinning 失败的文案必须在**异常 message 里**（注释提一句不算数）；
 #    legacy 分支的 `tlsFingerprint = ""` 同理不能给上面的锚点充当替身。
-grep -qF '"证书指纹不匹配：' "$API_KT62" || missing="$missing Api.kt 缺「证书指纹不匹配」报错文案（HubTlsPinException 的 message）"
+grep -qF 'error.client.tlsPinMismatch' "$API_KT62" || missing="$missing Api.kt 缺「证书指纹不匹配」报错文案（HubTlsPinException 的 message）"
+grep -qF '证书指纹不匹配：{host} 的证书与配对时记录的不一致' "$STRINGS_ZH_KT" ||
+  missing="$missing zh-CN 缺 tlsPinMismatch 基准文案"
 if [ -z "$missing" ]; then
   pass "#62 TLS 指纹 pinning（HubApi 装 CertificatePinner + configFor 带指纹 + 配对写盘在世代守卫之后 + 「证书指纹不匹配」报错）"
 else
@@ -2281,7 +2292,7 @@ fi
 missing=""
 HSP_BODY68=$(awk '/^private fun HostSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT")
 [ -n "$HSP_BODY68" ] || missing="$missing 抽不到 HostSettingsPage 函数体"
-grep -qF '证书指纹（自签 HTTPS 用）' <<< "$HSP_BODY68" ||
+grep -qF 'settings.hostDetail.fingerprintLabel' <<< "$HSP_BODY68" ||
   missing="$missing 主机详情没「证书指纹（自签 HTTPS 用）」字段（自签主机仍无手填入口）"
 grep -qF 'vm.setHostTlsFingerprint(hostId, ' <<< "$HSP_BODY68" ||
   missing="$missing 主机详情没有保存指纹的调用 vm.setHostTlsFingerprint(hostId,"
@@ -2472,8 +2483,8 @@ grep -qF 'fun queueRemove(kind: String, index: Int)' "$VM" || missing="$missing 
 grep -qF 'fun queueEdit(kind: String, index: Int, text: String)' "$VM" || missing="$missing VM 缺 queueEdit（撤回+回填）"
 grep -qF '"queue" -> {' "$UI_MAIN" || missing="$missing 面板没有「排队」分支"
 grep -qF 'ComposerPanelQueue(queued, onQueueRemove, onQueueEdit, onQueueEditAll)' "$UI_MAIN" || missing="$missing 面板没把排队列表/动作接上"
-grep -qF 'Text("撤回"' "$UI_MAIN" || missing="$missing 面板没有「撤回」动作"
-grep -qF 'Text("编辑"' "$UI_MAIN" || missing="$missing 面板没有「编辑」动作"
+grep -qF 't("ui.recall")' "$UI_MAIN" || missing="$missing 面板没有「撤回」动作"
+grep -qF 't("ui.edit")' "$UI_MAIN" || missing="$missing 面板没有「编辑」动作"
 grep -qF 'queueBadgeText(queued.size)' "$INPUTBAR_DUMP" || grep -qF 'queueBadgeText(queued.size)' "$UI_MAIN" || missing="$missing 输入栏没有「排队 N」徽标"
 [ -f "$QUEUE_TEST" ] || missing="$missing 缺 QueueOpsTest.kt"
 if [ -f "$QUEUE_TEST" ]; then
@@ -2795,18 +2806,21 @@ grep -qF 'PluginsBody(info)' <<< "$PLUGINS_PAGE75" || missing="$missing 插件�
 grep -qF 'st.plugins' <<< "$PLUGINS_PAGE75" || missing="$missing 插件页没吃 st.plugins（数据源变了）"
 grep -qF 'st.pluginsError' <<< "$PLUGINS_PAGE75" || missing="$missing 插件页没吃 st.pluginsError（错误优先丢了）"
 # 三段标题必须在 PluginsBody 的**代码行**里（注释里写着不算）
-for t in 'PluginSectionTitle("主机已安装（只读）")' 'PluginSectionTitle("本机 hub 已加载")' 'PluginSectionTitle("客户端接入点")'; do
+for t in 'PluginSectionTitle(t("settings.plugins.hostInstalled"))' 'PluginSectionTitle(t("settings.plugins.hubLoaded"))' 'PluginSectionTitle(t("settings.plugins.clientPoints"))'; do
   grep -qF "$t" <<< "$PLUGINS_BODY75_CODE" || missing="$missing 插件页缺段 $t"
 done
 # 文案/空态/旧服务端标注一字不改（逐句比对原文）
-grep -qF '旧服务端：没有 /v1/plugins，主机侧插件无法浏览（只能看 hub 已加载）。' <<< "$PLUGINS_BODY75_CODE" ||
+for k75 in 'settings.plugins.oldServer' 'settings.plugins.hubEmpty' 'settings.plugins.hostEmpty' 'settings.plugins.unknownOldServer' 'settings.plugins.notDeclared'; do
+  grep -qF "\"$k75\"" <<< "$PLUGINS_BODY75_CODE" || missing="$missing 插件页文案未走键 $k75"
+done
+grep -qF '旧服务端：没有 /v1/plugins，主机侧插件无法浏览（只能看 hub 已加载）。' "$STRINGS_ZH_KT" ||
   missing="$missing 旧服务端标注被改写"
-grep -qF 'hub 没加载任何扩展（启动参数里没有 -e）；这不等于主机上没装插件。' <<< "$PLUGINS_BODY75_CODE" ||
+grep -qF 'hub 没加载任何扩展（启动参数里没有 -e）；这不等于主机上没装插件。' "$STRINGS_ZH_KT" ||
   missing="$missing ② 空态文案被改写"
-grep -qF '主机未配置 pi 包或扩展（~/.pi/agent 下没有 settings 包/npm 包/本地包）。' <<< "$PLUGINS_BODY75_CODE" ||
+grep -qF '主机未配置 pi 包或扩展（~/.pi/agent 下没有 settings 包/npm 包/本地包）。' "$STRINGS_ZH_KT" ||
   missing="$missing ① 空态文案被改写"
-grep -qF '未知（旧服务端）' <<< "$PLUGINS_BODY75_CODE" || missing="$missing ① 旧服务端空态被改写"
-grep -qF '服务端未声明接入点。' <<< "$PLUGINS_BODY75_CODE" || missing="$missing ③ 空态文案被改写"
+grep -qF '未知（旧服务端）' "$STRINGS_ZH_KT" || missing="$missing ① 旧服务端空态被改写"
+grep -qF '服务端未声明接入点。' "$STRINGS_ZH_KT" || missing="$missing ③ 空态文案被改写"
 if [ -z "$missing" ]; then
   pass "#75 插件语义归位（全局三段在 设置 → 插件：分类/路由/进页即刷新 + 三段标题与空态/旧服务端标注逐句未改）"
 else
@@ -3238,7 +3252,7 @@ ENTRIES_DLG86=$(awk '/^private fun SessionEntriesDialog\(/{b=1} b{print} b && /^
 ENTRIES_OPEN86=$(awk '/fun openSessionEntries\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
 ENTRIES_MORE86=$(awk '/fun loadMoreSessionEntries\(\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
 missing=""
-grep -qF 'SheetAction("压缩前历史") { vm.openSessionEntries(target.item.id) }' "$UI_MAIN" ||
+grep -qF 'SheetAction(t("ui.preCompactHistory")) { vm.openSessionEntries(target.item.id) }' "$UI_MAIN" ||
   missing="$missing 会话长按菜单没有「压缩前历史」入口"
 grep -qF 'st.sessionEntries?.let { entries ->' "$UI_MAIN" || missing="$missing MainScreen 没挂只读 Dialog（有状态但没入口=死代码）"
 grep -qF 'SessionEntriesDialog(' "$UI_MAIN" || missing="$missing MainScreen 没渲染 SessionEntriesDialog"
@@ -3474,7 +3488,7 @@ else
     missing="$missing I-1 的置灰语义被改了"
   grep -qF 'st.oldestOverGateNote' <<< "$OLDEST89" ||
     missing="$missing I-1 丢了超门负缓存（oldestOverGateNote 置灰原因）"
-  grep -qF '↑ 最早' <<< "$OLDEST89" || missing="$missing I-1 块里没有「↑ 最早」控件"
+  grep -qF 'ui.jumpOldest' <<< "$OLDEST89" || missing="$missing I-1 块里没有「↑ 最早」控件"
 fi
 # 真悬浮：标记块必须在当前位置的列表 LazyColumn 之后（不在外层 Column 直接子项 / 不再占位）
 L89_MARK=$(grep -n -F '// intent:I-1' <<< "$ML_BODY89" | head -1 | cut -d: -f1)
@@ -3488,8 +3502,8 @@ fi
 [ "$(grep -cF '// intent:I-1' "$UI_MAIN")" -eq 1 ] ||
   missing="$missing Ui.kt 的 // intent:I-1 标记应恰好 1 处（实测 $(grep -cF '// intent:I-1' "$UI_MAIN")）"
 # 全文件的「↑ 最早」**文案字面量**只剩 MessageList 里这一行（只数带引号的字面量，注释不算）。
-[ "$(grep -cF '"↑ 最早' "$UI_MAIN")" -eq 1 ] ||
-  missing="$missing 「↑ 最早」文案字面量出现 $(grep -cF '"↑ 最早' "$UI_MAIN") 处（应只剩 MessageList 顶部浮动 pill 这一处）"
+[ "$(grep -cF 't("ui.jumpOldestShort")' "$UI_MAIN")" -eq 1 ] ||
+  missing="$missing 「↑ 最早」文案键出现 $(grep -cF 't("ui.jumpOldestShort")' "$UI_MAIN") 处（应只剩 MessageList 顶部浮动 pill 这一处）"
 if [ -z "$missing" ]; then
   pass "#89 I-1「↑ 最早」= 消息区顶部浮动 pill（TopCenter + top 12dp，无 fillMaxWidth/底部锚点，在 LazyColumn 之后叠加；显隐由 jumpControlsVisibility.showOldest 裁决；vm.loadOldest/置灰/超门语义未改）"
 else
@@ -3540,7 +3554,7 @@ else
     missing="$missing 回锚用了 animateScrollToItem（只许一次性 scrollToItem）"
   grep -qF 'toggleGroup(' <<< "$PILL90" &&
     missing="$missing pill 用逐组 toggleGroup 循环代替整轮一次收起（整轮重排下逐组补偿无意义）"
-  grep -qF 'contentDescription = "收起本轮过程"' <<< "$PILL90" ||
+  grep -qF 'contentDescription = Strings.t("ui.collapseRunProcess")' <<< "$PILL90" ||
     missing="$missing pill 缺无障碍描述「收起本轮过程」"
   # 三步顺序：取消补偿 → 写折叠 → 回锚
   L90_CANCEL=$(grep -n -F 'expandJob.value?.cancel()' <<< "$PILL90" | head -1 | cut -d: -f1)
@@ -3647,11 +3661,11 @@ grep -qF 'it.workspace.inactive' "$DR_KT91" ||
   missing="$missing DrawerRows 没有按 workspace.inactive 收进折叠段"
 grep -qF 'expanded = true' "$DR_KT91" ||
   missing="$missing DrawerRows 搜索非空时没有展开 inactive 段"
-grep -qF '已标记不活跃' "$UI_MAIN" ||
+grep -qF 'ui.markedInactiveCount' "$UI_MAIN" ||
   missing="$missing Ui 缺「已标记不活跃」折叠段标题"
-grep -qF '标记为不活跃' "$UI_MAIN" ||
+grep -qF 'ui.markInactive' "$UI_MAIN" ||
   missing="$missing Ui 缺「标记为不活跃」菜单项"
-grep -qF '取消不活跃标记' "$UI_MAIN" ||
+grep -qF 'ui.unmarkInactive' "$UI_MAIN" ||
   missing="$missing Ui 缺「取消不活跃标记」菜单项"
 grep -qF 'vm.setWorkspaceInactive(' "$UI_MAIN" ||
   missing="$missing Ui 菜单没接 vm.setWorkspaceInactive"
@@ -3681,9 +3695,9 @@ if [ -n "$PILL92" ]; then
   done
   grep -qF '.padding(start = 12.dp)' <<< "$PILL92" ||
     missing="$missing I-5 pill 缺左内边距 12dp（padding start = 12.dp）"
-  grep -qF 'Text("收起本轮"' <<< "$PILL92" ||
+  grep -qF 'Text(t("ui.collapseRun")' <<< "$PILL92" ||
     missing="$missing I-5 pill 文案「收起本轮」被改"
-  grep -qF 'contentDescription = "收起本轮过程"' <<< "$PILL92" ||
+  grep -qF 'contentDescription = Strings.t("ui.collapseRunProcess")' <<< "$PILL92" ||
     missing="$missing I-5 pill 无障碍「收起本轮过程」被改"
 fi
 [ "$(grep -cF '// intent:I-5' "$UI_MAIN")" -eq 1 ] ||
@@ -3719,9 +3733,9 @@ else
   done
   grep -qF 'fillMaxWidth()' <<< "$PILL93" &&
     missing="$missing I-2 外框用了 fillMaxWidth()（只有胶囊自身可以吃事件）"
-  grep -qF 'Text("↓ 最新"' <<< "$PILL93" ||
+  grep -qF 'Text(t("subagent.jumpLatest")' <<< "$PILL93" ||
     missing="$missing I-2 pill 文案不是「↓ 最新」"
-  grep -qF 'contentDescription = "回到最新"' <<< "$PILL93" ||
+  grep -qF 'contentDescription = Strings.t("subagent.jumpLatestAria")' <<< "$PILL93" ||
     missing="$missing I-2 pill 缺无障碍描述「回到最新」"
   grep -qF 'gate.onUserScroll(ScrollPos(0, 0), movedTowardsNew = true)' <<< "$PILL93" ||
     missing="$missing I-2 点击没有重开跟随闸 onUserScroll(ScrollPos(0, 0), movedTowardsNew = true)"
@@ -3732,8 +3746,8 @@ else
 fi
 [ "$(grep -cF '// intent:I-2' "$UI_MAIN")" -eq 1 ] ||
   missing="$missing Ui.kt 的 // intent:I-2 标记应恰好 1 处（实测 $(grep -cF '// intent:I-2' "$UI_MAIN")）"
-[ "$(grep -cF '"↓ 最新' "$UI_MAIN")" -eq 1 ] ||
-  missing="$missing 「↓ 最新」文案字面量出现 $(grep -cF '"↓ 最新' "$UI_MAIN") 处（应恰好 1 处）"
+[ "$(grep -cF 't("subagent.jumpLatest")' "$UI_MAIN")" -eq 1 ] ||
+  missing="$missing 「↓ 最新」文案键出现 $(grep -cF 't("subagent.jumpLatest")' "$UI_MAIN") 处（应恰好 1 处）"
 # R3′ 第③条：LazyColumn contentPadding top/bottom ≥ 56dp（解析数字，不靠字面量整串）
 CP93=$(grep -F 'contentPadding = PaddingValues(' <<< "$ML_BODY89" | head -1)
 TOP93=$(sed -n 's/.*top *= *\([0-9][0-9]*\)\.dp.*/\1/p' <<< "$CP93")
@@ -3935,8 +3949,10 @@ grep -qF 'internal fun dormantWorkspaceCount(' "$WT96" ||
   missing="$missing WorkspaceTier.kt 缺 dormantWorkspaceCount 纯函数"
 grep -qF 'workspaceTier(g.rankMs, nowMs) != WorkspaceTier.RECENT' "$WT96" ||
   missing="$missing dormantWorkspaceCount 不看 workspaceTier 的 DORMANT 档（一级文案口径错）"
-grep -qF 'internal fun olderWorkspaceBannerLabel(count: Int): String = "加载更早工作区（不活跃 $count 个）"' "$WT96" ||
-  missing="$missing olderWorkspaceBannerLabel 文案不是「加载更早工作区（不活跃 N 个）」"
+grep -qF 'internal fun olderWorkspaceBannerLabel(count: Int): String = Strings.t("workspace.tier.olderBanner", "n" to count)' "$WT96" ||
+  missing="$missing olderWorkspaceBannerLabel 文案不是「加载更早工作区（不活跃 N 个）」（应走 workspace.tier.olderBanner 键）"
+grep -qF '"workspace.tier.olderBanner" to "加载更早工作区（不活跃 {n} 个）"' "$STRINGS_ZH_KT" ||
+  missing="$missing zh-CN 缺 workspace.tier.olderBanner 基准文案"
 grep -qF 'dormantWorkspaceCount(unpinnedGroups, st.pinnedWorkspaces.toSet(), nowMs)' "$UI_MAIN" ||
   missing="$missing Ui 没把分组/固定态/nowMs 交给 dormantWorkspaceCount"
 grep -qF '已载入 ${st.sessions.size} / 共 ${st.sessionsTotal} 个会话' "$UI_MAIN" &&
@@ -3978,7 +3994,7 @@ else
     missing="$missing editAndResend 没在同一会话发编辑后的文本"
   grep -qF 'setDraft(draftKeyBefore, typed)' <<< "$EDIT97" ||
     missing="$missing editAndResend 失败路径没把文本回填草稿"
-  grep -qF '编辑发送失败：' <<< "$EDIT97" ||
+  grep -qF 'vm.editSendFailed' <<< "$EDIT97" ||
     missing="$missing editAndResend 失败路径没给错误提示"
 fi
 grep -qF 'internal fun editRewindCommand(entryId: String): String = "/tree ${entryId.trim()}"' "$VM" ||
@@ -4046,7 +4062,7 @@ if [ -z "$QUEUE_BADGE99" ]; then
   missing="$missing Ui.kt 找不到排队徽标 chip 块（排队徽标（android-queue-badge-r1）→「＋」入口 之间）"
 else
   grep -qF 'queueBadgeText(queued.size)' <<< "$QUEUE_BADGE99" || missing="$missing 徽标块没消费 queueBadgeText(queued.size)"
-  grep -qF 'contentDescription = "排队消息提醒"' <<< "$QUEUE_BADGE99" || missing="$missing 徽标块缺 contentDescription = 排队消息提醒"
+  grep -qF 'contentDescription = Strings.t("ui.queueReminder")' <<< "$QUEUE_BADGE99" || missing="$missing 徽标块缺 contentDescription = 排队消息提醒"
   grep -qF 'panelExpanded = !panelExpanded' <<< "$QUEUE_BADGE99" || missing="$missing 徽标 chip 没接 panelExpanded 开合（点了不打开面板）"
   grep -qF 'heightIn(min = 24.dp)' <<< "$QUEUE_BADGE99" || missing="$missing 徽标 chip 不是有自身尺寸的小胶囊"
   grep -qF 'Alignment.TopEnd' <<< "$QUEUE_BADGE99" && missing="$missing 徽标仍用 align(Alignment.TopEnd) 叠画（会压住 ＋/停止/发送键）"
@@ -4240,8 +4256,8 @@ if [ -f "$PF102" ]; then
               'internal fun processFoldOpenStates('; do
     grep -qF "$fn102" "$PF102" || missing="$missing ProcessFold.kt 缺 $fn102"
   done
-  grep -qF '"收起全部过程"' "$PF102" || missing="$missing ProcessFold.kt 缺文案「收起全部过程」"
-  grep -qF '"展开全部过程"' "$PF102" || missing="$missing ProcessFold.kt 缺文案「展开全部过程」"
+  grep -qF 'process.collapseAll' "$PF102" || missing="$missing ProcessFold.kt 缺文案「收起全部过程」"
+  grep -qF 'process.expandAll' "$PF102" || missing="$missing ProcessFold.kt 缺文案「展开全部过程」"
   for ext102 in 'import android' 'import androidx'; do
     grep -qF "$ext102" "$PF102" && missing="$missing ProcessFold.kt 引入了 Android 依赖（$ext102，应为纯函数）"
   done
@@ -4270,7 +4286,7 @@ grep -qF 'onToggleProcessFold = { vm.toggleProcessFold() }' "$UI_MAIN" &&
 grep -qF 'processFolded = processFoldedFor(st.processFoldedSessions, st.currentId),' "$UI_MAIN" &&
   missing="$missing ChatTopBar 仍传 processFolded"
 # I-5 浮动气泡（收起本轮）必须仍在（不能把本轮收起入口一起删掉）
-grep -qF 'Text("收起本轮"' "$UI_MAIN" ||
+grep -qF 'Text(t("ui.collapseRun")' "$UI_MAIN" ||
   missing="$missing I-5 浮动 pill「收起本轮」文案缺失（不能把本轮收起入口一起删掉）"
 # C6（dispatch-r14 用户截图）：VersionNoticeDialog 内容超出时可滚动 + 限高
 C6_BODY=$(awk '/private fun VersionNoticeDialog\(/{b=1} b{print} b && /^\}/{exit}' "$UI_MAIN")
@@ -4348,8 +4364,12 @@ QO="$REPO/app/src/main/java/dev/pi/hub/QueueOps.kt"
 QOT="$HUB_TESTS/QueueOpsTest.kt"
 missing=""
 if [ -f "$QO" ]; then
-  grep -qF 'const val QUEUE_ATTACH_PREFIX = "[附件]"' "$QO" ||
-    missing="$missing QueueOps.kt 缺 QUEUE_ATTACH_PREFIX = [附件]"
+  grep -qF 'val QUEUE_ATTACH_PREFIX: String get() = Strings.t("protocol.attachmentPrefix")' "$QO" ||
+    missing="$missing QueueOps.kt 缺 QUEUE_ATTACH_PREFIX = [附件]（i18n：协议冻结键 protocol.attachmentPrefix）"
+  grep -qF '"protocol.attachmentPrefix" to "[附件]"' "$STRINGS_ZH_KT" ||
+    missing="$missing zh-CN 缺 protocol.attachmentPrefix = [附件]"
+  grep -qF '"protocol.attachmentPrefix" to "[附件]"' "$STRINGS_EN_KT" ||
+    missing="$missing EN 缺 protocol.attachmentPrefix = [附件]（冻结键两表必须同值）"
   for fn103 in 'fun stripQueuedAttachments(' 'fun queueDisplayText(' 'fun mergeDequeueText(' 'fun dequeuePlan('; do
     grep -qF "$fn103" "$QO" || missing="$missing QueueOps.kt 缺 $fn103"
   done
@@ -4399,7 +4419,7 @@ grep -qF 'onQueueEditAll: () -> Unit,' "$UI_MAIN" ||
   missing="$missing Ui.kt 缺 onQueueEditAll 参数接线"
 [ "$(grep -cF 'onQueueEditAll: () -> Unit,' "$UI_MAIN")" -ge 3 ] ||
   missing="$missing onQueueEditAll 没穿过 InputBar/ComposerPanel/ComposerPanelQueue 三层"
-grep -qF 'Text("撤回并编辑（全部）"' "$UI_MAIN" ||
+grep -qF 'Text(t("ui.recallAllAndEdit")' "$UI_MAIN" ||
   missing="$missing 排队面板缺「撤回并编辑（全部）」按钮"
 grep -qF 'onClick = onQueueEditAll' "$UI_MAIN" ||
   missing="$missing 「撤回并编辑（全部）」按钮没绑定 onQueueEditAll"
@@ -4589,11 +4609,11 @@ if [ -z "$SIN105" ]; then missing="$missing 抽不到 ViewModel.setSessionInacti
   grep -qF 'ensureApi()' <<< "$SIN105" && missing="$missing setSessionInactiveFor 直接用了 ensureApi()"
 fi
 grep -qF 'fun setSessionInactive(id: String, inactive: Boolean)' "$VM" || missing="$missing ViewModel 缺 setSessionInactive 便捷入口"
-for s105 in 'SectionLabel("活跃会话")' 'ActiveSessionsSection(' 'ActiveSessionsBody(' 'LaunchedEffect(hostId) { vm.loadActiveSettingsFor(hostId) }' '活跃 ${settings.liveCount}/' '生效上限 ${settings.effectiveValue' '保存上限' '上限必须是 $min–$max 之间的整数' '回收槽位' 'vm.setMaxLiveFor(hostId, it)' 'vm.setSessionInactiveFor(hostId, row.id, true)' '还没读到这台主机的活跃设置'; do
+for s105 in 'SectionLabel(t("settings.hostDetail.liveSessions"))' 'ActiveSessionsSection(' 'ActiveSessionsBody(' 'LaunchedEffect(hostId) { vm.loadActiveSettingsFor(hostId) }' 'settings.active.count' 'settings.active.effective' 'settings.active.save' 'settings.active.mustBeInteger' 'settings.active.reclaim' 'vm.setMaxLiveFor(hostId, it)' 'vm.setSessionInactiveFor(hostId, row.id, true)' 'settings.active.notLoaded'; do
   grep -qF "$s105" "$SETTINGS_KT" || missing="$missing Settings 缺 $s105"
 done
-grep -qF 'SheetAction("回收槽位（标记不活跃）") { vm.setSessionInactive(target.item.id, true) }' "$UI_MAIN" || missing="$missing 会话菜单缺「回收槽位（标记不活跃）」入口"
-grep -qF 'SheetAction("取消不活跃标记") { vm.setSessionInactive(target.item.id, false) }' "$UI_MAIN" || missing="$missing 会话菜单缺「取消不活跃标记」入口"
+grep -qF 'SheetAction(t("ui.reclaimInactive")) { vm.setSessionInactive(target.item.id, true) }' "$UI_MAIN" || missing="$missing 会话菜单缺「回收槽位（标记不活跃）」入口"
+grep -qF 'SheetAction(t("ui.unmarkInactive")) { vm.setSessionInactive(target.item.id, false) }' "$UI_MAIN" || missing="$missing 会话菜单缺「取消不活跃标记」入口"
 [ -f "$LF105" ] || missing="$missing 缺 LiveFrame.kt"
 if [ -f "$LFT105" ]; then
   for t105 in 'liveness 三态解析：active parked inactive 与未知值归一' 'active 优先：干活中（status-isStreaming-isCompacting-lastStatus）即使 liveness=parked 也绝不判待唤醒' 'parked 旧服务端兼容：无 liveness 字段只有 parked 布尔' 'live false：活跃清单删行，抽屉行只标非 live 不删历史行' 'live_sessions 快照全量替换活跃清单并保留已载入的展示字段' '未知字段与未知帧忽略：不破坏已识别字段' '活跃控制错误文案：401-400 错误码-404 各有明确提示'; do
@@ -4721,11 +4741,11 @@ if [ -z "$ROW107" ]; then missing="$missing 抽不到 SessionRow"; else
     missing="$missing SessionRow 仍有蓝色转圈（仅工作区组头使用蓝转圈）"
   grep -qF 'val rowStatusTag = when' <<< "$ROW107" ||
     missing="$missing SessionRow 缺行内文字状态徽标 rowStatusTag"
-  grep -qF -- '-> "生成中"' <<< "$ROW107" ||
+  grep -qF -- '-> t("live.generating")' <<< "$ROW107" ||
     missing="$missing SessionRow 缺「生成中」文字标识"
   grep -qF 'if (rowStatusTag != null)' <<< "$ROW107" ||
     missing="$missing SessionRow 丢了行内文字状态徽标渲染（生成中/待唤醒/不活跃）"
-  grep -qF 'color = if (rowStatusTag == "不活跃") c.secondary else c.success' <<< "$ROW107" ||
+  grep -qF 'color = if (rowStatusTag == t("live.inactive")) c.secondary else c.success' <<< "$ROW107" ||
     missing="$missing SessionRow 状态文字徽标颜色不对（生成中/待唤醒绿色，不活跃次级色）"
 fi
 LFB107=$(awk '/internal fun sessionLivenessBadge\(/{b=1} b{print} b && /^}$/{exit}' "$LF105")
@@ -4733,13 +4753,13 @@ if [ -z "$LFB107" ]; then missing="$missing 抽不到 sessionLivenessBadge"; els
   grep -qF 'lv == LIVENESS_ACTIVE || spinnerEvidence -> null' <<< "$LFB107" ||
     missing="$missing sessionLivenessBadge 没有压制 active（active/生成中 绝不显示待唤醒）"
   SUP_LN107=$(grep -nF 'lv == LIVENESS_ACTIVE || spinnerEvidence -> null' <<< "$LFB107" | head -1 | cut -d: -f1)
-  PARK_LN107=$(grep -nF '"待唤醒"' <<< "$LFB107" | head -1 | cut -d: -f1)
+  PARK_LN107=$(grep -nF 'live.parked' <<< "$LFB107" | head -1 | cut -d: -f1)
   if [ -z "$SUP_LN107" ] || [ -z "$PARK_LN107" ] || [ "$SUP_LN107" -ge "$PARK_LN107" ]; then
     missing="$missing sessionLivenessBadge 的 active 压制不在所有「待唤醒」分支之前（sup@${SUP_LN107:-?} parked@${PARK_LN107:-?}：待唤醒会显示在 active 行上）"
   fi
   grep -qF 'val spinnerEvidence = session.lastStatus?.trim()?.equals("running", ignoreCase = true) == true' <<< "$LFB107" ||
     missing="$missing sessionLivenessBadge 没把 lastStatus=running 当转圈/active 证据压制徽标"
-  grep -qF 'session.live && lv == LIVENESS_PARKED -> "待唤醒"' <<< "$LFB107" ||
+  grep -qF 'session.live && lv == LIVENESS_PARKED -> Strings.t("live.parked")' <<< "$LFB107" ||
     missing="$missing sessionLivenessBadge 待唤醒不是 idle+parked 口径"
 fi
 DRAWER107=$(awk '/^private fun DrawerContent\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
@@ -4813,7 +4833,7 @@ if [ -z "$MSG108" ]; then missing="$missing 抽不到 MessageItem"; else
   grep -qF 'messageAttachmentTap(att)' <<< "$MSG108" || missing="$missing MessageItem 附件点击没走统一去向判据 messageAttachmentTap"
   grep -qF 'onOpenFile(FileRef(raw = path, path = path, name = att.name))' <<< "$MSG108" || missing="$missing 已发送文档附件没接下载/保存面板"
   grep -qF 'AttachmentTapAction.EXPIRED ->' <<< "$MSG108" || missing="$missing 失效附件点击没有明确提示分支（会点击无反应）"
-  grep -qF '附件已失效，无法打开' <<< "$MSG108" || missing="$missing 失效附件提示文案缺失"
+  grep -qF 'ui.attachmentExpiredDetail' <<< "$MSG108" || missing="$missing 失效附件提示文案缺失"
   grep -qF 'attachments = msg.attachments,' <<< "$MSG108" || missing="$missing 内联编辑框没把原消息附件带进同一卡片口径"
   grep -qF 'attachments = tail.userMsg.attachments,' <<< "$MSG108" || missing="$missing 回滚编辑对话框没把原消息附件带进同一卡片口径"
 fi
@@ -5605,6 +5625,132 @@ if [ -z "$missing" ]; then
   pass "#120 悬浮 pill 跟滚动方向/过程中部走：↑最早 仅上滚、↓最新 仅下滚（无方向/贴底/跟随一律收起；真实滚动帧更新并 4 处重置）；收起本轮 仅当展开过程组覆盖整屏（组头组尾都在视口外）才弹；纯函数 ProcessViewport + JumpControls 方向真值表/阴性控制单测在册"
 else
   fail "#120 pill 方向/中部收口缺:$missing"
+fi
+
+# ---------- #121 suite-decouple-ui-i18n-r1 G3：android i18n 全量（I18NA1 / I18NA2） ----------
+#   口径（PLAN G3 + 用户 2026-12-18「i18n 支持」）：
+#     a) 用户可见面硬编码 CJK 归零：`scripts/check-i18n.mjs --android --strict-zero` 必须 PASS
+#        （基线全表 0 + 逐文件计数 0 + 键集合/值/占位符/error.<code> ⊆ ERROR_CODES/别名白名单同判）；
+#     b) 两表键集合双向相等且 EN 真翻译（同值只允许 4 个白名单键：语言自称 ×2 / 协议冻结 [附件] / 无文字模板）；
+#     c) 迁移后的域真走键：Ui.kt / Settings.kt / ViewModel.kt / Tutorial.kt / FileBrowser.kt / 小文件（Lineage/LiveFrame/
+#        NativeSlash/QueueOps/AdminPoll/Attachments/…）；协议冻结 `[附件]` 两表同值（绝不翻译）；
+#     d) locale 格式化与 web `pi-hub-web/locale-format.js` 同口径（LocaleFormat.kt 纯函数 + 时间相对分档 + 文件大小 +
+#        日期时刻拆件 + 数字小数百分比金额），并接到 formatTimeRelMs / formatFileSize / turnUsageChips；
+#     e) 单测：StringsTest 补缺键/占位符/语言切换/全表真翻译/冻结键；LocaleFormatTest 纯 JVM 覆盖 9+ 条含阴控。
+#   阴性控制（本段脚本内实测）：
+#     a) 往临时扫描目录注入一条 CJK 字面量 ⇒ `--strict-zero` 必红（门不是假绿；同时 ratchet 也必红）；
+#     b) check-i18n --android --selftest 自带 7 类坏样本（删 EN 键/破占位符/注入硬编码/strict-zero 注入/
+#        strict-zero 基线回潮/未知 error code/白名单缺键）必红 + 好样本必绿，本段要求其 rc=0。
+missing=""
+CHECK_I18N="$REPO/scripts/check-i18n.mjs"
+LOCALE_FMT="$REPO/app/src/main/java/dev/pi/hub/LocaleFormat.kt"
+LOCALE_FMT_TEST="$HUB_TESTS/LocaleFormatTest.kt"
+[ -f "$CHECK_I18N" ] || missing="$missing 缺 scripts/check-i18n.mjs"
+[ -f "$LOCALE_FMT" ] || missing="$missing 缺 LocaleFormat.kt"
+[ -f "$LOCALE_FMT_TEST" ] || missing="$missing 缺 LocaleFormatTest.kt"
+# a) 严格清零门 + 自测（阴控）
+if [ -f "$CHECK_I18N" ]; then
+  I18N_OUT121=$(node "$CHECK_I18N" --android --strict-zero 2>&1); I18N_RC121=$?
+  [ "$I18N_RC121" -eq 0 ] || missing="$missing check-i18n --android --strict-zero rc=$I18N_RC121"
+  grep -qF 'hardcoded CJK literals=0 across 0 files' <<< "$I18N_OUT121" ||
+    missing="$missing strict-zero 输出不是 0 字面量/0 文件"
+  node "$CHECK_I18N" --android --selftest >/dev/null 2>&1 ||
+    missing="$missing check-i18n --android --selftest 失败（阴控未全红/好样本未绿）"
+  # 阴控 a：注入一条 CJK 字面量到临时扫描目录 ⇒ 严格清零门必红
+  I18N_BAD121=$(mktemp -d)
+  cp "$UI_MAIN" "$I18N_BAD121/Ui.kt"
+  printf '\nprivate val injectedI18nProbe = "新硬编码"\n' >> "$I18N_BAD121/Ui.kt"
+  if I18N_SCAN_DIR="$I18N_BAD121" node "$CHECK_I18N" --android --strict-zero >/dev/null 2>&1; then
+    missing="$missing 阴控失败：注入硬编码 CJK 后 --strict-zero 仍 PASS（门假绿）"
+  fi
+  if I18N_SCAN_DIR="$I18N_BAD121" node "$CHECK_I18N" --android >/dev/null 2>&1; then
+    missing="$missing 阴控失败：注入硬编码 CJK 后 --android 棘轮仍 PASS"
+  fi
+  rm -rf "$I18N_BAD121"
+fi
+# b) 键表在册 + EN 真翻译 + 冻结键两表同值
+for k121 in 'ui.rename' 'ui.collapseRunProcess' 'ui.attachmentExpiredDetail' 'ui.queueReminder' 'ui.serverStatus' \
+            'settings.hostDetail.unpair' 'settings.recommend.whyLoopback' 'settings.cache.statsWithAge' \
+            'vm.noServerConfig' 'vm.processGroupTitle' 'vm.editSendFailed' 'tutorial.tagline' 'tutorial.lan.title' \
+            'fileBrowser.saveToDownloads' 'lineage.parent.handoff' 'live.parked' 'slash.builtinHeader' \
+            'admin.poll.restartReady' 'attach.remove' 'queue.label' 'protocolPaths.unknownId' \
+            'protocol.attachmentPrefix' 'time.dateFormat'; do
+  grep -qF "\"$k121\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k121"
+  grep -qF "\"$k121\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 $k121"
+done
+grep -qF '"protocol.attachmentPrefix" to "[附件]"' "$STRINGS_ZH_KT" || missing="$missing zh-CN 协议冻结键协议附件前缀不是 [附件]"
+grep -qF '"protocol.attachmentPrefix" to "[附件]"' "$STRINGS_EN_KT" || missing="$missing EN 协议冻结键不是 [附件]（会被翻译坏）"
+grep -qF '"time.dateFormat" to "{month}/{day} {time}"' "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺 time.dateFormat 模板"
+grep -qF '"time.dateFormat" to "{month}/{day} {time}"' "$STRINGS_EN_KT" || missing="$missing EN 缺 time.dateFormat 模板"
+# c) 迁移后的域真走键（不是只往表里塞键没人用）
+grep -qF 't("ui.rename")' "$UI_MAIN" || missing="$missing Ui.kt 未走 ui.rename"
+grep -qF 'Strings.t("ui.serverStatus")' "$UI_MAIN" || missing="$missing Ui.kt semantics 未走 Strings.t(ui.serverStatus)"
+grep -qF 'Strings.t("ui.attachmentExpiredDetail"' "$UI_MAIN" || missing="$missing Ui.kt Toast 未走 ui.attachmentExpiredDetail"
+grep -qF 't("settings.hostDetail.unpair")' "$SETTINGS_KT" || missing="$missing Settings.kt 未走 settings.hostDetail.unpair"
+grep -qF 'Strings.t("settings.recommend.whyLoopback")' "$SETTINGS_KT" || missing="$missing Settings.kt 纯函数未走 Strings.t"
+grep -qF 'Strings.t("vm.noServerConfig")' "$VM" || missing="$missing ViewModel.kt 未走 vm.noServerConfig"
+grep -qF 'Strings.t("vm.processGroupTitle"' "$VM" || missing="$missing ViewModel.kt 未走 vm.processGroupTitle"
+grep -qF 't("tutorial.tagline")' "$REPO/app/src/main/java/dev/pi/hub/Tutorial.kt" || missing="$missing Tutorial.kt 未走 tutorial.tagline"
+grep -qF 'Strings.t("tutorial.lan.title")' "$REPO/app/src/main/java/dev/pi/hub/Tutorial.kt" || missing="$missing Tutorial.kt 教程数据未走 Strings.t"
+grep -qF 't("fileBrowser.saveToDownloads")' "$REPO/app/src/main/java/dev/pi/hub/FileBrowser.kt" || missing="$missing FileBrowser.kt 未走 fileBrowser.saveToDownloads"
+grep -qF 'val QUEUE_ATTACH_PREFIX: String get() = Strings.t("protocol.attachmentPrefix")' "$REPO/app/src/main/java/dev/pi/hub/QueueOps.kt" ||
+  missing="$missing QueueOps.kt 未走 protocol.attachmentPrefix"
+grep -qF 'Strings.t("protocol.attachmentPrefix")' "$API" || missing="$missing Api.kt 未走 protocol.attachmentPrefix"
+# 反向：四个大文件不得再出现 CJK 字面量（复用官方扫描器 --print 的 JSON：只看这四个文件是否上榜）
+I18N_PRINT121=$(node "$CHECK_I18N" --print 2>/dev/null)
+for big121 in Ui.kt Settings.kt ViewModel.kt Tutorial.kt; do
+  grep -qF "\"$big121\":" <<< "$I18N_PRINT121" && missing="$missing $big121 仍残留 CJK 字面量"
+done
+# d) locale 格式化与 web 同口径
+for fn121 in 'internal val LOCALE_TAGS' 'internal fun localeTagOf(' 'internal fun formatDecimal(' \
+             'internal fun formatNumber(' 'internal fun formatPercent(' 'internal fun formatCost(' \
+             'internal fun formatFileSizeLocale(' 'internal fun formatDateParts(' 'internal fun relativeTimeSlot(' \
+             'internal const val RELATIVE_JUST_NOW_MAX_MS = 60_000L' \
+             'internal const val RELATIVE_MINUTES_MAX_MS = 3_600_000L' \
+             'internal const val RELATIVE_HOURS_MAX_MS = 86_400_000L'; do
+  grep -qF "$fn121" "$LOCALE_FMT" || missing="$missing LocaleFormat.kt 缺 $fn121"
+done
+for ext121 in 'import android' 'import androidx'; do
+  grep -qF "$ext121" "$LOCALE_FMT" && missing="$missing LocaleFormat.kt 引入了 Android 依赖（$ext121，应为纯 JVM 函数）"
+done
+grep -qF 'val parts = formatDateParts(ts)' "$UI_MAIN" || missing="$missing formatTimeRelMs 未走 formatDateParts"
+grep -qF 'Strings.t("time.dateFormat", "month" to parts.month, "day" to parts.day, "time" to parts.time)' "$UI_MAIN" ||
+  missing="$missing formatTimeRelMs 日期档未走 time.dateFormat 模板"
+grep -qF 'fun formatFileSize(bytes: Long): String = formatFileSizeLocale(bytes)' "$REPO/app/src/main/java/dev/pi/hub/FileDownload.kt" ||
+  missing="$missing FileDownload.formatFileSize 未委托 formatFileSizeLocale"
+grep -qF 'formatPercent(usage.cacheHitRate, 1)' "$REPO/app/src/main/java/dev/pi/hub/TurnActions.kt" ||
+  missing="$missing TurnActions 缓存命中未走 formatPercent"
+grep -qF 'formatDecimal(usage.output * 1000.0 / ms, 1)' "$REPO/app/src/main/java/dev/pi/hub/TurnActions.kt" ||
+  missing="$missing TurnActions 速率未走 formatDecimal"
+# e) 单测在册（StringsTest 扩充 + LocaleFormatTest）
+if [ -f "$LOCALE_FMT_TEST" ]; then
+  n_lf121=$(grep -c '@Test' "$LOCALE_FMT_TEST")
+  [ "${n_lf121:-0}" -ge 9 ] || missing="$missing LocaleFormatTest @Test=$n_lf121<9"
+  for t121 in 'localeTagOf 归一 zh 与 en' 'formatNumber 带千分位' 'formatDecimal 固定小数位' \
+              'formatPercent 与 formatCost' 'formatFileSize 与 web 口径逐档一致' \
+              'formatDateParts 双 locale 拆件' 'relativeTimeSlot 阈值与 web RELATIVE_SLOTS 逐档一致' \
+              'formatTimeRelMs 日期档走 time_dateFormat 模板（zh-CN）'; do
+    grep -qF "$t121" "$LOCALE_FMT_TEST" || missing="$missing LocaleFormatTest 缺「$t121」用例"
+  done
+  grep -c '阴控' "$LOCALE_FMT_TEST" >/dev/null || missing="$missing LocaleFormatTest 缺阴控断言注释"
+else
+  missing="$missing 缺单测 LocaleFormatTest.kt"
+fi
+if [ -f "$I18N_TEST" ]; then
+  n_st121=$(grep -c '@Test' "$I18N_TEST")
+  [ "${n_st121:-0}" -ge 16 ] || missing="$missing StringsTest @Test=$n_st121<16"
+  for t121 in 'EN 全表真翻译 除白名单同值键外都不同于 zh-CN' '协议冻结键两表同值 附件' \
+              '语言切换全表即时生效且不产生缺键' '占位符 漏传保留 多传忽略' \
+              '新迁入模板占位符可替换（zh-CN 与 en）' '阴性控制 缺键返回 key 并记账'; do
+    grep -qF "$t121" "$I18N_TEST" || missing="$missing StringsTest 缺「$t121」用例"
+  done
+else
+  missing="$missing 缺单测 StringsTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#121 suite-decouple-ui-i18n-r1 G3 android i18n 全量：硬编码 CJK 923→0（check-i18n --android --strict-zero PASS + selftest PASS，基线全表 0 且脚本内注入 CJK 阴控必红）；两表 995 键双向相等 + EN 真翻译（仅 4 白名单同值键：语言自称×2 / 协议冻结 [附件] / time.dateFormat 模板）；Ui/Settings/ViewModel/Tutorial/FileBrowser 与 27 小文件全走键；LocaleFormat.kt 与 web locale-format.js 同口径（数字/小数/百分比/金额/文件大小/日期时刻/相对分档）+ formatTimeRelMs/formatFileSize/turnUsageChips 接线；LocaleFormatTest $n_lf121 条 + StringsTest $n_st121 条在册"
+else
+  fail "#121 android i18n 全量缺:$missing"
 fi
 
 rm -f "$UI_ALL"

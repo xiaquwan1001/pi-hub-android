@@ -372,7 +372,7 @@ private fun VersionNoticeDialog(notice: VersionNotice, onDismiss: () -> Unit) {
     val c = LocalPiColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("已更新到 v${notice.version}", fontSize = 16.sp) },
+        title = { Text(t("ui.updatedTo", "version" to notice.version), fontSize = 16.sp) },
         text = {
             // dispatch-r14 A-PROCESS C6：内容超出弹窗高度时可滚动翻阅（用户 2026-12-17 截图报截断不可滚）。
             Column(
@@ -380,16 +380,16 @@ private fun VersionNoticeDialog(notice: VersionNotice, onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (notice.items.isEmpty()) {
-                    Text("这版没有可显示的更新条目（设置 → 关于与教程 里可以看完整记录）。", fontSize = 13.sp)
+                    Text(t("ui.updateNoEntries"), fontSize = 13.sp)
                 } else {
-                    Text("本版改了什么：", fontSize = 12.sp, color = c.secondary)
+                    Text(t("ui.updateWhatChanged"), fontSize = 12.sp, color = c.secondary)
                     notice.items.forEach { item ->
                         Text("· $item", fontSize = 13.sp, lineHeight = 18.sp)
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("知道了", fontSize = 13.sp) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(t("settings.recommend.gotIt"), fontSize = 13.sp) } },
     )
 }
 
@@ -460,15 +460,15 @@ fun ConnectScreen(
         Spacer(Modifier.height(16.dp))
         Text("Pi", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
         Spacer(Modifier.height(6.dp))
-        Text("连接你电脑上的 Agent", fontSize = 14.sp, color = c.secondary)
+        Text(t("ui.connectingAgent"), fontSize = 14.sp, color = c.secondary)
         Spacer(Modifier.height(32.dp))
 
-        Field("服务器地址", url, { url = it }, placeholder = UiCopy.serverUrl)
+        Field(t("ui.serverAddress"), url, { url = it }, placeholder = UiCopy.serverUrl)
         Spacer(Modifier.height(6.dp))
         // 端口不再单独占一个输入框（用户反馈：地址里写 `:端口` 就够了，单独一栏大半是空的），
         // 这里只说清「地址里不写端口时用哪个」。改端口 = 在地址里直接写 `:端口`。
         Text(
-            "地址里不写端口就用 :$defaultPort（要别的端口直接在地址里写，如 192.168.1.5:8080）",
+            t("ui.onboardingPortHint", "port" to defaultPort),
             fontSize = 12.sp,
             color = c.secondary,
             lineHeight = 17.sp,
@@ -484,10 +484,10 @@ fun ConnectScreen(
             onUnpair = onUnpair,
         )
         Spacer(Modifier.height(12.dp))
-        Field("访问令牌（高级 / 回退）", token, { token = it }, placeholder = UiCopy.token, secret = true)
+        Field(t("ui.onboardingTokenLabel"), token, { token = it }, placeholder = UiCopy.token, secret = true)
         Spacer(Modifier.height(6.dp))
         Text(
-            "已配对时只带设备令牌（Bearer），不再签名；这里的长期令牌只在未配对/回退时用。",
+            t("ui.onboardingTokenHint"),
             fontSize = 12.sp,
             color = c.secondary,
             lineHeight = 17.sp,
@@ -496,7 +496,7 @@ fun ConnectScreen(
         Spacer(Modifier.height(12.dp))
         // 工作目录按主机配：首连页不再有全局目录输入框（PLAN decouple-r3 G9）。
         Text(
-            "工作目录在「设置 → 连接与配对 → 主机详情」里按主机配，也可以连上后直接从抽屉选一个工作区。",
+            t("ui.onboardingWorkdirHint"),
             fontSize = 12.sp,
             color = c.secondary,
             lineHeight = 17.sp,
@@ -521,7 +521,7 @@ fun ConnectScreen(
             if (checking) {
                 CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
             } else {
-                Text("连接", fontSize = 16.sp)
+                Text(t("ui.connect"), fontSize = 16.sp)
             }
         }
         // 去重：配对失败的文案已经显示在配对卡片里，这里不再重来一遍（同一条红字不能出现两次）
@@ -533,7 +533,7 @@ fun ConnectScreen(
         Spacer(Modifier.height(24.dp))
         // 首连专属的入门文案（P1-2）：设置页不再常年挂一段「怎么装服务端」。
         Text(
-            "先在电脑上运行：node bin/pi-hub.mjs serve\n令牌在 ~/.config/pi-hub/token",
+            t("ui.startHint"),
             fontSize = 12.sp,
             color = c.secondary,
             lineHeight = 18.sp,
@@ -606,7 +606,7 @@ private fun openUrl(context: android.content.Context, url: String) {
     runCatching {
         context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
     }.onFailure {
-        Toast.makeText(context, "没有可打开链接的应用", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, Strings.t("ui.noUrlHandler"), Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -623,8 +623,8 @@ private fun AboutContent(
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // 链接单独占行：窄屏/特大字号下也只会换行，不会被右侧值挤成省略号
-        Text("项目地址", fontSize = 13.sp, color = c.secondary)
-        listOf("pi-hub（服务端）" to PI_HUB_URL, "pi-hub-android（客户端）" to PI_HUB_ANDROID_URL).forEach { (label, url) ->
+        Text(t("ui.projectHome"), fontSize = 13.sp, color = c.secondary)
+        listOf(t("ui.projectServer") to PI_HUB_URL, t("ui.projectAndroid") to PI_HUB_ANDROID_URL).forEach { (label, url) ->
             Column(Modifier.fillMaxWidth()) {
                 Text(label, fontSize = 12.sp, color = c.secondary)
                 Text(
@@ -637,18 +637,18 @@ private fun AboutContent(
             }
         }
 
-        AboutRow("客户端版本", "v${appInfo.versionName} (code ${appInfo.versionCode})")
+        AboutRow(t("ui.clientVersion"), "v${appInfo.versionName} (code ${appInfo.versionCode})")
         AboutRow(
-            "服务端版本",
+            t("ui.serverVersion"),
             when {
-                !serverOk -> "未连接"
+                !serverOk -> t("ui.notConnected")
                 appInfo.serverVersion != null -> "v${appInfo.serverVersion}"
-                else -> "未知（旧服务端）"
+                else -> t("settings.plugins.unknownOldServer")
             },
         )
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("自动检查更新", fontSize = 13.sp, color = c.onBackground, modifier = Modifier.weight(1f))
+            Text(t("ui.autoCheckUpdate"), fontSize = 13.sp, color = c.onBackground, modifier = Modifier.weight(1f))
             Switch(
                 checked = appInfo.autoCheck,
                 onCheckedChange = onSetAutoUpdate,
@@ -656,7 +656,7 @@ private fun AboutContent(
             )
         }
 
-        Text("检查频率", fontSize = 13.sp, color = c.secondary)
+        Text(t("ui.checkInterval"), fontSize = 13.sp, color = c.secondary)
         // 四个 chip 单行横滑（与底栏 chip 一致）：窄屏/特大字号不换行也不被裁掉
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -673,7 +673,7 @@ private fun AboutContent(
             }
         }
 
-        AboutRow("最近检查", formatCheckTime(appInfo.lastCheckMs))
+        AboutRow(t("ui.lastCheck"), formatCheckTime(appInfo.lastCheckMs))
 
         Button(
             onClick = onCheckUpdate,
@@ -684,9 +684,9 @@ private fun AboutContent(
             if (appInfo.checking) {
                 CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
-                Text("检查中…", fontSize = 14.sp)
+                Text(t("update.checking"), fontSize = 14.sp)
             } else {
-                Text("立即检查", fontSize = 14.sp)
+                Text(t("ui.checkNow"), fontSize = 14.sp)
             }
         }
 
@@ -711,24 +711,24 @@ private fun UpdateResultLine(appInfo: AppInfo, onOpenUrl: (String) -> Unit) {
     val latest = info?.android?.latest
     val url = info?.android?.url ?: PI_HUB_ANDROID_URL
     when {
-        appInfo.checking -> Text("正在检查…", fontSize = 12.sp, color = c.secondary)
-        appInfo.error != null -> Text("检查失败：${appInfo.error}", fontSize = 12.sp, color = c.danger, lineHeight = 17.sp)
-        info == null -> Text("还没检查过", fontSize = 12.sp, color = c.secondary)
-        info.error != null -> Text("无法确认最新版本：${info.error}", fontSize = 12.sp, color = c.warn, lineHeight = 17.sp)
-        latest == null -> Text("服务端未提供客户端版本信息", fontSize = 12.sp, color = c.secondary)
+        appInfo.checking -> Text(t("ui.checkingNow"), fontSize = 12.sp, color = c.secondary)
+        appInfo.error != null -> Text(t("ui.checkFailedDetail", "detail" to appInfo.error), fontSize = 12.sp, color = c.danger, lineHeight = 17.sp)
+        info == null -> Text(t("ui.neverChecked"), fontSize = 12.sp, color = c.secondary)
+        info.error != null -> Text(t("ui.unknownLatestDetail", "detail" to info.error), fontSize = 12.sp, color = c.warn, lineHeight = 17.sp)
+        latest == null -> Text(t("ui.serverNoClientVersion"), fontSize = 12.sp, color = c.secondary)
         compareVersions(latest, appInfo.versionName) > 0 -> Text(
-            "发现新版本 v$latest → 下载",
+            t("update.newVersionDownload", "version" to latest),
             fontSize = 12.sp,
             color = c.primary,
             modifier = Modifier.clickable { onOpenUrl(url) },
         )
-        else -> Text("已是最新（v${appInfo.versionName}）", fontSize = 12.sp, color = c.success)
+        else -> Text(t("update.latestWithVersion", "version" to appInfo.versionName), fontSize = 12.sp, color = c.success)
     }
 }
 
 /** 「最近检查」显示：从未检查 / MM-dd HH:mm（本地时区）。 */
 private fun formatCheckTime(ms: Long): String =
-    if (ms <= 0L) "从未检查"
+    if (ms <= 0L) Strings.t("ui.neverCheckedShort")
     else Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
         .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
 
@@ -763,7 +763,7 @@ internal fun Field(
                     IconButton(onClick = { reveal = !reveal }) {
                         Icon(
                             if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            contentDescription = if (reveal) "隐藏" else "显示",
+                            contentDescription = if (reveal) t("ui.hide") else t("ui.show"),
                             tint = c.secondary,
                             modifier = Modifier.size(18.dp),
                         )
@@ -778,10 +778,10 @@ internal fun Field(
 /* --------------------------- 扩展 UI 对话框 --------------------------- */
 
 private fun uiMethodLabel(method: String): String = when (method) {
-    "confirm" -> "确认"
-    "select" -> "选择"
-    "input" -> "输入"
-    "editor" -> "编辑文本"
+    "confirm" -> Strings.t("ui.confirm")
+    "select" -> Strings.t("ui.select")
+    "input" -> Strings.t("ui.input")
+    "editor" -> Strings.t("ui.editText")
     else -> method
 }
 
@@ -837,7 +837,7 @@ private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
                         modifier = Modifier.size(15.dp),
                     )
                     Spacer(Modifier.width(7.dp))
-                    Text("扩展请求 · ${uiMethodLabel(req.method)}", fontSize = 11.sp, color = c.secondary)
+                    Text(t("ui.extensionRequestTitle", "method" to uiMethodLabel(req.method)), fontSize = 11.sp, color = c.secondary)
                     Spacer(Modifier.weight(1f))
                     remainingMs?.let { left ->
                         Text(
@@ -899,27 +899,27 @@ private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
                     when (req.method) {
                         "confirm" -> {
                             TextButton(onClick = { vm.confirmUiRequest(req, false) }) {
-                                Text("拒绝", color = c.secondary)
+                                Text(t("ui.reject"), color = c.secondary)
                             }
                             Button(
                                 onClick = { vm.confirmUiRequest(req, true) },
                                 colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-                            ) { Text("允许") }
+                            ) { Text(t("ui.allow")) }
                         }
 
                         "input", "editor" -> {
                             TextButton(onClick = { vm.cancelUiRequest(req) }) {
-                                Text("取消", color = c.secondary)
+                                Text(t("common.cancel"), color = c.secondary)
                             }
                             Button(
                                 onClick = { vm.submitUiValue(req, text) },
                                 enabled = text.trim().isNotBlank(),
                                 colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-                            ) { Text("确定") }
+                            ) { Text(t("ui.ok")) }
                         }
 
                         else -> TextButton(onClick = { vm.cancelUiRequest(req) }) {
-                            Text("取消", color = c.secondary)
+                            Text(t("common.cancel"), color = c.secondary)
                         }
                     }
                 }
@@ -1334,26 +1334,26 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             subtitle = null,
             // 顺序（PLAN ui-r10 F6）：重命名 / 复制为新分支 / 导出 / 分享 / 删除 / 压缩 / 多选。
             actions = listOf(
-                SheetAction("重命名") { renameTarget = target.item },
-                SheetAction("复制为新分支") { vm.forkSession(target.item.id) },
-                SheetAction("导出会话（HTML）") { vm.exportSession(target.item.id, share = false) },
-                SheetAction("分享") { vm.shareSession(target.item.id) },
-                SheetAction("删除") { deleteTarget = target.item },
-                SheetAction("压缩上下文") { vm.compactSession(target.item.id) },
+                SheetAction(t("ui.rename")) { renameTarget = target.item },
+                SheetAction(t("ui.forkAsBranch")) { vm.forkSession(target.item.id) },
+                SheetAction(t("ui.exportHtml")) { vm.exportSession(target.item.id, share = false) },
+                SheetAction(t("ui.share")) { vm.shareSession(target.item.id) },
+                SheetAction(t("common.delete")) { deleteTarget = target.item },
+                SheetAction(t("ui.compactContext")) { vm.compactSession(target.item.id) },
                 // dispatch-r12 U1：会话级不活跃标记（回收槽位 = 停进程不删文件；取消标记 = 复活）。
                 if (target.item.inactive) {
-                    SheetAction("取消不活跃标记") { vm.setSessionInactive(target.item.id, false) }
+                    SheetAction(t("ui.unmarkInactive")) { vm.setSessionInactive(target.item.id, false) }
                 } else {
-                    SheetAction("回收槽位（标记不活跃）") { vm.setSessionInactive(target.item.id, true) }
+                    SheetAction(t("ui.reclaimInactive")) { vm.setSessionInactive(target.item.id, true) }
                 },
                 // dispatch-r8 A2：`/history` 只给当前分支；压缩前历史与被放弃分支在这条只读视图里。
-                SheetAction("压缩前历史") { vm.openSessionEntries(target.item.id) },
-                SheetAction("多选（选择会话）") {
+                SheetAction(t("ui.preCompactHistory")) { vm.openSessionEntries(target.item.id) },
+                SheetAction(t("ui.multiSelectSessions")) {
                     vm.startSessionSelection(target.item.id)
                 },
                 // pin-reorder-r1 P-1：固定项只在**所属工作区组内**置顶（不搬到别的工作区）。
                 SheetAction(
-                    if (target.item.id in st.pinnedSessions) "取消固定" else "固定会话",
+                    if (target.item.id in st.pinnedSessions) t("ui.unpin") else t("ui.pinSession"),
                     leadingIcon = Icons.Outlined.PushPin,
                 ) { vm.togglePinSession(target.item.id) },
             ),
@@ -1364,37 +1364,37 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             title = target.item.name,
             subtitle = target.item.path.takeIf { it.isNotBlank() }?.let { pathDisplayLabel(it, st.home) },
             actions = listOf(
-                SheetAction("查看全部会话（${target.count}）", enabled = target.count > 0) {
+                SheetAction(t("ui.viewAllSessions", "n" to target.count), enabled = target.count > 0) {
                     vm.expandWorkspace(target.item)
                     scope.launch { drawerState.close() }
                 },
-                SheetAction("导出并分享此工作区", enabled = target.count > 0) {
+                SheetAction(t("ui.exportShareWorkspace"), enabled = target.count > 0) {
                     vm.startWorkspaceExport(target.item.path)
                 },
-                SheetAction("复制工作区路径", enabled = target.item.path.isNotBlank()) {
+                SheetAction(t("ui.copyWorkspacePath"), enabled = target.item.path.isNotBlank()) {
                     clipboard.setText(AnnotatedString(target.item.path))
-                    Toast.makeText(context, "已复制路径", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, Strings.t("ui.pathCopied"), Toast.LENGTH_SHORT).show()
                 },
                 // pin-reorder-r1 P-2：固定工作区排在「最近」档之前，置顶区内按 pins 顺序（可拖拽重排）。
                 SheetAction(
-                    if (canonicalWorkspacePath(target.item.path, st.home) in st.pinnedWorkspaces) "取消固定"
-                    else "固定工作区",
+                    if (canonicalWorkspacePath(target.item.path, st.home) in st.pinnedWorkspaces) t("ui.unpin")
+                    else t("ui.pinWorkspace"),
                     enabled = target.item.path.isNotBlank(),
                     leadingIcon = Icons.Outlined.PushPin,
                 ) { vm.togglePinWorkspace(target.item.path) },
                 // mobile-ux-r1 契约 A：工作区不活跃标记（长按 / ⋮ 同一菜单）。
                 SheetAction(
-                    if (target.item.inactive) "取消不活跃标记" else "标记为不活跃",
+                    if (target.item.inactive) t("ui.unmarkInactive") else t("ui.markInactive"),
                     enabled = target.item.path.isNotBlank(),
                 ) { vm.setWorkspaceInactive(target.item.path, !target.item.inactive) },
                 SheetAction(
-                    if (target.item.custom) "从侧边栏移除" else "隐藏此工作区",
+                    if (target.item.custom) t("ui.removeFromSidebar") else t("ui.hideWorkspace"),
                     enabled = target.item.path.isNotBlank(),
                 ) {
                     if (target.item.custom) vm.removeWorkspace(target.item.path) else vm.hideWorkspace(target.item.path)
                 },
                 // mobile-r14 #4：整个工作区一次删干净（会话归档 + 入口清除），磁盘目录不动。
-                SheetAction("删除工作区", enabled = target.item.path.isNotBlank()) {
+                SheetAction(t("ui.deleteWorkspace"), enabled = target.item.path.isNotBlank()) {
                     workspaceDeleteTarget = target.item
                 },
             ),
@@ -1432,20 +1432,20 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         val doomed = workspaceSessionIds(st.sessions, ws.path, st.home).size
         AlertDialog(
             onDismissRequest = { workspaceDeleteTarget = null },
-            title = { Text("删除工作区") },
+            title = { Text(t("ui.deleteWorkspace")) },
             text = {
                 Text(
-                    "会删除该工作区的 $doomed 个会话（不可恢复），不会删除磁盘上的目录/文件。",
+                    t("ui.deleteWorkspaceNote", "n" to doomed),
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     vm.deleteWorkspace(ws.path)
                     workspaceDeleteTarget = null
-                }) { Text("删除", color = c.danger) }
+                }) { Text(t("common.delete"), color = c.danger) }
             },
             dismissButton = {
-                TextButton(onClick = { workspaceDeleteTarget = null }) { Text("取消") }
+                TextButton(onClick = { workspaceDeleteTarget = null }) { Text(t("common.cancel")) }
             },
         )
     }
@@ -1478,7 +1478,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             },
             onCopy = {
                 clipboard.setText(AnnotatedString(preview))
-                Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
                 vm.clearSharePreview()
             },
             onDismiss = { vm.clearSharePreview() },
@@ -1497,7 +1497,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             },
             onCopyPath = {
                 clipboard.setText(AnnotatedString(target.ref.path))
-                Toast.makeText(context, "已复制路径", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, Strings.t("ui.pathCopied"), Toast.LENGTH_SHORT).show()
             },
             onCancelDownload = { vm.cancelDownload() },
             onDismiss = { vm.closeFileSheet() },
@@ -1628,12 +1628,12 @@ private fun ChatTopBar(
             IconButton(onClick = onToggleAutoRead) {
                 Icon(
                     if (autoRead) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
-                    contentDescription = if (autoRead) "自动朗读：开" else "自动朗读：关",
+                    contentDescription = if (autoRead) t("ui.autoReadOn") else t("ui.autoReadOff"),
                     tint = if (autoRead) c.primary else c.secondary,
                 )
             }
             IconButton(onClick = onNew) {
-                Icon(Icons.Outlined.Add, contentDescription = "新对话", tint = c.onBackground)
+                Icon(Icons.Outlined.Add, contentDescription = t("ui.newChat"), tint = c.onBackground)
             }
             // dispatch-r14 A-FOLD：用户 2026-12-17 要求移除右上角 ⋯ 里的固定「收起/展开全部过程」入口
             // （与左侧浮动 pill「收起本轮」功能重合且干扰气泡模式）；本轮收起统一走 I-5 浮动 pill。
@@ -1661,11 +1661,11 @@ private fun EmptyState(
             Text("π", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Medium)
         }
         Spacer(Modifier.height(20.dp))
-        Text("有什么可以帮您的？", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
+        Text(t("ui.emptyGreeting"), fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
         Spacer(Modifier.height(10.dp))
         // 连接状态已在抽屉状态点/错误横幅上；空态不再重复一遍「已连接 · 工作区 X」，只留 chip（§3.1#8）。
         if (!st.serverOk) {
-            Text("未连接服务器", fontSize = 13.sp, color = c.secondary)
+            Text(t("ui.notConnectedServer"), fontSize = 13.sp, color = c.secondary)
             Spacer(Modifier.height(8.dp))
         }
         if (st.serverOk) {
@@ -1682,9 +1682,9 @@ private fun EmptyState(
             )
         }
         Spacer(Modifier.height(28.dp))
-        Suggestion("看看我电脑上正在进行的项目") { onSuggestion("看看我电脑上正在进行的项目") }
+        Suggestion(t("ui.suggestProjects")) { onSuggestion(Strings.t("ui.suggestProjects")) }
         Spacer(Modifier.height(8.dp))
-        Suggestion("总结一下今天的会话") { onSuggestion("总结一下今天的会话") }
+        Suggestion(t("ui.suggestSummarize")) { onSuggestion(Strings.t("ui.suggestSummarize")) }
     }
 }
 
@@ -1728,7 +1728,7 @@ private fun CwdChip(
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     Icons.Outlined.ExpandMore,
-                    contentDescription = "切换工作目录",
+                    contentDescription = t("ui.switchWorkdir"),
                     tint = c.secondary,
                     modifier = Modifier.size(13.dp),
                 )
@@ -1764,7 +1764,7 @@ private fun CwdChip(
             }
             HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
             DropdownMenuItem(
-                text = { Text("手动输入路径…", fontSize = 13.sp, color = c.primary) },
+                text = { Text(t("ui.manualPath"), fontSize = 13.sp, color = c.primary) },
                 onClick = {
                     menu = false
                     manualPath = ""
@@ -1778,7 +1778,7 @@ private fun CwdChip(
     if (manual) {
         AlertDialog(
             onDismissRequest = { manual = false },
-            title = { Text("切换工作目录") },
+            title = { Text(t("ui.switchWorkdir")) },
             text = {
                 PathField(
                     value = manualPath,
@@ -1798,10 +1798,10 @@ private fun CwdChip(
                         // 1d 定死：`~` 在客户端展开成绝对路径再提交（服务端不做 shell 展开）
                         onSelectCwd(resolved)
                     },
-                ) { Text("切换") }
+                ) { Text(t("ui.switch")) }
             },
             dismissButton = {
-                TextButton(onClick = { manual = false }) { Text("取消") }
+                TextButton(onClick = { manual = false }) { Text(t("common.cancel")) }
             },
         )
     }
@@ -1822,11 +1822,11 @@ private fun ModelSheet(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(if (uniformContext != null) "选择模型 · 上下文 ${formatTokens(uniformContext)}" else "选择模型")
+            Text(if (uniformContext != null) t("ui.chooseModelCtx", "tokens" to formatTokens(uniformContext)) else t("ui.chooseModel"))
         },
         text = {
             if (models.isEmpty()) {
-                Text("模型列表为空（服务端还没返回 /v1/models）。", fontSize = 13.sp, color = c.secondary)
+                Text(t("ui.modelListEmpty"), fontSize = 13.sp, color = c.secondary)
             } else {
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     models.groupBy { it.provider }.forEach { (provider, list) ->
@@ -1870,7 +1870,7 @@ private fun ModelSheet(
                                 }
                                 if (showReasoningBadge && model.reasoning) {
                                     Text(
-                                        "推理",
+                                        t("ui.reasoningLabel"),
                                         fontSize = 10.sp,
                                         color = c.primary,
                                         modifier = Modifier
@@ -1883,7 +1883,7 @@ private fun ModelSheet(
                                 if (current) {
                                     Icon(
                                         Icons.Outlined.Check,
-                                        contentDescription = "当前模型",
+                                        contentDescription = t("ui.currentModel"),
                                         tint = c.primary,
                                         modifier = Modifier.size(17.dp),
                                     )
@@ -1895,7 +1895,7 @@ private fun ModelSheet(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭", color = c.primary) }
+            TextButton(onClick = onDismiss) { Text(t("common.close"), color = c.primary) }
         },
     )
 }
@@ -1916,13 +1916,13 @@ private fun ComposerPluginSheet(
     val c = LocalPiColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("插件") },
+        title = { Text(t("composer.panel.plugins")) },
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 composerPluginEntryItems(extensionCommands.size).forEach { segment ->
                     when (segment) {
                         COMPOSER_PLUGIN_SEGMENT_COMMANDS -> {
-                            Text("本会话可用的插件命令", fontSize = 11.sp, color = c.secondary)
+                            Text(t("ui.pluginCommandsTitle"), fontSize = 11.sp, color = c.secondary)
                             extensionCommands.forEach { cmd ->
                                 Text(
                                     "/" + cmd.name,
@@ -1934,10 +1934,10 @@ private fun ComposerPluginSheet(
                                 )
                             }
                             Spacer(Modifier.height(6.dp))
-                            Text("来源：/v1/commands（插件注入的斜杠命令）", fontSize = 10.sp, color = c.secondary)
+                            Text(t("ui.pluginCommandsSource"), fontSize = 10.sp, color = c.secondary)
                         }
                         COMPOSER_PLUGIN_SEGMENT_EMPTY -> Text(
-                            "本会话没有插件注入的斜杠命令。",
+                            t("ui.pluginCommandsEmpty"),
                             fontSize = 12.sp,
                             color = c.secondary,
                         )
@@ -1947,7 +1947,7 @@ private fun ComposerPluginSheet(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭", color = c.primary) }
+            TextButton(onClick = onDismiss) { Text(t("common.close"), color = c.primary) }
         },
     )
 }
@@ -2758,7 +2758,7 @@ private fun MessageList(
                 if (st.historyFromCache) {
                     item(key = "more-cache-hint") {
                         Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                            Text("本地缓存（正在后台刷新）", fontSize = 11.sp, color = LocalPiColors.current.secondary)
+                            Text(t("ui.localCacheRefreshing"), fontSize = 11.sp, color = LocalPiColors.current.secondary)
                         }
                     }
                 }
@@ -2777,7 +2777,7 @@ private fun MessageList(
                                     recordPagingAnchor()
                                     vm.loadEarlier()
                                 }) {
-                                    Text("加载更早的消息", fontSize = 13.sp, color = LocalPiColors.current.primary)
+                                    Text(t("ui.loadEarlierMessages"), fontSize = 13.sp, color = LocalPiColors.current.primary)
                                 }
                             }
                         }
@@ -2822,7 +2822,7 @@ private fun MessageList(
                         enabled = !st.loadingOldest && !st.loadingMoreHistory && overGate == null,
                         // web 的 `title` 在 Android 上落到无障碍描述：长按/读屏能读到为什么置灰。
                         modifier = Modifier.semantics {
-                            contentDescription = overGate ?: "一键回到最早"
+                            contentDescription = overGate ?: Strings.t("ui.jumpOldest")
                         },
                     ) {
                         if (st.loadingOldest) {
@@ -2833,7 +2833,7 @@ private fun MessageList(
                             )
                         } else {
                             Text(
-                                if (overGate != null) "↑ 最早（会话过长）" else "↑ 最早",
+                                if (overGate != null) t("ui.jumpOldestTooLong") else t("ui.jumpOldestShort"),
                                 fontSize = 12.sp,
                                 color = if (overGate != null) LocalPiColors.current.outline else LocalPiColors.current.primary,
                             )
@@ -2868,9 +2868,9 @@ private fun MessageList(
                                 }
                             }
                         },
-                        modifier = Modifier.semantics { contentDescription = "回到最新" },
+                        modifier = Modifier.semantics { contentDescription = Strings.t("subagent.jumpLatestAria") },
                     ) {
-                        Text("↓ 最新", fontSize = 12.sp, color = LocalPiColors.current.primary)
+                        Text(t("subagent.jumpLatest"), fontSize = 12.sp, color = LocalPiColors.current.primary)
                     }
                 }
             }
@@ -2904,9 +2904,9 @@ private fun MessageList(
                             ) ?: return@TextButton
                             scope.launch { runCatching { listState.scrollToItem(target, 0) } }
                         },
-                        modifier = Modifier.semantics { contentDescription = "收起本轮过程" },
+                        modifier = Modifier.semantics { contentDescription = Strings.t("ui.collapseRunProcess") },
                     ) {
-                        Text("收起本轮", fontSize = 12.sp, color = LocalPiColors.current.primary)
+                        Text(t("ui.collapseRun"), fontSize = 12.sp, color = LocalPiColors.current.primary)
                     }
                 }
             }
@@ -2939,7 +2939,7 @@ private fun NotifyTagRow(tag: NotifyTag, msgKey: Long) {
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("系统提示", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = c.secondary)
+            Text(t("ui.systemPrompt"), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = c.secondary)
             Spacer(Modifier.width(6.dp))
             Text(
                 tag.label,
@@ -2951,7 +2951,7 @@ private fun NotifyTagRow(tag: NotifyTag, msgKey: Long) {
             )
             if (tag.body.isNotBlank()) {
                 Spacer(Modifier.width(6.dp))
-                Text(if (expanded) "收起" else "展开", fontSize = 10.sp, color = c.secondary, maxLines = 1)
+                Text(if (expanded) t("subagent.collapse") else t("subagent.expand"), fontSize = 10.sp, color = c.secondary, maxLines = 1)
             }
         }
         if (expanded && tag.body.isNotBlank()) {
@@ -3015,11 +3015,11 @@ private fun MessageItem(
             AttachmentTapAction.OPEN_LOCAL -> {
                 val uri = att.uri
                 if (uri == null || !openLocalAttachment(context, uri)) {
-                    Toast.makeText(context, "附件已失效，无法打开：${att.name}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, Strings.t("ui.attachmentExpiredDetail", "name" to att.name), Toast.LENGTH_SHORT).show()
                 }
             }
             AttachmentTapAction.EXPIRED ->
-                Toast.makeText(context, "附件已失效，无法打开：${att.name}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, Strings.t("ui.attachmentExpiredDetail", "name" to att.name), Toast.LENGTH_SHORT).show()
         }
     }
     when (msg.role) {
@@ -3096,7 +3096,7 @@ private fun MessageItem(
                                     Spacer(Modifier.width(6.dp))
                                     Icon(
                                         Icons.Outlined.CheckCircle,
-                                        contentDescription = "已选中",
+                                        contentDescription = t("ui.selected"),
                                         tint = c.primary,
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -3163,7 +3163,7 @@ private fun MessageItem(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 Icon(
                                     Icons.Outlined.CheckCircle,
-                                    contentDescription = "已选中",
+                                    contentDescription = t("ui.selected"),
                                     tint = c.primary,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -3245,7 +3245,7 @@ private fun MessageItem(
             }
             // 只保留一个非可点的「朗读中」提示，否则全局朗读在单条上无法停止。
             if (!view.streaming && speaking) {
-                Text("朗读中 · 长按可停止", fontSize = 11.sp, color = c.primary)
+                Text(t("ui.readingTapToStop"), fontSize = 11.sp, color = c.primary)
             }
             // 回滚编辑（mobile-r12 F1）：弹出的编辑器预填该轮 user 原文，提交 = 从那条 entryId 分叉并重发。
             if (rollbackOpen && tail != null && tail.userMsg != null) {
@@ -3376,7 +3376,7 @@ private fun ProcessItem(
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = if (expanded) "收起过程" else "展开过程",
+                    contentDescription = if (expanded) t("subagent.process.collapse") else t("subagent.process.expand"),
                     tint = c.secondary,
                     modifier = Modifier.size(16.dp),
                 )
@@ -3434,11 +3434,11 @@ private fun ProcessItem(
                         .padding(vertical = 6.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("收起过程", fontSize = 12.sp, color = c.secondary)
+                    Text(t("subagent.process.collapse"), fontSize = 12.sp, color = c.secondary)
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         Icons.Outlined.ExpandLess,
-                        contentDescription = "收起过程",
+                        contentDescription = t("subagent.process.collapse"),
                         tint = c.secondary,
                         modifier = Modifier.size(14.dp),
                     )
@@ -3499,14 +3499,14 @@ private fun ProcessReasoning(
                     modifier = Modifier.size(13.dp),
                 )
                 Spacer(Modifier.width(7.dp))
-                Text("思考", fontSize = 12.sp, color = c.secondary, fontWeight = FontWeight.Medium)
+                Text(t("ui.thinkingLabel"), fontSize = 12.sp, color = c.secondary, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.width(6.dp))
                 // 度量：比标签淡一档 —— 与工具行右侧「完成 · 850ms」同一档 11sp
-                Text("${text.length} 字", fontSize = 11.sp, color = c.secondary.copy(alpha = CHILD_METRIC_ALPHA))
+                Text(t("ui.charCount", "n" to text.length), fontSize = 11.sp, color = c.secondary.copy(alpha = CHILD_METRIC_ALPHA))
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = if (expanded) "收起这段思考" else "展开这段思考",
+                    contentDescription = if (expanded) t("ui.collapseThought") else t("ui.expandThought"),
                     tint = c.secondary,
                     modifier = Modifier.size(14.dp),
                 )
@@ -3533,7 +3533,7 @@ private fun ProcessReasoning(
                     onClick = toggle,
                     contentPadding = PaddingValues(start = 28.dp, top = 0.dp, bottom = 0.dp),
                 ) {
-                    Text("全文", fontSize = 11.sp, color = c.primary)
+                    Text(t("ui.fullText"), fontSize = 11.sp, color = c.primary)
                 }
             }
         }
@@ -3563,20 +3563,20 @@ private fun messageMenuActions(
     val context = LocalContext.current
     val actions = ArrayList<SheetAction>(7)
     if (text.isNotBlank()) {
-        actions += SheetAction("复制全文") {
+        actions += SheetAction(t("subagent.copyAll")) {
             clipboard.setText(AnnotatedString(text))
-            Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
         }
         if (onSelectText != null) {
             actions += SheetAction(t("message.selectText")) { onSelectText() }
         }
-        actions += SheetAction(if (speaking) "停止朗读" else "朗读") { onSpeak() }
+        actions += SheetAction(if (speaking) t("ui.stopReading") else t("ui.readAloud")) { onSpeak() }
     }
-    if (onEditResend != null) actions += SheetAction("编辑并发送") { onEditResend() }
-    if (hasUsage) actions += SheetAction("用量统计") { onUsage() }
-    if (canFork) actions += SheetAction("分叉会话") { onFork() }
-    if (onSelectTurn != null) actions += SheetAction("选择此轮") { onSelectTurn() }
-    if (onShareTurn != null) actions += SheetAction("分享此轮") { onShareTurn() }
+    if (onEditResend != null) actions += SheetAction(t("ui.editAndSend")) { onEditResend() }
+    if (hasUsage) actions += SheetAction(t("usage.title")) { onUsage() }
+    if (canFork) actions += SheetAction(t("ui.forkSession")) { onFork() }
+    if (onSelectTurn != null) actions += SheetAction(t("ui.selectTurn")) { onSelectTurn() }
+    if (onShareTurn != null) actions += SheetAction(t("ui.shareTurn")) { onShareTurn() }
     return actions
 }
 
@@ -3608,17 +3608,17 @@ private fun ReplyQuickActions(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            QuickKey(Icons.Outlined.ContentCopy, "复制", onCopy)
-            if (onForward != null) QuickKey(Icons.Outlined.Share, "转发", onForward)
+            QuickKey(Icons.Outlined.ContentCopy, t("common.copy"), onCopy)
+            if (onForward != null) QuickKey(Icons.Outlined.Share, t("ui.forward"), onForward)
             QuickKey(
                 if (speaking) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
-                if (speaking) "停止朗读" else "朗读",
+                if (speaking) t("ui.stopReading") else t("ui.readAloud"),
                 onSpeak,
                 active = speaking,
             )
-            QuickKey(Icons.Outlined.QueryStats, "用量统计", onUsage)
-            if (onFork != null) QuickKey(Icons.Outlined.CallSplit, "分叉会话", onFork)
-            QuickKey(Icons.Outlined.Edit, "回滚编辑", onRollback)
+            QuickKey(Icons.Outlined.QueryStats, t("usage.title"), onUsage)
+            if (onFork != null) QuickKey(Icons.Outlined.CallSplit, t("ui.forkSession"), onFork)
+            QuickKey(Icons.Outlined.Edit, t("ui.rollbackEdit"), onRollback)
         }
     }
 }
@@ -3650,7 +3650,7 @@ private fun copyTextToClipboard(context: android.content.Context, text: String) 
     val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
         ?: return
     cm.setPrimaryClip(android.content.ClipData.newPlainText("pi", text))
-    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
 }
 
 /**
@@ -3671,11 +3671,11 @@ private fun RollbackEditDialog(
     val canSend = value.trim().isNotBlank()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("回滚并编辑这一轮") },
+        title = { Text(t("ui.rollbackTitle")) },
         text = {
             Column(Modifier.fillMaxWidth()) {
                 Text(
-                    "改成你编辑后的版本，从这条消息开一个新分支重新回答（原分支保留）。",
+                    t("ui.rollbackNote"),
                     fontSize = 12.sp,
                     color = c.secondary,
                 )
@@ -3710,11 +3710,11 @@ private fun RollbackEditDialog(
         },
         confirmButton = {
             TextButton(onClick = { onSubmit(value, kept) }, enabled = canSend) {
-                Text("发送", color = if (canSend) c.primary else c.outline)
+                Text(t("common.send"), color = if (canSend) c.primary else c.outline)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = c.secondary) }
+            TextButton(onClick = onDismiss) { Text(t("common.cancel"), color = c.secondary) }
         },
     )
 }
@@ -3744,7 +3744,7 @@ private fun MessageEditBox(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text("编辑并发送 · 会从这条开一个新分支", fontSize = 11.sp, color = c.secondary)
+            Text(t("ui.editAndSendNewBranch"), fontSize = 11.sp, color = c.secondary)
             if (kept.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 Row(
@@ -3777,9 +3777,9 @@ private fun MessageEditBox(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onCancel) { Text("取消", fontSize = 13.sp, color = c.secondary) }
+                TextButton(onClick = onCancel) { Text(t("common.cancel"), fontSize = 13.sp, color = c.secondary) }
                 TextButton(onClick = { onSubmit(value, kept) }, enabled = canSend) {
-                    Text("发送", fontSize = 13.sp, color = if (canSend) c.primary else c.outline)
+                    Text(t("common.send"), fontSize = 13.sp, color = if (canSend) c.primary else c.outline)
                 }
             }
         }
@@ -3816,7 +3816,7 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
             Icon(Icons.Outlined.Build, contentDescription = null, tint = c.secondary, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(7.dp))
             Text(
-                (msg.toolName ?: "tool") + if (msg.toolDone) "" else " · 执行中…",
+                (msg.toolName ?: "tool") + if (msg.toolDone) "" else t("ui.runningSuffix"),
                 fontSize = 12.sp,
                 color = c.secondary,
                 fontWeight = FontWeight.Medium,
@@ -3824,13 +3824,13 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
             if (!msg.toolDone && msg.elapsedMs != null) {
                 // 重连补状态帧给的 elapsedMs：直接显示，不自己累加时钟
                 Spacer(Modifier.width(6.dp))
-                Text("已运行 ${elapsedLabel(msg.elapsedMs)}", fontSize = 11.sp, color = c.secondary)
+                Text(t("ui.ranFor", "elapsed" to elapsedLabel(msg.elapsedMs)), fontSize = 11.sp, color = c.secondary)
             }
             // r9 P1-2：完成/失败与耗时在折叠态就可见（不用展开才知道跑了多久、是不是失败）。
             // thinking-status-r1 T2：度量与箭头也紧跟标签，不再用 weight 推到行尾。
             if (msg.toolDone) {
                 val took = formatDurationLabel(msg.durationMs)
-                val state = (if (msg.isError) "失败" else "完成") + if (took.isBlank()) "" else " · $took"
+                val state = (if (msg.isError) t("subagent.state.failed") else t("subagent.tool.done")) + if (took.isBlank()) "" else " · $took"
                 Spacer(Modifier.width(6.dp))
                 Text(state, fontSize = 11.sp, color = if (msg.isError) c.danger else c.secondary)
                 Spacer(Modifier.width(4.dp))
@@ -3845,7 +3845,7 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
             Column(Modifier.padding(start = 20.dp)) {
                 // 展开 = 「参数 / 输出」两段（与网页 `20-tool-card-expanded.png` 同构）
                 if (!msg.toolArgs.isNullOrBlank()) {
-                    Text("参数", fontSize = 10.sp, color = c.secondary)
+                    Text(t("subagent.tool.args"), fontSize = 10.sp, color = c.secondary)
                     Text(
                         msg.toolArgs,
                         fontSize = 12.sp,
@@ -3856,7 +3856,7 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
                 }
                 if (msg.text.isNotBlank()) {
                     if (!msg.toolArgs.isNullOrBlank()) Spacer(Modifier.height(4.dp))
-                    Text("输出", fontSize = 10.sp, color = c.secondary)
+                    Text(t("subagent.tool.output"), fontSize = 10.sp, color = c.secondary)
                     Text(
                         msg.text,
                         fontSize = 12.sp,
@@ -3891,7 +3891,7 @@ private fun ToolResultRow(msg: ChatMessage, onExpand: () -> Unit) {
             .padding(horizontal = 4.dp, vertical = 2.dp)
     ) {
         Text(
-            if (msg.expanded) "工具输出 ▾" else "工具输出 ▸",
+            if (msg.expanded) t("ui.toolOutputExpand") else t("ui.toolOutputCollapse"),
             fontSize = 12.sp,
             color = c.secondary,
         )
@@ -3939,7 +3939,7 @@ private fun NoticeBanner(message: String, level: BannerLevel, onDismiss: () -> U
             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
         )
         IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = tint, modifier = Modifier.size(15.dp))
+            Icon(Icons.Outlined.Close, contentDescription = t("common.close"), tint = tint, modifier = Modifier.size(15.dp))
         }
     }
 }
@@ -3969,7 +3969,7 @@ private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     ) {
         Text("⚠ $message", fontSize = 12.sp, color = c.danger, modifier = Modifier.weight(1f))
         IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = c.danger, modifier = Modifier.size(15.dp))
+            Icon(Icons.Outlined.Close, contentDescription = t("common.close"), tint = c.danger, modifier = Modifier.size(15.dp))
         }
     }
 }
@@ -4029,7 +4029,7 @@ internal fun shouldFollowBottom(firstVisibleIndex: Int, offsetPx: Int): Boolean 
  * `streaming == false` 时才允许为空。
  */
 internal fun topBarStatusText(statusText: String?, streaming: Boolean): String? =
-    statusText?.takeIf { it.isNotBlank() } ?: if (streaming) "思考中…" else null
+    statusText?.takeIf { it.isNotBlank() } ?: if (streaming) Strings.t("vm.statusThinking") else null
 
 /**
  * B2 取证日志（chat-scroll-r2）：滚动/分页/分组每帧读数，**只在 debug 包输出**（`logcat -s PiScrollR2`）；
@@ -4108,8 +4108,9 @@ internal fun formatTimeRelMs(ts: Long, nowMs: Long): String {
         diff < 3_600_000L -> Strings.t("time.minutesAgo", "n" to diff / 60_000L)
         diff < 86_400_000L -> Strings.t("time.hoursAgo", "n" to diff / 3_600_000L)
         else -> {
-            val t = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault())
-            String.format("%d/%d %02d:%02d", t.monthValue, t.dayOfMonth, t.hour, t.minute)
+            // 日期时刻走 locale 模板（与 web `drawer.js#formatTime` → `time.dateFormat` 同口径）。
+            val parts = formatDateParts(ts)
+            Strings.t("time.dateFormat", "month" to parts.month, "day" to parts.day, "time" to parts.time)
         }
     }
 }
@@ -4225,11 +4226,11 @@ private fun InputBar(
             }
             AttachmentTapAction.OPEN_LOCAL -> {
                 if (!openLocalAttachment(context, att.uri.toString())) {
-                    Toast.makeText(context, "附件已失效，无法打开：${att.name}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, Strings.t("ui.attachmentExpiredDetail", "name" to att.name), Toast.LENGTH_SHORT).show()
                 }
             }
             AttachmentTapAction.EXPIRED ->
-                Toast.makeText(context, "附件已失效，无法打开：${att.name}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, Strings.t("ui.attachmentExpiredDetail", "name" to att.name), Toast.LENGTH_SHORT).show()
         }
     }
     // 空态提交规则（UI-CONVENTIONS §2）：trim() 非空才可发送。
@@ -4413,7 +4414,7 @@ private fun InputBar(
                                 .background(c.warn.copy(alpha = 0.14f))
                                 .border(1.dp, c.warn, RoundedCornerShape(50))
                                 .clickable { panelExpanded = !panelExpanded }
-                                .semantics { contentDescription = "排队消息提醒" },
+                                .semantics { contentDescription = Strings.t("ui.queueReminder") },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -4435,7 +4436,7 @@ private fun InputBar(
                                 .background(if (panelExpanded) c.primary.copy(alpha = 0.12f) else Color.Transparent)
                                 .border(1.dp, if (panelExpanded) c.primary else c.outline, CircleShape)
                                 .clickable { panelExpanded = !panelExpanded }
-                                .semantics { contentDescription = "扩展面板" },
+                                .semantics { contentDescription = Strings.t("ui.extensionPanel") },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -4494,8 +4495,8 @@ private fun InputBar(
  * 0/未知一律画「等待首个输出」，>0 才画真实计数。
  */
 internal fun generatingLabel(usageTotal: Long?): String =
-    if (usageTotal != null && usageTotal > 0) "生成中 · ${formatTokens(usageTotal)} tokens"
-    else "生成中 · 等待首个输出"
+    if (usageTotal != null && usageTotal > 0) Strings.t("ui.generatingTokens", "tokens" to formatTokens(usageTotal))
+    else Strings.t("ui.generatingWaiting")
 
 /* ------------------------ 输入栏右侧动作列（r12 U-1 / r13 C-2） ------------------------ */
 
@@ -4541,14 +4542,14 @@ private fun InputActionColumn(
 ) {
     val c = LocalPiColors.current
     Column(
-        Modifier.semantics { contentDescription = "输入栏动作列" },
+        Modifier.semantics { contentDescription = Strings.t("ui.inputActions") },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(INPUT_ACTION_GAP),
     ) {
         inputActionOrder(streaming).forEach { action ->
             when (action) {
                 INPUT_ACTION_STOP -> InputActionCell(
-                    desc = "停止",
+                    desc = t("ui.stop"),
                     onClick = onStop,
                     background = c.onBackground,
                 ) {
@@ -4560,7 +4561,7 @@ private fun InputActionColumn(
                     )
                 }
                 INPUT_ACTION_SEND -> InputActionCell(
-                    desc = "发送",
+                    desc = t("common.send"),
                     onClick = if (canSend) onSend else null,
                     background = if (canSend) c.primary else c.outline,
                 ) {
@@ -4598,7 +4599,8 @@ private fun InputActionCell(
 }
 
 /** 发送方式键的无障碍文案（真机 uiautomator 与 check-ui 静态断言都读这一句）。 */
-internal fun sendModeDesc(steer: Boolean): String = "运行中发送方式：" + if (steer) "插队" else "排队"
+internal fun sendModeDesc(steer: Boolean): String =
+    Strings.t("ui.streamingSendMode") + if (steer) Strings.t("ui.steer") else Strings.t("composer.panel.queue")
 
 /* --------------------- 输入栏「＋」扩展面板与模式键气泡（r13 C-1/C-2） --------------------- */
 
@@ -4643,7 +4645,7 @@ private fun ComposerPanel(
             .background(c.surfaceVariant)
             .border(1.dp, c.outline, RoundedCornerShape(18.dp))
             .padding(vertical = 4.dp)
-            .semantics { contentDescription = "扩展面板" },
+            .semantics { contentDescription = Strings.t("ui.extensionPanel") },
     ) {
         composerPanelItems().forEach { item ->
             when (item) {
@@ -4706,7 +4708,7 @@ private fun ComposerPanelQueue(
         Modifier
             .fillMaxWidth()
             .padding(start = 14.dp, end = 8.dp, bottom = 6.dp)
-            .semantics { contentDescription = "排队中消息" },
+            .semantics { contentDescription = Strings.t("ui.queuedMessages") },
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (queued.isEmpty()) {
@@ -4723,17 +4725,17 @@ private fun ComposerPanelQueue(
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { onQueueEdit(msg.kind, msg.index, msg.text) }) {
-                    Text("编辑", fontSize = 12.sp, color = c.primary)
+                    Text(t("ui.edit"), fontSize = 12.sp, color = c.primary)
                 }
                 TextButton(onClick = { onQueueRemove(msg.kind, msg.index) }) {
-                    Text("撤回", fontSize = 12.sp, color = c.warn)
+                    Text(t("ui.recall"), fontSize = 12.sp, color = c.warn)
                 }
             }
         }
         if (queued.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onQueueEditAll) {
-                    Text("撤回并编辑（全部）", fontSize = 12.sp, color = c.primary)
+                    Text(t("ui.recallAllAndEdit"), fontSize = 12.sp, color = c.primary)
                 }
             }
         }
@@ -4795,7 +4797,7 @@ private fun ComposerPanelReasoningRow(
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(10.dp))
-        Text("推理强度", fontSize = 14.sp, color = c.onBackground)
+        Text(t("composer.panel.reasoning"), fontSize = 14.sp, color = c.onBackground)
         Spacer(Modifier.width(10.dp))
         Row(
             Modifier.weight(1f).horizontalScroll(rememberScrollState()),
@@ -5100,7 +5102,7 @@ private fun DrawerContent(
                         .size(40.dp)
                         .clip(CircleShape)
                         .clickable { showServerStatus = true }
-                        .semantics { contentDescription = "服务器状态" },
+                        .semantics { contentDescription = Strings.t("ui.serverStatus") },
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
@@ -5117,7 +5119,7 @@ private fun DrawerContent(
         }
         if (st.sessionSelection) {
             SelectionToolbar(
-                countLabel = "已选 ${st.selectedSessionIds.size}",
+                countLabel = t("ui.selectedCount", "n" to st.selectedSessionIds.size),
                 onSelectAll = { onSelectAllSessions(groups.flatMap { it.sessions }.map { s -> s.id }) },
                 onCancel = onCancelSelection,
             )
@@ -5289,10 +5291,10 @@ private fun DrawerContent(
                                 onLoadOlderSessions(row.workspace.path)
                             }
                             is DrawerRow.TierHead -> DormantTierHeader(
-                                label = "${row.count} 个工作区 · " + if (row.tier == WorkspaceTier.DORMANT_7D) {
-                                    "7 天未使用"
+                                label = t("ui.workspaceCountPrefix", "n" to row.count) + if (row.tier == WorkspaceTier.DORMANT_7D) {
+                                    t("ui.tier7days")
                                 } else {
-                                    "30 天未使用"
+                                    t("ui.tier30days")
                                 },
                                 expanded = row.expanded,
                                 onToggle = {
@@ -5301,7 +5303,7 @@ private fun DrawerContent(
                                 },
                             )
                             is DrawerRow.InactiveHead -> DormantTierHeader(
-                                label = "已标记不活跃（${row.count}）",
+                                label = t("ui.markedInactiveCount", "n" to row.count),
                                 expanded = row.expanded,
                                 onToggle = { if (!searching) inactiveExpanded = !inactiveExpanded },
                             )
@@ -5410,7 +5412,7 @@ private fun DrawerContent(
                     ) {
                         Icon(
                             Icons.Outlined.Close,
-                            contentDescription = "关闭提示",
+                            contentDescription = t("ui.dismissHint"),
                             tint = c.secondary,
                             modifier = Modifier.size(15.dp),
                         )
@@ -5431,30 +5433,30 @@ private fun DrawerContent(
     }
     if (showServerStatus) {
         val statusText = when {
-            st.serverOk && !st.checking -> "绿色：已连接，且不在检查中"
-            st.checking -> "黄色：正在检查连接（重连窗口）"
-            !st.serverOk && st.error == null -> "黄色：未连上且无错误信息（重连窗口）"
-            else -> "红色：未连上，且有错误信息"
+            st.serverOk && !st.checking -> t("ui.statusGreen")
+            st.checking -> t("ui.statusYellowChecking")
+            !st.serverOk && st.error == null -> t("ui.statusYellowNoError")
+            else -> t("ui.statusRed")
         }
         val maskedToken = when {
-            st.token.isBlank() -> "无"
+            st.token.isBlank() -> t("ui.none")
             st.token.length <= 8 -> "…"
             else -> st.token.take(4) + "…" + st.token.takeLast(4)
         }
         AlertDialog(
             onDismissRequest = { showServerStatus = false },
-            title = { Text("服务器状态") },
+            title = { Text(t("ui.serverStatus")) },
             text = {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(statusColor))
-                    StatRow("地址", st.baseUrl.ifBlank { "未设置" })
+                    StatRow(t("ui.address"), st.baseUrl.ifBlank { t("ui.unset") })
                     StatRow("Token", maskedToken)
-                    StatRow("最近错误", st.error ?: "无")
-                    StatRow("当前颜色", statusText)
+                    StatRow(t("ui.lastError"), st.error ?: t("ui.none"))
+                    StatRow(t("ui.currentColor"), statusText)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showServerStatus = false }) { Text("关闭", color = c.primary) }
+                TextButton(onClick = { showServerStatus = false }) { Text(t("common.close"), color = c.primary) }
             },
         )
     }
@@ -5498,7 +5500,7 @@ private fun DrawerOverflowMenu(onSettings: () -> Unit) {
     IconButton(onClick = onSettings, modifier = Modifier.size(32.dp)) {
         Icon(
             Icons.Outlined.MoreVert,
-            contentDescription = "服务器设置",
+            contentDescription = t("ui.serverSettings"),
             tint = c.secondary,
             modifier = Modifier.size(18.dp),
         )
@@ -5514,8 +5516,8 @@ private fun SelectionToolbar(countLabel: String, onSelectAll: () -> Unit, onCanc
     ) {
         Text(countLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.primary)
         Spacer(Modifier.weight(1f))
-        TextButton(onClick = onSelectAll) { Text("全选", fontSize = 13.sp) }
-        TextButton(onClick = onCancel) { Text("取消", fontSize = 13.sp, color = c.secondary) }
+        TextButton(onClick = onSelectAll) { Text(t("common.selectAll"), fontSize = 13.sp) }
+        TextButton(onClick = onCancel) { Text(t("common.cancel"), fontSize = 13.sp, color = c.secondary) }
     }
 }
 
@@ -5534,22 +5536,22 @@ private fun SelectionActionBar(onShare: () -> Unit, onDelete: () -> Unit, onCanc
             modifier = Modifier.weight(1f),
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-        ) { Text("生成分享内容", fontSize = 14.sp) }
+        ) { Text(t("ui.generateShare"), fontSize = 14.sp) }
         TextButton(onClick = { confirmDelete = true }) {
-            Text("删除选中", fontSize = 13.sp, color = c.danger)
+            Text(t("ui.deleteSelected"), fontSize = 13.sp, color = c.danger)
         }
-        TextButton(onClick = onCancel) { Text("取消", fontSize = 13.sp, color = c.secondary) }
+        TextButton(onClick = onCancel) { Text(t("common.cancel"), fontSize = 13.sp, color = c.secondary) }
     }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("删除选中会话") },
-            text = { Text("选中的会话文件会从电脑上永久删除。") },
+            title = { Text(t("ui.deleteSelectedSessions")) },
+            text = { Text(t("ui.deleteSelectedNote")) },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("删除", color = c.danger) }
+                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text(t("common.delete"), color = c.danger) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+                TextButton(onClick = { confirmDelete = false }) { Text(t("common.cancel")) }
             },
         )
     }
@@ -5559,7 +5561,7 @@ private fun SelectionActionBar(onShare: () -> Unit, onDelete: () -> Unit, onCanc
 private fun ShowAllSessionsRow(count: Int, onClick: () -> Unit) {
     val c = LocalPiColors.current
     Text(
-        "查看全部 $count 个会话 ›",
+        t("ui.viewAllCount", "n" to count),
         fontSize = 12.sp,
         color = c.secondary,
         modifier = Modifier
@@ -5578,9 +5580,9 @@ private fun ShowAllSessionsRow(count: Int, onClick: () -> Unit) {
 private fun GroupOlderRow(row: DrawerRow.MoreSessionsInGroup, onLoadOlder: () -> Unit) {
     val c = LocalPiColors.current
     val label = when (row.phase) {
-        GroupPagePhase.LOADING -> "加载中…"
-        GroupPagePhase.MORE -> "加载更早会话（已载入 ${row.loaded} / 共 ${row.total}）"
-        GroupPagePhase.DONE -> "已显示全部 ${row.total} 个会话"
+        GroupPagePhase.LOADING -> t("ui.loadingEllipsis")
+        GroupPagePhase.MORE -> t("ui.loadOlderSessions", "loaded" to row.loaded, "total" to row.total)
+        GroupPagePhase.DONE -> t("ui.allSessionsShown", "n" to row.total)
     }
     Row(
         Modifier
@@ -5705,26 +5707,26 @@ private fun WorkspaceHeader(
         IconButton(onClick = onToggleCollapsed, modifier = Modifier.size(30.dp)) {
             Icon(
                 if (collapsed) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore,
-                contentDescription = if (collapsed) "展开该工作区会话" else "收起该工作区会话",
+                contentDescription = if (collapsed) t("ui.expandWorkspaceSessions") else t("ui.collapseWorkspaceSessions"),
                 tint = c.secondary,
                 modifier = Modifier.size(18.dp),
             )
         }
         if (workspace.path.isNotBlank()) {
             IconButton(onClick = onNewChat, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Outlined.Add, contentDescription = "在此工作区新对话", tint = c.secondary, modifier = Modifier.size(17.dp))
+                Icon(Icons.Outlined.Add, contentDescription = t("ui.newChatInWorkspace"), tint = c.secondary, modifier = Modifier.size(17.dp))
             }
         }
         // 所有工作区都有 ⋮（含从 cwd 派生出来的、以及「未分类」）；菜单项落在同一个上下文菜单里，
         // 锚点用它自己的右下角（没有触点可锚）。
         IconButton(onClick = { onOpenMenu(press.tail()) }, modifier = Modifier.size(30.dp)) {
-            Icon(Icons.Outlined.MoreVert, contentDescription = "工作区选项（共 $count 个会话）", tint = c.secondary, modifier = Modifier.size(17.dp))
+            Icon(Icons.Outlined.MoreVert, contentDescription = t("ui.workspaceOptions", "n" to count), tint = c.secondary, modifier = Modifier.size(17.dp))
         }
         if (pinned) {
             // 固定工作区的行尾徽标（与 ⋮ 同高的小片：13dp，c.primary）。
             Icon(
                 Icons.Outlined.PushPin,
-                contentDescription = "已固定",
+                contentDescription = t("ui.pinned"),
                 tint = c.primary,
                 modifier = Modifier.padding(start = 2.dp).size(13.dp),
             )
@@ -5748,9 +5750,9 @@ private fun WorkspaceSearchRow(
     val count = server?.sessions?.takeIf { it > 0 } ?: localSessions
     val lastUsed = server?.lastUsedMs?.takeIf { it > 0L } ?: workspace.lastUsedMs
     val meta = buildString {
-        append("$count 个会话")
-        if (lastUsed > 0L) append(" · 最后使用 ").append(formatTimeRelMs(lastUsed, nowMs))
-        if ((server?.live ?: 0) > 0) append(" · 运行中")
+        append(t("ui.sessionCount", "n" to count))
+        if (lastUsed > 0L) append(t("ui.lastUsedSuffix")).append(formatTimeRelMs(lastUsed, nowMs))
+        if ((server?.live ?: 0) > 0) append(t("ui.runningSuffixShort"))
     }
     Row(
         Modifier
@@ -5816,7 +5818,7 @@ private fun DormantTierHeader(label: String, expanded: Boolean, onToggle: () -> 
     ) {
         Icon(
             if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
-            contentDescription = if (expanded) "收起$label" else "展开$label",
+            contentDescription = if (expanded) t("ui.collapseLabel", "label" to label) else t("ui.expandLabel", "label" to label),
             tint = c.secondary,
             modifier = Modifier.size(16.dp),
         )
@@ -5941,7 +5943,7 @@ private fun buildWorkspaceGroups(
         }
     }
     if (rest.isNotEmpty()) {
-        groups += WorkspaceGroup(Workspace("", "未分类", false), rest, groupRanks.getValue(UNCLASSIFIED_WORKSPACE))
+        groups += WorkspaceGroup(Workspace("", Strings.t("ui.uncategorized"), false), rest, groupRanks.getValue(UNCLASSIFIED_WORKSPACE))
     }
     return groups
 }
@@ -5956,63 +5958,63 @@ private fun UsageDialog(st: UiState, onDismiss: () -> Unit) {
     val modelName = stats.model?.name ?: stats.model?.id
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("用量统计") },
+        title = { Text(t("usage.title")) },
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 if (ctx != null) {
                     StatRow(
-                        "上下文占用",
+                        t("usage.contextOccupancy"),
                         ctxPercentLabel(ctx.percent) +
                             "（" + formatTokens(ctx.tokens) + " / " + formatTokens(ctx.contextWindow) + "）",
                     )
                     HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
                 }
-                if (modelName != null) StatRow("模型", modelName)
+                if (modelName != null) StatRow(t("usage.model"), modelName)
                 val pricing = stats.model?.cost
                 if (pricing != null) {
                     StatRow(
-                        "计费 / 1M",
-                        "输入 ${formatPrice(pricing.input)} · 输出 ${formatPrice(pricing.output)} · 缓存读 ${formatPrice(pricing.cacheRead)}",
+                        t("usage.pricingPerM"),
+                        t("usage.pricingLine", "input" to formatPrice(pricing.input), "output" to formatPrice(pricing.output), "cacheRead" to formatPrice(pricing.cacheRead)),
                     )
                 }
                 when {
                     server != null -> {
                         val t = server.tokens
                         HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
-                        StatRow("轮数 / LLM 调用", "${server.userMessages} / ${server.assistantMessages}")
+                        StatRow(t("usage.turnsCalls"), "${server.userMessages} / ${server.assistantMessages}")
                         if (t != null) {
-                            StatRow("输入 tokens", formatTokens(t.input))
-                            StatRow("缓存读 tokens", formatTokens(t.cacheRead))
-                            StatRow("输出 tokens", formatTokens(t.output))
+                            StatRow(t("usage.inputTokens"), formatTokens(t.input))
+                            StatRow(t("usage.cacheReadTokens"), formatTokens(t.cacheRead))
+                            StatRow(t("usage.outputTokens"), formatTokens(t.output))
                         }
-                        StatRow("总 tokens", formatTokens(t?.totalTokens ?: 0L))
-                        StatRow("费用", formatUsd(server.costUsd))
+                        StatRow(t("usage.totalTokens"), formatTokens(t?.totalTokens ?: 0L))
+                        StatRow(t("usage.cost"), formatUsd(server.costUsd))
                         // A1-c：服务端给了就显示（只增字段）；没给就不显示这行。
-                        server.tokensPerSecond?.let { StatRow("速率", String.format("%.1f tok/s", it)) }
-                        server.cacheHitRate?.let { StatRow("缓存命中", String.format("%.1f%%", it * 100)) }
+                        server.tokensPerSecond?.let { StatRow(t("usage.speed"), String.format("%.1f tok/s", it)) }
+                        server.cacheHitRate?.let { StatRow(t("usage.cacheHit"), String.format("%.1f%%", it * 100)) }
                     }
                     stats.hasData -> {
                         HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
-                        StatRow("轮数 / LLM 调用", "${stats.turns} / ${stats.llmCalls}")
-                        StatRow("输入 tokens", formatTokens(stats.input))
+                        StatRow(t("usage.turnsCalls"), "${stats.turns} / ${stats.llmCalls}")
+                        StatRow(t("usage.inputTokens"), formatTokens(stats.input))
                         StatRow(
-                            "缓存命中",
+                            t("usage.cacheHit"),
                             "${formatTokens(stats.cacheRead)}（${String.format("%.1f%%", stats.cacheHitRate * 100)}）",
                         )
-                        StatRow("输出 tokens", formatTokens(stats.output))
-                        StatRow("总 tokens", formatTokens(stats.totalTokens))
-                        StatRow("费用", formatUsd(stats.costUsd))
+                        StatRow(t("usage.outputTokens"), formatTokens(stats.output))
+                        StatRow(t("usage.totalTokens"), formatTokens(stats.totalTokens))
+                        StatRow(t("usage.cost"), formatUsd(stats.costUsd))
                         HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
-                        StatRow("平均速率", String.format("%.1f tok/s", stats.avgTokensPerSecond))
-                        StatRow("平均每轮输出", String.format("%.0f tokens", stats.avgOutputPerTurn))
-                        stats.model?.contextWindow?.let { StatRow("上下文窗口", formatTokens(it)) }
+                        StatRow(t("usage.avgSpeed"), String.format("%.1f tok/s", stats.avgTokensPerSecond))
+                        StatRow(t("usage.avgPerTurn"), String.format("%.0f tokens", stats.avgOutputPerTurn))
+                        stats.model?.contextWindow?.let { StatRow(t("usage.contextWindow"), formatTokens(it)) }
                     }
-                    else -> Text("本次会话还没有可统计的 token 用量。", fontSize = 13.sp, color = c.secondary)
+                    else -> Text(t("usage.empty"), fontSize = 13.sp, color = c.secondary)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭", color = c.primary) }
+            TextButton(onClick = onDismiss) { Text(t("common.close"), color = c.primary) }
         },
     )
 }
@@ -6057,18 +6059,18 @@ private fun SessionEntriesDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "压缩前历史",
+                            t("ui.preCompactHistory"),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Medium,
                             color = c.onBackground,
                         )
                         Text(
-                            "原始条目 ${view.entries.size} 条 · 只读（含压缩前与被放弃分支）",
+                            t("ui.entriesMeta", "n" to view.entries.size),
                             fontSize = 11.sp,
                             color = c.secondary,
                         )
                     }
-                    TextButton(onClick = onDismiss) { Text("关闭", color = c.primary) }
+                    TextButton(onClick = onDismiss) { Text(t("common.close"), color = c.primary) }
                 }
                 when {
                     view.error != null -> Text(
@@ -6082,7 +6084,7 @@ private fun SessionEntriesDialog(
                         contentAlignment = Alignment.Center,
                     ) { CircularProgressIndicator(Modifier.size(22.dp), color = c.primary, strokeWidth = 2.dp) }
                     view.entries.isEmpty() -> Text(
-                        "没有可显示的原始条目：非 live 会话服务端诚实回空集（不 spawn），新会话本来也没有。",
+                        t("ui.entriesEmpty"),
                         fontSize = 13.sp,
                         color = c.secondary,
                         modifier = Modifier.padding(vertical = 12.dp),
@@ -6111,7 +6113,7 @@ private fun SessionEntriesDialog(
                 }
                 if (view.nextSince != null && !view.loading) {
                     TextButton(onClick = onLoadMore, enabled = !view.loadingMore) {
-                        Text(if (view.loadingMore) "加载中…" else "加载后续条目", color = c.primary)
+                        Text(if (view.loadingMore) t("ui.loadingEllipsis") else t("ui.loadMoreEntries"), color = c.primary)
                     }
                 }
             }
@@ -6126,22 +6128,22 @@ private fun RenameSessionDialog(initial: String, onDismiss: () -> Unit, onConfir
     var name by rememberSaveable(initial) { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("重命名会话") },
+        title = { Text(t("ui.renameSessionTitle")) },
         text = {
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
-                label = { Text("会话名称") },
+                label = { Text(t("ui.sessionName")) },
                 modifier = Modifier.fillMaxWidth(),
             )
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) {
-                Text("保存", color = c.primary)
+                Text(t("common.save"), color = c.primary)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = c.secondary) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("common.cancel"), color = c.secondary) } },
     )
 }
 
@@ -6150,20 +6152,20 @@ private fun RenameSessionDialog(initial: String, onDismiss: () -> Unit, onConfir
 private fun DeleteSessionDialog(title: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("删除会话") },
+        title = { Text(t("ui.deleteSessionTitle")) },
         text = {
             Text(
-                "「$title」将从主机上永久删除（含历史记录），不能撤销。",
+                t("ui.deleteSessionNote", "title" to title),
                 fontSize = 13.sp,
                 color = LocalPiColors.current.onBackground,
             )
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Text("删除", color = LocalPiColors.current.danger)
+                Text(t("common.delete"), color = LocalPiColors.current.danger)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = LocalPiColors.current.secondary) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("common.cancel"), color = LocalPiColors.current.secondary) } },
     )
 }
 
@@ -6182,11 +6184,11 @@ private fun AddWorkspaceDialog(
     LaunchedEffect(Unit) { onRequestListing("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("新建工作区") },
+        title = { Text(t("ui.newWorkspace")) },
         text = {
             Column {
                 Text(
-                    "填电脑上的路径（目录必须存在，支持 ~）。工作区就是会话的 cwd。",
+                    t("ui.newWorkspaceNote"),
                     fontSize = 12.sp,
                     color = c.secondary,
                 )
@@ -6211,10 +6213,10 @@ private fun AddWorkspaceDialog(
             TextButton(
                 onClick = { onAdd(resolved) },
                 enabled = resolved.isNotBlank() && resolved.startsWith("/"),
-            ) { Text("添加") }
+            ) { Text(t("ui.add")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text(t("common.cancel")) }
         },
     )
 }
@@ -6368,7 +6370,7 @@ private fun SessionRow(
     val livenessBadge = sessionLivenessBadge(session)
     val rowStatusTag = when {
         effectiveLiveness(session) == LIVENESS_ACTIVE ||
-            session.lastStatus?.trim()?.equals("running", ignoreCase = true) == true -> "生成中"
+            session.lastStatus?.trim()?.equals("running", ignoreCase = true) == true -> t("live.generating")
         else -> livenessBadge
     }
     Row(
@@ -6395,7 +6397,7 @@ private fun SessionRow(
         if (selecting) {
             Icon(
                 if (selected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                contentDescription = if (selected) "已选中" else "未选中",
+                contentDescription = if (selected) t("ui.selected") else t("ui.notSelected"),
                 tint = if (selected) c.primary else c.secondary,
                 modifier = Modifier.size(17.dp),
             )
@@ -6431,7 +6433,7 @@ private fun SessionRow(
                     Text(
                         rowStatusTag,
                         fontSize = 9.sp,
-                        color = if (rowStatusTag == "不活跃") c.secondary else c.success,
+                        color = if (rowStatusTag == t("live.inactive")) c.secondary else c.success,
                         maxLines = 1,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
@@ -6499,7 +6501,7 @@ private fun SessionRow(
             // 固定会话的行尾徽标（小而轻：12dp，c.primary；不抢标题/时间的眼）。
             Icon(
                 Icons.Outlined.PushPin,
-                contentDescription = "已固定",
+                contentDescription = t("ui.pinned"),
                 tint = c.primary,
                 modifier = Modifier.padding(start = 6.dp).size(12.dp),
             )
@@ -6538,17 +6540,17 @@ private fun TurnSelectionToolbar(count: Int, onSelectAll: () -> Unit, onCancel: 
             .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("已选 $count 轮", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.primary)
+        Text(t("ui.selectedTurns", "n" to count), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.primary)
         Spacer(Modifier.weight(1f))
-        TextButton(onClick = onSelectAll) { Text("全选", fontSize = 13.sp) }
-        TextButton(onClick = onCancel) { Text("取消", fontSize = 13.sp, color = c.secondary) }
+        TextButton(onClick = onSelectAll) { Text(t("common.selectAll"), fontSize = 13.sp) }
+        TextButton(onClick = onCancel) { Text(t("common.cancel"), fontSize = 13.sp, color = c.secondary) }
         Button(
             onClick = onShare,
             enabled = count > 0,
             shape = RoundedCornerShape(10.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-        ) { Text("生成分享内容", fontSize = 13.sp) }
+        ) { Text(t("ui.generateShare"), fontSize = 13.sp) }
     }
 }
 
@@ -6616,19 +6618,19 @@ private fun WorkspaceSessionsOverlay(
                     }
                 }
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = c.secondary)
+                    Icon(Icons.Outlined.Close, contentDescription = t("common.close"), tint = c.secondary)
                 }
             }
             HorizontalDivider(color = c.outline)
             if (st.sessionSelection) {
                 SelectionToolbar(
-                    countLabel = "已选 ${st.selectedSessionIds.size}",
+                    countLabel = t("ui.selectedCount", "n" to st.selectedSessionIds.size),
                     onSelectAll = { onSelectAllSessions(sessions.map { it.id }) },
                     onCancel = onCancelSelection,
                 )
             }
             Text(
-                "全部会话（${sessions.size}）",
+                t("ui.allSessions", "n" to sessions.size),
                 fontSize = 11.sp,
                 color = c.secondary,
                 modifier = Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp),
@@ -6668,7 +6670,7 @@ private fun SharePreviewDialog(preview: String, onShare: () -> Unit, onCopy: () 
     val c = LocalPiColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("待分享内容") },
+        title = { Text(t("ui.toShare")) },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 Text(
@@ -6681,12 +6683,12 @@ private fun SharePreviewDialog(preview: String, onShare: () -> Unit, onCopy: () 
             }
         },
         confirmButton = {
-            TextButton(onClick = onShare) { Text("分享", color = c.primary) }
+            TextButton(onClick = onShare) { Text(t("ui.share"), color = c.primary) }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = onCopy) { Text("复制", color = c.secondary) }
-                TextButton(onClick = onDismiss) { Text("取消", color = c.secondary) }
+                TextButton(onClick = onCopy) { Text(t("common.copy"), color = c.secondary) }
+                TextButton(onClick = onDismiss) { Text(t("common.cancel"), color = c.secondary) }
             }
         },
     )
@@ -6694,19 +6696,19 @@ private fun SharePreviewDialog(preview: String, onShare: () -> Unit, onCopy: () 
 
 /** 模型 chip 文本：当前模型尾部 ≤18 字符，空则「模型」。 */
 private fun modelChipLabel(currentModel: String?): String {
-    if (currentModel.isNullOrBlank()) return "模型"
+    if (currentModel.isNullOrBlank()) return Strings.t("ui.modelChip")
     return if (currentModel.length <= 18) currentModel else "…" + currentModel.takeLast(17)
 }
 
 /** 推理强度本地化：与网页端同一张表（r9 P1-13：off→关 / minimal→极简 / low→低 / medium→中 / high→高 / xhigh→极高 / max→最大）。 */
 fun reasoningLabel(level: String): String = when (level) {
-    "off" -> "关"
-    "minimal" -> "极简"
-    "low" -> "低"
-    "medium" -> "中"
-    "high" -> "高"
-    "xhigh" -> "极高"
-    "max" -> "最大"
+    "off" -> Strings.t("ui.reasoningOff")
+    "minimal" -> Strings.t("ui.reasoningMinimal")
+    "low" -> Strings.t("ui.reasoningLow")
+    "medium" -> Strings.t("ui.reasoningMedium")
+    "high" -> Strings.t("ui.reasoningHigh")
+    "xhigh" -> Strings.t("ui.reasoningXHigh")
+    "max" -> Strings.t("ui.reasoningMax")
     else -> level
 }
 
@@ -6908,7 +6910,7 @@ private fun PathCandidateRow(path: String, hint: String?, onClick: () -> Unit) {
             )
         }
         Spacer(Modifier.width(6.dp))
-        Text("补全", fontSize = 10.sp, color = c.primary, maxLines = 1)
+        Text(t("ui.complete"), fontSize = 10.sp, color = c.primary, maxLines = 1)
     }
 }
 
@@ -6943,7 +6945,7 @@ private fun PathSuggestionList(
     val locals = localPathSuggestions(query, sources, home)
     Column(Modifier.fillMaxWidth()) {
         Text(
-            "候选（点一下补全）",
+            t("ui.candidatesHint"),
             fontSize = 10.sp,
             color = c.secondary,
             modifier = Modifier.padding(start = 2.dp, bottom = 2.dp),
@@ -6958,21 +6960,21 @@ private fun PathSuggestionList(
             // 补全值统一缩成 `~/…`：窄屏少敲十几个字符，输符号的成本也省了（1d）。
             hostEntries.forEach { e ->
                 val full = resolvedDir.trimEnd('/') + "/" + e.name
-                PathCandidateRow(path = full, hint = "目录") {
+                PathCandidateRow(path = full, hint = t("ui.dir")) {
                     onPick(completeDirPath(shortenPath(full, home)))
                 }
             }
             locals.forEach { p ->
-                PathCandidateRow(path = p, hint = "已用") {
+                PathCandidateRow(path = p, hint = t("ui.used")) {
                     onPick(completeDirPath(shortenPath(p, home)))
                 }
             }
         }
         val note = when {
-            listing.loading -> "正在读取主机目录…"
-            listing.unsupported -> "（未开启主机目录联想）"
-            listing.error != null -> "（${listing.error}，已退化为本地候选）"
-            hostEntries.isEmpty() && locals.isEmpty() -> "没有匹配的目录，可直接输入绝对路径"
+            listing.loading -> t("ui.listingHostDir")
+            listing.unsupported -> t("ui.listingHostDisabled")
+            listing.error != null -> t("ui.listingHostFallback", "detail" to listing.error)
+            hostEntries.isEmpty() && locals.isEmpty() -> t("ui.listingNoMatch")
             else -> null
         }
         if (note != null) {
@@ -7009,7 +7011,7 @@ private fun PathField(
                 onRequestListing(it)
             },
             singleLine = true,
-            label = { Text("路径（~ 代表 home）") },
+            label = { Text(t("ui.pathPlaceholder")) },
             placeholder = { PiPlaceholder(UiCopy.cwd) },
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth(),
@@ -7021,7 +7023,7 @@ private fun PathField(
                         onRequestListing(pasted)
                     }
                 }) {
-                    Icon(Icons.Outlined.ContentPaste, contentDescription = "粘贴路径", tint = c.secondary)
+                    Icon(Icons.Outlined.ContentPaste, contentDescription = t("ui.pastePath"), tint = c.secondary)
                 }
             },
         )

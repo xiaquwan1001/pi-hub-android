@@ -24,20 +24,20 @@ object ProtocolPaths {
      */
     fun path(id: String, vararg params: Pair<String, String>): String {
         val template = ProtocolGenerated.ENDPOINT_PATHS[id]
-            ?: throw IllegalArgumentException("未知契约端点 id：$id")
+            ?: throw IllegalArgumentException(Strings.t("protocolPaths.unknownId", "id" to id))
         val expected = PLACEHOLDER.findAll(template).map { it.groupValues[1] }.toList()
         val values = LinkedHashMap<String, String>()
         for ((name, value) in params) {
             if (name !in expected) {
-                throw IllegalArgumentException("端点 $id 没有参数 :$name（契约模板 $template）")
+                throw IllegalArgumentException(Strings.t("protocolPaths.unknownParam", "id" to id, "name" to name, "template" to template))
             }
             if (values.put(name, value) != null) {
-                throw IllegalArgumentException("端点 $id 的参数 :$name 重复")
+                throw IllegalArgumentException(Strings.t("protocolPaths.duplicateParam", "id" to id, "name" to name))
             }
         }
         val missing = expected.filter { it !in values }
         if (missing.isNotEmpty()) {
-            throw IllegalArgumentException("端点 $id 缺参数：${missing.joinToString(", ") { ":$it" }}")
+            throw IllegalArgumentException(Strings.t("protocolPaths.missingParams", "id" to id, "params" to missing.joinToString(", ") { ":$it" }))
         }
         return PLACEHOLDER.replace(template) { match ->
             URLEncoder.encode(values.getValue(match.groupValues[1]), "UTF-8")

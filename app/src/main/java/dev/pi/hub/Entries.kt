@@ -145,16 +145,17 @@ internal fun mergeEntries(prev: SessionEntriesPage, page: SessionEntriesPage): S
  * `when (<x>.type)` 的一层分支当作 **SSE 事件** 词表（`extractAndroidEvents`），而这些是 pi 的
  * **条目类型**（不是 hub 事件）——写 `when` 会被误计成 7 个未声明事件。
  */
-private val ENTRY_TYPE_LABELS = mapOf(
-    "message" to "消息",
-    "compaction" to "压缩摘要",
-    "branch_summary" to "被放弃分支摘要",
-    "model_change" to "模型切换",
-    "thinking_level_change" to "推理档位切换",
-    "session_info" to "会话信息",
-    "label" to "标签",
-    "entry" to "条目",
-    "" to "条目",
+private val ENTRY_TYPE_LABEL_KEYS = mapOf(
+    "message" to "entry.kind.message",
+    "compaction" to "entry.kind.compaction",
+    "branch_summary" to "entry.kind.branch_summary",
+    "model_change" to "entry.kind.model_change",
+    "thinking_level_change" to "entry.kind.thinking_level_change",
+    "session_info" to "entry.kind.session_info",
+    "label" to "entry.kind.label",
+    "entry" to "entry.kind.entry",
+    "" to "entry.kind.entry",
 )
 
-internal fun entryTypeLabel(type: String): String = ENTRY_TYPE_LABELS[type] ?: type
+internal fun entryTypeLabel(type: String): String =
+    ENTRY_TYPE_LABEL_KEYS[type]?.let { Strings.t(it) } ?: type

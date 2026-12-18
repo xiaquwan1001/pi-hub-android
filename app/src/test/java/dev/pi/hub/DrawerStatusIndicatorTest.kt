@@ -201,9 +201,9 @@ class DrawerStatusIndicatorTest {
         assertFalse("SessionRow 不得再画前置 when(badge) 转圈/圆点块", row.contains("when (badge) {"))
         assertFalse("SessionRow 不得再画蓝色转圈（仅工作区组头使用蓝转圈）", row.contains("CircularProgressIndicator"))
         assertTrue("会话行状态用文字徽标（生成中/待唤醒/不活跃）", row.contains("val rowStatusTag = when"))
-        assertTrue("active/生成中 映射为「生成中」文字标签", row.contains("-> \"生成中\""))
+        assertTrue("active/生成中 映射为「生成中」文字标签", row.contains("-> t(\"live.generating\")"))
         assertTrue("行内状态徽标保留 trailing 渲染", row.contains("if (rowStatusTag != null)"))
-        assertTrue("生成中/待唤醒用绿色，不活跃用次级色", row.contains("color = if (rowStatusTag == \"不活跃\") c.secondary else c.success"))
+        assertTrue("生成中/待唤醒用绿色，不活跃用次级色", row.contains("color = if (rowStatusTag == t(\"live.inactive\")) c.secondary else c.success"))
 
         val header = ui.substringAfter("private fun WorkspaceHeader(").substringBefore("private fun WorkspaceSearchRow(")
         assertTrue(

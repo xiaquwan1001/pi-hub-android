@@ -8,12 +8,15 @@ package dev.pi.hub
  */
 
 /** 频率四选一；[id] 是 SharedPreferences 里存的值，改名等于让用户的选择失效。 */
-enum class UpdateInterval(val id: String, val label: String) {
-    LAUNCH("launch", "启动时"),
-    DAILY("daily", "每天"),
-    WEEKLY("weekly", "每周"),
-    OFF("off", "关闭"),
+enum class UpdateInterval(val id: String) {
+    LAUNCH("launch"),
+    DAILY("daily"),
+    WEEKLY("weekly"),
+    OFF("off"),
     ;
+
+    /** 显示文案（i18n）：按 [id] 查 `update.interval.<id>` 键，切语言即变。 */
+    val label: String get() = Strings.t("update.interval.$id")
 
     companion object {
         fun fromId(raw: String?): UpdateInterval =
@@ -93,10 +96,14 @@ fun isUpdateDue(
  * 返回 null = 不显示（还没查过）。
  */
 fun updateHomeHint(result: UpdateInfo?, versionName: String, error: String?, checking: Boolean): String? {
-    if (checking) return "检查中…"
-    if (error != null) return "检查失败"
+    if (checking) return Strings.t("update.checking")
+    if (error != null) return Strings.t("update.checkFailed")
     val info = result ?: return null
-    if (info.error != null) return "无法确认最新版本"
+    if (info.error != null) return Strings.t("update.unknownLatest")
     val latest = info.android.latest ?: return null
-    return if (compareVersions(latest, versionName) > 0) "发现新版本 v$latest" else "已是最新"
+    return if (compareVersions(latest, versionName) > 0) {
+        Strings.t("update.newVersion", "version" to latest)
+    } else {
+        Strings.t("update.latest")
+    }
 }

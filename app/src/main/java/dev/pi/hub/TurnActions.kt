@@ -54,18 +54,18 @@ internal fun turnUsageChips(usage: UsageInfo?, durationMs: Long?, contextWindow:
     // 本轮喂进去的上下文 = 新输入 + 缓存读 + 缓存写（与 UsageInfo.cacheHitRate 的分母同源）。
     val prompt = usage.input + usage.cacheRead + usage.cacheWrite
     val cacheHit = if (prompt > 0) {
-        "缓存命中 " + String.format("%.1f%%", usage.cacheHitRate * 100)
+        Strings.t("turn.cacheHit") + formatPercent(usage.cacheHitRate, 1)
     } else {
         null
     }
     val context = when {
         prompt <= 0 -> null
-        contextWindow > 0 -> "本轮上下文 " + formatTokens(prompt) + "/" + formatTokens(contextWindow)
-        else -> "本轮上下文 " + formatTokens(prompt)
+        contextWindow > 0 -> Strings.t("turn.context") + formatTokens(prompt) + "/" + formatTokens(contextWindow)
+        else -> Strings.t("turn.context") + formatTokens(prompt)
     }
     val ms = durationMs ?: 0L
     val speed = if (ms > 0 && usage.output > 0) {
-        "速率 " + String.format("%.1f tok/s", usage.output * 1000.0 / ms)
+        Strings.t("turn.speed") + formatDecimal(usage.output * 1000.0 / ms, 1) + " tok/s"
     } else {
         null
     }

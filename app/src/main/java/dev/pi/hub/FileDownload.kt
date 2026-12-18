@@ -82,11 +82,11 @@ fun saveDownloadToMediaStore(context: Context, src: File, displayName: String): 
         put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
         put(MediaStore.Downloads.IS_PENDING, 1)
     }
-    val uri = resolver.insert(collection, values) ?: throw IOException("无法在「下载」里创建文件")
+    val uri = resolver.insert(collection, values) ?: throw IOException(Strings.t("download.createFailed"))
     try {
         resolver.openOutputStream(uri)?.use { output ->
             src.inputStream().use { it.copyTo(output) }
-        } ?: throw IOException("无法写入「下载」")
+        } ?: throw IOException(Strings.t("download.writeFailed"))
         resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
     } catch (err: Throwable) {
         runCatching { resolver.delete(uri, null, null) }
@@ -110,7 +110,7 @@ private fun mediaStoreHas(context: Context, relativePath: String, displayName: S
 fun writeFileToUri(context: Context, src: File, uri: Uri) {
     context.contentResolver.openOutputStream(uri)?.use { output ->
         src.inputStream().use { it.copyTo(output) }
-    } ?: throw IOException("无法写入所选位置")
+    } ?: throw IOException(Strings.t("download.writeUriFailed"))
 }
 
 /** 「用其他应用打开」：cache 里的文件走 FileProvider，按 MIME 起 `ACTION_VIEW`。 */
@@ -121,20 +121,12 @@ fun openFileWithOtherApp(context: Context, file: File) {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     runCatching {
-        context.startActivity(Intent.createChooser(view, "打开 ${file.name}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(Intent.createChooser(view, Strings.t("download.openWith", "name" to file.name)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
-/** 大小文案（下载面板/浏览列表用）：B/KB/MB/GB，保留一位小数。 */
-fun formatFileSize(bytes: Long): String {
-    if (bytes <= 0) return "0 B"
-    if (bytes < 1024) return "$bytes B"
-    val units = listOf("KB", "MB", "GB", "TB")
-    var value = bytes.toDouble() / 1024.0
-    var unit = 0
-    while (value >= 1024.0 && unit < units.size - 1) {
-        value /= 1024.0
-        unit++
-    }
-    return String.format(java.util.Locale.US, "%.1f %s", value, units[unit])
-}
+/**
+ * 大小文案（下载面板/浏览列表用）：B/KB/MB/GB，10 以下保留一位小数、其余取整。
+ * 口径与网页 `locale-format.js#formatFileSize` 一致，十进制符号按当前 locale（[formatFileSizeLocale]）。
+ */
+fun formatFileSize(bytes: Long): String = formatFileSizeLocale(bytes)

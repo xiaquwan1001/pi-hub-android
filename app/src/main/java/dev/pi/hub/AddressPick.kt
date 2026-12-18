@@ -33,7 +33,7 @@ fun pickAddress(probes: List<AddressProbe>, current: String, auto: Boolean): Str
 
 /** 延迟徽标文案：`12 ms` / `超时`。 */
 fun formatLatency(p: AddressProbe): String =
-    if (!p.reachable || p.latencyMs == null) "超时" else "${p.latencyMs} ms"
+    if (!p.reachable || p.latencyMs == null) Strings.t("address.timeout") else "${p.latencyMs} ms"
 
 /** 开头的 scheme 串（含连续重复/混排、大小写、`http:/x` 这种漏斜杠）。 */
 private val LEADING_SCHEME = Regex("^(https?)\\s*:+/*+", RegexOption.IGNORE_CASE)
@@ -150,13 +150,13 @@ fun suggestReachAddresses(existing: List<String>, candidates: List<ReachCandidat
 
 /** `/v1/reach` 的 mode → 设置页/对话框用的中文短标签（未知 mode 原样返回，不吞）。 */
 fun reachModeLabel(mode: String): String = when (mode) {
-    "loopback" -> "本机回环"
-    "lan" -> "局域网"
-    "v6" -> "IPv6 直连"
-    "v4public" -> "IPv4 直连"
+    "loopback" -> Strings.t("address.mode.loopback")
+    "lan" -> Strings.t("address.mode.lan")
+    "v6" -> Strings.t("address.mode.v6")
+    "v4public" -> Strings.t("address.mode.v4public")
     "tailscale" -> "Tailscale"
-    "funnel" -> "公网 HTTPS"
-    "usb" -> "USB 转发"
+    "funnel" -> Strings.t("address.mode.funnel")
+    "usb" -> Strings.t("address.mode.usb")
     else -> mode
 }
 

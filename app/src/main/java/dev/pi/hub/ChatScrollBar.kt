@@ -417,7 +417,7 @@ internal fun layoutScrollSegments(items: List<DisplayItem>, heights: Map<Long, F
 internal fun previewOf(item: DisplayItem): String {
     val msg = (item as? DisplayItem.Single)?.msg ?: return ""
     val line = msg.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-    if (line.isEmpty()) return "（附件）"
+    if (line.isEmpty()) return Strings.t("scroll.preview.attachment")
     return if (line.length > SCROLL_BAR_PREVIEW_MAX_CHARS) line.take(SCROLL_BAR_PREVIEW_MAX_CHARS) + "…" else line
 }
 
@@ -537,6 +537,8 @@ internal fun ChatScrollBar(
     val markIndices = remember(items, marks) { markDisplayIndices(items, marks) }
     // 降级：服务端 marks 不可用 ⇒ 用已加载区的刻度（本地序号均分）+ 轨道顶端的超小点标识。
     val degraded = marks.isEmpty()
+    // 无障碍文案随 locale 重组（读 LocalStrings）；semantics lambda 非组合期，先在这里取值。
+    val barAria = if (degraded) t("scroll.bar.ariaDegraded") else t("scroll.bar.aria")
     val localTicks = remember(items, degraded) { if (degraded) tickMarks(items) else emptyList() }
     val tickCount = if (degraded) localTicks.size else marks.size
     val marksRef by rememberUpdatedState(marks)
@@ -733,7 +735,7 @@ internal fun ChatScrollBar(
                 .fillMaxHeight()
                 .width(SCROLL_BAR_TOUCH_WIDTH_DP.dp)
                 .clearAndSetSemantics {
-                    contentDescription = if (degraded) "会话进度条（仅已加载范围）" else "会话进度条"
+                    contentDescription = barAria
                 },
         ) {
             Canvas(

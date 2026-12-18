@@ -214,9 +214,14 @@ class WorkspaceInactiveTest {
     @Test
     fun `契约 A 源码锚点：Ui 有折叠段标题与菜单两项文案`() {
         val ui = uiSource()
-        assertTrue(ui.contains("已标记不活跃"))
-        assertTrue(ui.contains("标记为不活跃"))
-        assertTrue(ui.contains("取消不活跃标记"))
+        // i18n：文案走键表（`ui.markedInactiveCount` / `ui.markInactive` / `ui.unmarkInactive`），
+        // 中文基准在 ZH_CN 表里逐字仍在。
+        assertTrue(ui.contains("ui.markedInactiveCount"))
+        assertTrue(ui.contains("ui.markInactive"))
+        assertTrue(ui.contains("ui.unmarkInactive"))
+        assertTrue(ZH_CN.getValue("ui.markedInactiveCount").contains("已标记不活跃"))
+        assertTrue(ZH_CN.getValue("ui.markInactive") == "标记为不活跃")
+        assertTrue(ZH_CN.getValue("ui.unmarkInactive") == "取消不活跃标记")
         assertTrue(ui.contains("DrawerRow.InactiveHead"))
     }
 
@@ -226,11 +231,11 @@ class WorkspaceInactiveTest {
         val marker = ui.indexOf("// intent:I-5")
         assertTrue("intent:I-5 标记仍在", marker >= 0)
         val tail = ui.substring(marker)
-        val end = tail.indexOf("Text(\"收起本轮\"")
+        val end = tail.indexOf("Text(t(\"ui.collapseRun\")")
         assertTrue(end > 0)
         val pill = tail.substring(0, end)
         assertTrue("I-5 pill 应在 CenterStart", pill.contains(".align(Alignment.CenterStart)"))
         assertFalse("I-5 pill 不应还在 BottomStart", pill.contains("Alignment.BottomStart"))
-        assertTrue(pill.contains("contentDescription = \"收起本轮过程\""))
+        assertTrue(pill.contains("contentDescription = Strings.t(\"ui.collapseRunProcess\")"))
     }
 }

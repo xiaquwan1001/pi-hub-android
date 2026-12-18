@@ -12,15 +12,19 @@ package dev.pi.hub
  */
 
 /** 排序模式。[id] 是持久化键（prefs / localStorage），[label] 是按钮与菜单文案的唯一来源。 */
-enum class WorkspaceSortMode(val id: String, val label: String) {
+enum class WorkspaceSortMode(val id: String) {
     /** 最近活跃：组 `lastUsedMs` 降序（服务端 `lastUsedAt` / 组内最新会话）。 */
-    RECENT("recent", "最近活跃"),
+    RECENT("recent"),
 
     /** 客户端交互：本机交互顺序（`activeCwd` → 最近点开/发消息的 cwd），ui-r16 R4 起的默认。 */
-    INTERACTION("interaction", "客户端交互"),
+    INTERACTION("interaction"),
 
     /** 工作区体积：组会话数降序（服务端 `sessions`，拿不到用本地行数）。 */
-    SIZE("size", "工作区体积"),
+    SIZE("size"),
+    ;
+
+    /** 显示文案（i18n）：按 [id] 查 `workspace.sort.<id>` 键，切语言即变。 */
+    val label: String get() = Strings.t("workspace.sort.$id")
 }
 
 /** 循环顺序（按钮点一下走一格，PLAN §1 固定）。 */
@@ -43,7 +47,7 @@ fun nextWorkspaceSortMode(mode: WorkspaceSortMode): WorkspaceSortMode {
 }
 
 /** 排序按钮的无障碍文案（单一来源；UI 与 check-ui 都认这一句）。 */
-fun workspaceSortLabel(mode: WorkspaceSortMode): String = "排序：${mode.label}"
+fun workspaceSortLabel(mode: WorkspaceSortMode): String = Strings.t("workspace.sort.label", "mode" to mode.label)
 
 /**
  * 排序所需的最小工作区视图：不引用 `Workspace`/`SessionItem`，单测因此不碰 Android 类型。

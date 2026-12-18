@@ -35,7 +35,7 @@ class TtsEngine(context: Context) {
                 pending = null
                 run?.invoke()
             } else {
-                onError?.invoke("系统 TTS 初始化失败")
+                onError?.invoke(Strings.t("tts.initFailed"))
             }
         }
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -53,7 +53,7 @@ class TtsEngine(context: Context) {
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
             val fallback = engine.setLanguage(Locale.getDefault())
             if (fallback == TextToSpeech.LANG_MISSING_DATA || fallback == TextToSpeech.LANG_NOT_SUPPORTED) {
-                onError?.invoke("系统没有可用的 TTS 语音包，请在「设置 → 语音合成」安装")
+                onError?.invoke(Strings.t("tts.noVoicePack"))
             }
         }
     }

@@ -102,8 +102,9 @@ class EditResendPlanTest {
         assertTrue(body.contains("applyHistory("))
         assertTrue(body.contains("send(typed)"))
         assertTrue(body.contains("setDraft(draftKeyBefore, typed)"))
-        assertTrue(body.contains("编辑发送失败："))
-        assertTrue(body.contains("文本已放回输入框"))
+        assertTrue(body.contains("vm.editSendFailed"))
+        assertTrue(ZH_CN.getValue("vm.editSendFailed").contains("编辑发送失败："))
+        assertTrue(ZH_CN.getValue("vm.editSendFailed").contains("文本已放回输入框"))
     }
 
     @Test

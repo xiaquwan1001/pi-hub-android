@@ -18,7 +18,7 @@ fun shareExportedHtml(context: Context, file: File) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(
-            Intent.createChooser(send, "分享会话").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            Intent.createChooser(send, Strings.t("share.session")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
 }
@@ -36,7 +36,7 @@ fun shareMarkdown(context: Context, file: File) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(
-            Intent.createChooser(send, "分享会话").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            Intent.createChooser(send, Strings.t("share.session")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
 }

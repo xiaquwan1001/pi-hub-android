@@ -1,7 +1,8 @@
 # UI 口径（占位符 / 空态 / 示例路径 / 文案）
 
-适用范围：`app/src/main/java/dev/pi/hub/Ui.kt`（单文件 UI）。改动后跑
-`bash ../.pi/plans/hub-hardening/gate.sh --lane client`（C1–C5 覆盖本页全部条款）。
+适用范围：`app/src/main/java/dev/pi/hub/Ui.kt` 等 UI 文件（用户可见文案走 `Strings` 键表 `StringsZhCn.kt` / `StringsEn.kt`，
+占位符别名集中在 `UiCopy`）。改动后跑 `bash .pi/plans/mobile-r3/check-ui.sh` 与
+`node scripts/check-i18n.mjs --android --strict-zero`（硬编码 CJK 清零 + 键表断言）。
 
 ## 1. 占位符（placeholder）
 
@@ -9,8 +10,9 @@
   颜色固定为 `LocalPiColors.current.secondary.copy(alpha = PH_ALPHA)`，`PH_ALPHA = 0.6f`。
 - 统一字号常量 `PH_FONT_SIZE = 14.sp`。允许按场量覆盖字号（主输入框 overlay 16sp、配对码 15sp、
   会话搜索 13sp），**颜色必须仍来自 `PH_ALPHA`**。
-- 文案唯一出处：`UiCopy`。`placeholder = { ... }` 里只许 `PiPlaceholder(UiCopy.xxx)` 或
-  `PiPlaceholder(req.placeholder ?: UiCopy.xxx)`，禁止字面量 `placeholder = { Text("…") }`。
+- 文案唯一出处：占位符走 `UiCopy`，其余用户可见文案走 `Strings` 键表（`StringsZhCn.kt` / `StringsEn.kt` 同键同句）。
+  `placeholder = { ... }` 里只许 `PiPlaceholder(UiCopy.xxx)` 或 `PiPlaceholder(req.placeholder ?: UiCopy.xxx)`，
+  禁止字面量 `placeholder = { Text("…") }`（`UiCopy` 的六个文案占位符已是 `Strings.t(...)` 别名）。
 - 禁止任何 `copy(alpha = 0.6f)` / `copy(alpha = 0.7f)` 字面量（占位符与卡片底色都算）：
   占位符用 `PH_ALPHA`，surface 淡色叠层用 `SURFACE_TINT_ALPHA = 0.6f`
   （该常量合并了原来 StatusLine 的 0.7f 与工作区高亮行的 0.6f，两个值现在同源）。
@@ -34,7 +36,7 @@
 
 ## 4. 示例路径
 
-- 统一示例路径：`/home/me/project`（`UiCopy.cwd`，即 `EXAMPLE_PATH`），与 Web `pi-hub/web/index.html` 一致。
+- 统一示例路径：`/home/me/project`（`UiCopy.cwd`，即 `EXAMPLE_PATH`），与网页端 `pi-hub-web/index.html` 一致。
 - 设置页「默认工作目录」、手输 cwd、新建工作区三处占位符都用这一个值；新建工作区输入框**默认留空**
   （示例只出现在占位符里，避免一打开就能提交一个不存在的目录）。
 - 禁止开发者个人路径（`/home/xuqianhui`）或 `/path/to/your/project` 这类第二套示例。

@@ -20,7 +20,7 @@ internal const val BOUNDED_READ_CHUNK_BYTES = 64 * 1024
  * 不先读完再判。恰好 [max] 字节算合法；EOF 提前到达按实际长度返回。
  */
 internal fun readBounded(input: InputStream, max: Long): ByteArray {
-    if (max < 0) throw IllegalArgumentException("max 不能为负：$max")
+    if (max < 0) throw IllegalArgumentException(Strings.t("attach.read.maxNegative", "max" to max))
     val out = ByteArrayOutputStream()
     val buf = ByteArray(BOUNDED_READ_CHUNK_BYTES)
     var total = 0L
@@ -29,7 +29,7 @@ internal fun readBounded(input: InputStream, max: Long): ByteArray {
         if (n < 0) break
         if (n == 0) continue
         total += n
-        if (total > max) throw IOException("文件超过 ${boundedLimitLabel(max)}")
+        if (total > max) throw IOException(Strings.t("attach.read.tooLarge", "limit" to boundedLimitLabel(max)))
         out.write(buf, 0, n)
     }
     return out.toByteArray()
@@ -37,7 +37,7 @@ internal fun readBounded(input: InputStream, max: Long): ByteArray {
 
 private fun boundedLimitLabel(max: Long): String {
     val mb = 1024L * 1024
-    return if (max > 0 && max % mb == 0L) "${max / mb} MB" else "$max 字节"
+    return if (max > 0 && max % mb == 0L) "${max / mb} MB" else Strings.t("attach.read.bytes", "n" to max)
 }
 
 /**

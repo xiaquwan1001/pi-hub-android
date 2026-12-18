@@ -91,7 +91,7 @@ internal fun FileChipRow(refs: List<FileRef>, onOpen: (FileRef) -> Unit) {
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     Icons.Outlined.Download,
-                    contentDescription = "下载 ${ref.name}",
+                    contentDescription = t("fileBrowser.downloadAria", "name" to ref.name),
                     tint = c.primary,
                     modifier = Modifier.size(13.dp),
                 )
@@ -151,7 +151,7 @@ internal fun FileDownloadSheet(
                                 color = c.primary,
                             )
                             Text(
-                                "正在下载 ${formatFileSize(job.bytes)} / ${formatFileSize(total)}",
+                                t("fileBrowser.downloadingProgress", "done" to formatFileSize(job.bytes), "total" to formatFileSize(total)),
                                 fontSize = 12.sp,
                                 color = c.secondary,
                             )
@@ -160,19 +160,19 @@ internal fun FileDownloadSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 color = c.primary,
                             )
-                            Text("正在下载 ${formatFileSize(job.bytes)}", fontSize = 12.sp, color = c.secondary)
+                            Text(t("fileBrowser.downloading", "done" to formatFileSize(job.bytes)), fontSize = 12.sp, color = c.secondary)
                         }
                     }
                     job?.state == DownloadState.FAILED ->
-                        Text(job.error ?: "下载失败", fontSize = 12.sp, color = c.danger)
+                        Text(job.error ?: t("fileBrowser.downloadFailed"), fontSize = 12.sp, color = c.danger)
                     job?.state == DownloadState.CANCELLED ->
-                        Text("已取消下载", fontSize = 12.sp, color = c.secondary)
+                        Text(t("fileBrowser.downloadCancelled"), fontSize = 12.sp, color = c.secondary)
                     job?.state == DownloadState.SAVED && job.savedUri != null ->
-                        Text("已保存到下载：${job.name}", fontSize = 12.sp, color = c.success)
+                        Text(t("fileBrowser.savedToDownloads", "name" to job.name), fontSize = 12.sp, color = c.success)
                     job?.state == DownloadState.SAVED ->
-                        Text("已下载（${formatFileSize(job.bytes)}）", fontSize = 12.sp, color = c.secondary)
+                        Text(t("fileBrowser.downloaded", "size" to formatFileSize(job.bytes)), fontSize = 12.sp, color = c.secondary)
                     else ->
-                        Text("点「保存到下载」把文件存到本机", fontSize = 12.sp, color = c.secondary)
+                        Text(t("fileBrowser.saveHint"), fontSize = 12.sp, color = c.secondary)
                 }
                 Column {
                     TextButton(
@@ -182,24 +182,24 @@ internal fun FileDownloadSheet(
                     ) {
                         Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("保存到下载", fontSize = 14.sp)
+                        Text(t("fileBrowser.saveToDownloads"), fontSize = 14.sp)
                     }
                     TextButton(onClick = onOpenWith, enabled = !running, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("用其他应用打开", fontSize = 14.sp)
+                        Text(t("fileBrowser.openWithOtherApp"), fontSize = 14.sp)
                     }
                     TextButton(onClick = onCopyPath, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("复制路径", fontSize = 14.sp)
+                        Text(t("fileBrowser.copyPath"), fontSize = 14.sp)
                     }
                 }
             }
         },
         confirmButton = {
-            if (running) TextButton(onClick = onCancelDownload) { Text("取消下载", color = c.danger) }
-            else TextButton(onClick = onDismiss) { Text("关闭") }
+            if (running) TextButton(onClick = onCancelDownload) { Text(t("fileBrowser.cancelDownload"), color = c.danger) }
+            else TextButton(onClick = onDismiss) { Text(t("common.close")) }
         },
     )
 }
@@ -265,7 +265,7 @@ internal fun FileBrowserSheet(
     val uploadsRoot = st.fileBrowserRoot == "uploads"
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(if (uploadsRoot) "上传目录" else "会话文件", fontSize = 16.sp) },
+        title = { Text(if (uploadsRoot) t("fileBrowser.uploadsRoot") else t("fileBrowser.sessionFiles"), fontSize = 16.sp) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -273,16 +273,16 @@ internal fun FileBrowserSheet(
                         selected = !uploadsRoot,
                         onClick = { onSwitchRoot(null) },
                         enabled = st.currentId != null,
-                        label = { Text("会话目录", fontSize = 12.sp) },
+                        label = { Text(t("fileBrowser.sessionDir"), fontSize = 12.sp) },
                     )
                     FilterChip(
                         selected = uploadsRoot,
                         onClick = { onSwitchRoot("uploads") },
-                        label = { Text("上传目录", fontSize = 12.sp) },
+                        label = { Text(t("fileBrowser.uploadsRoot"), fontSize = 12.sp) },
                     )
                 }
                 Text(
-                    if (list == null) "正在展开…" else buildString {
+                    if (list == null) t("fileBrowser.expanding") else buildString {
                         append(pathDisplayLabel(list.root, home))
                         if (list.dir.isNotBlank()) append("/").append(list.dir)
                     },
@@ -295,11 +295,11 @@ internal fun FileBrowserSheet(
                     TextButton(onClick = onUp, enabled = list?.canGoUp() == true) {
                         Icon(Icons.Outlined.ArrowUpward, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("上级", fontSize = 13.sp)
+                        Text(t("fileBrowser.parent"), fontSize = 13.sp)
                     }
                     Spacer(Modifier.weight(1f))
                     if (list?.truncated == true) {
-                        Text("只列了前 ${list.entries.size} 项", fontSize = 11.sp, color = c.secondary)
+                        Text(t("fileBrowser.truncated", "n" to list.entries.size), fontSize = 11.sp, color = c.secondary)
                     }
                 }
                 HorizontalDivider(color = c.outline.copy(alpha = 0.5f))
@@ -311,11 +311,11 @@ internal fun FileBrowserSheet(
 
                     st.fileListError != null -> Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                         Text(st.fileListError, fontSize = 12.sp, color = c.danger)
-                        TextButton(onClick = onRetry) { Text("重试", fontSize = 13.sp) }
+                        TextButton(onClick = onRetry) { Text(t("common.retry"), fontSize = 13.sp) }
                     }
 
                     list == null || list.entries.isEmpty() -> Text(
-                        if (uploadsRoot) "上传目录是空的：聊天里发的附件会出现在这里" else "这个目录是空的",
+                        if (uploadsRoot) t("fileBrowser.uploadsEmpty") else t("fileBrowser.dirEmpty"),
                         fontSize = 12.sp,
                         color = c.secondary,
                         modifier = Modifier.padding(vertical = 14.dp),
@@ -336,6 +336,6 @@ internal fun FileBrowserSheet(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text("关闭") } },
+        confirmButton = { TextButton(onClick = onClose) { Text(t("common.close")) } },
     )
 }

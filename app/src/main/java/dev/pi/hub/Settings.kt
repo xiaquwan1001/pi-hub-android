@@ -399,7 +399,7 @@ private fun PiTextField(
                 IconButton(onClick = { reveal = !reveal }, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
                     Icon(
                         if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = if (reveal) "隐藏" else "显示",
+                        contentDescription = if (reveal) t("settings.hostDetail.unpair") else t("settings.hostDetail.pairing"),
                         tint = c.secondary,
                         modifier = Modifier.size(18.dp),
                     )
@@ -516,7 +516,7 @@ private fun NavRow(
                 true -> Icons.Outlined.ExpandLess
                 false -> Icons.Outlined.ExpandMore
             },
-            contentDescription = if (expanded == null) null else if (expanded) "收起" else "展开",
+            contentDescription = if (expanded == null) null else if (expanded) t("subagent.collapse") else t("subagent.expand"),
             tint = c.secondary,
             modifier = Modifier.size(20.dp),
         )
@@ -591,7 +591,7 @@ private fun ChipRow(content: @Composable RowScope.() -> Unit) {
 private fun SettingsHomePage(vm: AppViewModel, st: UiState) {
     val c = LocalPiColors.current
     val updateHint = updateHomeHint(st.appInfo.result, st.appInfo.versionName, st.appInfo.error, st.appInfo.checking)
-    val hintColor = if (updateHint?.startsWith("发现新版本") == true) c.primary else c.secondary
+    val hintColor = if (updateHint?.startsWith(t("update.newVersionPrefix")) == true) c.primary else c.secondary
     SettingsPage(title = t("settings.title"), onBack = { vm.closeSettings() }) {
         SETTINGS_CATEGORIES.forEach { cat ->
             NavRow(
@@ -669,7 +669,7 @@ private fun ConnectionSettingsPage(vm: AppViewModel, st: UiState, addressPrefill
     SettingsPage(title = t("settings.category.connection"), onBack = { vm.closeSettingsSection() }) {
         HostsSection(vm, st)
         Spacer(Modifier.height(SettingsDimens.GapSection))
-        HintText("点主机卡片进去看它的地址表、配对、访问令牌、默认工作目录与服务器运维。")
+        HintText(t("settings.conn.subtitle"))
     }
 }
 
@@ -684,7 +684,7 @@ private fun HostsSection(vm: AppViewModel, st: UiState) {
     var newHostUrl by rememberSaveable { mutableStateOf("") }
     var newHostLabel by rememberSaveable { mutableStateOf("") }
 
-    SectionLabel("主机")
+    SectionLabel(t("settings.hosts.title"))
     st.hosts.forEach { host ->
         val active = host.id == st.activeHostId
         // 配对徽标的数据源 = refreshHostsMeta 读到的 `pairedAt.<id>`（缺 / 0 = 未配对）。
@@ -694,7 +694,7 @@ private fun HostsSection(vm: AppViewModel, st: UiState) {
             PiClickableRow(onClick = { vm.openHostSettings(host.id) }) {
                 Icon(
                     if (active) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                    contentDescription = if (active) "当前主机" else "未在使用的主机",
+                    contentDescription = if (active) t("settings.hosts.currentHost") else t("settings.hosts.notInUse"),
                     tint = if (active) c.success else c.secondary,
                     modifier = Modifier.size(SettingsDimens.IconSlot),
                 )
@@ -710,18 +710,18 @@ private fun HostsSection(vm: AppViewModel, st: UiState) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (active) Badge("当前", c.success)
-                        if (pairedAt > 0) Badge("已配对", c.primary) else Badge("未配对", c.secondary)
+                        if (active) Badge(t("settings.hosts.currentTag"), c.success)
+                        if (pairedAt > 0) Badge(t("settings.hosts.pairedTag"), c.primary) else Badge(t("settings.hosts.unpairedTag"), c.secondary)
                     }
                 }
-                if (!active) PiTextButton(text = "使用", onClick = { vm.selectHost(host.id) })
+                if (!active) PiTextButton(text = t("settings.hosts.use"), onClick = { vm.selectHost(host.id) })
             }
         }
         Spacer(Modifier.height(SettingsDimens.GapInner))
     }
     // 空列表提示放在循环之后：列表为空时它仍紧贴「主机」标签，非空时又不占位置。
     if (st.hosts.isEmpty()) {
-        HintText("还没有主机：填一个地址添加，或在首连页直接连上（会建第一台 default 主机）。", tone = HintTone.Warn)
+        HintText(t("settings.hosts.empty"), tone = HintTone.Warn)
     }
 
     Spacer(Modifier.height(SettingsDimens.GapRow))
@@ -729,20 +729,20 @@ private fun HostsSection(vm: AppViewModel, st: UiState) {
         label = null,
         value = newHostUrl,
         onChange = { newHostUrl = it },
-        placeholder = "主机地址（如 192.168.1.5:6768）",
+        placeholder = t("settings.hosts.addressPlaceholder"),
         maxLines = 3,
     )
     PiFieldRow(
         label = null,
         value = newHostLabel,
         onChange = { newHostLabel = it },
-        placeholder = "名称（可选，默认取地址）",
+        placeholder = t("settings.hosts.labelPlaceholder"),
         maxLines = 1,
     )
     // 默认工作目录不在这里收：添加完进主机详情（第三层）填，只有那一层认路径。
-    HintText("「添加主机」只入列表；点那一行的「使用」才切换连接，目录在主机详情里配。")
+    HintText(t("settings.hosts.addHint"))
     PiTextButton(
-        text = "添加主机",
+        text = t("settings.hosts.add"),
         onClick = {
             vm.addHost(newHostUrl, newHostLabel)
             newHostUrl = ""
@@ -812,27 +812,27 @@ private fun HostSettingsPage(
     val notice = st.adminNotice.takeIf { st.adminForHost == hostId }
     val noticeIsError = st.adminNoticeError
 
-    SettingsPage(title = "主机设置", onBack = { vm.closeHostSettings() }) {
+    SettingsPage(title = t("settings.hostDetail.title"), onBack = { vm.closeHostSettings() }) {
         if (detail == null) {
-            HintText("正在读取这台主机的设置…")
+            HintText(t("settings.hostDetail.loading"))
         } else {
             // ---------- ① 头部：名称 / 生效地址 / 使用或当前 ----------
-            SectionLabel("主机")
+            SectionLabel(t("settings.hostDetail.host"))
             PiCard {
                 PiFieldRow(
-                    label = "名称",
+                    label = t("settings.hostDetail.name"),
                     value = nameText,
                     onChange = { nameText = it },
-                    placeholder = "名称（默认取地址）",
+                    placeholder = t("settings.hostDetail.namePlaceholder"),
                 )
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     PiTextButton(
-                        text = "保存名称",
+                        text = t("settings.hostDetail.saveName"),
                         onClick = { vm.renameHost(hostId, nameText) },
                         enabled = nameText.trim().isNotBlank() && nameText.trim() != detail.label,
                     )
                     Spacer(Modifier.weight(1f))
-                    if (detail.isActive) Badge("当前主机", c.success)
+                    if (detail.isActive) Badge(t("settings.hostDetail.currentHost"), c.success)
                 }
                 HorizontalDivider(color = c.outline.copy(alpha = 0.6f))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -846,24 +846,24 @@ private fun HostSettingsPage(
                             overflow = TextOverflow.Ellipsis,
                         )
                         HintText(
-                            if (detail.isActive) "这台是当前主机：地址与令牌的改动会立刻作用到聊天连接。"
-                            else "这台不是当前主机：改动只写它自己的档案，点「使用」才切过去。",
+                            if (detail.isActive) t("settings.hostDetail.isCurrent")
+                            else t("settings.hostDetail.notCurrent"),
                         )
                     }
                     if (!detail.isActive) {
                         Spacer(Modifier.width(SettingsDimens.GapRow))
-                        PiTextButton(text = "使用", onClick = { vm.selectHost(hostId) })
+                        PiTextButton(text = t("settings.hostDetail.use"), onClick = { vm.selectHost(hostId) })
                     }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    DangerTextButton(text = "删除主机", onClick = { confirmDelete = true })
+                    DangerTextButton(text = t("settings.hostDetail.deleteHost"), onClick = { confirmDelete = true })
                     Spacer(Modifier.weight(1f))
                 }
             }
             Spacer(Modifier.height(SettingsDimens.GapSection))
 
             // ---------- ② 地址表：添加 / 编辑 / 删除 / 测速 / 最快地址 / 推荐 ----------
-            SectionLabel("服务器地址")
+            SectionLabel(t("settings.hostDetail.serverAddress"))
             LaunchedEffect(addressPrefill) {
                 if (addressPrefill.isNotBlank() && newAddress.isBlank()) newAddress = addressPrefill
             }
@@ -885,7 +885,7 @@ private fun HostSettingsPage(
                         active = normalizeBaseUrl(addr) == normalizeBaseUrl(detail.baseUrl),
                         // 测速进行中就把「测速中」落到每一行（与合并前同一口径）。
                         latency = when {
-                            detail.probing -> "测速中…"
+                            detail.probing -> t("settings.hostDetail.probing")
                             else -> detail.probes
                                 .firstOrNull { normalizeBaseUrl(it.url) == normalizeBaseUrl(addr) }
                                 ?.let { formatLatency(it) }
@@ -906,12 +906,12 @@ private fun HostSettingsPage(
                 value = newAddress,
                 onChange = { newAddress = it },
                 // 占位文案只写「干什么」（300dp 宽下长占位会直接被省略号吃掉）；默认端口由下面那行 HintText 说。
-                placeholder = "添加服务器地址",
+                placeholder = t("settings.hostDetail.addAddress"),
                 maxLines = 3,
             )
-            HintText("不带端口的 http 地址会用 :${st.defaultPort}（也可在地址里直接写 :端口）")
+            HintText(t("settings.hostDetail.portHint", "port" to st.defaultPort))
             PiTextButton(
-                text = "添加",
+                text = t("settings.hostDetail.add"),
                 onClick = {
                     vm.addDetailAddress(newAddress)
                     newAddress = ""
@@ -923,13 +923,13 @@ private fun HostSettingsPage(
             when {
                 newAddress.isBlank() -> Unit
                 detail.addresses.any { normalizeBaseUrl(it) == normalizeBaseUrl(addPreview) } ->
-                    HintText("这条已经在列表里，重复的不会再加一条")
-                addPreview != newAddress.trim() -> HintText("将使用 $addPreview", mono = true)
+                    HintText(t("settings.hostDetail.duplicate"))
+                addPreview != newAddress.trim() -> HintText(t("settings.hostDetail.willUse", "address" to addPreview), mono = true)
             }
             Spacer(Modifier.height(SettingsDimens.GapRow))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 PiTextButton(
-                    text = if (detail.probing) "测速中…" else "一键测速",
+                    text = if (detail.probing) t("settings.hostDetail.probing") else t("settings.hostDetail.probeAll"),
                     onClick = { vm.probeDetailAddresses() },
                     enabled = !detail.probing,
                 )
@@ -941,7 +941,7 @@ private fun HostSettingsPage(
                         .minByOrNull { it.latencyMs ?: Long.MAX_VALUE }
                         ?.url
                     PiTextButton(
-                        text = "使用最快地址",
+                        text = t("settings.hostDetail.useFastest"),
                         onClick = { if (fastestUrl != null) vm.selectDetailAddress(fastestUrl) },
                         enabled = fastestUrl != null && !detail.probing,
                     )
@@ -953,19 +953,19 @@ private fun HostSettingsPage(
                 val fastest = reachable.mapNotNull { it.latencyMs }.minOrNull()
                 HintText(
                     buildString {
-                        append("已测 $total 个地址：${reachable.size} 个可达")
-                        if (fastest != null) append("（最快 $fastest ms）")
-                        if (reachable.size < total) append("，${total - reachable.size} 个不可达")
+                        append(t("settings.hostDetail.probeSummary", "total" to total, "reachable" to reachable.size))
+                        if (fastest != null) append(t("settings.hostDetail.probeFastest", "ms" to fastest))
+                        if (reachable.size < total) append(t("settings.hostDetail.probeUnreachable", "n" to (total - reachable.size)))
                     },
                     tone = if (reachable.isEmpty()) HintTone.Danger else HintTone.Secondary,
                 )
             }
             if (detail.isActive) {
                 ToggleRow(
-                    title = "自动换线选最快",
+                    title = t("settings.hostDetail.autoFailover"),
                     checked = st.autoAddress,
                     onCheckedChange = { vm.setAutoAddress(it) },
-                    caption = if (st.autoAddress) null else "已关闭自动换线：手动选的地址会被保留（想恢复就打开这个开关）。",
+                    caption = if (st.autoAddress) null else t("settings.hostDetail.autoFailoverOff"),
                 )
                 // 「智能推荐」要真打请求（服务端 /v1/reach + 手机侧实测）：只有当前主机跑得动。
                 ReachSuggestionSection(
@@ -982,19 +982,19 @@ private fun HostSettingsPage(
                     onDismiss = { vm.dismissReachSuggestions() },
                 )
             } else {
-                HintText("「智能推荐连接地址」要连上这台主机才跑得动；点上面的「使用」切过去后再来看。")
+                HintText(t("settings.hostDetail.recommendHint"))
             }
             Spacer(Modifier.height(SettingsDimens.GapSection))
 
             // ---------- ②b TLS 证书指纹（自签 HTTPS：先有指纹才能连上） ----------
             // 自签证书的主机在存指纹之前，连 claim 都握手不过（系统信任链必然拒），所以必须有手填入口。
-            SectionLabel("证书指纹")
+            SectionLabel(t("settings.hostDetail.fingerprint"))
             PiCard {
                 PiFieldRow(
-                    label = "证书指纹（自签 HTTPS 用）",
+                    label = t("settings.hostDetail.fingerprintLabel"),
                     value = fingerprintText,
                     onChange = { fingerprintText = it },
-                    placeholder = "AB:CD:…（电脑上 pi-hub token --pair 会打印）",
+                    placeholder = t("settings.hostDetail.fingerprintPlaceholder"),
                     mono = true,
                     maxLines = 3,
                 )
@@ -1007,25 +1007,25 @@ private fun HostSettingsPage(
                     tone = if (detail.tlsFingerprint.isBlank()) HintTone.Warn else HintTone.Success,
                 )
                 if (!fingerprintOk) {
-                    HintText("指纹格式不对（SHA-256，64 个十六进制字节，用冒号分隔）", tone = HintTone.Danger)
+                    HintText(t("settings.hostDetail.fingerprintBad"), tone = HintTone.Danger)
                 }
                 PiTextButton(
-                    text = "保存指纹",
+                    text = t("settings.hostDetail.saveFingerprint"),
                     onClick = { vm.setHostTlsFingerprint(hostId, fingerprintText) },
                     enabled = fingerprintOk && fingerprint != detail.tlsFingerprint.trim(),
                 )
-                HintText("自签主机必须填；公网反代域名证书留空（走系统信任链）。留空保存 = 清除已存指纹。")
+                HintText(t("settings.hostDetail.fingerprintHint"))
             }
             Spacer(Modifier.height(SettingsDimens.GapSection))
 
             // ---------- ③ 配对：6 位码 / 配对时刻 / 设备名 / 解除 ----------
-            SectionLabel("配对")
+            SectionLabel(t("settings.hostDetail.pairing"))
             PiCard {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Memory, contentDescription = null, tint = c.primary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(SettingsDimens.GapRow))
                     Text(
-                        if (detail.pairedAt > 0) "已配对 ${pairedAtLabel(detail.pairedAt)}" else "未配对",
+                        if (detail.pairedAt > 0) t("settings.hostDetail.pairedAt", "at" to pairedAtLabel(detail.pairedAt)) else t("settings.hostDetail.unpaired"),
                         fontSize = 14.sp,
                         color = if (detail.pairedAt > 0) c.success else c.secondary,
                         maxLines = 1,
@@ -1033,15 +1033,15 @@ private fun HostSettingsPage(
                     )
                 }
                 HintText(
-                    "设备名：" + detail.deviceName.ifBlank { "本机" } +
-                        if (detail.deviceId.isBlank()) "" else " · 设备 id ${detail.deviceId.take(8)}",
+                    t("settings.hostDetail.deviceNameLabel") + detail.deviceName.ifBlank { t("settings.hostDetail.thisDevice") } +
+                        if (detail.deviceId.isBlank()) "" else t("settings.hostDetail.deviceIdSuffix", "id" to detail.deviceId.take(8)),
                 )
                 if (detail.pairedAt > 0) {
-                    HintText("已配对时只带设备令牌（Bearer），不用再输码；换手机 / 想重来才用「重新配对」。")
+                    HintText(t("settings.hostDetail.pairedBearerHint"))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        PiTextButton(text = if (repair) "取消重新配对" else "重新配对", onClick = { repair = !repair })
+                        PiTextButton(text = if (repair) t("settings.hostDetail.cancelRepair") else t("settings.hostDetail.repair"), onClick = { repair = !repair })
                         Spacer(Modifier.weight(1f))
-                        DangerTextButton(text = "解除配对", onClick = { confirmUnpair = true })
+                        DangerTextButton(text = t("settings.hostDetail.unpair"), onClick = { confirmUnpair = true })
                     }
                     if (repair) {
                         PairCodeForm(
@@ -1066,18 +1066,18 @@ private fun HostSettingsPage(
             Spacer(Modifier.height(SettingsDimens.GapSection))
 
             // ---------- ④ 凭据：主令牌（高级 / 回退）+ 默认目录 ----------
-            SectionLabel("连接凭据")
+            SectionLabel(t("settings.hostDetail.credentials"))
             PiCard {
                 PiFieldRow(
-                    label = "访问令牌（高级 / 回退）",
+                    label = t("settings.hostDetail.accessToken"),
                     value = token,
                     onChange = { token = it },
                     placeholder = UiCopy.token,
                     secret = true,
                 )
-                HintText("已配对时只带设备令牌（Bearer），不再签名；这里的长期令牌只在未配对 / 回退时用。")
+                HintText(t("settings.hostDetail.tokenHint"))
                 PiTextButton(
-                    text = "保存令牌",
+                    text = t("settings.hostDetail.saveToken"),
                     onClick = {
                         vm.setHostTokenFor(hostId, token)
                         savedToken = token
@@ -1086,34 +1086,34 @@ private fun HostSettingsPage(
                 )
                 HorizontalDivider(color = c.outline.copy(alpha = 0.6f))
                 PiFieldRow(
-                    label = "默认工作目录",
+                    label = t("settings.hostDetail.defaultCwd"),
                     value = cwdText,
                     onChange = { cwdText = it },
                     placeholder = UiCopy.cwd,
                 )
-                HintText("可留空（用服务端默认）；填了要绝对路径。只改这台主机的档案，不动别的。")
+                HintText(t("settings.hostDetail.cwdHint"))
                 val cwdOk = cwdText.isBlank() || resolveHomePath(cwdText, home).trim().startsWith("/")
                 PiTextButton(
-                    text = "保存目录",
+                    text = t("settings.hostDetail.saveCwd"),
                     onClick = { vm.setHostCwdFor(hostId, cwdText) },
                     enabled = cwdOk && cwdText.trim() != detail.cwd.trim(),
                 )
-                if (!cwdOk) HintText("目录要是绝对路径（例如 /home/you/proj）。", tone = HintTone.Warn)
+                if (!cwdOk) HintText(t("settings.hostDetail.cwdMustBeAbsolute"), tone = HintTone.Warn)
             }
             Spacer(Modifier.height(SettingsDimens.GapSection))
 
             // ---------- ⑤ 服务器运维（并入主机）：状态 / 恢复开关 / 重启 / 更新 / 进度 ----------
-            SectionLabel("服务器运维")
-            HintText("只重启 / 更新这台主机上的 hub 进程，不改会话内容；其它主机不受影响。")
+            SectionLabel(t("settings.hostDetail.admin"))
+            HintText(t("settings.hostDetail.adminHint"))
             if (status == null) {
                 if (st.adminLoading && st.adminForHost == hostId) {
-                    HintText("读取这台主机的服务端状态…")
+                    HintText(t("settings.hostDetail.adminLoading"))
                 } else {
                     HintText(
-                        adminError ?: "还没读到这台主机的服务端状态",
+                        adminError ?: t("settings.hostDetail.adminNotLoaded"),
                         tone = if (adminError != null) HintTone.Danger else HintTone.Secondary,
                     )
-                    PiTextButton(text = "重试", onClick = { vm.loadAdminStatusFor(hostId) })
+                    PiTextButton(text = t("settings.hostDetail.retry"), onClick = { vm.loadAdminStatusFor(hostId) })
                 }
             } else {
                 // 监听态是激活主机单例（loadReachListen 只对 isActive 拉）：别把别人的监听串过来
@@ -1132,7 +1132,7 @@ private fun HostSettingsPage(
             Spacer(Modifier.height(SettingsDimens.GapSection))
             // 恢复开关默认开（dispatch-r17 用户口径：重启/更新主动发一句「继续」，子代理随重启中断需重派）。
             ToggleRow(
-                title = "重载后恢复中断会话",
+                title = t("settings.hostDetail.resumeAfterRestart"),
                 checked = status?.resumeAfterRestart ?: true,
                 onCheckedChange = { vm.setResumeAfterRestartFor(hostId, it) },
                 caption = t("settings.resumeAfterRestart.caption"),
@@ -1142,13 +1142,13 @@ private fun HostSettingsPage(
             // 主/次按钮同族同高（审计 P0-4）：并排各占一半，间距 8dp。
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SettingsDimens.GapRow)) {
                 PrimaryButton(
-                    text = "重启服务端",
+                    text = t("settings.hostDetail.restartServer"),
                     onClick = { confirmRestart = true },
                     enabled = status != null && progress == null,
                     modifier = Modifier.weight(1f),
                 )
                 SecondaryButton(
-                    text = "更新服务端",
+                    text = t("settings.hostDetail.updateServer"),
                     onClick = { vm.updateHubFor(hostId) },
                     enabled = status?.canUpdate == true && progress == null,
                     modifier = Modifier.weight(1f),
@@ -1165,7 +1165,7 @@ private fun HostSettingsPage(
             if (status != null && !status.canUpdate) {
                 Spacer(Modifier.height(SettingsDimens.GapRow))
                 // 原因 + 主机上真该执行的命令都由服务端给（git 检出部署不是 npm i -g），这里只展示。
-                HintText("自更新未开启：" + (status.updateDisabledReason ?: "服务端未开启该开关"))
+                HintText(t("settings.hostDetail.selfUpdateOff") + (status.updateDisabledReason ?: t("settings.hostDetail.selfUpdateSwitchOff")))
                 status.updateHint?.takeIf { it.isNotBlank() }?.let { HintText(it, tone = HintTone.Body) }
             }
             if (progress != null) {
@@ -1180,7 +1180,7 @@ private fun HostSettingsPage(
 
             // ---------- ⑤b 活跃会话（dispatch-r12 U1/U2）：活跃 N/M + maxLive 上限 + 回收槽位 ----------
             // 不新增设置首页分类（五分类冻结），作为本主机详情的既有机能段；旧服务端 404 只降级隐藏不崩。
-            SectionLabel("活跃会话")
+            SectionLabel(t("settings.hostDetail.liveSessions"))
             ActiveSessionsSection(
                 vm = vm,
                 hostId = hostId,
@@ -1200,45 +1200,45 @@ private fun HostSettingsPage(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("删除主机") },
+            title = { Text(t("settings.hostDetail.deleteHostTitle")) },
             text = {
                 Text(
                     if (st.hosts.size <= 1) {
-                        "删除最后一台主机会回到首次连接页；它的访问令牌、设备令牌与地址表一并清掉。"
+                        t("settings.hostDetail.deleteLastHostNote")
                     } else {
-                        "会从列表删掉「${detail?.label ?: hostId}」并清掉它的令牌与地址表；删的是当前主机会切到另一台。"
+                        t("settings.hostDetail.deleteHostNote", "label" to (detail?.label ?: hostId))
                     },
                 )
             },
             confirmButton = {
-                DangerTextButton("删除", onClick = {
+                DangerTextButton(t("settings.hostDetail.delete"), onClick = {
                     confirmDelete = false
                     vm.deleteHost(hostId)
                     vm.closeHostSettings()
                 })
             },
-            dismissButton = { PiTextButton("取消", onClick = { confirmDelete = false }, secondary = true) },
+            dismissButton = { PiTextButton(t("settings.hostDetail.cancel"), onClick = { confirmDelete = false }, secondary = true) },
         )
     }
     if (confirmUnpair) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },
-            title = { Text("解除这台主机的配对？", fontSize = 16.sp) },
+            title = { Text(t("settings.hostDetail.unpairTitle"), fontSize = 16.sp) },
             text = {
                 Text(
-                    "本机会忘掉这台主机的设备令牌，下次要重新输 6 位码。电脑端的设备记录仍在（彻底作废用 pi-hub devices --revoke）。",
+                    t("settings.hostDetail.unpairNote"),
                     fontSize = 13.sp,
                     lineHeight = 17.sp,
                 )
             },
             confirmButton = {
-                DangerTextButton("解除配对", onClick = {
+                DangerTextButton(t("settings.hostDetail.unpair"), onClick = {
                     confirmUnpair = false
                     repair = false
                     vm.unpairFor(hostId)
                 })
             },
-            dismissButton = { PiTextButton("取消", onClick = { confirmUnpair = false }) },
+            dismissButton = { PiTextButton(t("settings.hostDetail.cancelButton"), onClick = { confirmUnpair = false }) },
         )
     }
     val restartTarget = st.adminStatus?.takeIf { st.adminForHost == hostId }
@@ -1265,7 +1265,7 @@ internal fun pairedAtLabel(ms: Long): String =
  */
 internal fun tlsFingerprintLabel(saved: String): String {
     val text = saved.trim()
-    return if (text.isEmpty()) "未设置（https 自签主机必须填）" else "已保存：$text（已生效）"
+    return if (text.isEmpty()) Strings.t("settings.hostDetail.fingerprintNotSet") else Strings.t("settings.hostDetail.fingerprintSaved", "text" to text)
 }
 
 /**
@@ -1302,46 +1302,46 @@ private fun ReachSuggestionSection(
     if (showWhy) {
         AlertDialog(
             onDismissRequest = { showWhy = false },
-            title = { Text("推荐是怎么算出来的？", fontSize = 16.sp) },
+            title = { Text(t("settings.recommend.howTitle"), fontSize = 16.sp) },
             text = {
                 Text(
                     buildString {
-                        appendLine("1. 服务端看着自己的网卡与监听地址，列出每条可能的接法：局域网 / 公网 IPv4 / 公网 IPv6 / Tailscale / 反代（/v1/reach）。")
-                        appendLine("2. 每条候选都写明「现在还缺哪一步」：没监听、没公网入口、需要先建 USB 转发……能修的给出可直接复制的命令。")
-                        appendLine("3. 手机对每条候选真打一次 GET /v1/health，延迟与可达性是手机侧实测，不是电脑自己猜的。")
-                        appendLine("4. 排序：手机实测可达 > 服务端可用 > 当前不可用；同一档里按难度从易到难（USB → 局域网 → 公网直连 → Tailscale → 反代）。")
-                        append("5. 推荐从不静默换线：点「填入」只改上面的输入框，点「加入并切换」才动生效地址。")
+                        appendLine(t("settings.recommend.how1"))
+                        appendLine(t("settings.recommend.how2"))
+                        appendLine(t("settings.recommend.how3"))
+                        appendLine(t("settings.recommend.how4"))
+                        append(t("settings.recommend.how5"))
                     },
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
                 )
             },
-            confirmButton = { PiTextButton("知道了", onClick = { showWhy = false }) },
+            confirmButton = { PiTextButton(t("settings.recommend.gotIt"), onClick = { showWhy = false }) },
         )
     }
     Spacer(Modifier.height(SettingsDimens.GapSection))
     Row(verticalAlignment = Alignment.CenterVertically) {
         PiTextButton(
-            text = if (loading) "获取中…" else "智能推荐连接地址",
+            text = if (loading) t("settings.recommend.fetching") else t("settings.recommend.title"),
             onClick = onLoadReach,
             enabled = !loading,
         )
         IconButton(onClick = { showWhy = true }, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
             Icon(
                 Icons.Outlined.Info,
-                contentDescription = "推荐是怎么算出来的",
+                contentDescription = t("settings.recommend.howToggle"),
                 tint = c.secondary,
                 modifier = Modifier.size(18.dp),
             )
         }
         Spacer(Modifier.weight(1f))
         if (suggestions != null || error != null) {
-            PiTextButton(text = "收起", onClick = onDismiss, secondary = true)
+            PiTextButton(text = t("settings.recommend.collapse"), onClick = onDismiss, secondary = true)
         }
     }
     if (listen != null) {
         HintText(
-            "服务端监听 " + listenLabel(listen),
+            t("settings.recommend.listenPrefix") + listenLabel(listen),
             tone = if (listen.loopbackOnly) HintTone.Warn else HintTone.Secondary,
         )
     }
@@ -1352,7 +1352,7 @@ private fun ReachSuggestionSection(
         if (suggestions.isEmpty()) {
             // 服务端说「只监听回环」时，把它的建议（USB / Tailscale）抬到前面：用户要的是「那我该怎么办」。
             HintText(
-                nextStep?.takeIf { it.isNotBlank() } ?: "没有可用候选地址（服务端 /v1/reach 没给出来）",
+                nextStep?.takeIf { it.isNotBlank() } ?: t("settings.recommend.none"),
                 tone = HintTone.Body,
             )
             Spacer(Modifier.height(SettingsDimens.GapRow))
@@ -1369,9 +1369,9 @@ private fun ReachSuggestionSection(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (s.current) Badge("当前", c.primary)
-                    else if (s.known) Badge("已在列表", c.secondary)
-                    if (s.recommended) Badge("推荐", c.success)
+                    if (s.current) Badge(t("settings.recommend.current"), c.primary)
+                    else if (s.known) Badge(t("settings.recommend.inList"), c.secondary)
+                    if (s.recommended) Badge(t("settings.recommend.recommended"), c.success)
                 }
                 HintText(
                     suggestionStatusText(s),
@@ -1391,24 +1391,24 @@ private fun ReachSuggestionSection(
                             modifier = Modifier.weight(1f),
                         )
                         PiTextButton(
-                            text = "复制",
+                            text = t("settings.recommend.copy"),
                             onClick = { clipboard.setText(AnnotatedString(s.action)) },
                         )
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PiTextButton(
-                        text = "填入",
+                        text = t("settings.recommend.fill"),
                         onClick = { onPrefill(s.url) },
                         enabled = !s.current && prefilled != s.url,
                     )
                     PiTextButton(
-                        text = "加入",
+                        text = t("settings.recommend.add"),
                         onClick = { onAdoptReach(s.url) },
                         enabled = !s.known,
                     )
                     PiTextButton(
-                        text = "加入并切换",
+                        text = t("settings.recommend.addAndSwitch"),
                         onClick = { onAdoptAndSwitch(s.url) },
                         enabled = !s.current,
                     )
@@ -1439,8 +1439,8 @@ internal fun listenLabel(listen: ListenState): String {
     val host = listen.host?.ifBlank { null } ?: "?"
     val port = listen.port?.toString() ?: "?"
     val where = when {
-        listen.wildcard -> "（所有网卡）"
-        listen.loopbackOnly -> "（仅本机回环：手机连不上，需要 USB 转发或 Tailscale）"
+        listen.wildcard -> Strings.t("settings.recommend.allInterfaces")
+        listen.loopbackOnly -> Strings.t("settings.recommend.loopbackOnly")
         else -> ""
     }
     return "$host:$port$where"
@@ -1448,18 +1448,18 @@ internal fun listenLabel(listen: ListenState): String {
 
 /** 一条候选的状态文案：手机实测延迟优先，其次服务端 usable/原因（旧服务端没有 reason 时也不空白）。 */
 internal fun suggestionStatusText(s: AddressSuggestion): String = when {
-    s.phoneReachable == true -> "手机实测可达" + (s.latencyMs?.let { " · $it ms" } ?: "")
-    s.phoneReachable == false -> "手机实测不可达" + reasonSuffix(s.reason)
-    s.serverUsable -> "服务端可用（还没测）"
-    else -> "当前不可用" + reasonSuffix(s.reason)
+    s.phoneReachable == true -> Strings.t("settings.recommend.tierPhoneReachable") + (s.latencyMs?.let { " · $it ms" } ?: "")
+    s.phoneReachable == false -> Strings.t("settings.recommend.tierPhoneUnreachable") + reasonSuffix(s.reason)
+    s.serverUsable -> Strings.t("settings.recommend.tierServerAvailable")
+    else -> Strings.t("settings.recommend.tierUnavailable") + reasonSuffix(s.reason)
 }
 
 private fun reasonSuffix(reason: String?): String = when (reason) {
     null, "" -> ""
-    "loopback_only" -> "：服务端只监听了本机回环"
-    "no_tailscale" -> "：没检测到 Tailscale"
-    "no_public_entry" -> "：没有公网入口"
-    "usb_adb_required" -> "：需要先建 USB 转发"
+    "loopback_only" -> Strings.t("settings.recommend.whyLoopback")
+    "no_tailscale" -> Strings.t("settings.recommend.whyNoTailscale")
+    "no_public_entry" -> Strings.t("settings.recommend.whyNoPublic")
+    "usb_adb_required" -> Strings.t("settings.recommend.whyUsb")
     else -> "：$reason"
 }
 
@@ -1584,8 +1584,8 @@ private fun DataSettingsPage(vm: AppViewModel, st: UiState) {
         )
         if (st.hiddenWorkspaces.isNotEmpty()) {
             Spacer(Modifier.height(SettingsDimens.GapPage))
-            SectionLabel("已隐藏的工作区")
-            HintText("侧边栏隐藏的工作区不会自动回来；要恢复就在这里逐条取消。")
+            SectionLabel(t("settings.hidden.title"))
+            HintText(t("settings.hidden.note"))
             Spacer(Modifier.height(SettingsDimens.GapRow))
             st.hiddenWorkspaces.forEach { path ->
                 Row(
@@ -1600,7 +1600,7 @@ private fun DataSettingsPage(vm: AppViewModel, st: UiState) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    PiTextButton(text = "取消隐藏", onClick = { onUnhideWorkspace(path) })
+                    PiTextButton(text = t("settings.hidden.unhide"), onClick = { onUnhideWorkspace(path) })
                 }
             }
         }
@@ -1659,13 +1659,13 @@ private fun PluginsSettingsPage(vm: AppViewModel, st: UiState) {
             err != null -> {
                 Text(err, fontSize = 13.sp, color = c.danger)
                 Spacer(Modifier.height(SettingsDimens.GapRow))
-                HintText("这里只看主机侧的安装与加载；本会话可用的插件命令在输入栏「＋」→ 插件。")
+                HintText(t("settings.plugins.scopeHint"))
             }
             info != null -> PluginsBody(info)
             else -> {
-                Text("加载中…", fontSize = 13.sp, color = c.secondary)
+                Text(t("settings.plugins.loading"), fontSize = 13.sp, color = c.secondary)
                 Spacer(Modifier.height(SettingsDimens.GapInner))
-                Text("如果一直没出来，退出这一页再进来。", fontSize = 11.sp, color = c.secondary)
+                Text(t("settings.plugins.stuckHint"), fontSize = 11.sp, color = c.secondary)
             }
         }
     }
@@ -1678,7 +1678,7 @@ private fun PluginsBody(info: PluginsInfo) {
     // 旧服务端（无 /v1/plugins）必须显式标注，否则用户会误以为「主机上一个插件都没装」
     if (info.legacy) {
         Text(
-            "旧服务端：没有 /v1/plugins，主机侧插件无法浏览（只能看 hub 已加载）。",
+            t("settings.plugins.oldServer"),
             fontSize = 11.sp,
             color = c.warn,
         )
@@ -1686,16 +1686,16 @@ private fun PluginsBody(info: PluginsInfo) {
     }
 
     /* ---- ① 主机已安装（只读） ---- */
-    PluginSectionTitle("主机已安装（只读）")
+    PluginSectionTitle(t("settings.plugins.hostInstalled"))
     val host = info.host
     if (info.legacy) {
-        Text("未知（旧服务端）", fontSize = 12.sp, color = c.secondary)
+        Text(t("settings.plugins.unknownOldServer"), fontSize = 12.sp, color = c.secondary)
     } else if (host.total == 0) {
-        Text("主机未配置 pi 包或扩展（~/.pi/agent 下没有 settings 包/npm 包/本地包）。", fontSize = 12.sp, color = c.secondary)
+        Text(t("settings.plugins.hostEmpty"), fontSize = 12.sp, color = c.secondary)
     } else {
         host.agentDir?.let {
             Text(
-                "目录 " + pathDisplayLabel(it, LocalPiHome.current),
+                t("settings.plugins.dirPrefix") + pathDisplayLabel(it, LocalPiHome.current),
                 fontSize = 10.sp,
                 color = c.secondary,
                 maxLines = 1,
@@ -1708,12 +1708,12 @@ private fun PluginsBody(info: PluginsInfo) {
         }
         if (host.truncated) {
             Spacer(Modifier.height(SettingsDimens.GapInner))
-            Text("列表过长，只显示前 200 条。", fontSize = 11.sp, color = c.secondary)
+            Text(t("settings.plugins.tooLong"), fontSize = 11.sp, color = c.secondary)
         }
     }
     if (host.errors.isNotEmpty()) {
         Spacer(Modifier.height(6.dp))
-        Text("读取失败 ${host.errors.size} 项：", fontSize = 11.sp, color = c.danger)
+        Text(t("settings.plugins.errorsPrefix", "n" to host.errors.size), fontSize = 11.sp, color = c.danger)
         host.errors.take(3).forEach {
             Text(it, fontSize = 11.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -1722,17 +1722,17 @@ private fun PluginsBody(info: PluginsInfo) {
     Spacer(Modifier.height(SettingsDimens.GapSection))
 
     /* ---- ② 本机 hub 已加载 ---- */
-    PluginSectionTitle("本机 hub 已加载")
+    PluginSectionTitle(t("settings.plugins.hubLoaded"))
     val hub = info.hub
     if (hub.extensions.isEmpty()) {
         Text(
-            "hub 没加载任何扩展（启动参数里没有 -e）；这不等于主机上没装插件。",
+            t("settings.plugins.hubEmpty"),
             fontSize = 12.sp,
             color = c.secondary,
         )
     } else {
         hub.extensions.forEach { ext ->
-            PluginRow(name = ext.name, kind = if (ext.ok) "已加载" else "加载失败", detail = ext.path, bad = !ext.ok)
+            PluginRow(name = ext.name, kind = if (ext.ok) t("settings.plugins.loaded") else t("settings.plugins.loadFailed"), detail = ext.path, bad = !ext.ok)
             ext.error?.let {
                 Text("  $it", fontSize = 10.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
@@ -1740,28 +1740,28 @@ private fun PluginsBody(info: PluginsInfo) {
     }
     if (hub.extras.isNotEmpty()) {
         Spacer(Modifier.height(SettingsDimens.GapInner))
-        Text("启动参数：" + hub.extras.joinToString(", "), fontSize = 11.sp, color = c.secondary)
+        Text(t("settings.plugins.launchArgs") + hub.extras.joinToString(", "), fontSize = 11.sp, color = c.secondary)
     }
     if (hub.source.isNotBlank()) {
-        Text("来源：${hub.source}", fontSize = 11.sp, color = c.secondary)
+        Text(t("settings.plugins.source", "source" to hub.source), fontSize = 11.sp, color = c.secondary)
     }
 
     Spacer(Modifier.height(SettingsDimens.GapSection))
 
     /* ---- ③ 客户端接入点 ---- */
-    PluginSectionTitle("客户端接入点")
+    PluginSectionTitle(t("settings.plugins.clientPoints"))
     if (info.clientIntegrationPoints.isEmpty()) {
         Text(
-            if (info.legacy) "未知（旧服务端）" else "服务端未声明接入点。",
+            if (info.legacy) t("settings.plugins.unknownOldServer") else t("settings.plugins.notDeclared"),
             fontSize = 12.sp,
             color = c.secondary,
         )
     } else {
         info.clientIntegrationPoints.forEach { p ->
-            PluginRow(name = p.name, kind = "只读", detail = p.source, bad = false)
+            PluginRow(name = p.name, kind = t("settings.plugins.readOnly"), detail = p.source, bad = false)
         }
         Spacer(Modifier.height(SettingsDimens.GapInner))
-        Text("接入点是客户端这边已接的扩展能力，不是主机上已装的插件。", fontSize = 10.sp, color = c.secondary)
+        Text(t("settings.plugins.clientPointsNote"), fontSize = 10.sp, color = c.secondary)
     }
 }
 
@@ -1816,31 +1816,31 @@ private fun PluginRow(name: String, kind: String, detail: String?, bad: Boolean)
 private fun AdminStatusCard(status: AdminStatus, listen: ListenState?) {
     val c = LocalPiColors.current
     PiCard {
-        AdminRow("版本", status.version?.let { "v$it" } ?: "未知")
-        AdminRow("运行时长", formatUptime(status.startedAt, System.currentTimeMillis()) ?: "未知")
+        AdminRow(t("settings.about.version"), status.version?.let { "v$it" } ?: t("settings.about.unknown"))
+        AdminRow(t("settings.about.uptime"), formatUptime(status.startedAt, System.currentTimeMillis()) ?: t("settings.about.unknown"))
         AdminRow(
-            "监听",
+            t("settings.about.listen"),
             listen?.let { listenLabel(it) }
-                ?: "只有当前使用的主机才读监听（点上面的「使用」切过来后，在本页「智能推荐连接地址」里查看）",
+                ?: t("settings.about.listenNotCurrent"),
         )
         AdminRow(
-            "重启方式",
-            if (status.mode == "systemd") "systemd（systemctl --user restart）" else "reexec（自己再起一份）",
+            t("settings.about.restartMethod"),
+            if (status.mode == "systemd") "systemd（systemctl --user restart）" else t("settings.about.restartReexec"),
         )
         // 点「更新服务端」到底会跑什么：npm 全局装 / git 检出拉取（服务端 env 决定），
         // 手机端看得见才能判断这台机器上点下去有没有意义。
-        status.updateMethod?.takeIf { it.isNotBlank() }?.let { AdminRow("更新方式", it) }
-        AdminRow("live 会话", "${status.liveSessions.size} 个")
+        status.updateMethod?.takeIf { it.isNotBlank() }?.let { AdminRow(t("settings.about.updateMethod"), it) }
+        AdminRow(t("settings.about.liveSessions"), t("settings.about.liveCount", "n" to status.liveSessions.size))
         status.lastRestart?.let { last ->
             AdminRow(
-                "上次重启",
+                t("settings.about.lastRestart"),
                 last.state + (last.startedAt?.let { " · $it" } ?: "") +
-                    if (last.resume) "（恢复 ${last.resumed} / 跳过 ${last.skipped}）" else "（未恢复会话）",
+                    if (last.resume) t("settings.about.resumeSkip", "resumed" to last.resumed, "skipped" to last.skipped) else t("settings.about.noResume"),
             )
         }
         if (status.interrupted.isNotEmpty()) {
             HintText(
-                "上次重启中断了 ${status.interrupted.size} 个会话" +
+                t("settings.about.interruptedCount", "n" to status.interrupted.size) +
                     if (status.resumeAfterRestart) t("settings.resumeAfterRestart.restoredHint")
                     else t("settings.resumeAfterRestart.notRestoredHint"),
                 tone = HintTone.Warn,
@@ -1848,7 +1848,7 @@ private fun AdminStatusCard(status: AdminStatus, listen: ListenState?) {
             status.interrupted.take(5).forEach { s ->
                 // 会话标题只占一行（审计 P0-2）：以前单条 7 行会把状态卡撑成一堵字墙、把按钮推出首屏。
                 Text(
-                    "· " + (s.title ?: s.sessionId.take(8)) + if (s.wasStreaming) "（当时正在生成）" else "",
+                    "· " + (s.title ?: s.sessionId.take(8)) + if (s.wasStreaming) t("settings.about.wasGenerating") else "",
                     fontSize = 12.sp,
                     color = c.secondary,
                     maxLines = 1,
@@ -1877,26 +1877,26 @@ private fun AdminRow(label: String, value: String) {
 private fun RestartConfirmDialog(status: AdminStatus, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("重启服务端？", fontSize = 16.sp) },
+        title = { Text(t("settings.restart.title"), fontSize = 16.sp) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(SettingsDimens.GapInner)) {
                 HintText(
-                    "手机连接会断 1–3 秒，重启后自动重连。当前方式：" +
+                    t("settings.restart.note") +
                         if (status.mode == "systemd") "systemd" else "reexec",
                     tone = HintTone.Body,
                 )
                 if (status.liveSessions.isEmpty()) {
-                    HintText("当前没有正在运行的会话。")
+                    HintText(t("settings.restart.noRunning"))
                 } else {
-                    HintText("会打断这些会话：", tone = HintTone.Warn)
+                    HintText(t("settings.restart.willInterrupt"), tone = HintTone.Warn)
                     status.liveSessions.take(6).forEach { s ->
                         HintText(
-                            "· " + (s.title ?: s.id.take(8)) + if (s.streaming) "（正在生成）" else "",
+                            "· " + (s.title ?: s.id.take(8)) + if (s.streaming) t("settings.restart.generating") else "",
                             tone = HintTone.Body,
                         )
                     }
                     if (status.liveSessions.size > 6) {
-                        HintText("… 还有 ${status.liveSessions.size - 6} 个")
+                        HintText(t("settings.restart.more", "n" to (status.liveSessions.size - 6)))
                     }
                 }
                 HintText(
@@ -1905,8 +1905,8 @@ private fun RestartConfirmDialog(status: AdminStatus, onDismiss: () -> Unit, onC
                 )
             }
         },
-        confirmButton = { DangerTextButton("确认重启", onConfirm) },
-        dismissButton = { PiTextButton("取消", onDismiss) },
+        confirmButton = { DangerTextButton(t("settings.restart.confirm"), onConfirm) },
+        dismissButton = { PiTextButton(t("settings.restart.cancel"), onDismiss) },
     )
 }
 
@@ -1923,13 +1923,13 @@ private fun ActiveSessionsSection(vm: AppViewModel, hostId: String, st: ActiveSe
     val settings = st.settings
     if (settings == null) {
         if (st.loading) {
-            HintText("读取这台主机的活跃设置…")
+            HintText(t("settings.active.loading"))
         } else {
             HintText(
-                st.error ?: "还没读到这台主机的活跃设置",
+                st.error ?: t("settings.active.notLoaded"),
                 tone = if (st.error != null) HintTone.Danger else HintTone.Secondary,
             )
-            PiTextButton(text = "重试", onClick = { vm.loadActiveSettingsFor(hostId, force = true) })
+            PiTextButton(text = t("settings.active.retry"), onClick = { vm.loadActiveSettingsFor(hostId, force = true) })
         }
     } else {
         ActiveSessionsBody(vm, hostId, st, settings)
@@ -1953,7 +1953,7 @@ private fun ActiveSessionsBody(vm: AppViewModel, hostId: String, st: ActiveSetti
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "活跃 ${settings.liveCount}/${capText(settings.effectiveValue ?: settings.liveCap)}",
+                    t("settings.active.count", "live" to settings.liveCount, "cap" to capText(settings.effectiveValue ?: settings.liveCap)),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     color = c.onBackground,
@@ -1961,11 +1961,11 @@ private fun ActiveSessionsBody(vm: AppViewModel, hostId: String, st: ActiveSetti
                     overflow = TextOverflow.Ellipsis,
                 )
                 HintText(
-                    "生效上限 ${settings.effectiveValue ?: "?"}${if ((settings.effectiveValue ?: 0) == 0) "（$unlimitedLabel）" else ""}（来源 ${settings.effectiveSource ?: "未知"}），" +
-                        "允许范围 $min–$max（0=$unlimitedLabel）",
+                    t("settings.active.effective", "value" to (settings.effectiveValue ?: "?"), "unlimited" to (if ((settings.effectiveValue ?: 0) == 0) t("settings.active.unlimitedSuffix", "label" to unlimitedLabel) else ""), "source" to (settings.effectiveSource ?: t("common.unknown"))) +
+                        t("settings.active.allowedRange", "min" to min, "max" to max, "label" to unlimitedLabel),
                 )
             }
-            PiTextButton(text = "刷新", onClick = { vm.loadActiveSettingsFor(hostId, force = true) })
+            PiTextButton(text = t("settings.active.refresh"), onClick = { vm.loadActiveSettingsFor(hostId, force = true) })
         }
         HorizontalDivider(color = c.outline.copy(alpha = 0.6f))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1989,26 +1989,26 @@ private fun ActiveSessionsBody(vm: AppViewModel, hostId: String, st: ActiveSetti
             )
             Spacer(Modifier.weight(1f))
             PiTextButton(
-                text = if (st.saving) "保存中…" else "保存上限",
+                text = if (st.saving) t("settings.active.saving") else t("settings.active.save"),
                 onClick = { parsed?.let { vm.setMaxLiveFor(hostId, it) } },
                 enabled = !st.saving && parsed != null && parsed in min..max &&
                     parsed != (settings.maxLive ?: settings.effectiveValue),
             )
         }
         if (parsed == null || parsed < min || parsed > max) {
-            HintText("上限必须是 $min–$max 之间的整数", tone = HintTone.Warn)
+            HintText(t("settings.active.mustBeInteger", "min" to min, "max" to max), tone = HintTone.Warn)
         }
         settings.fileError?.takeIf { it.isNotBlank() }?.let {
-            HintText("设置文件异常：$it", tone = HintTone.Warn)
+            HintText(t("settings.active.fileBroken", "detail" to it), tone = HintTone.Warn)
         }
         st.error?.takeIf { it.isNotBlank() }?.let {
             HintText(it, tone = HintTone.Danger)
         }
     }
     Spacer(Modifier.height(SettingsDimens.GapRow))
-    HintText("活跃会话（${st.liveSessions.size} 个）：回收槽位会停掉该会话进程、不删会话文件。")
+    HintText(t("settings.active.listTitle", "n" to st.liveSessions.size))
     if (st.liveSessions.isEmpty() && st.liveError.isNullOrBlank()) {
-        HintText("当前没有活跃会话。")
+        HintText(t("settings.active.none"))
     } else {
         st.liveError?.takeIf { it.isNotBlank() }?.let {
             HintText(it, tone = HintTone.Danger)
@@ -2032,7 +2032,7 @@ private fun ActiveSessionsBody(vm: AppViewModel, hostId: String, st: ActiveSetti
                         )
                     }
                     PiTextButton(
-                        text = "回收槽位",
+                        text = t("settings.active.reclaim"),
                         onClick = { vm.setSessionInactiveFor(hostId, row.id, true) },
                     )
                 }
@@ -2051,14 +2051,14 @@ private fun AboutSettingsPage(vm: AppViewModel, st: UiState) {
     SettingsPage(title = t("settings.category.about"), onBack = { vm.closeSettingsSection() }) {
         // 本版更新内容（vX）：离线来自 assets/CHANGELOG.md（gradle copyChangelog 生成）。
         NavRow(
-            title = "本版更新内容（v${st.appInfo.versionName}）",
+            title = t("settings.changelog.thisVersion", "version" to st.appInfo.versionName),
             expanded = notesOpen,
             onClick = { notesOpen = !notesOpen },
         )
         if (notesOpen) {
             val notes = st.versionNotes
             if (notes == null) {
-                HintText("没找到本版更新内容（assets/CHANGELOG.md 未生成）")
+                HintText(t("settings.changelog.missing"))
             } else {
                 notes.title?.let { HintText(it, tone = HintTone.Body) }
                 notes.items.forEach { item ->
@@ -2071,8 +2071,8 @@ private fun AboutSettingsPage(vm: AppViewModel, st: UiState) {
             HintText(
                 hint,
                 tone = when {
-                    hint.startsWith("发现新版本") -> HintTone.Primary
-                    hint == "检查失败" || hint == "无法确认最新版本" -> HintTone.Warn
+                    hint.startsWith(t("update.newVersionPrefix")) -> HintTone.Primary
+                    hint == t("settings.changelog.checkFailed") || hint == t("settings.changelog.unknownLatest") -> HintTone.Warn
                     else -> HintTone.Secondary
                 },
             )
@@ -2083,7 +2083,7 @@ private fun AboutSettingsPage(vm: AppViewModel, st: UiState) {
         st.appInfo.result?.android?.notes
             ?.takeIf { compareVersions(it.version, st.appInfo.versionName) > 0 }
             ?.let { notes ->
-                HintText("新版本 v${notes.version} 的更新内容", tone = HintTone.Body)
+                HintText(t("settings.changelog.newVersion", "version" to notes.version), tone = HintTone.Body)
                 notes.items.take(6).forEach { item ->
                     HintText("· $item", modifier = Modifier.padding(start = SettingsDimens.ListIndent))
                 }
@@ -2133,9 +2133,9 @@ private fun AddressEditRow(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PiTextButton(text = "取消", onClick = onCancel, secondary = true)
+            PiTextButton(text = t("settings.address.cancel"), onClick = onCancel, secondary = true)
             Spacer(Modifier.width(SettingsDimens.GapRow))
-            PiTextButton(text = "保存", onClick = onSave, enabled = canSave)
+            PiTextButton(text = t("settings.address.save"), onClick = onSave, enabled = canSave)
         }
     }
 }
@@ -2172,7 +2172,7 @@ private fun HostAddressRow(
             Row(verticalAlignment = Alignment.Top) {
                 Icon(
                     if (active) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                    contentDescription = if (active) "当前生效地址" else "未选中",
+                    contentDescription = if (active) t("settings.address.active") else t("settings.address.notSelected"),
                     tint = if (active) c.primary else c.secondary,
                     modifier = Modifier.size(16.dp),
                 )
@@ -2192,8 +2192,8 @@ private fun HostAddressRow(
                     HintText(
                         latency,
                         tone = when (latency) {
-                            "超时" -> HintTone.Danger
-                            "测速中…" -> HintTone.Secondary
+                            t("settings.address.timeout") -> HintTone.Danger
+                            t("settings.address.probing") -> HintTone.Secondary
                             else -> HintTone.Success
                         },
                     )
@@ -2207,7 +2207,7 @@ private fun HostAddressRow(
                 IconButton(onClick = onEdit, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
                     Icon(
                         Icons.Outlined.Edit,
-                        contentDescription = "编辑地址",
+                        contentDescription = t("settings.address.edit"),
                         tint = c.secondary,
                         modifier = Modifier.size(18.dp),
                     )
@@ -2219,7 +2219,7 @@ private fun HostAddressRow(
                 ) {
                     Icon(
                         Icons.Outlined.DeleteOutline,
-                        contentDescription = "删除地址",
+                        contentDescription = t("settings.address.delete"),
                         tint = if (canDelete) c.secondary else c.outline,
                         modifier = Modifier.size(18.dp),
                     )
@@ -2255,36 +2255,36 @@ internal fun DevicePairingCard(
     if (confirmUnpair) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },
-            title = { Text("解除本机配对？", fontSize = 16.sp) },
+            title = { Text(t("settings.pair.unpairTitle"), fontSize = 16.sp) },
             text = {
                 Text(
-                    "本机会忘掉设备令牌，下次要重新输 6 位码。电脑端的设备记录仍在（彻底作废用 pi-hub devices --revoke）。",
+                    t("settings.pair.unpairNote"),
                     fontSize = 13.sp,
                     lineHeight = 17.sp,
                 )
             },
             confirmButton = {
-                DangerTextButton("解除配对", onClick = {
+                DangerTextButton(t("settings.pair.unpair"), onClick = {
                     confirmUnpair = false
                     repair = false
                     onUnpair()
                 })
             },
-            dismissButton = { PiTextButton("取消", onClick = { confirmUnpair = false }) },
+            dismissButton = { PiTextButton(t("settings.pair.cancel"), onClick = { confirmUnpair = false }) },
         )
     }
     PiCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Memory, contentDescription = null, tint = c.primary, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(SettingsDimens.GapRow))
-            Text("设备配对", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
+            Text(t("settings.pair.title"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
             Spacer(Modifier.weight(1f))
             Text(
                 when (state) {
-                    is PairingState.Paired -> "已配对"
-                    is PairingState.Pairing -> "配对中…"
-                    is PairingState.Error -> "配对失败"
-                    PairingState.Idle -> "未配对"
+                    is PairingState.Paired -> t("settings.pair.paired")
+                    is PairingState.Pairing -> t("settings.pair.pairing")
+                    is PairingState.Error -> t("settings.pair.failed")
+                    PairingState.Idle -> t("settings.pair.unpaired")
                 },
                 fontSize = 12.sp,
                 color = if (state is PairingState.Paired) c.success else c.secondary,
@@ -2299,7 +2299,7 @@ internal fun DevicePairingCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "已配对 · ${deviceName.ifBlank { "本机" }} · ${deviceId.take(8)}",
+                        t("settings.pair.statusLine", "name" to deviceName.ifBlank { t("settings.hostDetail.thisDevice") }, "id" to deviceId.take(8)),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = c.onBackground,
@@ -2319,9 +2319,9 @@ internal fun DevicePairingCard(
                     Modifier.fillMaxWidth().padding(start = SettingsDimens.IconSlot),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PiTextButton(text = if (repair) "取消重新配对" else "重新配对", onClick = { repair = !repair })
+                    PiTextButton(text = if (repair) t("settings.pair.cancelRepair") else t("settings.pair.repair"), onClick = { repair = !repair })
                     Spacer(Modifier.weight(1f))
-                    DangerTextButton("解除本机配对", onClick = { confirmUnpair = true })
+                    DangerTextButton(t("settings.pair.unpairThis"), onClick = { confirmUnpair = true })
                 }
             }
 
@@ -2348,7 +2348,7 @@ internal fun DevicePairingCard(
 private fun PairCodeForm(state: PairingState, code: String, onCode: (String) -> Unit, onClaim: (String) -> Unit) {
     val busy = state is PairingState.Pairing
     HintText(
-        "在电脑上打开 pi-hub，屏幕/终端会显示一个 6 位配对码（5 分钟内有效、只能用一次），输在下面。",
+        t("settings.pair.codeHint"),
         tone = HintTone.Body,
     )
     PiTextField(
@@ -2363,7 +2363,7 @@ private fun PairCodeForm(state: PairingState, code: String, onCode: (String) -> 
         centered = true,
     )
     PrimaryButton(
-        text = "配对",
+        text = t("settings.pair.pair"),
         onClick = { onClaim(code) },
         enabled = !busy && code.length == 6,
         loading = busy,
@@ -2394,17 +2394,17 @@ private fun SessionCacheSection(
     onClear: () -> Unit,
 ) {
     ToggleRow(
-        title = "本地缓存会话",
+        title = t("settings.cache.title"),
         checked = enabled,
         onCheckedChange = onSetEnabled,
         // 缓存按主机分目录（PLAN host-settings-r1 G8）：开关与用量、清理都只作用在用户正在使用的那一台。
-        caption = "打开用过的会话先显示缓存内容，再后台拉最新；关掉会清空已缓存内容（只清当前主机）",
+        caption = t("settings.cache.note"),
     )
     Spacer(Modifier.height(SettingsDimens.GapRow))
-    SectionLabel("自动清理")
+    SectionLabel(t("settings.cache.autoClear"))
     ChipRow {
         // 0 = 不自动清理；其余是「超过 N 天没打开就清」
-        listOf(0 to "不自动清理", 7 to "7 天未用", 30 to "30 天未用").forEach { (days, label) ->
+        listOf(0 to t("settings.cache.off"), 7 to t("settings.cache.days7"), 30 to t("settings.cache.days30")).forEach { (days, label) ->
             FilterChip(
                 selected = retentionDays == days,
                 onClick = { onSetRetention(days) },
@@ -2416,15 +2416,15 @@ private fun SessionCacheSection(
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         HintText(
             when {
-                !enabled -> "缓存已关闭"
-                stats.isEmpty -> "当前主机还没有缓存"
-                stats.oldestAgeDays > 0 -> "当前主机已缓存 ${stats.sessions} 个会话 · ${formatBytes(stats.bytes)} · 最旧 ${stats.oldestAgeDays} 天"
-                else -> "当前主机已缓存 ${stats.sessions} 个会话 · ${formatBytes(stats.bytes)}"
+                !enabled -> t("settings.cache.disabled")
+                stats.isEmpty -> t("settings.cache.noCache")
+                stats.oldestAgeDays > 0 -> t("settings.cache.statsWithAge", "sessions" to stats.sessions, "size" to formatBytes(stats.bytes), "days" to stats.oldestAgeDays)
+                else -> t("settings.cache.stats", "sessions" to stats.sessions, "size" to formatBytes(stats.bytes))
             },
             modifier = Modifier.weight(1f),
         )
         PiTextButton(
-            text = "立即清理",
+            text = t("settings.cache.clearNow"),
             onClick = { onClear() },
             enabled = !stats.isEmpty,
             secondary = stats.isEmpty,

@@ -143,7 +143,7 @@ internal fun rawPayloadBytes(raw: List<String>): Long {
  * 门内拒绝与内存负缓存回显共用这一处文案：命中负缓存时说明条与第一次**一字不差**。
  */
 internal fun oldestGateNote(total: Int, bytes: Long): String =
-    "会话太长（$total 条 / ${formatBytes(bytes)}），不能一次全量放到手机上；请继续用「加载更早」逐页翻"
+    Strings.t("history.tooLong", "total" to total, "size" to formatBytes(bytes))
 
 /**「回到最早」这一次的动作：发不发 `/history?limit=0`，以及要出的说明条（null = 不发也不说）。 */
 internal data class OldestRequest(val load: Boolean, val note: String?)

@@ -104,13 +104,13 @@ fun FullScreenImage(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("图片已失效或已被删除", color = Color.White, fontSize = 15.sp)
+                    Text(t("image.expired"), color = Color.White, fontSize = 15.sp)
                     Text(
-                        if (uri == null) "这条附件没有保留本地图片" else title,
+                        if (uri == null) t("image.noLocalCopy") else title,
                         color = Color.White.copy(alpha = 0.6f),
                         fontSize = 12.sp,
                     )
-                    TextButton(onClick = onDismiss) { Text("关闭", color = Color.White) }
+                    TextButton(onClick = onDismiss) { Text(t("common.close"), color = Color.White) }
                 }
             } else {
                 Image(
@@ -139,7 +139,7 @@ fun FullScreenImage(
             ) {
                 Icon(
                     Icons.Outlined.Close,
-                    contentDescription = "关闭",
+                    contentDescription = t("common.close"),
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )

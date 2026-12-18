@@ -16,8 +16,11 @@ package dev.pi.hub
 const val QUEUE_KIND_STEERING = "steering"
 const val QUEUE_KIND_FOLLOW_UP = "followUp"
 
-/** 排队消息的文档附件尾注前缀（`composePrompt` 拼进正文、`Api.kt` 剥的是同一个）。 */
-const val QUEUE_ATTACH_PREFIX = "[附件]"
+/**
+ * 排队消息的文档附件尾注前缀（`composePrompt` 拼进正文、`Api.kt` 剥的是同一个）。
+ * **协议冻结**：两表同值（`protocol.attachmentPrefix`），绝不随 locale 翻译。
+ */
+val QUEUE_ATTACH_PREFIX: String get() = Strings.t("protocol.attachmentPrefix")
 
 /** 排队面板里的一条：kind + 它在**该队列内**的下标（撤回/编辑按这个下标调服务端）。 */
 data class QueuedMessage(val kind: String, val index: Int, val text: String) {
@@ -31,16 +34,16 @@ fun queuedMessages(steering: List<String>, followUp: List<String>): List<QueuedM
         followUp.mapIndexed { i, text -> QueuedMessage(QUEUE_KIND_FOLLOW_UP, i, text) }
 
 /** 面板项标题：无排队就是「排队」，有就带计数（用户一眼知道还有几条没发出去）。 */
-fun queuePanelLabel(count: Int): String = if (count > 0) "排队 $count" else "排队"
+fun queuePanelLabel(count: Int): String = if (count > 0) Strings.t("queue.labelCount", "n" to count) else Strings.t("queue.label")
 
 /** 输入栏旁的小徽标文案；0 条返回 null（不占位置）。 */
-fun queueBadgeText(count: Int): String? = if (count > 0) "排队 $count" else null
+fun queueBadgeText(count: Int): String? = if (count > 0) Strings.t("queue.labelCount", "n" to count) else null
 
 /** 一个队列项的双动作是否可用（空列表 ⇒ 不可点，灰掉）。 */
 fun queueActionsEnabled(count: Int): Boolean = count > 0
 
 /** 面板里的空态文案。 */
-fun queueEmptyHint(): String = "排队中无消息"
+fun queueEmptyHint(): String = Strings.t("queue.empty")
 
 /**
  * 本地撤回后的列表（服务端返回前先画）：下标越界时原样返回（不许崩）。

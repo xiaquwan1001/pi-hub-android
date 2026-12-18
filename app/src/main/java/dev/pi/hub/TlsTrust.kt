@@ -75,7 +75,7 @@ internal fun buildTrustManager(
     }
 
     override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-        if (chain.isNullOrEmpty()) throw IllegalArgumentException("证书链为空，无法校验")
+        if (chain.isNullOrEmpty()) throw IllegalArgumentException(Strings.t("tls.emptyChain"))
         if (matchesPin(pins, spkiPin(chain[0]))) return
         delegate.checkServerTrusted(chain, authType)
     }
@@ -95,5 +95,5 @@ private fun systemTrustManager(): X509TrustManager {
     val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
     factory.init(null as KeyStore?)
     return factory.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull()
-        ?: error("系统没有 X509TrustManager")
+        ?: error(Strings.t("tls.noTrustManager"))
 }

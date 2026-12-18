@@ -15,7 +15,7 @@ internal const val PROCESS_FOLDED_KEY = "processFolded"
 
 /** 顶栏 `⋯` 那一条「收起/展开全部过程」的文案（按当前是否全折叠取反，与 web 逐字一致）。 */
 internal fun processFoldLabel(folded: Boolean): String =
-    if (folded) "展开全部过程" else "收起全部过程"
+    if (folded) Strings.t("process.expandAll") else Strings.t("process.collapseAll")
 
 /**
  * 解析 prefs 里的「已收起全部过程」会话集合：一行一个会话 id。

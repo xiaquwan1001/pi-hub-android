@@ -50,14 +50,14 @@ internal fun shortSessionId(id: String): String = id.trim().take(SHORT_ID_LEN)
 /** 源侧徽标前缀：`⇄ 交棒自` / `⑂ 派生自`；`source:"pi"` 补「（TUI）」后缀。 */
 internal fun lineageParentLabel(l: SessionLineage): String? {
     if (!l.hasParent) return null
-    val base = if (l.isHandoff) "⇄ 交棒自" else "⑂ 派生自"
+    val base = if (l.isHandoff) Strings.t("lineage.parent.handoff") else Strings.t("lineage.parent.fork")
     return if (l.fromPi) "$base（TUI）" else base
 }
 
 /** 目标侧徽标前缀：`⇄ 交棒给` / `⑂ 派生出`。 */
 internal fun lineageChildLabel(l: SessionLineage): String? {
     if (!l.hasChildren) return null
-    return if (l.isHandoff) "⇄ 交棒给" else "⑂ 派生出"
+    return if (l.isHandoff) Strings.t("lineage.child.handoff") else Strings.t("lineage.child.fork")
 }
 
 /** 源侧完整文案：`⇄ 交棒自 <父>`。 */

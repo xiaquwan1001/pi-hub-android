@@ -54,7 +54,7 @@ internal fun dormantWorkspaceCount(
 }
 
 /** 一级横幅文案（dispatch-r11 A1）：不再是「加载全部会话」，而是「加载更早工作区（不活跃 N 个）」。 */
-internal fun olderWorkspaceBannerLabel(count: Int): String = "加载更早工作区（不活跃 $count 个）"
+internal fun olderWorkspaceBannerLabel(count: Int): String = Strings.t("workspace.tier.olderBanner", "n" to count)
 
 /**
  * 抽屉搜索里的「工作区」结果（纯函数）：匹配**名称或路径**，不区分大小写。

@@ -51,10 +51,10 @@ internal enum class StreamEndAction {
 }
 
 /** 真删时的一次性提示：INFO 横幅，**不**弹重试/错误（PLAN §2.1）。 */
-internal const val STREAM_END_TEXT_DELETED = "这个会话已被删除"
+internal val STREAM_END_TEXT_DELETED: String get() = Strings.t("stream.deleted")
 
 /** 会话被停 / 其它 reason 结束时的顶栏状态。 */
-internal const val STREAM_END_TEXT_ENDED = "已结束"
+internal val STREAM_END_TEXT_ENDED: String get() = Strings.t("stream.ended")
 
 /** `closed` 帧里表示「删掉了」的 reason 字面量（服务端 `live.stop("deleted")`）。 */
 internal const val CLOSED_REASON_DELETED = "deleted"

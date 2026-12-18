@@ -4,9 +4,10 @@
 
 最小化的安卓客户端：通过 `pi-hub`（HTTP + SSE）访问电脑上的 pi agent。UI 对齐 DeepSeek 原生 App
 （输入框/用户气泡/流式正文/深度思考折叠/抽屉历史），不含 WebView、不含 Flutter、无第三方 UI 框架。
+支持三档语言（跟随系统 / 简体中文 / English）与本地化格式化。
 
-- 服务端：`~/pi-hub/pi-hub-server`（`node bin/pi-hub.mjs serve`，默认 `0.0.0.0:6768`，Bearer token）
-- 协议：`GET /v1/sessions`、`/history`、`/events`(SSE)，`POST /sessions|prompt|abort|thinking|name`，`DELETE`
+- 服务端：npm `pi-hub-server`（CLI `pi-hub`；`pi-hub start` 起 hub，默认 `127.0.0.1:6768`，token 在 `~/.config/pi-hub/token`）
+- 协议：契约包 `pi-hub-protocol`（`endpoints.json`：80 端点 / 38 SSE 事件 / 121 错误码；生成物与 `protocol.lock.json` 由生成器同步）
 - 与桌面共用同一批会话文件（`~/.pi/agent/sessions`），手机上开的会话桌面 `pi --resume` 可见
 
 ## 功能（当前）
@@ -17,7 +18,10 @@
 | 会话抽屉：按今天/昨天/更早分组、live 绿点、长按删除 | ✅ |
 | 新建对话（首条消息时创建会话，pi 自动命名） | ✅ |
 | 历史读取（文件 / live 两种来源，工具调用合并成卡片） | ✅ |
-| 中间过程整体折叠（思考 + 工具调用合成一个「过程」标签，正文在外） | ✅ |
+| 中间过程整体折叠（思考 + 工具调用合成一个「过程」标签，正文在外） | ✅ 过程组标题统一「过程 · 思考 N 轮、调用工具 M 次」（0.44.0+） |
+| 悬浮 pill 显隐（0.52.0） | ✅ 「↑ 最早 / ↓ 最新」跟最近一次真实滚动方向走（上滚只弹最早、下滚只弹最新；贴底/跟随/未滚动收起）；「收起本轮」仅当展开过程组处于视口中部时显示 |
+| 语言（i18n） | ✅ 设置「语言」三档：跟随系统 / 简体中文 / English（默认跟随系统；持久化 `Prefs.localeMode` 全局键）；切档即时生效；`Strings*.kt` 键表 + 回退链（当前表 → zh-CN → key）；服务端错误按 `error.<code>` 本地化；日期/数字/百分比/金额/文件大小/相对时间走 `LocaleFormat.kt`（与 web 同口径）；用户可见面硬编码 CJK 清零 |
+| 全局 SSE（`GET /v1/events`） | ✅ 工作区组头实时状态（生成中蓝色转圈 / 未读绿点）；`live_sessions` 快照 + `session_live` 增量 |
 | 流式正文 + 思考折叠 + 停止 | ✅ |
 | Markdown：标题 / 粗斜体 / 行内代码 / 代码块 / 列表 / 引用 / 表格 / 链接 | ✅ 轻量自研渲染器 |
 | 复制回答 | ✅ |
@@ -28,6 +32,7 @@
 | 侧边栏搜索（标题/预览/路径） | ✅ |
 | 工作区（添加/移除/隐藏、按 cwd 分组、工作区内新建对话） | ✅ |
 | 工作区 ⋮ 全量菜单（新对话/查看全部/导出分享/复制路径/移除或隐藏） | ✅ 所有工作区都有（含派生的与「未分类」） |
+| 活跃会话 / 会话级不活跃（0.47.0） | ✅ 设置页「活跃会话」读 `maxLive`（`0` = 不限）、写 `POST /v1/settings`、活跃清单逐行回收槽位；会话标记不活跃（只 stop 不删文件）/ 打开前复活 |
 | 每工作区只列最近 3–7 个会话 + 「查看全部 N 个会话 ›」二级页 | ✅ 条数按会话量与是否当前工作区决定，搜索时不再截断 |
 | 选择模式分享（会话级 / 轮次级） | ✅ 侧边栏长按会话或工作区菜单「导出并分享」；会话内点某一轮进轮次选择；生成 markdown + 预览 + ACTION_SEND |
 | 系统 TTS 朗读（逐条点读 / 自动朗读开关，分句入队、可打断） | ✅ |
@@ -56,7 +61,7 @@
 | 字号（跟随系统 + 小/标准/大/特大/特大+） | ✅ 只缩放 sp（`Density(density, fontScale)`），dp 布局不变；`Prefs.fontScale` |
 | 设置归类（六类首页 + 二级页） | ✅ 连接与地址（添加服务器 / 一键测速 / 自动换线选最快 / 保存连接）/ 设备与配对 / 显示 / 数据与缓存 / 服务器运维 / 关于与教程；设置页 composable 在 `Settings.kt` |
 | 本版更新内容 + 更新后一次性提示 | ✅ 本机 `CHANGELOG.md`（gradle `copyChangelog` → assets）解析；`lastSeenVersion` 变化时弹一次前 3 条 |
-| 服务端运维（重启/更新/中断会话） | ✅ `/v1/admin/{status,restart,update,settings}`；重启前列出 live 会话 + 二次确认 + 轮询；恢复中断会话默认关 |
+| 服务端运维（重启/更新/中断会话） | ✅ `/v1/admin/{status,restart,update,settings}`；重启前列出 live 会话 + 二次确认 + 轮询；**恢复中断会话默认开**（0.50.0+，`settings.resumeAfterRestart=false` 显式关仍生效）；终态必清进度不卡死 |
 | 智能推荐连接地址 | ✅ `/v1/reach` 全量候选 + 手机侧实测 → 纯函数 `recommendAddresses`；推荐项自动填输入框，**不自动切** |
 | 底栏模型切换（按 provider 分组，显示上下文窗口/推理标记） | ✅ `POST /v1/sessions/:id/model`；chip 显示当前模型别名 |
 | 底栏 chip 行（ctx → 推理 → 模型 → 插件） | ✅ 单行 `horizontalScroll` 不换行（窄屏/特大字号可拖到最后一项） |
@@ -68,11 +73,11 @@
 | 历史懒加载 | ✅ 打开会话只拉最近 60 条，列表顶部「加载更早的消息」再全量替换（不整页转圈） |
 | 设置页返回键 | ✅ 设置首页 `BackHandler` 回聊天页、二级页回设置首页；首连页不拦返回键 |
 | 抽屉返回键语义（打开时按返回 = 关抽屉） | ✅ `BackHandler(enabled = drawerState.isOpen)` |
-| 语音识别、后台通知、多模型切换 | ⬜ 未做（识别用输入法；模型切换已做） |
+| 语音识别、后台通知 | ⬜ 未做（识别用输入法） |
 
 ## 截图
 
-真机（ELS-AN00，1200×2640）实拍，版本 `v0.2.0`：
+真机（ELS-AN00，1200×2640）实拍，历史截图（版本 `v0.2.0`；当前 0.53.x 的语言设置、悬浮 pill 等界面以实际构建为准）：
 
 | 会话页（Markdown 表格） | 会话抽屉（多工作区） | 关于页（版本 / 更新检查） | 搜索会话 |
 |---|---|---|---|
@@ -80,15 +85,15 @@
 
 ## 下载 APK（Release）
 
-每个 `v*` tag 由 GitHub Actions 云 runner 构建 debug APK 并挂到 Release：
+每个 `v*` tag 由 GitHub Actions 云 runner 构建**签名 release APK** 并挂到 Release：
 
 <https://github.com/xiaquwan1001/pi-hub-android/releases/latest>
 
-下载 `pi-hub-android-<tag>.apk`，`adb install -r` 或手机上直接安装（需允许安装未知来源）。
-每次 CI 的 `app-debug-apk` artifact 也能从 Actions 页面下载，两者内容相同（debug 签名，仅供自用）。
+下载 `pi-hub-android-<tag>-release.apk`，`adb install -r` 或手机上直接安装（需允许安装未知来源）。
+每次 CI 的 `app-debug-apk` artifact 也能从 Actions 页面下载（debug 签名，仅供自用；与 release 签名不同，不能直接覆盖）。
 
-当前版本 **v0.5.0**（versionCode 6）；版本与 tag、`versionName` 三者一一对应，变更明细见
-[`CHANGELOG.md`](CHANGELOG.md)——发版时先改 `app/build.gradle.kts` 的 `versionName/versionCode`，再打同名 tag。
+版本与 tag、`versionName` 三者一一对应，**以 [`CHANGELOG.md`](CHANGELOG.md) 与 Releases 页为准**
+（本 README 校订时为 **v0.53.0**，versionCode 82）；发版时先改 `app/build.gradle.kts` 的 `versionName/versionCode`，再打同名 tag。
 
 ## 从源码构建
 
@@ -136,8 +141,8 @@ minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）
 3. 管理与吊销：
 
    ```bash
-   pi-hub devices                    # 已配对设备（id / name / platform / lastSeenAt / 是否吊销）
-   pi-hub devices --revoke <id|name> # 吊销；手机下一次请求即 401 device_revoked，需重新配对
+   pi-hub token --devices                    # 已配对设备（id / name / platform / lastSeenAt / 是否吊销）
+   pi-hub token --devices --revoke <id|name> # 吊销；手机下一次请求即 401 device_revoked，需重新配对
    ```
 
 补充说明：
@@ -148,9 +153,10 @@ minSdk 26 / target 35 / Compose + OkHttp（无 Room、无 Hilt、无导航库）
 - 主令牌（`~/.config/pi-hub/token`）仍然有效且只带 Bearer，curl / CI / 旧客户端不受影响；
   「设置 → 设备与配对 → 访问令牌（高级 / 回退）」就是它——配对出问题还能连回来，不会被锁在外面。
 - 「解除本机配对」只清手机上的 `deviceId` / `deviceToken`；服务端 `~/.config/pi-hub/devices.json`
-  里的记录还在，要彻底作废得在电脑上 `pi-hub devices --revoke`。
+  里的记录还在，要彻底作废得在电脑上 `pi-hub token --devices --revoke <id>`。
 - 卸载重装/清数据 = Keystore 密钥丢失，已存令牌解不开，重新配对即可。
-- 配对走明文 HTTP，安全边界是 Tailscale/WireGuard/反代；码 5 分钟有效且一次性，泄露窗口很小。
+- 默认走明文 HTTP（安全边界是 Tailscale/WireGuard/反代）；服务端 `pi-hub install --tls-init` / `--tls-cert`
+  可开 HTTPS，客户端按配对载荷里的 `tlsFingerprint` 做证书指纹 pinning。
 
 ## CI
 
@@ -218,7 +224,8 @@ JDK 21（temurin）+ `gradle/actions/setup-gradle@v6`（action 一律 node24 maj
 4. **工具噪音**：历史里成对的 `toolCall`/`toolResult` 合并为一张可展开卡片（按 `toolCallId` 配对）；
    `tool_end` 用 preview 覆盖。展示层 `buildDisplayItems()` 把「思考 + 中间工具」折成一个「过程」标签，
    正文在标签外——纯函数、单测见 `ProcessGroupTest`。
-5. **明文 HTTP**：daemon 无 TLS，客户端 `usesCleartextTraffic="true"`；出门请用 Tailscale/WireGuard。
+5. **传输安全**：默认明文 HTTP（客户端 `usesCleartextTraffic="true"`），出门请用 Tailscale/WireGuard；
+   服务端开 TLS 后客户端走证书指纹 pinning。
 6. **凭据与截图**：token 存私有 `SharedPreferences` 且 `allowBackup="false"`（不随备份/换机迁移外流）；
    设置页输框默认密文 + 眼睛切换，该页 `FLAG_SECURE`（退出即 remove，不会把会话页也变安全窗口）。
    `EncryptedSharedPreferences`（需引 `androidx.security-crypto`）记入下一轮，本版未引依赖。

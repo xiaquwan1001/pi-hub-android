@@ -36,14 +36,14 @@ fun slashCandidates(commands: List<SlashCommand>, query: String?, limit: Int = 8
 }
 
 /** 候选右侧来源角标：builtin → 「内置」，其余沿用服务端 source。 */
-fun nativeSourceLabel(source: String?): String = if (source == NATIVE_SOURCE) "内置" else (source ?: "")
+fun nativeSourceLabel(source: String?): String = if (source == NATIVE_SOURCE) Strings.t("slash.source.builtin") else (source ?: "")
 
 /** `/help` 的本地渲染（命令表来自缓存，不发请求）。 */
 fun nativeHelpText(commands: List<SlashCommand>): String {
     val rows = commands.filter { it.source == NATIVE_SOURCE && it.supported }
-    if (rows.isEmpty()) return "服务端没有返回内置命令表，请升级 pi-hub"
+    if (rows.isEmpty()) return Strings.t("slash.noBuiltinTable")
     val lines = rows.map { cmd -> "${cmd.usage ?: "/${cmd.name}"} — ${cmd.description.orEmpty()}".trim() }
-    return (listOf("内置命令（输入框里打 / 也能补全）：") + lines).joinToString("\n")
+    return (listOf(Strings.t("slash.builtinHeader")) + lines).joinToString("\n")
 }
 
 /**
@@ -52,13 +52,13 @@ fun nativeHelpText(commands: List<SlashCommand>): String {
  * （横幅一行放不下 8 个模型别名），末尾 `…` 表示还有。网页 `nativeModelListText` 同口径。
  */
 fun nativeModelListText(message: String?, models: List<String>, maxItems: Int = 4): String {
-    val head = message?.trim().orEmpty().ifEmpty { "当前会话还没选模型" }
+    val head = message?.trim().orEmpty().ifEmpty { Strings.t("slash.noModelSelected") }
     val items = models.map { it.trim() }.filter { it.isNotEmpty() }
     if (items.isEmpty()) return head
     val cap = if (maxItems > 0) maxItems else items.size
     val shown = items.take(cap).joinToString("、")
     val more = if (items.size > cap) "…" else ""
-    return "$head；可用 ${items.size} 个：$shown$more"
+    return Strings.t("slash.modelList", "head" to head, "n" to items.size, "items" to shown, "more" to more)
 }
 
 private val WHITESPACE = Regex("\\s+")

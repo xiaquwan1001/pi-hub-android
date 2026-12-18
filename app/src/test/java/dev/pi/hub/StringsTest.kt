@@ -249,4 +249,70 @@ class StringsTest {
         assertTrue(zhCaption.contains("子代理"))
         assertTrue(zhCaption.contains("重新派发"))
     }
+
+    // ---------- suite-decouple-ui-i18n-r1 G3：全量迁表后的补充覆盖 ----------
+
+    /** 英文表必须真翻译：除 4 个有意同值键（语言自称 / 协议冻结 / 无文字模板）外，EN 值不得与 zh-CN 相同。 */
+    @Test
+    fun `EN 全表真翻译 除白名单同值键外都不同于 zh-CN`() {
+        val sameAllowed = setOf(
+            "settings.locale.zhCn", // 语言自称（简体中文）
+            "settings.locale.en", // 语言自称（English）
+            "protocol.attachmentPrefix", // 协议冻结 `[附件]`（绝不翻译）
+            "time.dateFormat", // 纯占位符模板（无自然语言文字）
+        )
+        val offenders = ZH_CN.keys.filter { ZH_CN.getValue(it) == EN.getValue(it) && it !in sameAllowed }
+        assertTrue("EN 与 zh-CN 同值（未翻译）: $offenders", offenders.isEmpty())
+    }
+
+    /** 协议冻结键必须两表同值 `[附件]`（翻译会打坏跨端尾注解析）。 */
+    @Test
+    fun `协议冻结键两表同值 附件`() {
+        assertEquals("[附件]", ZH_CN.getValue("protocol.attachmentPrefix"))
+        assertEquals("[附件]", EN.getValue("protocol.attachmentPrefix"))
+    }
+
+    /** 三档 / 双 locale 切换：同一键切档即变，missing 不因切换而增长。 */
+    @Test
+    fun `语言切换全表即时生效且不产生缺键`() {
+        Strings.missing.clear()
+        val zh = Strings.t("settings.hostDetail.unpair")
+        assertEquals("解除配对", zh)
+        Strings.setLocale(LOCALE_MODE_EN)
+        assertEquals("Unpair", Strings.t("settings.hostDetail.unpair"))
+        Strings.setLocale(LOCALE_MODE_ZH_CN)
+        assertEquals("解除配对", Strings.t("settings.hostDetail.unpair"))
+        assertTrue("切语言不该产生缺键: ${Strings.missing}", Strings.missing.isEmpty())
+        // tAt 按显式 locale 取，不受全局影响
+        assertEquals("Unpair", Strings.tAt(LOCALE_MODE_EN, "settings.hostDetail.unpair"))
+        assertEquals("解除配对", Strings.tAt(LOCALE_MODE_ZH_CN, "settings.hostDetail.unpair"))
+    }
+
+    /** 占位符：多传的参数被忽略、漏传的原样保留、重复调用无副作用。 */
+    @Test
+    fun `占位符 漏传保留 多传忽略`() {
+        assertEquals("3 分钟前", Strings.t("time.minutesAgo", "n" to 3, "extra" to "x"))
+        assertEquals("{n} 分钟前", Strings.t("time.minutesAgo"))
+        Strings.setLocale(LOCALE_MODE_EN)
+        assertEquals("3 min ago", Strings.t("time.minutesAgo", "n" to 3))
+    }
+
+    /** 新迁入的关键模板（时间 / 运维时长 / 归档）在两表都可用且占位符能替换。 */
+    @Test
+    fun `新迁入模板占位符可替换（zh-CN 与 en）`() {
+        assertEquals("12/6 12:00", Strings.t("time.dateFormat", "month" to "12", "day" to "6", "time" to "12:00"))
+        assertEquals("12/{day} {time}", Strings.t("time.dateFormat", "month" to "12"))
+        assertEquals("1 小时 5 分", Strings.t("admin.uptime.hoursMinutes", "h" to 1, "m" to 5))
+        Strings.setLocale(LOCALE_MODE_EN)
+        assertEquals("1 h 5 min", Strings.t("admin.uptime.hoursMinutes", "h" to 1, "m" to 5))
+        assertEquals("12/6 12:00", Strings.t("time.dateFormat", "month" to "12", "day" to "6", "time" to "12:00"))
+    }
+
+    /** 阴性控制：表值被截断成空串 / 键被删时，取值行为必须立刻暴露（缺键 → key 本身 + missing）。 */
+    @Test
+    fun `阴性控制 缺键返回 key 并记账`() {
+        Strings.missing.clear()
+        assertEquals("settings.hostDetail.notAKey", Strings.t("settings.hostDetail.notAKey"))
+        assertTrue(Strings.missing.contains("settings.hostDetail.notAKey"))
+    }
 }

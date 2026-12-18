@@ -30,7 +30,7 @@ internal fun labelFromUrl(raw: String): String {
 
 /** [desired] 已被 [taken] 占用时依次加 ` (2)`、` (3)`：两台机器都叫 `192.168.1.5:6768` 时用户还能分清。 */
 internal fun uniqueLabel(desired: String, taken: Collection<String>): String {
-    val base = desired.trim().ifBlank { "主机" }
+    val base = desired.trim().ifBlank { Strings.t("hosts.defaultLabel") }
     if (base !in taken) return base
     var n = 2
     while ("$base ($n)" in taken) n++
@@ -149,12 +149,12 @@ private class HostElement(val profile: HostProfile, val end: Int)
  * 只丢掉这一个元素（调用方决定怎么续读）。
  */
 private fun readHostElement(text: String, start: Int): HostElement {
-    require(start < text.length && text[start] == '{') { "元素不是对象" }
-    val obj = readJsonObject(text, start) ?: throw IllegalArgumentException("对象不完整")
+    require(start < text.length && text[start] == '{') { Strings.t("hosts.error.notObject") }
+    val obj = readJsonObject(text, start) ?: throw IllegalArgumentException(Strings.t("hosts.error.incompleteObject"))
     val id = obj.values["id"]?.takeIf { it.isNotBlank() }
-        ?: throw IllegalArgumentException("缺 id")
+        ?: throw IllegalArgumentException(Strings.t("hosts.error.missingId"))
     val baseUrl = obj.values["baseUrl"]?.takeIf { it.isNotBlank() }
-        ?: throw IllegalArgumentException("缺 baseUrl")
+        ?: throw IllegalArgumentException(Strings.t("hosts.error.missingBaseUrl"))
     return HostElement(
         profile = HostProfile(
             id = id,

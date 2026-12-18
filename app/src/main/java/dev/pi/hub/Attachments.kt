@@ -178,9 +178,9 @@ internal fun attachmentReject(
     size: Long,
     name: String,
 ): String? = when {
-    isImage && imageCount >= MAX_IMAGE_ATTACHMENTS -> "最多一次发送 4 张图片"
-    !isImage && size > MAX_ATTACHMENT_BYTES -> "文件超过 32 MB：$name"
-    totalCount >= MAX_ATTACHMENTS -> "一次最多 5 个附件"
+    isImage && imageCount >= MAX_IMAGE_ATTACHMENTS -> Strings.t("attach.reject.imageLimit")
+    !isImage && size > MAX_ATTACHMENT_BYTES -> Strings.t("attach.reject.fileTooLarge", "name" to name)
+    totalCount >= MAX_ATTACHMENTS -> Strings.t("attach.reject.totalLimit")
     else -> null
 }
 
@@ -251,7 +251,7 @@ fun queryFileMeta(context: Context, uri: Uri): Pair<String, Long> {
 suspend fun readBytes(context: Context, uri: Uri, max: Long = 32L * 1024 * 1024): ByteArray =
     withContext(Dispatchers.IO) {
         context.contentResolver.openInputStream(uri)?.use { readBounded(it, max) }
-            ?: throw IOException("无法读取文件")
+            ?: throw IOException(Strings.t("attach.read.unreadable"))
     }
 
 /** 相册图片：长边压到 1568px、JPEG 82，再转 base64（pi 的 ImageContent 形状）。 */
@@ -261,14 +261,14 @@ suspend fun loadImagePayload(context: Context, uri: Uri): ImagePayload = withCon
     val raw = readBytes(context, uri, 64L * 1024 * 1024)
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("无法读取图片")
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException(Strings.t("attach.read.unreadableImage"))
     var sample = 1
     val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
     while (maxSide / sample > 1568) sample *= 2
 
     val opts = BitmapFactory.Options().apply { inSampleSize = sample }
     var bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size, opts)
-        ?: throw IOException("无法解码图片")
+        ?: throw IOException(Strings.t("attach.read.undecodableImage"))
     // EXIF 方向（R-5b）：相册里竖拍照片常把像素按横躺存，只靠方向 tag 还原；
     // 用已读入内存的 raw 建流读 tag（部分 ContentProvider 同一 URI 第二次 open 会回 null），
     // 读失败/未知方向按不变换诚实回落。
@@ -378,7 +378,7 @@ fun AttachmentCard(
         )
         if (onRemove != null) {
             IconButton(onClick = onRemove, modifier = Modifier.size(22.dp)) {
-                Icon(Icons.Outlined.Close, contentDescription = "移除", tint = colors.secondary, modifier = Modifier.size(13.dp))
+                Icon(Icons.Outlined.Close, contentDescription = t("attach.remove"), tint = colors.secondary, modifier = Modifier.size(13.dp))
             }
         }
     }

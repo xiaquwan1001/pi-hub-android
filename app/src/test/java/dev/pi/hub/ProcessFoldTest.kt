@@ -199,7 +199,7 @@ class ProcessFoldTest {
 
         // 变异 a：顶栏重新加回 ⋯ 菜单/收起全部过程入口 ⇒ 必红（用户要求固定键不回来）。
         val mutatedMenu = source.replace(
-            "Icon(Icons.Outlined.Add, contentDescription = \"新对话\", tint = c.onBackground)",
+            "Icon(Icons.Outlined.Add, contentDescription = t(\"ui.newChat\"), tint = c.onBackground)",
             "Icon(Icons.Outlined.Add, contentDescription = \"新对话\", tint = c.onBackground)\n            Icon(Icons.Outlined.MoreVert, contentDescription = \"更多\", tint = c.onBackground)",
         )
         assertFalse("顶栏重新出现 ⋯ 入口时谓词应失败", foldAllWiringPresent(mutatedMenu))

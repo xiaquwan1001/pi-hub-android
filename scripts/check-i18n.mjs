@@ -3,9 +3,10 @@
  * pi-hub-android i18n 静态门（i18n-r1 §6.5 / dispatch-r15 PLAN §0.1）。
  *
  * 用法：
- *   node scripts/check-i18n.mjs --android            # 判据（退出码 0 = 全过）
- *   node scripts/check-i18n.mjs --android --selftest # 判据 + 阴性控制（坏样本必红 / 好样本必绿）
- *   node scripts/check-i18n.mjs --print              # 只打印当前每文件 CJK 字面量计数（基线取证）
+ *   node scripts/check-i18n.mjs --android               # 判据（退出码 0 = 全过）
+ *   node scripts/check-i18n.mjs --android --strict-zero # 判据 + 硬编码必须为 0（基线自身也必须归零）
+ *   node scripts/check-i18n.mjs --android --selftest    # 判据 + 阴性控制（坏样本必红 / 好样本必绿）
+ *   node scripts/check-i18n.mjs --print                 # 只打印当前每文件 CJK 字面量计数（基线取证）
  *
  * 判据（--android）：
  *   1) StringsZhCn.kt / StringsEn.kt 两表键集合双向相等（缺键必红）；
@@ -19,8 +20,11 @@
  *   6) 跨端对齐别名键白名单（P2-4，dispatch-r16）：[CROSS_CLIENT_ALIAS_KEYS] 里的无主键
  *      必须仍在两表（白名单不能变成证书腐化；新增无主键必先进白名单并写理由）。
  *
- * 阴性控制（--selftest）：删 EN 键 / 破占位符 / 注入硬编码中文 / 未知 error code / 白名单别名键缺表
- * 五类坏样本必红，真实文件（好样本）必绿。
+ * 7) `--strict-zero`（G3 I18NA1）：硬编码 CJK 必须为 0，且 [HARDCODE_BASELINE] 自身也必须全 0
+ *    （基线非 0 或任一文件 > 0 都红；「把新中文记进基线」不再能假绿）。
+ *
+ * 阴性控制（--selftest）：删 EN 键 / 破占位符 / 注入硬编码中文 / 未知 error code / 白名单别名键缺表 /
+ * strict-zero 注入 / strict-zero 基线回潮七类坏样本必红，真实文件（好样本）必绿。
  */
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -33,50 +37,50 @@ const MAIN_DIR = join(REPO, "app/src/main/java/dev/pi/hub");
 const HARDCODE_EXCLUDE = new Set(["Strings.kt", "StringsZhCn.kt", "StringsEn.kt"]);
 
 /**
- * 已翻首批面域之后的每文件 CJK 字面量基线（i18n-r1 A-I18N 落盘；开工前快照见
- * `.pi/plans/dispatch-r15/LANE-A-I18N.md` 的 BASELINE 段）。只许降不许升。
+ * 每文件 CJK 字面量基线（i18n-r1 A-I18N 首次落盘 → suite-decouple-ui-i18n-r1 G3 全量清零）：
+ * **全表 0**。`--strict-zero` 会同时校验基线本身必须全 0（只许降不许升，已归零不许回潮）。
  */
 const HARDCODE_BASELINE = {
-  "AddressPick.kt": 7,
-  "AdminPoll.kt": 15,
-  "Api.kt": 16,
-  "AttachmentPixels.kt": 3,
-  "Attachments.kt": 7,
+  "AddressPick.kt": 0,
+  "AdminPoll.kt": 0,
+  "Api.kt": 0,
+  "AttachmentPixels.kt": 0,
+  "Attachments.kt": 0,
   "Changelog.kt": 0,
-  "ChatScrollBar.kt": 3,
+  "ChatScrollBar.kt": 0,
   "ComposerPanel.kt": 0,
   "Drafts.kt": 0,
   "DrawerRows.kt": 0,
-  "Entries.kt": 9,
+  "Entries.kt": 0,
   "ExpandAnchor.kt": 0,
-  "FileBrowser.kt": 24,
-  "FileDownload.kt": 4,
+  "FileBrowser.kt": 0,
+  "FileDownload.kt": 0,
   "FileLinks.kt": 0,
   "FollowGate.kt": 0,
   "ForkAnchor.kt": 0,
-  "HistoryPaging.kt": 1,
+  "HistoryPaging.kt": 0,
   "HostScope.kt": 0,
   "HostSwitch.kt": 0,
-  "Hosts.kt": 5,
-  "ImageViewer.kt": 4,
+  "Hosts.kt": 0,
+  "ImageViewer.kt": 0,
   "JumpControls.kt": 0,
-  "Lineage.kt": 4,
-  "LiveFrame.kt": 6,
+  "Lineage.kt": 0,
+  "LiveFrame.kt": 0,
   "LiveFramePlan.kt": 0,
   "MainActivity.kt": 0,
   "Markdown.kt": 0,
-  "NativeSlash.kt": 5,
+  "NativeSlash.kt": 0,
   "NotifyTag.kt": 0,
   "PagingPrepend.kt": 0,
-  "Peek.kt": 3,
+  "Peek.kt": 0,
   "Pins.kt": 0,
   "PrefsKeys.kt": 0,
   "ProcessExpand.kt": 0,
-  "ProcessFold.kt": 2,
+  "ProcessFold.kt": 0,
   "ProtocolConst.kt": 0,
   "ProtocolGenerated.kt": 0,
-  "ProtocolPaths.kt": 4,
-  "QueueOps.kt": 5,
+  "ProtocolPaths.kt": 0,
+  "QueueOps.kt": 0,
   "ReadAnchor.kt": 0,
   "RunCollapse.kt": 0,
   "SecretStore.kt": 0,
@@ -84,27 +88,27 @@ const HARDCODE_BASELINE = {
   "SessionFiles.kt": 0,
   "SessionOrder.kt": 0,
   "SessionPageMerge.kt": 0,
-  "Settings.kt": 229,
-  "Share.kt": 2,
+  "Settings.kt": 0,
+  "Share.kt": 0,
   "Stats.kt": 0,
-  "StreamEnd.kt": 2,
+  "StreamEnd.kt": 0,
   "SubagentPanel.kt": 0,
   "SubagentRuns.kt": 0,
   "SubagentUi.kt": 0,
   "Theme.kt": 0,
   "TlsPin.kt": 0,
-  "TlsTrust.kt": 2,
-  "Tts.kt": 2,
-  "TurnActions.kt": 4,
-  "Tutorial.kt": 85,
+  "TlsTrust.kt": 0,
+  "Tts.kt": 0,
+  "TurnActions.kt": 0,
+  "Tutorial.kt": 0,
   "Type.kt": 0,
-  "Ui.kt": 298,
-  "Update.kt": 9,
-  "ViewModel.kt": 165,
+  "Ui.kt": 0,
+  "Update.kt": 0,
+  "ViewModel.kt": 0,
   "WorkspaceInactive.kt": 0,
   "WorkspacePaths.kt": 0,
-  "WorkspaceSort.kt": 4,
-  "WorkspaceTier.kt": 1,
+  "WorkspaceSort.kt": 0,
+  "WorkspaceTier.kt": 0,
 };
 
 /**
@@ -257,6 +261,21 @@ function checkHardcodes(counts, baseline) {
   return fails;
 }
 
+/**
+ * 严格清零门（G3 `I18NA1`）：硬编码计数必须为 0，且基线表自身也必须全 0
+ * （防止「把新中文记进基线」这种假绿；基线非 0 ⇒ 红）。
+ */
+function checkStrictZero(counts, baseline) {
+  const fails = [];
+  for (const [name, base] of Object.entries(baseline)) {
+    if (base !== 0) fails.push(`基线未归零: ${name} baseline=${base}`);
+  }
+  for (const [name, cur] of Object.entries(counts)) {
+    if (cur !== 0) fails.push(`硬编码 CJK 未清零: ${name} cur=${cur}`);
+  }
+  return fails;
+}
+
 function parseErrorCodes(src) {
   const codes = new Set();
   const m = /val ERROR_CODES: Set<String> = setOf\(([\s\S]*?)\)/.exec(src);
@@ -272,25 +291,29 @@ function readTables() {
   return { zh, en, codes };
 }
 
-function runAndroid() {
+function runAndroid(strictZero = false) {
   const { zh, en, codes } = readTables();
   const counts = scanHardcodes();
   const fails = [
     ...checkTables(zh, en, codes),
     ...checkHardcodes(counts, HARDCODE_BASELINE),
     ...checkAliasWhitelist(zh, en, CROSS_CLIENT_ALIAS_KEYS),
+    ...(strictZero ? checkStrictZero(counts, HARDCODE_BASELINE) : []),
   ];
   const errorKeys = [...zh.keys()].filter((k) => k.startsWith("error.") && !k.startsWith("error.client.")).length;
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   console.log(`i18n android: zh-CN keys=${zh.size} en keys=${en.size} error.<code> keys=${errorKeys} ERROR_CODES=${codes.size}`);
-  console.log(`i18n android: hardcoded CJK literals=${total} across ${Object.keys(counts).length} files (baseline ratchet)`);
+  console.log(`i18n android: hardcoded CJK literals=${total} across ${Object.keys(counts).length} files (baseline ratchet${strictZero ? " + strict-zero" : ""})`);
   console.log(`i18n android: cross-client alias whitelist=${CROSS_CLIENT_ALIAS_KEYS.length} (subagent.steer.*)`);
   if (fails.length) {
     for (const f of fails) console.error(`FAIL: ${f}`);
     console.error(`i18n android: ${fails.length} failure(s)`);
     process.exit(1);
   }
-  console.log("i18n android: PASS (keys equal, values non-empty, placeholders equal, error keys ⊆ ERROR_CODES, hardcodes ≤ baseline, alias whitelist present)");
+  console.log(
+    "i18n android: PASS (keys equal, values non-empty, placeholders equal, error keys ⊆ ERROR_CODES, hardcodes ≤ baseline" +
+      (strictZero ? ", strict-zero = 0" : "") + ", alias whitelist present)",
+  );
 }
 
 function runSelftest() {
@@ -310,6 +333,7 @@ function runSelftest() {
   expectPass("real tables", checkTables(zh, en, codes));
   expectPass("real hardcodes <= baseline", checkHardcodes(counts, HARDCODE_BASELINE));
   expectPass("real alias whitelist present", checkAliasWhitelist(zh, en, CROSS_CLIENT_ALIAS_KEYS));
+  expectPass("real strict-zero", checkStrictZero(counts, HARDCODE_BASELINE));
 
   // a) 删 EN 一个键 → 必红
   {
@@ -330,6 +354,11 @@ function runSelftest() {
     const file = "Ui.kt";
     badCounts[file] = (badCounts[file] ?? HARDCODE_BASELINE[file] ?? 0) + 1;
     expectFail("inject hardcoded CJK", checkHardcodes(badCounts, HARDCODE_BASELINE));
+    // 严格清零门：注入一条未清零计数 ⇒ 红（基线虽是 0 也不算过）
+    expectFail("inject hardcoded CJK (strict-zero)", checkStrictZero({ "Ui.kt": 1 }, HARDCODE_BASELINE));
+    // 基线自身回潮（把新中文记进基线）⇒ strict-zero 必红
+    expectFail("baseline regressed nonzero (strict-zero)", checkStrictZero({}, { ...HARDCODE_BASELINE, "Ui.kt": 1 }));
+    // 空样本不算 PASS：全 0 计数 + 全 0 基线才算过（已由 real strict-zero 好样本覆盖）
     // 附：真扫一段带硬编码的源码，确认扫描器数得到
     const injected = countCjkLiterals('val x = "新硬编码"\n');
     if (injected !== 1) failures.push(`扫描器未数到注入的 CJK 字面量（实测 ${injected}）`);
@@ -355,7 +384,7 @@ function runSelftest() {
     console.error(`i18n android selftest: ${failures.length} failure(s)`);
     process.exit(1);
   }
-  console.log("i18n android selftest: PASS (5 bad samples red, good samples green)");
+  console.log("i18n android selftest: PASS (7 bad samples red, good samples green)");
 }
 
 function main() {
@@ -369,7 +398,7 @@ function main() {
     runSelftest();
     return;
   }
-  runAndroid();
+  runAndroid(args.has("--strict-zero"));
 }
 
 main();

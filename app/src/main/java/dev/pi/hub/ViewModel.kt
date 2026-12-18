@@ -729,7 +729,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(
                     configured = hasHosts,
                     checking = false,
-                    warnBanner = if (hasHosts) "这台主机还没有访问令牌：去 设置 → 连接与配对 填入" else it.warnBanner,
+                    warnBanner = if (hasHosts) Strings.t("vm.warnNoToken") else it.warnBanner,
                     warnLevel = if (hasHosts) BannerLevel.WARN else it.warnLevel,
                 )
             }
@@ -793,7 +793,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (data.protocolVersion > ProtocolGenerated.VERSION) {
                     _state.update {
                         it.copy(
-                            warnBanner = "服务端协议版本 ${data.protocolVersion} 比本机（${ProtocolGenerated.VERSION}）新：升级 App 后再用新能力",
+                            warnBanner = Strings.t("vm.warnProtocolNewer", "server" to data.protocolVersion, "app" to ProtocolGenerated.VERSION),
                             warnLevel = BannerLevel.WARN,
                         )
                     }
@@ -813,7 +813,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         // 指纹不匹配是安全事件：silent（自动重连）也必须显形，否则用户只看到「一直连不上」。
                         error = authHint
                             ?: (err as? HubTlsPinException)?.message
-                            ?: if (silent) null else (err.message ?: "连接失败"),
+                            ?: if (silent) null else (err.message ?: Strings.t("vm.connectFailed")),
                         baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
                     )
                 }
@@ -1290,7 +1290,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadReachSuggestions() {
         if (_state.value.reachLoading) return
         if (!prefs.hasConfig()) {
-            _state.update { it.copy(reachSuggestions = null, reachError = "未配置服务器地址或令牌") }
+            _state.update { it.copy(reachSuggestions = null, reachError = Strings.t("vm.noServerConfig")) }
             return
         }
         _state.update { it.copy(reachLoading = true, reachError = null) }
@@ -1319,9 +1319,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }.onFailure { err ->
                 val msg = if (err is HubHttpException && err.code == 404) {
-                    "服务端不支持（需要 pi-hub ≥ 0.13.0，升级后重启 hub）"
+                    Strings.t("vm.reachUnsupported")
                 } else {
-                    err.message ?: "获取失败"
+                    err.message ?: Strings.t("vm.fetchFailed")
                 }
                 _state.update { it.copy(reachLoading = false, reachSuggestions = null, reachError = msg, reachNextStep = null) }
             }
@@ -1368,12 +1368,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (pairingJob?.isActive == true) return
         val digits = code.filter { it.isDigit() }.take(6)
         if (digits.length != 6) {
-            _state.update { it.copy(pairingState = PairingState.Error("配对码是 6 位数字，看电脑上显示的那一组")) }
+            _state.update { it.copy(pairingState = PairingState.Error(Strings.t("vm.pairCodeFormat"))) }
             return
         }
         val url = withDefaultPort(normalizeBaseUrl(baseUrl), prefs.defaultPort)
         if (url.isBlank()) {
-            _state.update { it.copy(pairingState = PairingState.Error("先填服务器地址")) }
+            _state.update { it.copy(pairingState = PairingState.Error(Strings.t("vm.fillServerFirst"))) }
             return
         }
         // 配对用的地址只留在局部变量里（§2.7 P0-5）：输错码时不能把生效地址改了却不重连。
@@ -1447,7 +1447,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     pairingState = PairingState.Idle,
-                    warnBanner = "主机已切换，配对结果未应用：在这台主机的配对卡里重新配对",
+                    warnBanner = Strings.t("vm.pairHostSwitched"),
                     warnLevel = BannerLevel.WARN,
                 )
             }
@@ -1527,17 +1527,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 Strings.t("error.invalid_name")
             else -> Strings.errorText(err.errorCode, err.message ?: Strings.t("error.client.pairingFailed"))
         }
-        is java.net.UnknownHostException -> "找不到这台电脑：检查地址和网络（同一 Wi-Fi / Tailscale）"
-        is java.net.ConnectException -> "连不上 pi-hub：确认电脑上 `pi-hub status` 显示在跑、地址里的端口对得上"
+        is java.net.UnknownHostException -> Strings.t("vm.connectUnknownHost")
+        is java.net.ConnectException -> Strings.t("vm.connectRefused")
         // 超时/链路中断：OkHttp 的原文（`failed to connect to /1.2.3.4 (port …) from … after 12000ms`）
         // 在手机上要占两行，也不告诉人下一步做什么——换成中文短句 + 当前地址。
         is java.net.SocketTimeoutException, is java.io.InterruptedIOException ->
-            "连不上 ${normalizeBaseUrl(url)}：请求超时（确认电脑上 `pi-hub status` 显示在跑、地址里的端口对得上）"
+            Strings.t("vm.connectTimeout", "url" to normalizeBaseUrl(url))
         // TLS 指纹不符（PLAN tls-pinning-r1 §2）：安全事件，原样透出，绝不进下面的「连不上」截断分支。
-        is HubTlsPinException -> err.message ?: "证书指纹不匹配"
+        is HubTlsPinException -> err.message ?: Strings.t("vm.tlsPinMismatch")
         is java.io.IOException ->
-            "连不上 ${normalizeBaseUrl(url)}：${err.message?.take(60) ?: "网络错误"}"
-        else -> err.message ?: "配对失败"
+            Strings.t("vm.connectDetail", "url" to normalizeBaseUrl(url), "detail" to (err.message?.take(60) ?: Strings.t("vm.networkError")))
+        else -> err.message ?: Strings.t("error.client.pairingFailed")
     }
 
     /**
@@ -1804,12 +1804,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (pairingJob?.isActive == true) return
         val digits = code.filter { it.isDigit() }.take(6)
         if (digits.length != 6) {
-            _state.update { it.copy(pairingState = PairingState.Error("配对码是 6 位数字，看电脑上显示的那一组")) }
+            _state.update { it.copy(pairingState = PairingState.Error(Strings.t("vm.pairCodeFormat"))) }
             return
         }
         val url = withDefaultPort(normalizeBaseUrl(prefs.hostAddressesOf(host.id).firstOrNull() ?: host.baseUrl), prefs.defaultPort)
         if (url.isBlank()) {
-            _state.update { it.copy(pairingState = PairingState.Error("这台主机还没有地址：先加一条地址")) }
+            _state.update { it.copy(pairingState = PairingState.Error(Strings.t("vm.noHostAddress"))) }
             return
         }
         val token = newDeviceToken()
@@ -1866,7 +1866,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     pairingState = PairingState.Idle,
-                    warnBanner = "主机已切换，配对结果未应用：在这台主机的配对卡里重新配对",
+                    warnBanner = Strings.t("vm.pairHostSwitched"),
                     warnLevel = BannerLevel.WARN,
                 )
             }
@@ -2015,7 +2015,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun runUpdateCheck() {
         if (_state.value.appInfo.checking) return
         if (!prefs.hasConfig()) {
-            _state.update { it.copy(appInfo = it.appInfo.copy(error = "未配置服务器地址或令牌")) }
+            _state.update { it.copy(appInfo = it.appInfo.copy(error = Strings.t("vm.noServerConfig"))) }
             return
         }
         _state.update { it.copy(appInfo = it.appInfo.copy(checking = true, error = null)) }
@@ -2035,7 +2035,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 prefs.lastUpdateCheck = now
                 _state.update {
                     it.copy(
-                        appInfo = it.appInfo.copy(checking = false, error = err.message ?: "检查失败", lastCheckMs = now),
+                        appInfo = it.appInfo.copy(checking = false, error = err.message ?: Strings.t("update.checkFailed"), lastCheckMs = now),
                     )
                 }
             }
@@ -2110,7 +2110,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 val same = it.adminForHost == hostId
                 it.copy(
-                    adminError = "未配置服务器地址或令牌",
+                    adminError = Strings.t("vm.noServerConfig"),
                     adminStatus = null,
                     adminForHost = hostId,
                     adminNotice = if (same) it.adminNotice else null,
@@ -2184,7 +2184,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _state.update {
                 it.copy(
-                    adminProgress = "正在请求重启…",
+                    adminProgress = Strings.t("vm.requestingRestart"),
                     adminNotice = null,
                     adminNoticeError = false,
                     adminError = null,
@@ -2234,7 +2234,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _state.update {
                 it.copy(
-                    adminProgress = "正在请求更新…",
+                    adminProgress = Strings.t("vm.requestingUpdate"),
                     adminNotice = null,
                     adminNoticeError = false,
                     adminError = null,
@@ -2303,7 +2303,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (prefs.hosts.none { it.id == hostId }) return
         if (hostId == _state.value.activeHostId && !prefs.hasConfig()) {
             _state.update {
-                it.copy(activeSettings = ActiveSettingsState(hostId = hostId, error = "未配置服务器地址或令牌"))
+                it.copy(activeSettings = ActiveSettingsState(hostId = hostId, error = Strings.t("vm.noServerConfig")))
             }
             return
         }
@@ -2359,7 +2359,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val max = cur.settings?.maxMaxLive ?: 1_000_000
         if (maxLive != null && (maxLive < min || maxLive > max)) {
             _state.update {
-                it.copy(activeSettings = it.activeSettings.copy(error = "上限需要在 $min–$max 之间"))
+                it.copy(activeSettings = it.activeSettings.copy(error = Strings.t("vm.maxLiveRange", "min" to min, "max" to max)))
             }
             return
         }
@@ -2375,7 +2375,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { state ->
                     state.copy(
                         activeSettings = state.activeSettings.copy(settings = saved, saving = false, error = null),
-                        warnBanner = "活跃上限已保存：生效 ${saved.effectiveValue ?: "-"}（来源 ${saved.effectiveSource ?: "未知"}）",
+                        warnBanner = Strings.t("vm.maxLiveSaved", "value" to (saved.effectiveValue ?: "-"), "source" to (saved.effectiveSource ?: Strings.t("common.unknown"))),
                         warnLevel = BannerLevel.INFO,
                     )
                 }
@@ -2399,7 +2399,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (prefs.hosts.none { it.id == hostId }) return
         if (id.isBlank()) return
         if (hostId == _state.value.activeHostId && !prefs.hasConfig()) {
-            warn("未配置服务器地址或令牌")
+            warn(Strings.t("vm.noServerConfig"))
             return
         }
         val epoch = hostEpoch
@@ -2411,7 +2411,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             result.onFailure { err ->
                 _state.update {
                     it.copy(
-                        warnBanner = (if (inactive) "回收槽位失败：" else "取消不活跃标记失败：") +
+                        warnBanner = (if (inactive) Strings.t("vm.reclaimFailedPrefix") else Strings.t("vm.unmarkInactiveFailedPrefix")) +
                             activeSettingsErrorText(err),
                         warnLevel = BannerLevel.ERROR,
                     )
@@ -2424,7 +2424,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             _state.update {
                 it.copy(
-                    warnBanner = if (inactive) "已回收槽位（标记不活跃）" else "已取消不活跃标记",
+                    warnBanner = if (inactive) Strings.t("vm.reclaimed") else Strings.t("vm.unmarkedInactive"),
                     warnLevel = BannerLevel.INFO,
                 )
             }
@@ -2687,7 +2687,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val prev = st.groupPages[path] ?: GroupPage()
                     st.copy(
                         groupPages = st.groupPages + (path to prev.copy(loading = false)),
-                        error = err?.message ?: "会话列表加载失败",
+                        error = err?.message ?: Strings.t("vm.sessionListLoadFailed"),
                     )
                 }
                 return@launch
@@ -2733,7 +2733,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(sessionsLoading = false) }
                     return
                 }
-                _state.update { it.copy(error = err.message ?: "会话列表加载失败") }
+                _state.update { it.copy(error = err.message ?: Strings.t("vm.sessionListLoadFailed")) }
                 return
             }
             // 翻页途中切了主机：整轮丢弃（P2-c），loading 归位（P2-a）。
@@ -2976,7 +2976,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (sessionRaw.isEmpty()) {
                     _state.update { it.copy(loadingHistory = false, historyTruncated = false, error = err.message) }
                 } else {
-                    warn("拉取最新内容失败，先显示本地缓存：${err.message ?: "未知错误"}")
+                    warn(Strings.t("vm.refreshFailedCache", "detail" to (err.message ?: Strings.t("error.client.unknown"))))
                 }
             }
             // 历史落地后再落 peek 结论（切走了就不落）。期间如果用户已经「发送即接管」过
@@ -3215,7 +3215,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     st.copy(
                         subagentView = st.subagentView
                             ?.takeIf { it.childSessionId == childId }
-                            ?.copy(loading = false, error = err.message ?: "未知错误")
+                            ?.copy(loading = false, error = err.message ?: Strings.t("error.client.unknown"))
                             ?: st.subagentView,
                     )
                 }
@@ -3318,7 +3318,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             saveCache(id, page.raw, page.hasMore, page.total)
         }.onFailure { err ->
             _state.update { it.copy(loadingMoreHistory = false) }
-            warn("加载更早的消息失败：${err.message ?: "未知错误"}")
+            warn(Strings.t("vm.loadEarlierFailed", "detail" to (err.message ?: Strings.t("error.client.unknown"))))
         }
     }
 
@@ -3451,7 +3451,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val page = result.getOrNull()
             if (page == null) {
                 _state.update { it.copy(loadingOldest = false) }
-                warn("回到最早失败：${result.exceptionOrNull()?.message ?: "未知错误"}")
+                warn(Strings.t("vm.jumpOldestFailed", "detail" to (result.exceptionOrNull()?.message ?: Strings.t("error.client.unknown"))))
                 return@launch
             }
             val total = maxOf(page.total, page.raw.size)
@@ -3546,9 +3546,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 读原始条目失败的提示：游标失效**只归零重拉一次**（重拉仍失败才到这里）；404 = 会话被删。 */
     private fun entriesErrorText(err: Throwable): String = when {
-        isStaleCursor(err) -> "这段历史又变了（游标连续失效两次），重开这个视图即可"
-        (err as? HubHttpException)?.code == 404 -> "会话已不存在（可能刚被删除）"
-        else -> "拉取原始条目失败：${err.message ?: "未知错误"}"
+        isStaleCursor(err) -> Strings.t("vm.staleCursor")
+        (err as? HubHttpException)?.code == 404 -> Strings.t("vm.sessionGone")
+        else -> Strings.t("vm.fetchRawFailed", "detail" to (err.message ?: Strings.t("error.client.unknown")))
     }
 
     /* --------------------------- 会话本地缓存 --------------------------- */
@@ -3588,7 +3588,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             if (!enabled) {
                 val n = withContext(Dispatchers.IO) { runCatching { historyCache.clear(0) }.getOrDefault(0) }
-                _state.update { it.copy(uiNotice = if (n > 0) "已关闭本地缓存并清空 $n 个会话" else "已关闭本地缓存") }
+                _state.update { it.copy(uiNotice = if (n > 0) Strings.t("vm.cacheClosedCleared", "n" to n) else Strings.t("vm.cacheClosed")) }
             }
             refreshCacheStats()
         }
@@ -3605,7 +3605,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearCacheNow() {
         viewModelScope.launch {
             val n = withContext(Dispatchers.IO) { runCatching { historyCache.clear(0) }.getOrDefault(0) }
-            _state.update { it.copy(uiNotice = if (n > 0) "已清理 $n 个会话的本地缓存" else "本地缓存已经是空的") }
+            _state.update { it.copy(uiNotice = if (n > 0) Strings.t("vm.cacheCleared", "n" to n) else Strings.t("vm.cacheEmpty")) }
             refreshCacheStats()
         }
     }
@@ -3718,7 +3718,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     throw e
                 } catch (e: Exception) {
                     val code = (e as? HubHttpException)?.code
-                    android.util.Log.w("pi-hub-sse", "global events 断开 code=$code: ${e.message}")
+                    android.util.Log.w("pi-hub-sse", Strings.t("vm.log.globalEventsDisconnected", "code" to code, "detail" to (e.message ?: "")))
                     // 旧服务端没有全局端点（404）⇒ 静默停订（per-session SSE 照旧），不报错。
                     if (shouldGiveUp(code)) break
                 }
@@ -3804,7 +3804,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 since = nextSeq
                                 android.util.Log.w(
                                     "pi-hub-sse",
-                                    "epoch 变更 ⇒ 游标归零 epoch=$liveEpoch since=$since",
+                                    Strings.t("vm.log.epochReset", "epoch" to liveEpoch, "since" to since),
                                 )
                             }
                             sseReady.complete(Unit)
@@ -3826,7 +3826,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             since = latestSeq
                             android.util.Log.w(
                                 "pi-hub-sse",
-                                "gap 已滑出回放窗口 since=${gap.optLong("since", -1L)}" +
+                                Strings.t("vm.log.gapOutOfWindow", "since" to gap.optLong("since", -1L), "oldest" to gap.optLong("oldestSeq", -1L), "latest" to latestSeq) +
                                     " oldest=${gap.optLong("oldestSeq", -1L)} latest=$latestSeq",
                             )
                             // 全量重拉该会话历史（复用 reloadAllHistory 的 `/history?limit=0`，不新增端点）。
@@ -3844,7 +3844,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // r12 U-2：静默吞异常曾让「SSE 早被掐断」完全查不出来（长工具/插队窗口丢整段
                     // 增量，界面上只表现为「我发的话没出现」）。这里一律落一条警告，退避重连。
                     val code = (e as? HubHttpException)?.code
-                    android.util.Log.w("pi-hub-sse", "events 断开 code=$code since=$since: ${e.message}")
+                    android.util.Log.w("pi-hub-sse", Strings.t("vm.log.eventsDisconnected", "code" to code, "since" to since, "detail" to (e.message ?: "")))
                     // 只有「凭据/会话真没了」才停订；409 锁冲突之类最多是暂时的，退避重连。
                     // （旧口径把整个 400..499 都 break ⇒ 一次 409 就永久停订，此后不再有任何增量。）
                     if (shouldGiveUp(code)) {
@@ -3886,7 +3886,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 退避：2s → 4s → 8s → 封顶 10s（base × 2^(n-1)，契约 C-CONN §5）；连续 20 次仍连不上就报一次错收口。
                 if (fails >= SSE_MAX_FAILS) {
                     _state.update {
-                        it.copy(error = "事件流连续 ${fails} 次连不上，已暂停重连（切走再回来会重试）")
+                        it.copy(error = Strings.t("vm.eventStreamPaused", "n" to fails))
                     }
                     break
                 }
@@ -4301,7 +4301,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val atts = st0.pendingAttachments()
         val typed = text.trim()
         if (typed.isEmpty() && atts.isEmpty()) return
-        val body = typed.ifEmpty { if (atts.any { it.isImage }) "请看这些图片。" else "请查看附件。" }
+        val body = typed.ifEmpty { if (atts.any { it.isImage }) Strings.t("vm.defaultImagePrompt") else Strings.t("vm.defaultAttachmentPrompt") }
         stopSpeaking()
         // pi 内置斜杠命令（native-slash-r1 §1.3）：在「乐观气泡 / 建会话 / 排队」之前分流，
         // 因为命令不是发给模型的用户消息。带附件时不当命令；命令表没拉到时 parse 返回 null，行为不回归。
@@ -4318,13 +4318,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val id = st0.currentId
             if (id != null) enqueuePrompt(id, body, atts)
             // 会话还在建的瞬间（streaming 但 id 未定）没法排队：把文字塞回输入框，别默默吞掉。
-            else _state.update { it.copy(draftRestore = text, error = "会话还在建立，请稍候再发") }
+            else _state.update { it.copy(draftRestore = text, error = Strings.t("vm.sessionNotReady")) }
             return
         }
         // 新会话必须有工作目录：不再静默回退到个人默认路径，空就给明确提示。
         // 目录归每台主机（PLAN decouple-r3 G9）：提示指向主机详情与抽屉工作区，不再指向「设置里的默认工作目录」。
         if (st0.currentId == null && st0.activeCwd.ifBlank { prefs.cwd }.isBlank()) {
-            _state.update { it.copy(error = "还没有工作目录：先在「设置 → 连接与配对 → 主机详情」里给这台主机填一个，或从抽屉选一个工作区") }
+            _state.update { it.copy(error = Strings.t("vm.noWorkdir")) }
             return
         }
         // 附件元数据留在客户端（mobile-r13 #3）：乐观气泡直接带上去，气泡里画缩略图/chip，
@@ -4342,7 +4342,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 messages = it.messages + optimistic,
-                streaming = true, statusText = "正在连接…", error = null,
+                streaming = true, statusText = Strings.t("vm.statusConnecting"), error = null,
             ).setPendingAttachments(emptyList())
         }
         viewModelScope.launch {
@@ -4389,7 +4389,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update {
                         it.copy(
                             streaming = false, statusText = null,
-                            error = "发送超时（${PROMPT_TIMEOUT_MS / 60_000} 分钟无响应），请检查服务端",
+                            error = Strings.t("vm.sendTimeout", "min" to (PROMPT_TIMEOUT_MS / 60_000)),
                         )
                     }
                     return@launch
@@ -4400,7 +4400,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (thinkingFailed && level.isNotBlank()) {
                     withContext(Dispatchers.IO) { runCatching { apiNow.setThinking(id, level) } }
                 }
-                _state.update { it.copy(statusText = "思考中…", serverOk = true) }
+                _state.update { it.copy(statusText = Strings.t("vm.statusThinking"), serverOk = true) }
                 // C2（session-order-r1 §1.2）：自己发的消息被服务端接受 ⇒ 本会话必须立刻上浮。
                 noteSessionActivity(id)
                 refreshSessions()
@@ -4410,7 +4410,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         streaming = false, statusText = null,
-                        messages = it.messages + ChatMessage(nextKey.incrementAndGet(), "error", e.message ?: "发送失败"),
+                        messages = it.messages + ChatMessage(nextKey.incrementAndGet(), "error", e.message ?: Strings.t("vm.sendFailed")),
                     )
                 }
             }
@@ -4424,7 +4424,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun runNativeSlash(parsed: NativeSlash, text: String) {
         val cmd = parsed.cmd
         if (!cmd.supported) {
-            _state.update { it.copy(error = cmd.hint ?: "/${cmd.name} 不能在手机上执行") }
+            _state.update { it.copy(error = cmd.hint ?: Strings.t("vm.slashNotOnPhone", "cmd" to cmd.name)) }
             return
         }
         if (cmd.name == "help") {
@@ -4433,7 +4433,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val id = _state.value.currentId
         if (id == null) {
-            _state.update { it.copy(error = "先新建会话再执行 /${cmd.name}") }
+            _state.update { it.copy(error = Strings.t("vm.slashNeedSession", "cmd" to cmd.name)) }
             return
         }
         _state.update { it.copy(error = null) }
@@ -4445,7 +4445,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .onFailure { err ->
                     // 400 的 errorCode/hint 是契约：hint 优于 message（中文说明）
                     val msg = if (err is HubHttpException) err.hint ?: err.message else err.message
-                    _state.update { it.copy(error = "/${cmd.name} 失败：$msg") }
+                    _state.update { it.copy(error = Strings.t("vm.slashFailed", "cmd" to cmd.name, "detail" to msg)) }
                 }
         }
     }
@@ -4454,13 +4454,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun applyNativeResult(id: String, result: NativeCommandResult) {
         result.text?.let { copied ->
             copyToClipboard(copied)
-            _state.update { it.copy(uiNotice = result.message ?: "已复制最后一条回答") }
+            _state.update { it.copy(uiNotice = result.message ?: Strings.t("vm.copiedLastReply")) }
             return
         }
         result.session?.let { created ->
             openSession(created)
             refreshSessions(force = true, quiet = true)
-            _state.update { it.copy(uiNotice = result.message ?: "已新建会话") }
+            _state.update { it.copy(uiNotice = result.message ?: Strings.t("vm.newSessionCreated")) }
             return
         }
         if (!result.path.isNullOrBlank()) {
@@ -4507,13 +4507,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             "session" -> refreshStats(id)
         }
-        _state.update { it.copy(uiNotice = result.message ?: "/${result.command} 已执行") }
+        _state.update { it.copy(uiNotice = result.message ?: Strings.t("vm.commandExecuted", "cmd" to result.command)) }
     }
 
     /** `/export`：服务端已落盘，这里只走现有流式下载（大 HTML 不整块进内存）。 */
     private suspend fun downloadExportedFile(remotePath: String) {
         val name = remotePath.substringAfterLast('/').ifBlank { "session.html" }
-        _state.update { it.copy(exporting = true, statusText = "正在下载导出…") }
+        _state.update { it.copy(exporting = true, statusText = Strings.t("vm.statusDownloadingExport")) }
         val outcome = withContext(Dispatchers.IO) {
             runCatching {
                 val apiNow = ensureApi()
@@ -4526,12 +4526,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     shareFile = file.absolutePath,
-                    warnBanner = "已导出 ${file.name}（点「分享」可发送给其他应用）",
+                    warnBanner = Strings.t("vm.exported", "name" to file.name),
                     warnLevel = BannerLevel.INFO,
                 )
             }
         }.onFailure { err ->
-            _state.update { it.copy(warnBanner = "导出文件下载失败：${err.message}", warnLevel = BannerLevel.ERROR) }
+            _state.update { it.copy(warnBanner = Strings.t("vm.exportDownloadFailed", "detail" to err.message), warnLevel = BannerLevel.ERROR) }
         }
     }
 
@@ -4557,7 +4557,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onStatus: (String) -> Unit,
     ): ComposedPrompt {
         if (atts.isEmpty()) return ComposedPrompt(body, emptyList())
-        onStatus("上传附件…")
+        onStatus(Strings.t("vm.statusUploading"))
         val imageAtts = atts.filter { it.isImage }
         val failures = ArrayList<String>()
         val images = withContext(Dispatchers.IO) {
@@ -4571,7 +4571,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (imageAtts.isNotEmpty() && images.isEmpty()) {
-            throw IllegalStateException("图片读取失败（${failures.joinToString("; ")}）")
+            throw IllegalStateException(Strings.t("vm.imageReadFailed", "detail" to failures.joinToString("; ")))
         }
         val docs = atts.filterNot { it.isImage }
         val paths = withContext(Dispatchers.IO) {
@@ -4586,7 +4586,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         var promptText = body
         if (paths.isNotEmpty()) {
-            promptText += paths.joinToString("") { "\n\n[附件] $it" }
+            promptText += paths.joinToString("") { ("\n\n" + Strings.t("protocol.attachmentPrefix") + " $it") }
         }
         return ComposedPrompt(promptText, images, paths)
     }
@@ -4686,7 +4686,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update {
                         it.copy(
                             draftRestore = body,
-                            error = "发送超时（${PROMPT_TIMEOUT_MS / 60_000} 分钟无响应），请检查服务端",
+                            error = Strings.t("vm.sendTimeout", "min" to (PROMPT_TIMEOUT_MS / 60_000)),
                         )
                     }
                     restorePendingAttachments(atts)
@@ -4700,7 +4700,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _state.update {
                     it.copy(
-                        uiNotice = if (sendMode == STREAMING_SEND_FOLLOW_UP) "已排队，等这一轮说完再发" else "已插队，本轮立即生效",
+                        uiNotice = if (sendMode == STREAMING_SEND_FOLLOW_UP) Strings.t("vm.queuedNotice") else Strings.t("vm.steeredNotice"),
                         serverOk = true,
                     )
                 }
@@ -4709,7 +4709,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 // 只上错误横幅 + 回填文字：往正在流的列表里插 error 气泡会打断当前回合的呈现，
                 // 但用户刚打的字/附件也不能吞（F9 复核补强）。
-                _state.update { it.copy(draftRestore = body, error = e.message ?: "执行中发送失败") }
+                _state.update { it.copy(draftRestore = body, error = e.message ?: Strings.t("vm.sendWhileRunningFailed")) }
                 restorePendingAttachments(atts)
             }
         }
@@ -4742,7 +4742,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed.ifEmpty { listOfNotNull(fallback) })
                 _state.update { it.copy(queueSteering = q.steering, queueFollowUp = q.followUp) }
             }.onFailure { e ->
-                _state.update { it.copy(uiNotice = "撤回排队消息失败：${e.message ?: "未知错误"}") }
+                _state.update { it.copy(uiNotice = Strings.t("vm.queueRecallFailed", "detail" to (e.message ?: Strings.t("error.client.unknown")))) }
             }
         }
     }
@@ -4772,11 +4772,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         queueSteering = q.steering,
                         queueFollowUp = q.followUp,
                         draftRestore = plan.text,
-                        uiNotice = "已取回 ${plan.count} 条排队消息",
+                        uiNotice = Strings.t("vm.queueRecalled", "n" to plan.count),
                     )
                 }
             }.onFailure { e ->
-                _state.update { it.copy(uiNotice = "编辑排队消息失败：${e.message ?: "未知错误"}") }
+                _state.update { it.copy(uiNotice = Strings.t("vm.queueEditFailed", "detail" to (e.message ?: Strings.t("error.client.unknown")))) }
             }
         }
     }
@@ -4798,7 +4798,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val draft = draftOf(draftKey())
                 val plan = dequeuePlan(q.steering, q.followUp, draft, records)
                 if (plan.count == 0) {
-                    _state.update { it.copy(uiNotice = "没有可撤回的排队消息") }
+                    _state.update { it.copy(uiNotice = Strings.t("vm.queueNothingToRecall")) }
                     return@onSuccess
                 }
                 queuedAttachments = dropQueuedAttachments(queuedAttachments, id, records.map { it.text })
@@ -4808,11 +4808,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         queueSteering = emptyList(),
                         queueFollowUp = emptyList(),
                         draftRestore = plan.text,
-                        uiNotice = "已取回 ${plan.count} 条排队消息",
+                        uiNotice = Strings.t("vm.queueRecalled", "n" to plan.count),
                     )
                 }
             }.onFailure { e ->
-                _state.update { it.copy(uiNotice = "撤回排队消息失败：${e.message ?: "未知错误"}") }
+                _state.update { it.copy(uiNotice = Strings.t("vm.queueRecallFailed", "detail" to (e.message ?: Strings.t("error.client.unknown")))) }
             }
         }
     }
@@ -4912,7 +4912,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else if (err is HubHttpException && err.code == 409) {
                 Strings.t("error.unknown_ui_request")
             } else {
-                "回答失败：${err.message}"
+                Strings.t("vm.answerFailed", "detail" to err.message)
             }
             _state.update { it.copy(uiNotice = msg) }
         }
@@ -4933,7 +4933,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val req = UiRequest(
             uiId = uiId,
             method = e.optString("method").ifBlank { "confirm" },
-            title = e.stringOrNull("title") ?: "扩展请求",
+            title = e.stringOrNull("title") ?: Strings.t("vm.extensionRequest"),
             message = e.stringOrNull("message"),
             options = options,
             placeholder = e.stringOrNull("placeholder"),
@@ -4953,7 +4953,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (e.stringOrNull("method")) {
             "notify" -> {
                 val text = listOfNotNull(e.stringOrNull("title"), e.stringOrNull("message"))
-                    .joinToString("：").ifBlank { "扩展通知" }
+                    .joinToString("：").ifBlank { Strings.t("vm.extensionNotice") }
                 val level = e.stringOrNull("level") ?: e.stringOrNull("notifyType")
                 _state.update { it.copy(warnBanner = text, warnLevel = bannerLevel(level)) }
             }
@@ -5008,7 +5008,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun exportSession(id: String, share: Boolean = true) {
         if (_state.value.exporting) return
-        _state.update { it.copy(exporting = true, statusText = "正在导出…", warnBanner = null) }
+        _state.update { it.copy(exporting = true, statusText = Strings.t("vm.statusExporting"), warnBanner = null) }
         viewModelScope.launch {
             val result = withTimeoutOrNull(EXPORT_TIMEOUT_MS) {
                 withContext(Dispatchers.IO) {
@@ -5026,7 +5026,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (result == null) {
                 _state.update {
                     it.copy(
-                        warnBanner = "导出超时（${EXPORT_TIMEOUT_MS / 1000} s 无响应），请重试",
+                        warnBanner = Strings.t("vm.exportTimeout", "sec" to (EXPORT_TIMEOUT_MS / 1000)),
                         warnLevel = BannerLevel.WARN,
                     )
                 }
@@ -5038,7 +5038,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     _state.update {
                         it.copy(
-                            warnBanner = "已导出 ${file.name}（点「分享」可发送给其他应用）",
+                            warnBanner = Strings.t("vm.exported", "name" to file.name),
                             warnLevel = BannerLevel.INFO,
                         )
                     }
@@ -5248,7 +5248,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { st ->
                     st.copy(
                         downloadJob = st.downloadJob?.copy(savedUri = uri.toString(), needsSaf = false),
-                        warnBanner = "已保存到下载：${job.name}",
+                        warnBanner = Strings.t("vm.savedToDownloads", "name" to job.name),
                         warnLevel = BannerLevel.INFO,
                     )
                 }
@@ -5257,10 +5257,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         downloadJob = it.downloadJob?.copy(
                             state = DownloadState.FAILED,
-                            error = "保存到下载失败：${err.message}",
+                            error = Strings.t("vm.saveDownloadFailed", "detail" to err.message),
                             needsSaf = false,
                         ),
-                        warnBanner = "保存到下载失败：${err.message}",
+                        warnBanner = Strings.t("vm.saveDownloadFailed", "detail" to err.message),
                         warnLevel = BannerLevel.WARN,
                     )
                 }
@@ -5280,7 +5280,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         downloadJob = it.downloadJob?.copy(savedUri = uri.toString(), needsSaf = false),
-                        warnBanner = "已保存到下载：${job.name}",
+                        warnBanner = Strings.t("vm.savedToDownloads", "name" to job.name),
                         warnLevel = BannerLevel.INFO,
                     )
                 }
@@ -5289,7 +5289,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         downloadJob = it.downloadJob?.copy(
                             state = DownloadState.FAILED,
-                            error = "写入所选位置失败：${err.message}",
+                            error = Strings.t("vm.saveUriFailed", "detail" to err.message),
                             needsSaf = false,
                         ),
                     )
@@ -5347,7 +5347,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     fileListLoading = false,
-                    fileListError = "还没有会话：先打开一个会话，再浏览它的文件",
+                    fileListError = Strings.t("vm.fileBrowserNoSession"),
                 )
             }
             return
@@ -5373,15 +5373,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 浏览失败文案：老服务端（无此路由）必须说清是版本问题，不能只说「加载失败」。 */
     private fun fileListErrorMessage(err: Throwable): String = when {
-        err is HubHttpException && err.code == 404 -> "服务端 < 0.13.1，不支持文件浏览"
+        err is HubHttpException && err.code == 404 -> Strings.t("vm.fileBrowserUnsupported")
         err is HubHttpException && err.errorCode == "session_files_disabled" ->
             Strings.t("error.client.browseSessionFilesDisabled")
         err is HubHttpException && err.errorCode == "path_not_allowed" ->
             Strings.t("error.client.browsePathNotAllowed")
         err is HubHttpException && err.errorCode == "invalid_dir" -> Strings.t("error.invalid_dir")
-        err is HubHttpException && err.code == 400 -> "这个会话还没有工作目录"
-        err is java.net.SocketTimeoutException -> "读取目录超时，请重试"
-        else -> "读取目录失败：${err.message}"
+        err is HubHttpException && err.code == 400 -> Strings.t("vm.fileBrowserNoCwd")
+        err is java.net.SocketTimeoutException -> Strings.t("vm.fileBrowserTimeout")
+        else -> Strings.t("vm.fileBrowserFailed", "detail" to err.message)
     }
 
     /**
@@ -5395,11 +5395,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             res.onSuccess {
                 _state.update { it.dropAttachmentsOfSessions(listOf(id)) }
                 if (_state.value.currentId == id) newChat()
-                _state.update { it.copy(warnBanner = "已删除会话", warnLevel = BannerLevel.INFO) }
+                _state.update { it.copy(warnBanner = Strings.t("vm.sessionDeleted"), warnLevel = BannerLevel.INFO) }
                 refreshSessions(force = true)
             }.onFailure { err ->
                 _state.update {
-                    it.copy(warnBanner = "删除失败：${err.message}", warnLevel = BannerLevel.ERROR)
+                    it.copy(warnBanner = Strings.t("vm.deleteFailed", "detail" to err.message), warnLevel = BannerLevel.ERROR)
                 }
             }
         }
@@ -5417,14 +5417,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             res.onSuccess {
                 _state.update {
                     it.copy(
-                        warnBanner = "已重命名为「$trimmed」",
+                        warnBanner = Strings.t("vm.renamed", "name" to trimmed),
                         warnLevel = BannerLevel.INFO,
                         currentTitle = if (it.currentId == id) trimmed else it.currentTitle,
                     )
                 }
                 refreshSessions(force = true)
             }.onFailure { err ->
-                _state.update { it.copy(warnBanner = "重命名失败：${err.message}", warnLevel = BannerLevel.ERROR) }
+                _state.update { it.copy(warnBanner = Strings.t("vm.renameFailed", "detail" to err.message), warnLevel = BannerLevel.ERROR) }
             }
         }
     }
@@ -5434,9 +5434,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val res = withContext(Dispatchers.IO) { runCatching { ensureApi().compact(id) } }
             res.onSuccess {
                 // 真正的「压缩上下文…」进度由 SSE status / compaction_end 帧驱动（applyEvent）。
-                _state.update { it.copy(warnBanner = "已请求压缩上下文", warnLevel = BannerLevel.INFO) }
+                _state.update { it.copy(warnBanner = Strings.t("vm.compactRequested"), warnLevel = BannerLevel.INFO) }
             }.onFailure { err ->
-                _state.update { it.copy(warnBanner = "压缩失败：${err.message}", warnLevel = BannerLevel.ERROR) }
+                _state.update { it.copy(warnBanner = Strings.t("vm.compactFailed", "detail" to err.message), warnLevel = BannerLevel.ERROR) }
             }
         }
     }
@@ -5444,20 +5444,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 会话长按菜单的「复制为新分支」＝ clone 当前分支（与网页「复制为新分支」同义）。 */
     fun forkSession(id: String) {
         if (_state.value.streaming) return
-        _state.update { it.copy(statusText = "正在复制为新分支…", warnBanner = null) }
+        _state.update { it.copy(statusText = Strings.t("vm.forkingBranch"), warnBanner = null) }
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().fork(id, null, null, clone = true) }
             }
             res.onSuccess { session ->
                 if (session == null) {
-                    _state.update { it.copy(statusText = null, warnBanner = "分叉被取消", warnLevel = BannerLevel.WARN) }
+                    _state.update { it.copy(statusText = null, warnBanner = Strings.t("vm.forkCancelled"), warnLevel = BannerLevel.WARN) }
                 } else {
                     openSession(session)
                 }
             }.onFailure { err ->
                 _state.update {
-                    it.copy(statusText = null, warnBanner = "分叉失败：${err.message}", warnLevel = BannerLevel.ERROR)
+                    it.copy(statusText = null, warnBanner = Strings.t("vm.forkFailed", "detail" to err.message), warnLevel = BannerLevel.ERROR)
                 }
             }
         }
@@ -5761,7 +5761,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             ProtocolConst.EVENT_ERROR -> {
-                val msg = e.optString("message").ifBlank { "发生错误" }
+                val msg = e.optString("message").ifBlank { Strings.t("vm.extensionError") }
                 _state.update {
                     it.copy(
                         streaming = false, statusText = null,
@@ -5821,15 +5821,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ProtocolConst.EVENT_STATUS -> {
                 val status = e.optString("status")
                 val label = when (status) {
-                    "running" -> "正在回答…"
-                    "thinking" -> "思考中…"
-                    "compacting" -> "压缩上下文…"
+                    "running" -> Strings.t("vm.statusAnswering")
+                    "thinking" -> Strings.t("vm.statusThinking")
+                    "compacting" -> Strings.t("vm.statusCompacting")
                     else -> null
                 }
                 _state.update { it.copy(statusText = label) }
             }
 
-            ProtocolConst.EVENT_RETRY -> _state.update { it.copy(statusText = "重试中…") }
+            ProtocolConst.EVENT_RETRY -> _state.update { it.copy(statusText = Strings.t("vm.statusRetrying")) }
             ProtocolConst.EVENT_RETRY_END -> _state.update { it.copy(statusText = null) }
             ProtocolConst.EVENT_COMPACTION_END -> _state.update { it.copy(statusText = null) }
 
@@ -5840,8 +5840,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val maxAttempts = if (e.isNull("maxAttempts")) 0 else e.optInt("maxAttempts", 0)
                 val label = when {
                     phase == "finished" -> null
-                    attempt > 0 && maxAttempts > 0 -> "正在压缩（重试 $attempt/$maxAttempts）"
-                    else -> "正在压缩…"
+                    attempt > 0 && maxAttempts > 0 -> Strings.t("vm.compactingRetry", "attempt" to attempt, "max" to maxAttempts)
+                    else -> Strings.t("vm.statusCompactingNow")
                 }
                 _state.update { it.copy(statusText = label) }
             }
@@ -5849,8 +5849,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 扩展报错不阻断对话：橙色 banner，可手动关掉
             ProtocolConst.EVENT_EXTENSION_ERROR -> {
                 // 服务端对缺失字段发 JSON null，optString 会给出字面量 "null"，这里滤掉
-                val ext = e.stringOrNull("extensionPath")?.substringAfterLast('/') ?: "扩展"
-                val err = e.stringOrNull("error") ?: "未知错误"
+                val ext = e.stringOrNull("extensionPath")?.substringAfterLast('/') ?: Strings.t("vm.extensionFallback")
+                val err = e.stringOrNull("error") ?: Strings.t("error.client.unknown")
                 val event = e.stringOrNull("event")
                 val detail = if (event == null) err else "$event: $err"
                 _state.update { it.copy(warnBanner = "$ext — $detail", warnLevel = BannerLevel.WARN) }
@@ -6150,14 +6150,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
         }
-        _state.update { it.copy(statusText = "正在分叉…", error = null) }
+        _state.update { it.copy(statusText = Strings.t("vm.forking"), error = null) }
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().fork(id, forkEntryId, forkUserIndex, clone = anchor is ForkAnchor.Clone) }
             }
             res.onSuccess { session ->
                 if (session == null) {
-                    _state.update { it.copy(statusText = null, error = "分叉被取消") }
+                    _state.update { it.copy(statusText = null, error = Strings.t("vm.forkCancelled")) }
                 } else {
                     openSession(session)
                 }
@@ -6222,7 +6222,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val epoch = hostEpoch
         val targetEntryId = entryId?.trim().orEmpty()
-        _state.update { it.copy(editingMessageKey = null, statusText = "正在回到这条消息…", warnBanner = null) }
+        _state.update { it.copy(editingMessageKey = null, statusText = Strings.t("vm.rewinding"), warnBanner = null) }
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
@@ -6239,14 +6239,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     err is HubHttpException && err.code == 404 -> EDIT_RESEND_NO_ENTRY_HINT
                     err is HubHttpException -> err.hint ?: err.message
                     !err?.message.isNullOrBlank() -> err.message!!
-                    else -> "服务端没有响应（取消或超时）"
+                    else -> Strings.t("vm.editNoResponse")
                 }
                 setDraft(draftKeyBefore, typed)
                 restorePendingAttachments(editPending)
                 _state.update {
                     it.copy(
                         statusText = null,
-                        error = "编辑发送失败：$reason（文本已放回输入框）",
+                        error = Strings.t("vm.editSendFailed", "reason" to reason),
                     )
                 }
                 return@launch
@@ -6307,7 +6307,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val dir = resolveHomePath(typedDir, st0.home).trim()
             .ifEmpty { st0.home ?: st0.activeCwd.ifBlank { st0.cwd } }
         if (dir.isEmpty()) {
-            _state.update { it.copy(pathListing = PathListing(error = "不知道主机 home，无从列目录")) }
+            _state.update { it.copy(pathListing = PathListing(error = Strings.t("vm.unknownHome"))) }
             return
         }
         val seq = ++pathListingSeq
@@ -6342,11 +6342,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 404/403/401/超时都退化为本地候选，但把真实原因写出来（不冒充「老服务端」）。
                 val code = (err as? HubHttpException)?.code
                 val reason = when {
-                    code == 404 -> "目录不存在"
-                    code == 403 -> "主机拒绝访问该目录"
-                    code == 401 -> "未登录主机（令牌无效）"
-                    err is java.io.IOException -> "主机目录联想超时/断网"
-                    else -> "主机目录联想失败"
+                    code == 404 -> Strings.t("vm.dirSuggest.notFound")
+                    code == 403 -> Strings.t("vm.dirSuggest.forbidden")
+                    code == 401 -> Strings.t("vm.dirSuggest.unauthorized")
+                    err is java.io.IOException -> Strings.t("vm.dirSuggest.timeout")
+                    else -> Strings.t("vm.dirSuggest.failed")
                 }
                 _state.update { it.copy(pathListing = PathListing(dir = dir, loading = false, error = reason)) }
             }
@@ -6498,7 +6498,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     pendingModel = alias,
-                    warnBanner = "已选 $alias，开新会话时生效",
+                    warnBanner = Strings.t("vm.modelSelected", "alias" to alias),
                     warnLevel = BannerLevel.INFO,
                 )
             }
@@ -6514,14 +6514,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         sessionModel = switched,
                         pendingModel = "",
-                        warnBanner = "模型已切到 $switched",
+                        warnBanner = Strings.t("vm.modelSwitched", "model" to switched),
                         warnLevel = BannerLevel.INFO,
                     )
                 }
                 refreshThinking(id)
                 refreshSessions(force = true)
             }.onFailure { err ->
-                _state.update { it.copy(warnBanner = "切换失败：${err.message}", warnLevel = BannerLevel.ERROR) }
+                _state.update { it.copy(warnBanner = Strings.t("vm.switchFailed", "detail" to err.message), warnLevel = BannerLevel.ERROR) }
             }
         }
     }
@@ -6530,7 +6530,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshExtensions() {
         if (!prefs.hasConfig()) {
             // 没有连接参数就不发请求：不静默返回，否则弹层会停在上一次的旧列表上（A4 P0-3）。
-            _state.update { it.copy(plugins = null, pluginsError = "未配置服务器地址或令牌") }
+            _state.update { it.copy(plugins = null, pluginsError = Strings.t("vm.noServerConfig")) }
             return
         }
         // 每次打开先清空上上次的结果：失败时不能接着显示旧列表（错误优先于旧数据）。
@@ -6548,7 +6548,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }.onFailure { err ->
-                _state.update { it.copy(pluginsError = err.message ?: "插件列表加载失败") }
+                _state.update { it.copy(pluginsError = err.message ?: Strings.t("vm.pluginsLoadFailed")) }
             }
         }
     }
@@ -6561,11 +6561,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { ensureApi().checkWorkspace(path) }.getOrNull()
             }
             if (obj == null) {
-                _state.update { it.copy(error = "无法校验目录") }
+                _state.update { it.copy(error = Strings.t("vm.cannotValidateDir")) }
                 return@launch
             }
             if (!obj.optBoolean("exists") || !obj.optBoolean("isDir")) {
-                _state.update { it.copy(error = "目录不存在：${obj.optString("path")}") }
+                _state.update { it.copy(error = Strings.t("vm.dirNotFound", "path" to obj.optString("path"))) }
                 return@launch
             }
             val abs = obj.optString("path")
@@ -6624,7 +6624,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val target = canonicalWorkspacePath(rawPath, st.home).ifBlank { rawPath.trim() }
         if (target.isBlank()) return
         if (!prefs.hasConfig()) {
-            warn("未配置服务器地址或令牌")
+            warn(Strings.t("vm.noServerConfig"))
             return
         }
         val epoch = hostEpoch
@@ -6636,8 +6636,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             result.onFailure { err ->
                 _state.update {
                     it.copy(
-                        warnBanner = (if (inactive) "标记不活跃失败：" else "取消不活跃标记失败：") +
-                            (err.message ?: "未知错误"),
+                        warnBanner = (if (inactive) Strings.t("vm.markInactiveFailedPrefix") else Strings.t("vm.unmarkInactiveFailedPrefix")) +
+                            (err.message ?: Strings.t("error.client.unknown")),
                         warnLevel = BannerLevel.ERROR,
                     )
                 }
@@ -6654,7 +6654,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             refreshServerWorkspaces(force = true)
             refreshSessions(force = true)
-            warn(if (inactive) "已标记为不活跃" else "已取消不活跃标记")
+            warn(if (inactive) Strings.t("vm.markedInactive") else Strings.t("vm.unmarkedInactive"))
         }
     }
 
@@ -6728,7 +6728,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!_state.value.sessionsFull) fetchAllSessions()
             val ids = _state.value.sessions.filter { (it.cwd ?: "") == path }.map { it.id }
             if (ids.isEmpty()) {
-                warn("该工作区还没有会话")
+                warn(Strings.t("vm.workspaceNoSessions"))
                 return@launch
             }
             selectAllSessions(ids)
@@ -6824,8 +6824,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             refreshSessions(force = true)
             val okCount = ids.size - failed.size
             warn(
-                if (failed.isEmpty()) "已删除 $okCount 个会话（磁盘目录/文件未动）"
-                else "已删除 $okCount 个会话，${failed.size} 个失败"
+                if (failed.isEmpty()) Strings.t("vm.sessionsDeletedAll", "n" to okCount)
+                else Strings.t("vm.sessionsDeletedPartial", "ok" to okCount, "failed" to failed.size)
             )
         }
     }
@@ -6859,7 +6859,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun shareSelectedSessions() {
         val ids = _state.value.selectedSessionIds
         if (ids.isEmpty()) {
-            warn("还没有选中会话")
+            warn(Strings.t("vm.noSessionSelected"))
             return
         }
         val picked = _state.value.sessions.filter { it.id in ids }
@@ -6867,17 +6867,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val apiNow = ensureApi()
-                    val sb = StringBuilder("# pi-hub 会话导出\n\n")
+                    val sb = StringBuilder(Strings.t("vm.share.sessionExportTitle"))
                     picked.forEach { s ->
                         sb.append("## ").append(s.title).append("\n")
-                        sb.append("- 工作区: ").append(s.cwd.orEmpty().ifBlank { "（未记录）" }).append("\n")
-                        sb.append("- 会话ID: ").append(s.id).append("\n")
-                        sb.append("- 最近更新: ").append(s.updatedAt.orEmpty().ifBlank { "（未记录）" }).append("\n\n")
+                        sb.append(Strings.t("vm.share.fieldWorkspace")).append(s.cwd.orEmpty().ifBlank { Strings.t("vm.share.unrecorded") }).append("\n")
+                        sb.append(Strings.t("vm.share.fieldSessionId")).append(s.id).append("\n")
+                        sb.append(Strings.t("vm.share.fieldUpdated")).append(s.updatedAt.orEmpty().ifBlank { Strings.t("vm.share.unrecorded") }).append("\n\n")
                         val hist = runCatching { apiNow.history(s.id, limit = 40) }
                         val msgs = hist.getOrNull()
                         if (msgs == null) {
-                            val why = hist.exceptionOrNull()?.message ?: "未知错误"
-                            sb.append("（读取失败：").append(why).append("）\n\n")
+                            val why = hist.exceptionOrNull()?.message ?: Strings.t("error.client.unknown")
+                            sb.append(Strings.t("vm.share.readFailed")).append(why).append("）\n\n")
                         } else {
                             msgs.mapNotNull { shareLineFor(it) }.forEach { sb.append(it).append("\n\n") }
                         }
@@ -6890,7 +6890,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             result.onSuccess { (path, text) ->
                 _state.update { it.copy(sharePreview = text, sharePreviewPath = path) }
             }.onFailure { err ->
-                warn("生成分享内容失败：${err.message ?: "未知错误"}")
+                warn(Strings.t("vm.shareFailed", "detail" to (err.message ?: Strings.t("error.client.unknown"))))
             }
         }
     }
@@ -6899,7 +6899,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun shareSelectedTurns() {
         val keys = _state.value.selectedTurnKeys
         if (keys.isEmpty()) {
-            warn("还没有选中轮次")
+            warn(Strings.t("vm.noTurnSelected"))
             return
         }
         publishTurnShare(keys)
@@ -6910,7 +6910,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun publishTurnShare(keys: Set<Long>) {
         val st = _state.value
-        val title = st.currentTitle.ifBlank { "会话" }
+        val title = st.currentTitle.ifBlank { Strings.t("vm.share.sessionFallbackTitle") }
         val text = buildTurnShareMarkdown(title, st.messages, keys)
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -6922,7 +6922,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             result.onSuccess { path ->
                 _state.update { it.copy(sharePreview = text, sharePreviewPath = path) }
             }.onFailure { err ->
-                warn("生成分享内容失败：${err.message ?: "未知错误"}")
+                warn(Strings.t("vm.shareFailed", "detail" to (err.message ?: Strings.t("error.client.unknown"))))
             }
         }
     }
@@ -7034,8 +7034,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 /** 「编辑并发送」不能做时的提示：无 entryId 的老会话 / 正在生成中。 */
-internal const val EDIT_RESEND_NO_ENTRY_HINT = "这条消息不支持原地编辑（老会话没有 entryId）"
-internal const val EDIT_RESEND_STREAMING_HINT = "正在生成中，先停止再编辑发送"
+internal val EDIT_RESEND_NO_ENTRY_HINT: String get() = Strings.t("vm.editResendNoEntryHint")
+internal val EDIT_RESEND_STREAMING_HINT: String get() = Strings.t("vm.editResendStreamingHint")
 
 /**
  * 「分叉」拿不到可信锚点时的提示（PLAN `fork-anchor-r1` §1：`userIndex` 只在历史完整时可信）。
@@ -7043,8 +7043,8 @@ internal const val EDIT_RESEND_STREAMING_HINT = "正在生成中，先停止再�
  * 为什么要拒绝而不是照旧发一个下标：截断历史里数出来的下标不是全局下标，服务端会据此取到
  * **会话第一条** user 消息 ⇒ 用户看到的是一次「成功但落点错」的分叉（比报错更坏）。
  */
-internal const val FORK_ANCHOR_TRUNCATED_HINT = "历史未完整加载，无法定位分叉点：先加载更早的历史（或从这条消息编辑发送）"
-internal const val FORK_ANCHOR_MISSING_HINT = "这一轮后面没有可作分叉锚点的提问"
+internal val FORK_ANCHOR_TRUNCATED_HINT: String get() = Strings.t("vm.forkAnchorTruncatedHint")
+internal val FORK_ANCHOR_MISSING_HINT: String get() = Strings.t("vm.forkAnchorMissingHint")
 
 /**
  * r11 F1「编辑并发送」的三种去向（hub-rewind-tree-r1 起改为同会话原地换叶）：
@@ -7104,7 +7104,7 @@ private data class ConnectData(
 
 fun workspaceName(path: String): String {
     val clean = path.trimEnd('/')
-    if (clean.isEmpty()) return "其他"
+    if (clean.isEmpty()) return Strings.t("vm.workspaceOther")
     return clean.substringAfterLast('/').ifBlank { clean }
 }
 
@@ -7372,7 +7372,7 @@ internal const val PENDING_ASSISTANT_KEY = Long.MIN_VALUE
  * 旧口径「过程 · 思考 + N 个工具」「过程 · 已折叠」「过程 · 思考中…」「过程 · 运行 bash…」已废。
  */
 internal fun processLabel(group: ProcessGroup): String =
-    "过程 · 思考 ${group.reasoningCount} 轮、调用工具 ${group.toolCount} 次"
+    Strings.t("vm.processGroupTitle", "reasoning" to group.reasoningCount, "tools" to group.toolCount)
 
 /**
  * 组头文案（纯函数，单测 `DisplayKeyTest`）。
@@ -7404,9 +7404,9 @@ internal fun liveProcessGroup(group: ProcessGroup, draft: StreamDraft?): Process
 
 /** 分享内容里单条消息对应的 markdown 行；工具调用折叠成一行，其他角色跳过。 */
 internal fun shareLineFor(msg: ChatMessage): String? = when (msg.role) {
-    "user" -> msg.text.trim().takeIf { it.isNotBlank() }?.let { "**你**: $it" }
+    "user" -> msg.text.trim().takeIf { it.isNotBlank() }?.let { Strings.t("vm.share.youPrefix") }
     "assistant" -> msg.text.trim().takeIf { it.isNotBlank() }?.let { "**pi**: $it" }
-    "tool" -> "- 工具: " + (msg.toolName?.takeIf { it.isNotBlank() } ?: "tool")
+    "tool" -> Strings.t("vm.share.toolPrefix") + (msg.toolName?.takeIf { it.isNotBlank() } ?: "tool")
     else -> null
 }
 
@@ -7416,7 +7416,7 @@ internal fun buildTurnShareMarkdown(
     messages: List<ChatMessage>,
     selectedTurns: Set<Long>,
 ): String {
-    val sb = StringBuilder("# ").append(title).append(" 摘录\n\n")
+    val sb = StringBuilder("# ").append(title).append(Strings.t("vm.share.excerptTitle", "title" to title))
     buildTurns(messages).forEach { (turnKey, msgs) ->
         if (turnKey in selectedTurns) {
             msgs.mapNotNull { shareLineFor(it) }.forEach { sb.append(it).append("\n\n") }

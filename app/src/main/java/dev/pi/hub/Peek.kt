@@ -13,16 +13,16 @@ import org.json.JSONObject
  * 老服务端没有 `viewer` ⇒ null，降级成「未运行」文案；`mode` 缺省按 `"owner"`（0.5.x 指针只有 pid），
  * 只有显式 `"viewer"` 才算「另一处打开」。坏入参一律稳定降级，不抛。
  */
-const val PEEK_NOTE_VIEWER = "只读（另一处打开）· 发送即接管"
+val PEEK_NOTE_VIEWER: String get() = Strings.t("peek.viewer")
 
 /**
  * 桌面正在写（活 `mode:"owner"` 指针、hub 还没 attach）时的提示：**能实时跟随**，但本端不是写者。
  * 区别于 viewer：这条路径 `/events` 走 attach 分支，零 spawn（既有行为），不能不发。
  */
-const val PEEK_NOTE_DESKTOP = "桌面正在写 · 实时跟随（只读）"
+val PEEK_NOTE_DESKTOP: String get() = Strings.t("peek.desktop")
 
 /** 进程没运行时的提示：这条消息发出去会把 pi 拉起来（不是接管别人的）。 */
-const val PEEK_NOTE_IDLE = "未运行 · 发送即启动"
+val PEEK_NOTE_IDLE: String get() = Strings.t("peek.idle")
 
 /** owner 指针的持有者（`viewer` 字段解析结果）。 */
 data class PeekViewer(

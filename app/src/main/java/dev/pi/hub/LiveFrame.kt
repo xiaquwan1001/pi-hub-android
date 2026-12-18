@@ -130,8 +130,8 @@ internal fun sessionLivenessBadge(session: SessionItem): String? {
     val spinnerEvidence = session.lastStatus?.trim()?.equals("running", ignoreCase = true) == true
     return when {
         lv == LIVENESS_ACTIVE || spinnerEvidence -> null
-        session.live && lv == LIVENESS_PARKED -> "待唤醒"
-        !session.live && session.inactive -> "不活跃"
+        session.live && lv == LIVENESS_PARKED -> Strings.t("live.parked")
+        !session.live && session.inactive -> Strings.t("live.inactive")
         else -> null
     }
 }
@@ -143,10 +143,10 @@ internal fun liveRowStatusLabel(session: SessionItem): String {
     val streaming = session.isStreaming || session.isCompacting ||
         status == "thinking" || status == "compacting"
     return when {
-        lv == LIVENESS_ACTIVE && streaming -> "生成中"
-        lv == LIVENESS_ACTIVE -> "运行中"
-        lv == LIVENESS_PARKED -> "待唤醒"
-        else -> "不活跃"
+        lv == LIVENESS_ACTIVE && streaming -> Strings.t("live.generating")
+        lv == LIVENESS_ACTIVE -> Strings.t("subagent.state.running")
+        lv == LIVENESS_PARKED -> Strings.t("live.parked")
+        else -> Strings.t("live.inactive")
     }
 }
 

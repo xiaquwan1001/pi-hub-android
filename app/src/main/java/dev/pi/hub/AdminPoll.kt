@@ -37,10 +37,10 @@ internal fun restartPollStep(
 ): PollStep {
     val s = state?.trim()?.lowercase()
     return when {
-        s == "ready" -> PollStep(false, "已重启完成（新进程已监听）")
-        s == "failed" || s == "error" -> PollStep(false, "重启失败：" + (error?.takeIf { it.isNotBlank() } ?: s), failed = true)
-        attempt >= maxAttempts -> PollStep(false, "重启超时：没等到新进程就绪（在电脑上 `pi-hub status` 看看）", failed = true)
-        else -> PollStep(true, "重启中…（第 $attempt 次检查）")
+        s == "ready" -> PollStep(false, Strings.t("admin.poll.restartReady"))
+        s == "failed" || s == "error" -> PollStep(false, Strings.t("admin.poll.restartFailed") + (error?.takeIf { it.isNotBlank() } ?: s), failed = true)
+        attempt >= maxAttempts -> PollStep(false, Strings.t("admin.poll.restartTimeout"), failed = true)
+        else -> PollStep(true, Strings.t("admin.poll.restarting", "n" to attempt))
     }
 }
 
@@ -57,10 +57,10 @@ internal fun updatePollStep(
 ): PollStep {
     val s = state?.trim()?.lowercase()
     return when {
-        s == "ok" -> PollStep(false, "更新完成" + if (error.isNullOrBlank()) "" else "：$error")
-        s == "failed" || s == "error" -> PollStep(false, "更新失败：" + (error?.takeIf { it.isNotBlank() } ?: s), failed = true)
-        attempt >= maxAttempts -> PollStep(false, "更新超时：npm 安装超过 10 分钟（看 CONFIG_DIR/update.log）", failed = true)
-        else -> PollStep(true, "更新中…（第 $attempt 次检查）")
+        s == "ok" -> PollStep(false, Strings.t("admin.poll.updateDone") + if (error.isNullOrBlank()) "" else "：$error")
+        s == "failed" || s == "error" -> PollStep(false, Strings.t("admin.poll.updateFailed") + (error?.takeIf { it.isNotBlank() } ?: s), failed = true)
+        attempt >= maxAttempts -> PollStep(false, Strings.t("admin.poll.updateTimeout"), failed = true)
+        else -> PollStep(true, Strings.t("admin.poll.updating", "n" to attempt))
     }
 }
 
@@ -71,10 +71,10 @@ internal fun updatePollStep(
  * - 409 = 已有一个 restart/update 在跑。
  */
 internal fun adminErrorText(err: Throwable): String {
-    if (err !is HubHttpException) return err.message ?: "请求失败"
+    if (err !is HubHttpException) return err.message ?: Strings.t("admin.error.requestFailed")
     return when {
-        err.code == 404 -> "服务端不支持运维接口（需要 pi-hub ≥ 0.13.0，升级并重启 hub）"
-        err.code == 409 -> "已有重启/更新在进行中，等它跑完再试"
+        err.code == 404 -> Strings.t("admin.error.unsupported")
+        err.code == 409 -> Strings.t("admin.error.busy")
         !err.hint.isNullOrBlank() -> "${err.message}（${err.hint}）"
         else -> err.message ?: "HTTP ${err.code}"
     }
@@ -89,9 +89,9 @@ internal fun formatUptime(startedAt: String?, nowMs: Long): String? {
     val sec = (nowMs - start.toEpochMilli()) / 1000
     if (sec < 0) return null
     return when {
-        sec < 60 -> "$sec 秒"
-        sec < 3600 -> "${sec / 60} 分钟"
-        sec < 86_400 -> "${sec / 3600} 小时 ${sec % 3600 / 60} 分"
-        else -> "${sec / 86_400} 天 ${sec % 86_400 / 3600} 小时"
+        sec < 60 -> Strings.t("admin.uptime.seconds", "n" to sec)
+        sec < 3600 -> Strings.t("admin.uptime.minutes", "n" to sec / 60)
+        sec < 86_400 -> Strings.t("admin.uptime.hoursMinutes", "h" to sec / 3600, "m" to sec % 3600 / 60)
+        else -> Strings.t("admin.uptime.daysHours", "d" to sec / 86_400, "h" to sec % 86_400 / 3600)
     }
 }
