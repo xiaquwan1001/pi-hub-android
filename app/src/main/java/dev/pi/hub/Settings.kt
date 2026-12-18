@@ -809,6 +809,8 @@ private fun HostSettingsPage(
     val status = st.adminStatus.takeIf { st.adminForHost == hostId }
     val adminError = st.adminError.takeIf { st.adminForHost == hostId }
     val progress = st.adminProgress.takeIf { st.adminForHost == hostId }
+    val notice = st.adminNotice.takeIf { st.adminForHost == hostId }
+    val noticeIsError = st.adminNoticeError
 
     SettingsPage(title = "主机设置", onBack = { vm.closeHostSettings() }) {
         if (detail == null) {
@@ -1120,6 +1122,13 @@ private fun HostSettingsPage(
             if (adminError != null && status != null) {
                 HintText(adminError, tone = HintTone.Danger)
             }
+            if (notice != null) {
+                Spacer(Modifier.height(SettingsDimens.GapRow))
+                HintText(
+                    notice,
+                    tone = if (noticeIsError) HintTone.Danger else HintTone.Body,
+                )
+            }
             Spacer(Modifier.height(SettingsDimens.GapSection))
             // 恢复开关默认关（§2.4 保守语义：不自动 spawn、不重放任何消息）。
             ToggleRow(
@@ -1143,6 +1152,14 @@ private fun HostSettingsPage(
                     onClick = { vm.updateHubFor(hostId) },
                     enabled = status?.canUpdate == true && progress == null,
                     modifier = Modifier.weight(1f),
+                )
+            }
+            if (status != null) {
+                Spacer(Modifier.height(SettingsDimens.GapRow))
+                PiTextButton(
+                    text = t("settings.admin.refreshStatus"),
+                    onClick = { vm.loadAdminStatusFor(hostId) },
+                    enabled = progress == null && !(st.adminLoading && st.adminForHost == hostId),
                 )
             }
             if (status != null && !status.canUpdate) {

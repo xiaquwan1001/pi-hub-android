@@ -103,6 +103,8 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "settings.tutorial" to "使用教程",
     "settings.tutorial.trailing" to "配对 / 换网络",
     "settings.pairCodePlaceholder" to "6 位配对码",
+    // dispatch-r16 admin-stuck：运维终态恢复后的「刷新服务端状态」（2026-12-18 用户报更新失败卡死修复）
+    "settings.admin.refreshStatus" to "刷新服务端状态",
 
     // ---------- time ----------
     "time.justNow" to "刚刚",

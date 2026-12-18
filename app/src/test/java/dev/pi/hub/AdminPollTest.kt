@@ -56,8 +56,24 @@ class AdminPollTest {
 
     @Test
     fun updateGivesUpAfterMaxAttempts() {
-        assertFalse(updatePollStep(ADMIN_UPDATE_MAX_ATTEMPTS, "running").keepPolling)
+        val step = updatePollStep(ADMIN_UPDATE_MAX_ATTEMPTS, "running")
+        assertFalse(step.keepPolling)
+        assertTrue(step.failed)
         assertTrue(updatePollStep(ADMIN_UPDATE_MAX_ATTEMPTS - 1, "running").keepPolling)
+    }
+
+    @Test
+    fun terminalStepsCarryFailedFlag() {
+        // 成功终态不是失败；failed/error/超时都是失败（UI 据此清转圈并选提示语气）。
+        assertFalse(restartPollStep(2, "ready").failed)
+        assertTrue(restartPollStep(2, "failed").failed)
+        assertTrue(restartPollStep(ADMIN_RESTART_MAX_ATTEMPTS, null).failed)
+        assertFalse(updatePollStep(1, "ok").failed)
+        assertTrue(updatePollStep(1, "failed").failed)
+        assertTrue(updatePollStep(1, "error").failed)
+        assertTrue(updatePollStep(ADMIN_UPDATE_MAX_ATTEMPTS, "running").failed)
+        // 还在轮询的步骤不能被当成失败终态
+        assertFalse(updatePollStep(1, "running").failed)
     }
 
     @Test

@@ -427,6 +427,10 @@ data class UiState(
     val adminError: String? = null,
     /** 重启/更新轮询的一行进度（null = 没有在跑）。 */
     val adminProgress: String? = null,
+    /** 重启/更新的**终态**提示（成功/失败都留一行，不带转圈；null = 还没有结果）。 */
+    val adminNotice: String? = null,
+    /** [adminNotice] 是不是失败（决定提示语气）。 */
+    val adminNoticeError: Boolean = false,
     /**
      * 活跃数量控制通道（dispatch-r12 U2）：设置页「活跃会话」段的全部数据（按 hostId 隔离，
      * 旧服务端 404 ⇒ settings 为 null + error，UI 降级隐藏不崩）。
@@ -1183,6 +1187,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 hostPairedAt = it.hostPairedAt - id,
                 adminForHost = if (owned) null else it.adminForHost,
                 adminProgress = if (owned) null else it.adminProgress,
+                adminNotice = if (owned) null else it.adminNotice,
+                adminNoticeError = if (owned) false else it.adminNoticeError,
             )
         }
         // 删的正是正在看的那台：退回主机列表（详情已经没有数据源）
@@ -2101,7 +2107,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadAdminStatusFor(hostId: String) {
         if (prefs.hosts.none { it.id == hostId }) return
         if (hostId == _state.value.activeHostId && !prefs.hasConfig()) {
-            _state.update { it.copy(adminError = "未配置服务器地址或令牌", adminStatus = null, adminForHost = hostId) }
+            _state.update {
+                val same = it.adminForHost == hostId
+                it.copy(
+                    adminError = "未配置服务器地址或令牌",
+                    adminStatus = null,
+                    adminForHost = hostId,
+                    adminNotice = if (same) it.adminNotice else null,
+                    adminNoticeError = if (same) it.adminNoticeError else false,
+                )
+            }
             return
         }
         if (_state.value.adminLoading && _state.value.adminForHost == hostId) return
@@ -2110,9 +2125,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 adminLoading = true,
                 adminError = null,
                 adminForHost = hostId,
-                // 换了一台主机：上一台的 status / progress 都不能挂在这台的运维卡上（同台刷新则保留，避免闪烁）
+                // 换了一台主机：上一台的 status / progress / notice 都不能挂在这台的运维卡上（同台刷新则保留，避免闪烁）
                 adminStatus = if (it.adminForHost == hostId) it.adminStatus else null,
                 adminProgress = if (it.adminForHost == hostId) it.adminProgress else null,
+                adminNotice = if (it.adminForHost == hostId) it.adminNotice else null,
+                adminNoticeError = if (it.adminForHost == hostId) it.adminNoticeError else false,
             )
         }
         viewModelScope.launch {
@@ -2125,6 +2142,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(adminLoading = false, adminStatus = null, adminError = adminErrorText(err))
                 }
+            }
+        }
+    }
+
+    /**
+     * 把一步轮询结果写进 UI 状态：还在跑才显示转圈；到终态**必须**清掉 [UiState.adminProgress]
+     * （否则按钮永久禁用、转圈永远不消失——2026-12-18 用户报「更新 fail 两次一直卡住没机会刷新」），
+     * 结果留在 [UiState.adminNotice] / [UiState.adminNoticeError]。
+     */
+    private fun applyAdminStep(hostId: String, step: PollStep) {
+        if (_state.value.adminForHost != hostId) return
+        when {
+            step.keepPolling -> _state.update {
+                it.copy(adminProgress = step.message, adminNotice = null, adminNoticeError = false)
+            }
+            step.failed -> _state.update {
+                it.copy(adminProgress = null, adminNotice = step.message, adminNoticeError = true)
+            }
+            else -> _state.update {
+                it.copy(adminProgress = null, adminNotice = step.message, adminNoticeError = false)
             }
         }
     }
@@ -2145,7 +2182,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 目标主机的 API 一次建好（非激活主机：HubApi(configFor(id))，绝不借全局 api）
         val target = apiFor(hostId)
         viewModelScope.launch {
-            _state.update { it.copy(adminProgress = "正在请求重启…", adminError = null, adminForHost = hostId) }
+            _state.update {
+                it.copy(
+                    adminProgress = "正在请求重启…",
+                    adminNotice = null,
+                    adminNoticeError = false,
+                    adminError = null,
+                    adminForHost = hostId,
+                )
+            }
             val posted = withContext(Dispatchers.IO) {
                 runCatching { target.adminRestart(confirm = "restart", resume = resume, reason = "app") }
             }
@@ -2160,13 +2205,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (_state.value.adminForHost != hostId) return@launch
                 attempt += 1
                 val step = restartPollStep(attempt, null)
-                _state.update { it.copy(adminProgress = step.message) }
+                applyAdminStep(hostId, step)
                 if (!step.keepPolling) break
                 delay(ADMIN_POLL_MS)
                 val status = withContext(Dispatchers.IO) { runCatching { target.restartStatus(id) } }
                 val state = status.getOrNull()?.state
                 val polled = restartPollStep(attempt, state, status.exceptionOrNull()?.let(::adminErrorText))
-                _state.update { it.copy(adminProgress = polled.message) }
+                applyAdminStep(hostId, polled)
                 if (!polled.keepPolling) break
             }
             if (_state.value.adminForHost != hostId) return@launch
@@ -2187,7 +2232,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val target = apiFor(hostId)
         viewModelScope.launch {
-            _state.update { it.copy(adminProgress = "正在请求更新…", adminError = null, adminForHost = hostId) }
+            _state.update {
+                it.copy(
+                    adminProgress = "正在请求更新…",
+                    adminNotice = null,
+                    adminNoticeError = false,
+                    adminError = null,
+                    adminForHost = hostId,
+                )
+            }
             val posted = withContext(Dispatchers.IO) {
                 runCatching { target.adminUpdate(confirm = "update", restart = true, resume = resume) }
             }
@@ -2205,7 +2258,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val status = withContext(Dispatchers.IO) { runCatching { target.updateStatus(id) } }
                 val st = status.getOrNull()
                 val step = updatePollStep(attempt, st?.state, status.exceptionOrNull()?.let(::adminErrorText))
-                _state.update { it.copy(adminProgress = step.message) }
+                applyAdminStep(hostId, step)
                 if (!step.keepPolling) break
             }
             if (_state.value.adminForHost != hostId) return@launch

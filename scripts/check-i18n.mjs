@@ -15,10 +15,12 @@
  *      （`error.client.*` 是客户端自有错误，不在此列）；
  *   5) 硬编码 CJK 棘轮：app/src/main/java/dev/pi/hub/*.kt（除三个 Strings*.kt 表文件与区外
  *      文件名）每文件含 CJK 的字符串字面量条数不得高于 HARDCODE_BASELINE（只许降不许升；
- *      基线之外的新文件出现 CJK ⇒ 红）。
+ *      基线之外的新文件出现 CJK ⇒ 红）；
+ *   6) 跨端对齐别名键白名单（P2-4，dispatch-r16）：[CROSS_CLIENT_ALIAS_KEYS] 里的无主键
+ *      必须仍在两表（白名单不能变成证书腐化；新增无主键必先进白名单并写理由）。
  *
- * 阴性控制（--selftest）：删 EN 键 / 破占位符 / 注入硬编码中文 / 未知 error code 四类坏样本必红，
- * 真实文件（好样本）必绿。
+ * 阴性控制（--selftest）：删 EN 键 / 破占位符 / 注入硬编码中文 / 未知 error code / 白名单别名键缺表
+ * 五类坏样本必红，真实文件（好样本）必绿。
  */
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -104,6 +106,31 @@ const HARDCODE_BASELINE = {
   "WorkspaceSort.kt": 4,
   "WorkspaceTier.kt": 1,
 };
+
+/**
+ * 死键白名单（P2-4 收口，dispatch-r16）：这 5 个 `subagent.steer.*` 键在两表都在，但安卓侧没有
+ * 直接调用点——它们是「跨端对齐别名键」：web 键表有同名同值键（`i18n.zh-CN.js` / `i18n.en.js`），
+ * 且安卓侧 steer 错误场景实际走 `error.<code>`（`error.server_no_steer` / `error.not_alive` /
+ * `error.invalid_text` / `error.unknown_run`，见 SubagentRuns），保留它们只为两端键集合可对账。
+ * 新增无主键必须先进这里并写明理由（理由 = 为什么不用就直接删）；本门只判白名单键仍在两表。
+ */
+const CROSS_CLIENT_ALIAS_KEYS = [
+  "subagent.steer.send",
+  "subagent.steer.disabled",
+  "subagent.steer.notAlive",
+  "subagent.steer.invalidText",
+  "subagent.steer.unknownRun",
+];
+
+/** 白名单自检：登记的别名键必须真的在两表（删表键或白名单腐化 ⇒ 红）。 */
+function checkAliasWhitelist(zh, en, keys) {
+  const fails = [];
+  for (const key of keys) {
+    if (!zh.has(key)) fails.push(`白名单别名键不在 zh-CN 表: ${key}`);
+    if (!en.has(key)) fails.push(`白名单别名键不在 EN 表: ${key}`);
+  }
+  return fails;
+}
 
 /** 表文件：一行一条 `"key" to "value",`（键不含转义引号；值允许多字节字符但无未转义 `"`）。 */
 function parseTable(src) {
@@ -248,17 +275,22 @@ function readTables() {
 function runAndroid() {
   const { zh, en, codes } = readTables();
   const counts = scanHardcodes();
-  const fails = [...checkTables(zh, en, codes), ...checkHardcodes(counts, HARDCODE_BASELINE)];
+  const fails = [
+    ...checkTables(zh, en, codes),
+    ...checkHardcodes(counts, HARDCODE_BASELINE),
+    ...checkAliasWhitelist(zh, en, CROSS_CLIENT_ALIAS_KEYS),
+  ];
   const errorKeys = [...zh.keys()].filter((k) => k.startsWith("error.") && !k.startsWith("error.client.")).length;
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   console.log(`i18n android: zh-CN keys=${zh.size} en keys=${en.size} error.<code> keys=${errorKeys} ERROR_CODES=${codes.size}`);
   console.log(`i18n android: hardcoded CJK literals=${total} across ${Object.keys(counts).length} files (baseline ratchet)`);
+  console.log(`i18n android: cross-client alias whitelist=${CROSS_CLIENT_ALIAS_KEYS.length} (subagent.steer.*)`);
   if (fails.length) {
     for (const f of fails) console.error(`FAIL: ${f}`);
     console.error(`i18n android: ${fails.length} failure(s)`);
     process.exit(1);
   }
-  console.log("i18n android: PASS (keys equal, values non-empty, placeholders equal, error keys ⊆ ERROR_CODES, hardcodes ≤ baseline)");
+  console.log("i18n android: PASS (keys equal, values non-empty, placeholders equal, error keys ⊆ ERROR_CODES, hardcodes ≤ baseline, alias whitelist present)");
 }
 
 function runSelftest() {
@@ -277,6 +309,7 @@ function runSelftest() {
   // 好样本 = 真实文件
   expectPass("real tables", checkTables(zh, en, codes));
   expectPass("real hardcodes <= baseline", checkHardcodes(counts, HARDCODE_BASELINE));
+  expectPass("real alias whitelist present", checkAliasWhitelist(zh, en, CROSS_CLIENT_ALIAS_KEYS));
 
   // a) 删 EN 一个键 → 必红
   {
@@ -310,12 +343,19 @@ function runSelftest() {
     expectFail("unknown error code key", checkTables(badZh, badEn, codes));
   }
 
+  // e) 白名单里的跨端对齐别名键被删（表里缺）⇒ 白名单自检必红
+  {
+    const badZh = new Map(zh);
+    badZh.delete(CROSS_CLIENT_ALIAS_KEYS[0]);
+    expectFail(`alias whitelist key missing ${CROSS_CLIENT_ALIAS_KEYS[0]}`, checkAliasWhitelist(badZh, en, CROSS_CLIENT_ALIAS_KEYS));
+  }
+
   if (failures.length) {
     for (const f of failures) console.error(`FAIL: ${f}`);
     console.error(`i18n android selftest: ${failures.length} failure(s)`);
     process.exit(1);
   }
-  console.log("i18n android selftest: PASS (4 bad samples red, good samples green)");
+  console.log("i18n android selftest: PASS (5 bad samples red, good samples green)");
 }
 
 function main() {

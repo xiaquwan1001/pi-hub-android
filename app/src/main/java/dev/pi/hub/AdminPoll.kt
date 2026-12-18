@@ -16,8 +16,11 @@ internal const val ADMIN_RESTART_MAX_ATTEMPTS = 40
 /** 更新要跑 `npm i -g`（服务端限 10 min）⇒ 最多等 ~10 min。 */
 internal const val ADMIN_UPDATE_MAX_ATTEMPTS = 400
 
-/** 一次轮询判定：[keepPolling] = 还要再查一次；[message] 是直接给运维卡显示的一行。 */
-internal data class PollStep(val keepPolling: Boolean, val message: String)
+/**
+ * 一次轮询判定：[keepPolling] = 还要再查一次；[message] 是直接给运维卡显示的一行；
+ * [failed] = 终态且失败（`failed`/`error`/超时），UI 据此决定提示语气，且**必须**结束转圈。
+ */
+internal data class PollStep(val keepPolling: Boolean, val message: String, val failed: Boolean = false)
 
 /**
  * 重启轮询的一步：
@@ -35,8 +38,8 @@ internal fun restartPollStep(
     val s = state?.trim()?.lowercase()
     return when {
         s == "ready" -> PollStep(false, "已重启完成（新进程已监听）")
-        s == "failed" || s == "error" -> PollStep(false, "重启失败：" + (error?.takeIf { it.isNotBlank() } ?: s))
-        attempt >= maxAttempts -> PollStep(false, "重启超时：没等到新进程就绪（在电脑上 `pi-hub status` 看看）")
+        s == "failed" || s == "error" -> PollStep(false, "重启失败：" + (error?.takeIf { it.isNotBlank() } ?: s), failed = true)
+        attempt >= maxAttempts -> PollStep(false, "重启超时：没等到新进程就绪（在电脑上 `pi-hub status` 看看）", failed = true)
         else -> PollStep(true, "重启中…（第 $attempt 次检查）")
     }
 }
@@ -55,8 +58,8 @@ internal fun updatePollStep(
     val s = state?.trim()?.lowercase()
     return when {
         s == "ok" -> PollStep(false, "更新完成" + if (error.isNullOrBlank()) "" else "：$error")
-        s == "failed" || s == "error" -> PollStep(false, "更新失败：" + (error?.takeIf { it.isNotBlank() } ?: s))
-        attempt >= maxAttempts -> PollStep(false, "更新超时：npm 安装超过 10 分钟（看 CONFIG_DIR/update.log）")
+        s == "failed" || s == "error" -> PollStep(false, "更新失败：" + (error?.takeIf { it.isNotBlank() } ?: s), failed = true)
+        attempt >= maxAttempts -> PollStep(false, "更新超时：npm 安装超过 10 分钟（看 CONFIG_DIR/update.log）", failed = true)
         else -> PollStep(true, "更新中…（第 $attempt 次检查）")
     }
 }

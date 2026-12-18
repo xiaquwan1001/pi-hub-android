@@ -209,6 +209,11 @@
 #   d) 把某 subagent.* 键改回硬编码中文 ⇒ #113 键锚定 + check-i18n 棘轮红。
 # 2026-12-17 追加（用户三项需求：选择文本/会话区悬浮定位/一键已读+定期清理未读）的 #114/#115/#116
 #   = 128 条 PASS 行，最大编号 116（阴性控制见下方各条注释与 SelectableTextTest/ReadAtTest/DrawerAnchorTest）。
+# dispatch-r16 admin-stuck 的 #117（服务器运维更新/重启失败后不卡死：PollStep.failed + ViewModel.applyAdminStep
+#   终态必清 adminProgress、结果落 adminNotice/adminNoticeError + 设置页终态提示与「刷新服务端状态」按钮
+#   （走 settings.admin.refreshStatus 键）+ AdminPollTest terminalStepsCarryFailedFlag）
+#   = 129 条 PASS 行，最大编号 117（阴性控制：旧卡死形状回潮/删按钮/删用例 ⇒ 必红，实测见
+#   .pi/plans/dispatch-r16/LANE-admin-stuck.md）。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -5359,6 +5364,77 @@ if [ -z "$missing" ]; then
   pass "#116 一键已读 + 定期清理会话未读：顶部工作区管理按钮 onMarkAllRead→VM markAllSessionsRead→withAllReadAt；设置→数据与缓存 UnreadCleanupSection 0/1/7/30 天→setUnreadClearDays/maybeAutoClearUnread→unreadClearDue；ReadAtTest 3 条在册"
 else
   fail "#116 一键已读/定期清理缺:$missing"
+fi
+
+# ---------- #117 dispatch-r16 admin-stuck：服务器运维更新/重启失败后不卡死 ----------
+#   用户 2026-12-18 报「更新 fail 两次一直卡在这里没机会刷新」：旧形状把轮询终态写进 adminProgress 且永不
+#   清除，progress != null 让「重启/更新」按钮永久禁用。本批：PollStep.failed 区分终态语气 + ViewModel
+#   applyAdminStep 统一写状态（终态**必须**清 adminProgress，结果落 adminNotice/adminNoticeError，按主机
+#   隔离、删主机/下次操作清理）+ 设置页终态提示（失败红色）+「刷新服务端状态」按钮（status != null 时显示，
+#   文案走 settings.admin.refreshStatus 键）+ AdminPollTest failed 标记用例（正负样本）。
+#   阴性控制（实测见 .pi/plans/dispatch-r16/LANE-admin-stuck.md）：a) 把终态改回写 adminProgress（旧卡死
+#   形状）⇒ 反向断言 + 计数断言必红；b) 删「刷新服务端状态」按钮 ⇒ 红；c) 删 AdminPollTest 用例 ⇒ 红。
+missing=""
+ADMIN_POLL_KT117="$REPO/app/src/main/java/dev/pi/hub/AdminPoll.kt"
+ADMIN_POLL_T117="$HUB_TESTS/AdminPollTest.kt"
+grep -qF 'val failed: Boolean = false' "$ADMIN_POLL_KT117" || missing="$missing AdminPoll.kt 的 PollStep 缺 failed 标记"
+grep -qF 'failed = true' "$ADMIN_POLL_KT117" || missing="$missing AdminPoll.kt 失败/超时终态没标 failed=true"
+grep -qF 'private fun applyAdminStep' "$VM" || missing="$missing ViewModel 缺统一终态写状态入口 applyAdminStep"
+APPLY_ADMIN_STEP117=$(awk '/private fun applyAdminStep\(/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+if [ -z "$APPLY_ADMIN_STEP117" ]; then
+  missing="$missing 抽不到 applyAdminStep 函数体"
+else
+  grep -qF 'adminProgress = null' <<< "$APPLY_ADMIN_STEP117" || missing="$missing applyAdminStep 终态没清 adminProgress（会一直转圈+按钮禁用）"
+  n_clear117=$(grep -cF 'adminProgress = null' <<< "$APPLY_ADMIN_STEP117" || true)
+  [ "${n_clear117:-0}" -ge 2 ] || missing="$missing applyAdminStep 终态两分支未都清 adminProgress（命中 $n_clear117 < 2）"
+  grep -qF 'adminNotice = step.message' <<< "$APPLY_ADMIN_STEP117" || missing="$missing applyAdminStep 终态没落 adminNotice"
+  grep -qF 'adminNoticeError = true' <<< "$APPLY_ADMIN_STEP117" || missing="$missing applyAdminStep 失败终态没标 adminNoticeError"
+  grep -qF 'step.keepPolling ->' <<< "$APPLY_ADMIN_STEP117" || missing="$missing applyAdminStep 缺 keepPolling 分支"
+  grep -qF 'step.failed ->' <<< "$APPLY_ADMIN_STEP117" || missing="$missing applyAdminStep 缺 failed 分支"
+  # 顺序断言：keepPolling 分支必须在 failed/else 终态分支之前（否则终态全被当在跑）
+  kp_line117=$(grep -nF 'step.keepPolling ->' <<< "$APPLY_ADMIN_STEP117" | head -1 | cut -d: -f1)
+  fl_line117=$(grep -nF 'step.failed ->' <<< "$APPLY_ADMIN_STEP117" | head -1 | cut -d: -f1)
+  if [ -n "$kp_line117" ] && [ -n "$fl_line117" ] && [ "$kp_line117" -lt "$fl_line117" ]; then :; else
+    missing="$missing applyAdminStep 的 keepPolling/failed 分支顺序不对"
+  fi
+  # 反向断言（旧卡死形状）：adminProgress = step.message 全 VM 只准出现在 applyAdminStep 的 keepPolling 分支
+  n_prog_msg117=$(grep -cF 'adminProgress = step.message' "$VM" || true)
+  if [ "${n_prog_msg117:-0}" -ne 1 ]; then
+    missing="$missing VM 的 adminProgress = step.message 命中 $n_prog_msg117 处（只准 applyAdminStep.keepPolling 1 处；≠1 疑似旧卡死形状回潮）"
+  fi
+  if grep -qF 'adminProgress = step.message' "$VM" && ! grep -qF 'adminProgress = step.message' <<< "$APPLY_ADMIN_STEP117"; then
+    missing="$missing VM 的 adminProgress = step.message 不在 applyAdminStep 内（旧卡死形状）"
+  fi
+fi
+# 反向断言（旧卡死形状本体）：恢复/更新轮询调用点不得再把终态写进 adminProgress
+if grep -qF '_state.update { it.copy(adminProgress = step.message) }' "$VM"; then
+  missing="$missing VM 仍出现无条件 _state.update { it.copy(adminProgress = step.message) }（旧卡死形状：终态会一直挂在 adminProgress）"
+fi
+grep -qF 'adminProgress = polled.message' "$VM" && missing="$missing VM 仍出现 adminProgress = polled.message（旧卡死形状）"
+n_apply117=$(grep -cF 'applyAdminStep(hostId,' "$VM" || true)
+[ "${n_apply117:-0}" -ge 3 ] || missing="$missing restart/update 轮询调用点未统一走 applyAdminStep（命中 $n_apply117 < 3）"
+grep -qF 'val adminNotice: String? = null' "$VM" || missing="$missing UiState 缺 adminNotice"
+grep -qF 'val adminNoticeError: Boolean = false' "$VM" || missing="$missing UiState 缺 adminNoticeError"
+grep -qF 'adminNotice = if (owned) null else it.adminNotice' "$VM" || missing="$missing deleteHost 没清 adminNotice（按主机清理）"
+grep -qF 'adminNotice = if (it.adminForHost == hostId) it.adminNotice else null' "$VM" || missing="$missing loadAdminStatusFor 没按主机隔离 adminNotice"
+grep -qF 'val notice = st.adminNotice.takeIf { st.adminForHost == hostId }' "$SETTINGS_KT" || missing="$missing Settings 没按主机取 adminNotice"
+grep -qF 'val noticeIsError = st.adminNoticeError' "$SETTINGS_KT" || missing="$missing Settings 没取 adminNoticeError"
+grep -qF 'tone = if (noticeIsError) HintTone.Danger else HintTone.Body' "$SETTINGS_KT" || missing="$missing Settings 终态提示失败没标红（Danger）"
+grep -qF 'text = t("settings.admin.refreshStatus")' "$SETTINGS_KT" || missing="$missing Settings 缺走键的「刷新服务端状态」按钮"
+if grep -qF '"刷新服务端状态"' "$SETTINGS_KT"; then
+  missing="$missing Settings 仍硬编码「刷新服务端状态」（必须走 settings.admin.refreshStatus 键）"
+fi
+grep -qF 'enabled = progress == null && !(st.adminLoading && st.adminForHost == hostId)' "$SETTINGS_KT" || missing="$missing Settings「刷新服务端状态」按钮没在终态/非加载时可点"
+grep -qF '"settings.admin.refreshStatus" to "刷新服务端状态"' "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 settings.admin.refreshStatus"
+grep -qF '"settings.admin.refreshStatus" to ' "$STRINGS_EN_KT" || missing="$missing EN 缺键 settings.admin.refreshStatus"
+grep -qF 'fun terminalStepsCarryFailedFlag' "$ADMIN_POLL_T117" || missing="$missing AdminPollTest 缺 terminalStepsCarryFailedFlag 用例"
+grep -qF 'assertTrue(restartPollStep(2, "failed").failed)' "$ADMIN_POLL_T117" || missing="$missing AdminPollTest failed 用例缺失败正样本"
+grep -qF 'assertFalse(restartPollStep(2, "ready").failed)' "$ADMIN_POLL_T117" || missing="$missing AdminPollTest failed 用例缺成功负样本"
+grep -qF 'assertFalse(updatePollStep(1, "running").failed)' "$ADMIN_POLL_T117" || missing="$missing AdminPollTest failed 用例缺在跑负样本"
+if [ -z "$missing" ]; then
+  pass "#117 dispatch-r16 admin-stuck：服务器运维终态不卡死（PollStep.failed + applyAdminStep 终态必清 adminProgress、结果落 adminNotice/adminNoticeError 按主机隔离 + 设置页失败红色提示与「刷新服务端状态」键按钮 + AdminPollTest failed 正负样本）；反向断言禁止旧卡死形状"
+else
+  fail "#117 服务器运维更新失败卡死修复缺:$missing"
 fi
 
 rm -f "$UI_ALL"

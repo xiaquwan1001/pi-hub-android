@@ -103,6 +103,8 @@ internal val EN: Map<String, String> = mapOf(
     "settings.tutorial" to "Tutorial",
     "settings.tutorial.trailing" to "Pairing / networks",
     "settings.pairCodePlaceholder" to "6-digit pair code",
+    // dispatch-r16 admin-stuck：运维终态恢复后的「刷新服务端状态」（与 zh-CN 同键）
+    "settings.admin.refreshStatus" to "Refresh server status",
 
     // ---------- time ----------
     "time.justNow" to "Just now",
