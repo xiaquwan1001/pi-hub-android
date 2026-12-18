@@ -5,6 +5,11 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.52.1 — 2026-12-18（versionCode 81）
+
+**同步协议生成物锁到 `pi-hub-protocol@1.10.1`**（`boot_config_invalid` 标 legacy；`contractSha256` `2537e57b…`）
+- `protocol.lock.json` `packageVersion` 1.10.0 → 1.10.1；无产品行为/UI 变更。
+
 ## v0.52.0 — 2026-12-18（versionCode 80）
 
 **悬浮 pill 方向/中部收口：不再常驻占视野（用户 2026-12-18 反馈）**
