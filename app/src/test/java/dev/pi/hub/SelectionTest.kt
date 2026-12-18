@@ -10,8 +10,9 @@ import org.junit.Test
  * B-6（D11）：侧边栏会话多选纯函数（[Selection.kt]）的真值表与接线锚点。
  *
  * 钉住：全选范围 = 当前组（[selectAllTargets]）、无选中项时工具条隐藏（[selectionToolbarVisible]）、
- * 单击一行在多选态只做选中不打开（[sessionRowTap]）、取消最后一项回到空集（[toggledSelection]）；
- * 以及 `Ui.kt` / `ViewModel.kt` 真的调用这四个纯函数（不在渲染层/状态机里再写一份条件）。
+ * 单击一行在多选态只做选中不打开（[sessionRowTap]）、取消最后一项回到空集并退出多选态
+ * （[toggledSelection] + [sessionSelectionAfterToggle]）；以及 `Ui.kt` / `ViewModel.kt` 真的调用这些纯函数
+ * （不在渲染层/状态机里再写一份条件）。
  */
 class SelectionTest {
 
@@ -53,16 +54,24 @@ class SelectionTest {
     }
 
     @Test
-    fun `切换一项：选中 → 取消；取消最后一项回到空集`() {
+    fun `切换一项：选中 → 取消；取消最后一项回到空集并退出多选态`() {
         val one = toggledSelection("s-1", emptySet())
         assertEquals(setOf("s-1"), one)
         val two = toggledSelection("s-2", one)
         assertEquals(setOf("s-1", "s-2"), two)
         val back = toggledSelection("s-2", two)
         assertEquals(setOf("s-1"), back)
-        assertEquals(emptySet<String>(), toggledSelection("s-1", back))
+        val last = toggledSelection("s-1", back)
+        assertEquals(emptySet<String>(), last)
         // 入参不被改动（纯函数）
         assertEquals(setOf("s-1"), one)
+
+        // 取消最后一项 ⇒ 多选态随之退出（不残留 sessionSelection=true 且选中为空）
+        assertTrue(sessionSelectionAfterToggle(currentlySelecting = true, remaining = one))
+        assertTrue(sessionSelectionAfterToggle(currentlySelecting = true, remaining = back))
+        assertFalse(sessionSelectionAfterToggle(currentlySelecting = true, remaining = last))
+        // 未处于多选态时切换不会意外进入多选态
+        assertFalse(sessionSelectionAfterToggle(currentlySelecting = false, remaining = one))
     }
 
     @Test
@@ -71,7 +80,9 @@ class SelectionTest {
         val vm = repoFile("app/src/main/java/dev/pi/hub/ViewModel.kt").readText()
         assertTrue(ui.contains("selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size)"))
         assertTrue(ui.contains("sessionRowTap(st.sessionSelection) == SessionRowTap.TOGGLE"))
-        assertTrue(vm.contains("selectedSessionIds = selectAllTargets(ids)"))
-        assertTrue(vm.contains("selectedSessionIds = toggledSelection(id, s.selectedSessionIds)"))
+        assertTrue(vm.contains("val next = selectAllTargets(ids)"))
+        assertTrue(vm.contains("sessionSelection = next.isNotEmpty(), selectedSessionIds = next"))
+        assertTrue(vm.contains("val next = toggledSelection(id, s.selectedSessionIds)"))
+        assertTrue(vm.contains("sessionSelection = sessionSelectionAfterToggle(s.sessionSelection, next)"))
     }
 }

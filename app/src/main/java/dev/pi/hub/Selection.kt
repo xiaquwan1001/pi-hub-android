@@ -26,3 +26,7 @@ internal fun selectAllTargets(groupSessionIds: List<String>): Set<String> =
 /** 切换一项后的选中集合；取消最后一项 ⇒ 空集（调用方据此退出多选态，工具条随之隐藏）。 */
 internal fun toggledSelection(id: String, selected: Set<String>): Set<String> =
     if (id in selected) selected - id else selected + id
+
+/** 切换一项后的多选态：取消最后一项 ⇒ 自动退出多选态（不残留「flag=true 但选中为空」的不可见退出态）。 */
+internal fun sessionSelectionAfterToggle(currentlySelecting: Boolean, remaining: Set<String>): Boolean =
+    currentlySelecting && remaining.isNotEmpty()

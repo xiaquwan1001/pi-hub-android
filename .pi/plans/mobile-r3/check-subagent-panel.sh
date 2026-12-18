@@ -84,12 +84,26 @@ if [ -f "$SUBAGENT_PANEL" ]; then
             'fun subagentVisibleAttachments(' 'fun subagentAttachmentSummary('; do
     grep -qF "$fn" "$SUBAGENT_PANEL" || missing="$missing 缺纯函数 ${fn#fun }"
   done
-  grep -qF 'const val SUBAGENT_EXPAND_TEXT = "展开"' "$SUBAGENT_PANEL" || missing="$missing 缺「展开」文案常量"
-  grep -qF 'const val SUBAGENT_COLLAPSE_TEXT = "收起"' "$SUBAGENT_PANEL" || missing="$missing 缺「收起」文案常量"
-  grep -qF 'const val SUBAGENT_EXPAND_TASK_DESC = "展开子代理任务"' "$SUBAGENT_PANEL" ||
-    missing="$missing 缺「展开子代理任务」无障碍文案"
-  grep -qF 'const val SUBAGENT_COLLAPSE_TASK_DESC = "收起子代理任务"' "$SUBAGENT_PANEL" ||
-    missing="$missing 缺「收起子代理任务」无障碍文案"
+  # i18n 迁移后文案常量不再是硬编码字面量，必须走 Strings.t(key) getter（硬编码 CJK 由 check-i18n 挡）。
+  grep -qF 'val SUBAGENT_EXPAND_TEXT: String get() = Strings.t("subagent.expand")' "$SUBAGENT_PANEL" ||
+    missing="$missing 缺「展开」文案常量（SUBAGENT_EXPAND_TEXT 未走 Strings.t(subagent.expand)）"
+  grep -qF 'val SUBAGENT_COLLAPSE_TEXT: String get() = Strings.t("subagent.collapse")' "$SUBAGENT_PANEL" ||
+    missing="$missing 缺「收起」文案常量（SUBAGENT_COLLAPSE_TEXT 未走 Strings.t(subagent.collapse)）"
+  grep -qF 'val SUBAGENT_EXPAND_TASK_DESC: String get() = Strings.t("subagent.expandTask")' "$SUBAGENT_PANEL" ||
+    missing="$missing 缺「展开子代理任务」无障碍文案（SUBAGENT_EXPAND_TASK_DESC 未走 Strings.t(subagent.expandTask)）"
+  grep -qF 'val SUBAGENT_COLLAPSE_TASK_DESC: String get() = Strings.t("subagent.collapseTask")' "$SUBAGENT_PANEL" ||
+    missing="$missing 缺「收起子代理任务」无障碍文案（SUBAGENT_COLLAPSE_TASK_DESC 未走 Strings.t(subagent.collapseTask)）"
+  STRINGS_ZH="$UI_DIR/StringsZhCn.kt"
+  if [ -f "$STRINGS_ZH" ]; then
+    grep -qF '"subagent.expand" to "展开"' "$STRINGS_ZH" || missing="$missing StringsZhCn 的 subagent.expand 不再是「展开」"
+    grep -qF '"subagent.collapse" to "收起"' "$STRINGS_ZH" || missing="$missing StringsZhCn 的 subagent.collapse 不再是「收起」"
+    grep -qF '"subagent.expandTask" to "展开子代理任务"' "$STRINGS_ZH" ||
+      missing="$missing StringsZhCn 的 subagent.expandTask 不再是「展开子代理任务」"
+    grep -qF '"subagent.collapseTask" to "收起子代理任务"' "$STRINGS_ZH" ||
+      missing="$missing StringsZhCn 的 subagent.collapseTask 不再是「收起子代理任务」"
+  else
+    missing="$missing 缺 StringsZhCn.kt（subagent.* 文案键真源）"
+  fi
   MAXC=$(sed -n 's/^const val SUBAGENT_PREVIEW_MAX_CHARS = \([0-9][0-9]*\)$/\1/p' "$SUBAGENT_PANEL" | head -1)
   if [ -z "$MAXC" ] || [ "$MAXC" -le 0 ] || [ "$MAXC" -gt 120 ]; then
     missing="$missing 折叠预览字符上界 SUBAGENT_PREVIEW_MAX_CHARS=${MAXC:-缺}（须 ≤120 ≈4 视觉行，否则折叠态仍占满屏）"
@@ -197,8 +211,18 @@ if [ -f "$SUBAGENT_PANEL" ] && [ -f "$SUBAGENT_UI" ]; then
     missing="$missing SubagentChildScreen 没按 DisplayItem.Process 分组"
   grep -qF 'SubagentProcessGroup(' <<< "$CHILD_NC" ||
     missing="$missing SubagentChildScreen 没挂 SubagentProcessGroup"
-  grep -qF 'subagentProcessCollapsed(' <<< "$CHILD_NC" ||
-    missing="$missing SubagentChildScreen 过程组折叠态没走 subagentProcessCollapsed（默认折叠）"
+  # dispatch-r15 A-SUB R5：过程组折叠/展开态走 subagentProcessActive（未手动选择时默认折叠、
+  # 在跑且为最新组自动展开、手动优先）；subagentProcessCollapsed 仍是同一真值表的取反别名。
+  grep -qF 'subagentProcessActive(' <<< "$CHILD_NC" ||
+    missing="$missing SubagentChildScreen 过程组展开/折叠态没走 subagentProcessActive（默认折叠/在跑展开/手动优先）"
+  grep -qF 'userExpanded = processExpanded[item.group.key]' <<< "$CHILD_NC" ||
+    missing="$missing 过程组展开态没读本地 remember 的 processExpanded（用户手动选择没接上）"
+  grep -qF 'alive = groupAlive' <<< "$CHILD_NC" ||
+    missing="$missing 过程组展开没传 alive = groupAlive（在跑自动展开失效）"
+  grep -qF 'val groupAlive = view.alive &&' <<< "$CHILD_NC" ||
+    missing="$missing groupAlive 没按 view.alive 判定（在跑过程组不自动展开）"
+  grep -qF 'lastOrNull()?.key == lastMsgKey' <<< "$CHILD_NC" ||
+    missing="$missing groupAlive 没限定「组内最后一条 == 最新消息」"
   grep -qF 'items(' <<< "$CHILD_NC" ||
     missing="$missing 列表没用 LazyColumn items(key=…) 渲染展示条目"
   PROC_BODY=$(awk '/^private fun SubagentProcessGroup\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)

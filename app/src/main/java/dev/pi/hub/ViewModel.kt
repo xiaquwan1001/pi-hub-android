@@ -6717,7 +6717,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 长按会话行：进入选择模式并选中该会话。 */
     fun startSessionSelection(id: String) {
-        _state.update { it.copy(sessionSelection = true, selectedSessionIds = it.selectedSessionIds + id) }
+        _state.update { s ->
+            val next = if (id.isBlank()) s.selectedSessionIds else s.selectedSessionIds + id
+            s.copy(sessionSelection = next.isNotEmpty(), selectedSessionIds = next)
+        }
         // 多选后可能全选/导出，需要一个不缺的列表
         loadAllSessions()
     }
@@ -6737,12 +6740,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleSessionSelection(id: String) {
         _state.update { s ->
-            s.copy(selectedSessionIds = toggledSelection(id, s.selectedSessionIds))
+            val next = toggledSelection(id, s.selectedSessionIds)
+            s.copy(
+                sessionSelection = sessionSelectionAfterToggle(s.sessionSelection, next),
+                selectedSessionIds = next,
+            )
         }
     }
 
     fun selectAllSessions(ids: List<String>) {
-        _state.update { it.copy(sessionSelection = true, selectedSessionIds = selectAllTargets(ids)) }
+        _state.update { s ->
+            val next = selectAllTargets(ids)
+            s.copy(sessionSelection = next.isNotEmpty(), selectedSessionIds = next)
+        }
     }
 
     fun cancelSessionSelection() {
