@@ -6,6 +6,9 @@
 #   --fast（缺省）：bash .pi/plans/mobile-r3/check-ui.sh
 #                + bash .pi/plans/mobile-r13/gate.sh --lane all
 #                + node scripts/protocol-check.mjs（客户端协议自足；契约缺席 rc=77 ⇒ SKIP）
+#                + node scripts/platform-layer-check.mjs（A5 平台导入白名单 + 纯逻辑占比棘轮）
+#                + node <suite>/pi-hub-server/scripts/check-platform-boundary.mjs --side android --root <suite>
+#                  （A7 平台 API 白名单隔离；脚本在兄弟仓 pi-hub-server，缺席 ⇒ SKIP 不是绿）
 #   --all：以上全部 + ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
 #
 # 为什么 77 不是绿：JAVA_HOME 未设 / ANDROID_HOME 缺失 / gradlew 不可执行时，编译单测这一步
@@ -20,6 +23,8 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="${PI_HUB_SUITE_ROOT:-$(cd "$REPO/.." && pwd)}"
+BOUNDARY_SCRIPT="$ROOT/pi-hub-server/scripts/check-platform-boundary.mjs"
 cd "$REPO" || exit 1
 
 MODE="fast"
@@ -94,8 +99,19 @@ run_gate "mobile-r13 静态门" bash .pi/plans/mobile-r13/gate.sh --lane all
 # 契约缺席时子门 rc=77 ⇒ 上面 run_gate 记 SKIP（不是 PASS）；CI 用 --require-contract 把 77 升红。
 if command -v node >/dev/null 2>&1; then
   run_gate "protocol-check（lock / ProtocolGenerated.kt / 夹具 / 契约三方）" node scripts/protocol-check.mjs
+  # A5 平台边界棘轮（PLAN-IMPL P0-1）：与 check-ui.sh 并列，P1 平台导入白名单 + P2 纯逻辑占比 ≥ 19.2%。
+  run_gate "platform-layer-check（A5 平台导入白名单 + 纯逻辑占比棘轮）" node scripts/platform-layer-check.mjs
+  # A7 平台 API 白名单隔离（PLAN-IMPL2）：android 侧 OS 级 API 必须落在白名单（20 条理由），其余未登记命中 ⇒ FAIL。
+  # 脚本在兄弟仓 pi-hub-server（suite 布局）；找不到就 SKIP（77），不许当 PASS。
+  if [ -f "$BOUNDARY_SCRIPT" ]; then
+    run_gate "platform-boundary（A7 平台 API 白名单隔离，android 侧）" node "$BOUNDARY_SCRIPT" --side android --root "$ROOT"
+  else
+    skip "platform-boundary（找不到兄弟仓脚本 $BOUNDARY_SCRIPT：缺环境退 77 不是绿）"
+  fi
 else
   skip "protocol-check（node 不在 PATH：缺环境退 77 不是绿）"
+  skip "platform-layer-check（node 不在 PATH：缺环境退 77 不是绿）"
+  skip "platform-boundary（node 不在 PATH：缺环境退 77 不是绿）"
 fi
 
 if [ "$MODE" = "all" ]; then

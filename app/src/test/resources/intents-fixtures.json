@@ -1,0 +1,1544 @@
+{
+  "source": ".pi/plans/cross-platform/fixtures/intents",
+  "fixtures": [
+    {
+      "id": "attachment-tap-image-local-uri",
+      "domain": "attachment-tap",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "isImage": true,
+        "uri": "content://x/1",
+        "hubPath": null
+      },
+      "expected": "preview-image"
+    },
+    {
+      "id": "attachment-tap-image-uri-and-hub",
+      "domain": "attachment-tap",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "isImage": true,
+        "uri": "content://x/1",
+        "hubPath": "/w/a.png"
+      },
+      "expected": "preview-image"
+    },
+    {
+      "id": "attachment-tap-doc-hub-only",
+      "domain": "attachment-tap",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "isImage": false,
+        "uri": null,
+        "hubPath": "/w/a.md"
+      },
+      "expected": "preview-panel"
+    },
+    {
+      "id": "attachment-tap-doc-uri-and-hub",
+      "domain": "attachment-tap",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "isImage": false,
+        "uri": "content://x/2",
+        "hubPath": "/w/a.md"
+      },
+      "expected": "preview-panel"
+    },
+    {
+      "id": "attachment-tap-doc-uri-only",
+      "domain": "attachment-tap",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "isImage": false,
+        "uri": "content://x/2",
+        "hubPath": null
+      },
+      "expected": "open-local"
+    },
+    {
+      "id": "attachment-tap-doc-expired",
+      "domain": "attachment-tap",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "isImage": false,
+        "uri": null,
+        "hubPath": null
+      },
+      "expected": "expired"
+    },
+    {
+      "id": "attachment-tap-image-expired",
+      "domain": "attachment-tap",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "isImage": true,
+        "uri": null,
+        "hubPath": null
+      },
+      "expected": "expired"
+    },
+    {
+      "id": "attachment-tap-blank-strings-as-missing",
+      "domain": "attachment-tap",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "isImage": true,
+        "uri": "  ",
+        "hubPath": "  "
+      },
+      "expected": "expired"
+    },
+    {
+      "id": "dequeue-plan-steering-followup-before-draft",
+      "domain": "dequeue-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "steering": [
+          "S1"
+        ],
+        "followUp": [
+          "F1"
+        ],
+        "currentText": "草稿"
+      },
+      "expected": {
+        "count": 2,
+        "text": "S1\n\nF1\n\n草稿",
+        "rows": [
+          {
+            "kind": "steering",
+            "index": 0,
+            "text": "S1"
+          },
+          {
+            "kind": "followUp",
+            "index": 0,
+            "text": "F1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "dequeue-plan-empty-draft-no-trailing-newline",
+      "domain": "dequeue-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "steering": [
+          "S1"
+        ],
+        "followUp": [
+          "F1"
+        ],
+        "currentText": ""
+      },
+      "expected": {
+        "count": 2,
+        "text": "S1\n\nF1",
+        "rows": [
+          {
+            "kind": "steering",
+            "index": 0,
+            "text": "S1"
+          },
+          {
+            "kind": "followUp",
+            "index": 0,
+            "text": "F1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "dequeue-plan-blank-draft-treated-empty",
+      "domain": "dequeue-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "steering": [
+          "S1"
+        ],
+        "followUp": [
+          "F1"
+        ],
+        "currentText": "  \n "
+      },
+      "expected": {
+        "count": 2,
+        "text": "S1\n\nF1",
+        "rows": [
+          {
+            "kind": "steering",
+            "index": 0,
+            "text": "S1"
+          },
+          {
+            "kind": "followUp",
+            "index": 0,
+            "text": "F1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "dequeue-plan-empty-queue-keeps-draft",
+      "domain": "dequeue-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "steering": [],
+        "followUp": [],
+        "currentText": "草稿"
+      },
+      "expected": {
+        "count": 0,
+        "text": "草稿",
+        "rows": []
+      }
+    },
+    {
+      "id": "dequeue-plan-followup-only",
+      "domain": "dequeue-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "steering": [],
+        "followUp": [
+          "F1",
+          "F2"
+        ],
+        "currentText": "D"
+      },
+      "expected": {
+        "count": 2,
+        "text": "F1\n\nF2\n\nD",
+        "rows": [
+          {
+            "kind": "followUp",
+            "index": 0,
+            "text": "F1"
+          },
+          {
+            "kind": "followUp",
+            "index": 1,
+            "text": "F2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "dequeue-plan-strips-attachment-tail",
+      "domain": "dequeue-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "steering": [
+          "看一下\n\n[附件] /w/a.md"
+        ],
+        "followUp": [],
+        "currentText": ""
+      },
+      "expected": {
+        "count": 1,
+        "text": "看一下",
+        "rows": [
+          {
+            "kind": "steering",
+            "index": 0,
+            "text": "看一下"
+          }
+        ]
+      }
+    },
+    {
+      "id": "dequeue-plan-mid-text-attachment-not-stripped",
+      "domain": "dequeue-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "steering": [
+          "正文 [附件] /w/mid.md 结尾"
+        ],
+        "followUp": [],
+        "currentText": ""
+      },
+      "expected": {
+        "count": 1,
+        "text": "正文 [附件] /w/mid.md 结尾",
+        "rows": [
+          {
+            "kind": "steering",
+            "index": 0,
+            "text": "正文 [附件] /w/mid.md 结尾"
+          }
+        ]
+      }
+    },
+    {
+      "id": "fold-open-auto-active",
+      "domain": "fold-open",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "runCollapsed": false,
+        "auto": true,
+        "foldedAll": false
+      },
+      "expected": true
+    },
+    {
+      "id": "fold-open-idle-closed",
+      "domain": "fold-open",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "runCollapsed": false,
+        "auto": false,
+        "foldedAll": false
+      },
+      "expected": false
+    },
+    {
+      "id": "fold-open-run-collapsed-suppresses-auto",
+      "domain": "fold-open",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "runCollapsed": true,
+        "auto": true,
+        "foldedAll": false
+      },
+      "expected": false
+    },
+    {
+      "id": "fold-open-run-collapsed-idle",
+      "domain": "fold-open",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "runCollapsed": true,
+        "auto": false,
+        "foldedAll": false
+      },
+      "expected": false
+    },
+    {
+      "id": "fold-open-folded-all-overrides-auto",
+      "domain": "fold-open",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "runCollapsed": false,
+        "auto": true,
+        "foldedAll": true
+      },
+      "expected": false
+    },
+    {
+      "id": "fold-open-folded-all-overrides-run-collapsed",
+      "domain": "fold-open",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "runCollapsed": true,
+        "auto": true,
+        "foldedAll": true
+      },
+      "expected": false
+    },
+    {
+      "id": "fold-open-folded-all-idle",
+      "domain": "fold-open",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "runCollapsed": false,
+        "auto": false,
+        "foldedAll": true
+      },
+      "expected": false
+    },
+    {
+      "id": "group-indicator-unread",
+      "domain": "group-indicator",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "cwd": "/w",
+        "sessions": [
+          {
+            "id": "s1",
+            "live": false,
+            "status": "idle",
+            "lastStatus": "done",
+            "updatedAtMs": 2000
+          }
+        ],
+        "readAt": {
+          "s1": 1000
+        },
+        "currentId": null
+      },
+      "expected": "unread"
+    },
+    {
+      "id": "group-indicator-active-streaming",
+      "domain": "group-indicator",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "cwd": "/w",
+        "sessions": [
+          {
+            "id": "s1",
+            "live": true,
+            "status": "running",
+            "lastStatus": "running",
+            "updatedAtMs": 2000
+          }
+        ],
+        "readAt": {},
+        "currentId": null
+      },
+      "expected": "streaming"
+    },
+    {
+      "id": "group-indicator-active-beats-unread",
+      "domain": "group-indicator",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "cwd": "/w",
+        "sessions": [
+          {
+            "id": "s1",
+            "live": true,
+            "status": "running",
+            "lastStatus": "running",
+            "updatedAtMs": 3000
+          },
+          {
+            "id": "s2",
+            "live": false,
+            "status": "idle",
+            "lastStatus": "done",
+            "updatedAtMs": 2000
+          }
+        ],
+        "readAt": {
+          "s1": 0,
+          "s2": 1000
+        },
+        "currentId": null
+      },
+      "expected": "streaming"
+    },
+    {
+      "id": "group-indicator-read",
+      "domain": "group-indicator",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "cwd": "/w",
+        "sessions": [
+          {
+            "id": "s1",
+            "live": false,
+            "status": "idle",
+            "lastStatus": "done",
+            "updatedAtMs": 2000
+          }
+        ],
+        "readAt": {
+          "s1": 5000
+        },
+        "currentId": null
+      },
+      "expected": "none"
+    },
+    {
+      "id": "group-indicator-error-none",
+      "domain": "group-indicator",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "cwd": "/w",
+        "sessions": [
+          {
+            "id": "s1",
+            "live": false,
+            "status": "idle",
+            "lastStatus": "error",
+            "updatedAtMs": 2000
+          }
+        ],
+        "readAt": {},
+        "currentId": null
+      },
+      "expected": "none"
+    },
+    {
+      "id": "group-indicator-older-unread-not-newest",
+      "domain": "group-indicator",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "cwd": "/w",
+        "sessions": [
+          {
+            "id": "s1",
+            "live": false,
+            "status": "idle",
+            "lastStatus": "done",
+            "updatedAtMs": 1000
+          },
+          {
+            "id": "s2",
+            "live": false,
+            "status": "idle",
+            "lastStatus": "done",
+            "updatedAtMs": 3000
+          }
+        ],
+        "readAt": {
+          "s1": 0,
+          "s2": 5000
+        },
+        "currentId": null
+      },
+      "expected": "none"
+    },
+    {
+      "id": "group-indicator-last-status-running",
+      "domain": "group-indicator",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "cwd": "/w",
+        "sessions": [
+          {
+            "id": "s1",
+            "live": false,
+            "status": "idle",
+            "lastStatus": "running",
+            "updatedAtMs": 2000
+          }
+        ],
+        "readAt": {},
+        "currentId": null
+      },
+      "expected": "streaming"
+    },
+    {
+      "id": "jump-controls-away-older",
+      "domain": "jump-controls",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "following": false,
+        "atBottom": false,
+        "direction": "older"
+      },
+      "expected": {
+        "showOldest": true,
+        "showLatest": false
+      }
+    },
+    {
+      "id": "jump-controls-away-newer",
+      "domain": "jump-controls",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "following": false,
+        "atBottom": false,
+        "direction": "newer"
+      },
+      "expected": {
+        "showOldest": false,
+        "showLatest": true
+      }
+    },
+    {
+      "id": "jump-controls-following-blocked",
+      "domain": "jump-controls",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "following": true,
+        "atBottom": false,
+        "direction": "older"
+      },
+      "expected": {
+        "showOldest": false,
+        "showLatest": false
+      }
+    },
+    {
+      "id": "jump-direction-newer",
+      "domain": "jump-direction",
+      "sides": [
+        "web"
+      ],
+      "input": {
+        "prevTop": 100,
+        "nextTop": 160,
+        "current": "none"
+      },
+      "expected": "newer"
+    },
+    {
+      "id": "jump-direction-older",
+      "domain": "jump-direction",
+      "sides": [
+        "web"
+      ],
+      "input": {
+        "prevTop": 160,
+        "nextTop": 100,
+        "current": "newer"
+      },
+      "expected": "older"
+    },
+    {
+      "id": "jump-direction-eps-boundary",
+      "domain": "jump-direction",
+      "sides": [
+        "web"
+      ],
+      "input": {
+        "prevTop": 100,
+        "nextTop": 102,
+        "current": "older"
+      },
+      "expected": "older"
+    },
+    {
+      "id": "jump-direction-bad-input",
+      "domain": "jump-direction",
+      "sides": [
+        "web"
+      ],
+      "input": {
+        "prevTop": "bad",
+        "nextTop": 10,
+        "current": "older"
+      },
+      "expected": "none"
+    },
+    {
+      "id": "menu-placement-rail-right",
+      "domain": "menu-placement",
+      "sides": [
+        "web"
+      ],
+      "input": {
+        "op": "anchor",
+        "anchorRect": {
+          "left": 10,
+          "right": 46,
+          "top": 100,
+          "bottom": 136
+        },
+        "menuSize": {
+          "width": 170,
+          "height": 230
+        },
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        }
+      },
+      "expected": {
+        "left": 56,
+        "top": 100,
+        "placement": "right"
+      }
+    },
+    {
+      "id": "menu-placement-topbar-below",
+      "domain": "menu-placement",
+      "sides": [
+        "web"
+      ],
+      "input": {
+        "op": "anchor",
+        "anchorRect": {
+          "left": 1388,
+          "right": 1424,
+          "top": 10,
+          "bottom": 46
+        },
+        "menuSize": {
+          "width": 170,
+          "height": 230
+        },
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        }
+      },
+      "expected": {
+        "left": 1254,
+        "top": 56,
+        "placement": "below"
+      }
+    },
+    {
+      "id": "menu-placement-bottom-above",
+      "domain": "menu-placement",
+      "sides": [
+        "web"
+      ],
+      "input": {
+        "op": "anchor",
+        "anchorRect": {
+          "left": 10,
+          "right": 200,
+          "top": 800,
+          "bottom": 836
+        },
+        "menuSize": {
+          "width": 170,
+          "height": 230
+        },
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        }
+      },
+      "expected": {
+        "left": 30,
+        "top": 560,
+        "placement": "above"
+      }
+    },
+    {
+      "id": "menu-placement-tiny-clamped",
+      "domain": "menu-placement",
+      "sides": [
+        "web"
+      ],
+      "input": {
+        "op": "anchor",
+        "anchorRect": {
+          "left": 4,
+          "right": 40,
+          "top": 4,
+          "bottom": 40
+        },
+        "menuSize": {
+          "width": 500,
+          "height": 800
+        },
+        "viewport": {
+          "width": 300,
+          "height": 400
+        }
+      },
+      "expected": {
+        "left": 4,
+        "top": 4,
+        "placement": "clamped"
+      }
+    },
+    {
+      "id": "menu-placement-point-below",
+      "domain": "menu-placement",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "touch",
+        "pointX": 120,
+        "pointY": 500,
+        "windowWidth": 1080,
+        "windowHeight": 2340,
+        "menuWidth": 600,
+        "menuHeight": 800
+      },
+      "expected": {
+        "x": 120,
+        "y": 500
+      }
+    },
+    {
+      "id": "menu-placement-point-flip-above",
+      "domain": "menu-placement",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "touch",
+        "pointX": 120,
+        "pointY": 2300,
+        "windowWidth": 1080,
+        "windowHeight": 2340,
+        "menuWidth": 600,
+        "menuHeight": 800
+      },
+      "expected": {
+        "x": 120,
+        "y": 1500
+      }
+    },
+    {
+      "id": "menu-placement-point-clamp-edges",
+      "domain": "menu-placement",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "touch",
+        "pointX": 1000,
+        "pointY": -40,
+        "windowWidth": 1080,
+        "windowHeight": 2340,
+        "menuWidth": 600,
+        "menuHeight": 800
+      },
+      "expected": {
+        "x": 480,
+        "y": 0
+      }
+    },
+    {
+      "id": "menu-placement-point-menu-bigger-than-window",
+      "domain": "menu-placement",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "touch",
+        "pointX": 500,
+        "pointY": 500,
+        "windowWidth": 1080,
+        "windowHeight": 2340,
+        "menuWidth": 2000,
+        "menuHeight": 3000
+      },
+      "expected": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "process-viewport-middle",
+      "domain": "process-viewport",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "expandedKeys": [
+          7
+        ],
+        "visible": [
+          {
+            "key": 7,
+            "offsetPx": -400,
+            "sizePx": 2000
+          }
+        ],
+        "viewportStartOffset": 0,
+        "viewportEndOffset": 1000
+      },
+      "expected": true
+    },
+    {
+      "id": "process-viewport-header-visible",
+      "domain": "process-viewport",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "expandedKeys": [
+          7
+        ],
+        "visible": [
+          {
+            "key": 7,
+            "offsetPx": -400,
+            "sizePx": 1300
+          }
+        ],
+        "viewportStartOffset": 0,
+        "viewportEndOffset": 1000
+      },
+      "expected": false
+    },
+    {
+      "id": "process-viewport-footer-visible",
+      "domain": "process-viewport",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "expandedKeys": [
+          7
+        ],
+        "visible": [
+          {
+            "key": 7,
+            "offsetPx": 100,
+            "sizePx": 1500
+          }
+        ],
+        "viewportStartOffset": 0,
+        "viewportEndOffset": 1000
+      },
+      "expected": false
+    },
+    {
+      "id": "process-viewport-edge-equal",
+      "domain": "process-viewport",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "expandedKeys": [
+          7
+        ],
+        "visible": [
+          {
+            "key": 7,
+            "offsetPx": -400,
+            "sizePx": 1400
+          }
+        ],
+        "viewportStartOffset": 0,
+        "viewportEndOffset": 1000
+      },
+      "expected": false
+    },
+    {
+      "id": "process-viewport-empty-keys",
+      "domain": "process-viewport",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "expandedKeys": [],
+        "visible": [
+          {
+            "key": 7,
+            "offsetPx": -400,
+            "sizePx": 2000
+          }
+        ],
+        "viewportStartOffset": 0,
+        "viewportEndOffset": 1000
+      },
+      "expected": false
+    },
+    {
+      "id": "run-landing-tie-bottom",
+      "domain": "run-landing",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "turnFirstIndex": 10,
+        "turnLastIndex": 20,
+        "firstVisibleIndex": 13,
+        "visibleItemCount": 5
+      },
+      "expected": 10
+    },
+    {
+      "id": "run-landing-whole-visible",
+      "domain": "run-landing",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "turnFirstIndex": 10,
+        "turnLastIndex": 12,
+        "firstVisibleIndex": 5,
+        "visibleItemCount": 20
+      },
+      "expected": 10
+    },
+    {
+      "id": "run-landing-top-near",
+      "domain": "run-landing",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "turnFirstIndex": 10,
+        "turnLastIndex": 40,
+        "firstVisibleIndex": 35,
+        "visibleItemCount": 5
+      },
+      "expected": 40
+    },
+    {
+      "id": "run-landing-null-invalid",
+      "domain": "run-landing",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "turnFirstIndex": 8,
+        "turnLastIndex": 3,
+        "firstVisibleIndex": 0,
+        "visibleItemCount": 10
+      },
+      "expected": null
+    },
+    {
+      "id": "run-visibility-true-true",
+      "domain": "run-visibility",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "turnHasExpandedGroup": true,
+        "viewportInProcessMiddle": true
+      },
+      "expected": true
+    },
+    {
+      "id": "run-visibility-false-true",
+      "domain": "run-visibility",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "turnHasExpandedGroup": false,
+        "viewportInProcessMiddle": true
+      },
+      "expected": false
+    },
+    {
+      "id": "run-visibility-true-false",
+      "domain": "run-visibility",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "turnHasExpandedGroup": true,
+        "viewportInProcessMiddle": false
+      },
+      "expected": false
+    },
+    {
+      "id": "run-visibility-false-false",
+      "domain": "run-visibility",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "turnHasExpandedGroup": false,
+        "viewportInProcessMiddle": false
+      },
+      "expected": false
+    },
+    {
+      "id": "selection-web-ids-in-group-normalized-cwd",
+      "domain": "selection",
+      "sides": [
+        "web"
+      ],
+      "input": {
+        "op": "session-ids-in-group",
+        "rows": [
+          {
+            "id": "s1",
+            "cwd": "/w/a"
+          },
+          {
+            "id": "s2",
+            "cwd": "/w/b"
+          },
+          {
+            "id": "s3",
+            "cwd": "/w/a/"
+          }
+        ],
+        "cwd": "/w/a"
+      },
+      "expected": [
+        "s1",
+        "s3"
+      ]
+    },
+    {
+      "id": "selection-web-ids-in-group-skips-missing-id",
+      "domain": "selection",
+      "sides": [
+        "web"
+      ],
+      "input": {
+        "op": "session-ids-in-group",
+        "rows": [
+          {
+            "id": "",
+            "cwd": "/w/a"
+          },
+          {
+            "id": "s2",
+            "cwd": "/w/a"
+          }
+        ],
+        "cwd": "/w/a"
+      },
+      "expected": [
+        "s2"
+      ]
+    },
+    {
+      "id": "selection-web-ids-in-group-empty",
+      "domain": "selection",
+      "sides": [
+        "web"
+      ],
+      "input": {
+        "op": "session-ids-in-group",
+        "rows": [],
+        "cwd": "/w/a"
+      },
+      "expected": []
+    },
+    {
+      "id": "selection-toolbar-visible-empty-selection",
+      "domain": "selection",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "toolbar-visible",
+        "sessionSelection": true,
+        "selectedCount": 0
+      },
+      "expected": false
+    },
+    {
+      "id": "selection-toolbar-visible-selected",
+      "domain": "selection",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "toolbar-visible",
+        "sessionSelection": true,
+        "selectedCount": 2
+      },
+      "expected": true
+    },
+    {
+      "id": "selection-toolbar-hidden-not-in-multiselect",
+      "domain": "selection",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "toolbar-visible",
+        "sessionSelection": false,
+        "selectedCount": 2
+      },
+      "expected": false
+    },
+    {
+      "id": "selection-row-tap-toggle-in-multiselect",
+      "domain": "selection",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "session-row-tap",
+        "sessionSelection": true
+      },
+      "expected": "toggle"
+    },
+    {
+      "id": "selection-row-tap-open-normal",
+      "domain": "selection",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "session-row-tap",
+        "sessionSelection": false
+      },
+      "expected": "open"
+    },
+    {
+      "id": "selection-select-all-targets-dedupe-blank",
+      "domain": "selection",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "select-all-targets",
+        "groupIds": [
+          "s-1",
+          "s-2",
+          "",
+          "s-1",
+          "  ",
+          "s-3"
+        ]
+      },
+      "expected": [
+        "s-1",
+        "s-2",
+        "s-3"
+      ]
+    },
+    {
+      "id": "selection-toggled-add",
+      "domain": "selection",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "toggled-selection",
+        "id": "s-2",
+        "selected": [
+          "s-1"
+        ]
+      },
+      "expected": [
+        "s-1",
+        "s-2"
+      ]
+    },
+    {
+      "id": "selection-toggled-remove-last",
+      "domain": "selection",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "op": "toggled-selection",
+        "id": "s-1",
+        "selected": [
+          "s-1"
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "workspace-sort-recent-desc",
+      "domain": "workspace-sort",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "mode": "recent",
+        "items": [
+          {
+            "path": "/a",
+            "lastUsedAtMs": 3000,
+            "sessionCount": 1
+          },
+          {
+            "path": "/b",
+            "lastUsedAtMs": 5000,
+            "sessionCount": 1
+          },
+          {
+            "path": "/c",
+            "lastUsedAtMs": 1000,
+            "sessionCount": 1
+          }
+        ]
+      },
+      "expected": [
+        "/b",
+        "/a",
+        "/c"
+      ]
+    },
+    {
+      "id": "workspace-sort-recent-tie-previous-order",
+      "domain": "workspace-sort",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "mode": "recent",
+        "items": [
+          {
+            "path": "/a",
+            "lastUsedAtMs": 1000,
+            "sessionCount": 1
+          },
+          {
+            "path": "/b",
+            "lastUsedAtMs": 1000,
+            "sessionCount": 1
+          },
+          {
+            "path": "/c",
+            "lastUsedAtMs": 1000,
+            "sessionCount": 1
+          }
+        ],
+        "previousOrder": [
+          "/c",
+          "/a",
+          "/b"
+        ]
+      },
+      "expected": [
+        "/c",
+        "/a",
+        "/b"
+      ]
+    },
+    {
+      "id": "workspace-sort-interaction-order",
+      "domain": "workspace-sort",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "mode": "interaction",
+        "items": [
+          {
+            "path": "/a",
+            "lastUsedAtMs": 0,
+            "sessionCount": 1
+          },
+          {
+            "path": "/b",
+            "lastUsedAtMs": 0,
+            "sessionCount": 1
+          },
+          {
+            "path": "/c",
+            "lastUsedAtMs": 0,
+            "sessionCount": 1
+          }
+        ],
+        "interactionOrder": [
+          "/b",
+          "/a"
+        ]
+      },
+      "expected": [
+        "/b",
+        "/a",
+        "/c"
+      ]
+    },
+    {
+      "id": "workspace-sort-interaction-fallback-previous-order",
+      "domain": "workspace-sort",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "mode": "interaction",
+        "items": [
+          {
+            "path": "/a",
+            "lastUsedAtMs": 0,
+            "sessionCount": 1
+          },
+          {
+            "path": "/b",
+            "lastUsedAtMs": 0,
+            "sessionCount": 1
+          },
+          {
+            "path": "/c",
+            "lastUsedAtMs": 0,
+            "sessionCount": 1
+          }
+        ],
+        "interactionOrder": [],
+        "previousOrder": [
+          "/c"
+        ]
+      },
+      "expected": [
+        "/c",
+        "/a",
+        "/b"
+      ]
+    },
+    {
+      "id": "workspace-sort-size-count-then-lastused",
+      "domain": "workspace-sort",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "mode": "size",
+        "items": [
+          {
+            "path": "/a",
+            "lastUsedAtMs": 0,
+            "sessionCount": 2
+          },
+          {
+            "path": "/b",
+            "lastUsedAtMs": 5000,
+            "sessionCount": 5
+          },
+          {
+            "path": "/c",
+            "lastUsedAtMs": 3000,
+            "sessionCount": 5
+          }
+        ]
+      },
+      "expected": [
+        "/b",
+        "/c",
+        "/a"
+      ]
+    },
+    {
+      "id": "workspace-sort-size-unclassified-last",
+      "domain": "workspace-sort",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "mode": "size",
+        "items": [
+          {
+            "path": "",
+            "lastUsedAtMs": 9000,
+            "sessionCount": 9
+          },
+          {
+            "path": "/a",
+            "lastUsedAtMs": 1000,
+            "sessionCount": 1
+          },
+          {
+            "path": "/b",
+            "lastUsedAtMs": 2000,
+            "sessionCount": 1
+          }
+        ]
+      },
+      "expected": [
+        "/b",
+        "/a",
+        ""
+      ]
+    },
+    {
+      "id": "workspace-sort-recent-unclassified-last",
+      "domain": "workspace-sort",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "mode": "recent",
+        "items": [
+          {
+            "path": "",
+            "lastUsedAtMs": 9000,
+            "sessionCount": 9
+          },
+          {
+            "path": "/a",
+            "lastUsedAtMs": 1000,
+            "sessionCount": 1
+          }
+        ]
+      },
+      "expected": [
+        "/a",
+        ""
+      ]
+    }
+  ]
+}

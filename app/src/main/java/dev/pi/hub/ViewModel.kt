@@ -6737,15 +6737,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleSessionSelection(id: String) {
         _state.update { s ->
-            s.copy(
-                selectedSessionIds = if (id in s.selectedSessionIds) s.selectedSessionIds - id
-                else s.selectedSessionIds + id
-            )
+            s.copy(selectedSessionIds = toggledSelection(id, s.selectedSessionIds))
         }
     }
 
     fun selectAllSessions(ids: List<String>) {
-        _state.update { it.copy(sessionSelection = true, selectedSessionIds = ids.toSet()) }
+        _state.update { it.copy(sessionSelection = true, selectedSessionIds = selectAllTargets(ids)) }
     }
 
     fun cancelSessionSelection() {

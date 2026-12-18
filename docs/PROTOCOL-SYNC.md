@@ -27,7 +27,8 @@
 ## 3. 契约取数顺序（冻结）
 
 `--contract <path>`（文件或目录） > `$PI_HUB_PROTOCOL_DIR`（目录） >
-`<repo>/node_modules/pi-hub-protocol` > 历史同级 hub 仓兜底（仅本机便利，非依赖）。
+`<repo>/node_modules/pi-hub-protocol` > 套件布局兄弟仓 `../pi-hub-protocol`（取 `endpoints.json`，仅本机便利，非依赖）。
+旧路径 `../pi-hub/protocol` 已随兼容软链一并删除，不再作候选。
 
 命中的来源会打印成 `[protocol] 契约来源 source=arg|env|package|sibling <路径>` —— 「装没装」
 不靠猜。前两者是**显式声明**：指到空目录/不存在时不会静默回落到后两者（否则「以为在验包，
@@ -45,6 +46,8 @@
 `--require-contract` 把缺席的 `77` 升成 `1`：CI 的绿必须意味着「4 项真跑了」。
 `--selftest` 在 `mktemp -d` 的合成副本上跑 5 组坏样本（改 lock sha / 改 `.kt` 头 sha /
 改夹具 version / 契约 sha 不符 / 无契约 ⇒ 77）+ 基线必绿 + 缺席时 `--require-contract` 必红，
+再加默认候选的正反控（合成兄弟仓 `../pi-hub-protocol` ⇒ 不带 `--contract` 也 rc=0、`source=sibling`；
+删掉该兄弟仓 ⇒ 同一无参调用必须 rc=77 而不是 0），
 每组断言退出码；自测不依赖本机有没有契约。
 
 ## 5. 升契约时的三步

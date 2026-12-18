@@ -1,0 +1,26 @@
+# Android 平台边界白名单（A5 / platform-intent-r1，PLAN-IMPL P0-1）。
+# 口径：`app/src/main/java/dev/pi/hub/*.kt` 里命中 `^import (android\.|androidx\.|okhttp3\.)` 的文件
+# 必须在本表登记，且**每条带理由**；表只减不增 —— 新增平台文件要先在这里写清「为什么必须依赖平台」再进 PR。
+# 格式：`<文件名> | <理由>`（每行一条；`#` 开头为注释）。门：`node scripts/platform-layer-check.mjs`。
+# 白名单外命中 ⇒ P1 FAIL（打印 file:line）；本表里没有平台导入的条目只会 NOTE，不判红。
+# 当前 20 个文件 / 25617 行（2026-12-18 实测）；纯逻辑占比基线见脚本 P2。
+Api.kt | 网络与设备身份层：okhttp3 发请求 + SharedPreferences/Base64 存会话令牌与设备 id（L3 合法平台绑定）
+Attachments.kt | 附件选择与图片解码：ContentResolver/Bitmap/Exif + Compose 渲染附件卡片
+ChatScrollBar.kt | 自定义聊天滚动条：Compose Canvas/手势（awaitEachGesture）与动画
+FileBrowser.kt | 文件浏览器页：Compose 列表 UI + LocalContext 读目录
+FileDownload.kt | 下载落盘：MediaStore/FileProvider/Intent 打开系统下载目录
+ImageViewer.kt | 图片查看页：Compose 渲染 + Intent 外跳
+MainActivity.kt | Android 入口 Activity：setContent + viewModel 装配（L3 平台壳）
+Markdown.kt | Markdown 渲染：Compose 文本/布局节点（渲染层）
+SecretStore.kt | 密钥保险箱：Android Keystore + SharedPreferences（L3 合法平台绑定）
+SelectableText.kt | 文本选择/复制：ClipboardManager/ActionMode/Spannable（系统选择菜单）
+SessionCache.kt | 会话列表缓存：SharedPreferences 持久化
+Settings.kt | 设置页：Compose 页面（状态逻辑混居，属 A5 待抽离的主要债）
+Share.kt | 系统分享：Intent + FileProvider
+SubagentUi.kt | 子代理页：Compose 渲染 + Toast
+Theme.kt | Compose 主题：MaterialTheme/配色/CompositionLocal
+Tts.kt | 语音播报：android.speech.tts.TextToSpeech + AudioFocus
+Tutorial.kt | 教程页：Compose 页面 + Toast
+Type.kt | Compose 排版：Typography/Density/CompositionLocal
+Ui.kt | 主界面：Compose 页面与渲染（状态逻辑混居，属 A5 待抽离的主要债）
+ViewModel.kt | 应用状态机：AndroidViewModel + Clipboard + okhttp3.Call（状态逻辑混居，属 A5 待抽离的主要债）

@@ -5093,7 +5093,7 @@ private fun DrawerContent(
             }
             Spacer(Modifier.width(9.dp))
             Text("Pi", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
-            if (!st.sessionSelection) {
+            if (!selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size)) {
                 // settings-dot-r1（用户 2026-12-13 15:53）：连接状态点从 ⋮ 菜单里搬出来，常驻顶栏；
                 // 点它 = 看服务器状态详情（原菜单第二项的能力不丢）。
                 Spacer(Modifier.width(6.dp))
@@ -5117,7 +5117,7 @@ private fun DrawerContent(
                 DrawerOverflowMenu(onSettings = onSettings)
             }
         }
-        if (st.sessionSelection) {
+        if (selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size)) {
             SelectionToolbar(
                 countLabel = t("ui.selectedCount", "n" to st.selectedSessionIds.size),
                 onSelectAll = { onSelectAllSessions(groups.flatMap { it.sessions }.map { s -> s.id }) },
@@ -5280,7 +5280,7 @@ private fun DrawerContent(
                                     onOpenLineage = onOpenSessionById,
                                     isNew = st.recentlyAdded[s.id]?.let { badgeNowMs - it < NEW_SESSION_BADGE_MS } == true,
                                     subagentBadge = if (s.id == st.currentId) st.subagentBadge else "",
-                                    onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
+                                    onClick = { if (sessionRowTap(st.sessionSelection) == SessionRowTap.TOGGLE) onToggleSession(s) else onOpen(s) },
                                     onLongClick = { anchor -> onSessionMenu(s, anchor) },
                                 )
                             }
@@ -5342,7 +5342,7 @@ private fun DrawerContent(
                 val direct = locateSessionRowIndex(rows, st.currentId)
                 if (direct >= 0) direct else locateWorkspaceHeadIndex(rows, st.currentId)
             }
-            if (st.currentId != null && !st.sessionSelection && locateTarget >= 0) {
+            if (st.currentId != null && !selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size) && locateTarget >= 0) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -5422,7 +5422,7 @@ private fun DrawerContent(
         }
         // ui-r18 T2：底部整行「服务器设置」删除（底部空间全给会话列表）；入口搬到标题行 ⋮。
         // 多选态的操作条不在此列（仍保留）。
-        if (st.sessionSelection) {
+        if (selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size)) {
             HorizontalDivider(color = c.outline)
             SelectionActionBar(
                 onShare = onShareSessions,
@@ -6622,7 +6622,7 @@ private fun WorkspaceSessionsOverlay(
                 }
             }
             HorizontalDivider(color = c.outline)
-            if (st.sessionSelection) {
+            if (selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size)) {
                 SelectionToolbar(
                     countLabel = t("ui.selectedCount", "n" to st.selectedSessionIds.size),
                     onSelectAll = { onSelectAllSessions(sessions.map { it.id }) },
@@ -6647,12 +6647,12 @@ private fun WorkspaceSessionsOverlay(
                         lineageChips = lineageChips(s) { pid -> sessionById[pid]?.title },
                         onOpenLineage = onOpenSessionById,
                         subagentBadge = if (s.id == st.currentId) st.subagentBadge else "",
-                        onClick = { if (st.sessionSelection) onToggleSession(s) else onOpen(s) },
+                        onClick = { if (sessionRowTap(st.sessionSelection) == SessionRowTap.TOGGLE) onToggleSession(s) else onOpen(s) },
                         onLongClick = { anchor -> onSessionMenu(s, anchor) },
                     )
                 }
             }
-            if (st.sessionSelection) {
+            if (selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size)) {
                 HorizontalDivider(color = c.outline)
                 SelectionActionBar(
                     onShare = onShareSessions,
@@ -7097,7 +7097,7 @@ private fun Modifier.trackPressPoint(tracker: PressPointTracker): Modifier = thi
 
 /**
  * 把菜单左上角钉在触点 [point] 上（坐标已是窗口绝对坐标，所以不看 anchorBounds）：
- * 下方放不下就翻到触点上方，左右越界就贴边。
+ * 几何判据在纯函数 `touchMenuPlacement`（`MenuPlacement.kt`，B-7）；这里只做 Compose 类型转换。
  */
 internal class TouchMenuPositionProvider(private val point: IntOffset) : PopupPositionProvider {
     override fun calculatePosition(
@@ -7106,10 +7106,15 @@ internal class TouchMenuPositionProvider(private val point: IntOffset) : PopupPo
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
     ): IntOffset {
-        val x = point.x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
-        var y = point.y
-        if (y + popupContentSize.height > windowSize.height) y = point.y - popupContentSize.height
-        return IntOffset(x, y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
+        val placed = touchMenuPlacement(
+            pointX = point.x,
+            pointY = point.y,
+            windowWidth = windowSize.width,
+            windowHeight = windowSize.height,
+            menuWidth = popupContentSize.width,
+            menuHeight = popupContentSize.height,
+        )
+        return IntOffset(placed.x, placed.y)
     }
 }
 
