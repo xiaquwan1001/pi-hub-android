@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "7ecce891ec9e982e1eb885648dff44aea0a8207890f97902533220eda3fe8ba5",
+  "sha256": "f3c2a35b1754266014b18fc9e61ae8b1d5b77265af227e09f96b83a392698174",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -32,6 +32,607 @@
         "epoch": "abc-1"
       },
       "why": "连接建立/重连后的权威边界帧：无 id: 行、不占 seq；之前都是回放，epoch 变则客户端游标归零"
+    },
+    {
+      "path": "endpoints/commands.json",
+      "why": "GET /v1/commands 成功响应：一条 builtin（source=builtin） + 一条扩展命令（带静态 subcommands）",
+      "response": {
+        "commands": [
+          {
+            "name": "model",
+            "aliases": [],
+            "usage": "/model [provider/model]",
+            "description": "切换模型；不带参数时显示当前模型与可选模型",
+            "source": "builtin",
+            "supported": true,
+            "hint": null
+          },
+          {
+            "name": "auto",
+            "description": "本会话自动续轮（pi-auto）",
+            "source": "extension",
+            "sourceInfo": "/home/u/pi-plugins/pi-auto/index.mjs",
+            "subcommands": [
+              {
+                "value": "on",
+                "description": "开启本会话自动续轮（keepAlive=true）"
+              },
+              {
+                "value": "off",
+                "description": "收工：关闭自动续轮并清场"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "endpoints/files.json",
+      "why": "GET|HEAD /v1/files?path=...&session=...&download=1：响应是二进制流（不是 JSON），契约只声明 request 查询参数；response 侧故意不建模（见 PROTOCOL.md）",
+      "request": {
+        "path": "exports/6f0d5b2c.html",
+        "session": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+        "download": "1"
+      }
+    },
+    {
+      "path": "endpoints/health.json",
+      "why": "GET /v1/health 成功响应（TLS 开启分支：tls 的 fingerprint256/subject/validTo/selfSigned 都在）",
+      "response": {
+        "ok": true,
+        "protocolVersion": 1,
+        "version": "0.56.0",
+        "installedVersion": "0.56.0",
+        "versionSkew": false,
+        "webAssetsVersion": "0.56.0",
+        "webAssetsSkew": false,
+        "liveSessions": 1,
+        "parkedLive": 0,
+        "liveByLiveness": {
+          "active": 1,
+          "parked": 0,
+          "inactive": 0
+        },
+        "autoStatus": "ok",
+        "liveLimit": {
+          "value": 8,
+          "source": "settings",
+          "file": "/home/u/.config/pi-hub/settings.json",
+          "error": null
+        },
+        "idleMs": 1800000,
+        "unknownEvents": 0,
+        "sessionLock": "owner",
+        "piVersion": "1.2.3",
+        "piVersionCheckedAt": "2026-12-17T10:00:00.000Z",
+        "startedAt": "2026-12-17T09:00:00.000Z",
+        "restartId": null,
+        "interrupted": 0,
+        "listen": {
+          "host": "127.0.0.1",
+          "port": 17850
+        },
+        "tls": {
+          "enabled": true,
+          "fingerprint256": "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
+          "subject": "CN=pi-hub.local",
+          "validTo": "2027-12-17T00:00:00.000Z",
+          "selfSigned": true
+        }
+      }
+    },
+    {
+      "path": "endpoints/models.json",
+      "why": "GET /v1/models 成功响应（listModels 规整后的模型行）",
+      "response": {
+        "models": [
+          {
+            "provider": "custom.ustc-pool",
+            "id": "ustc-dsf",
+            "name": "ustc-dsf",
+            "contextWindow": 128000,
+            "reasoning": true,
+            "input": [
+              "text"
+            ],
+            "cost": {
+              "input": 0,
+              "output": 0
+            },
+            "maxTokens": 8192
+          }
+        ]
+      }
+    },
+    {
+      "path": "endpoints/session-abort.json",
+      "why": "POST /v1/sessions/:id/abort 成功响应（无请求体）",
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "path": "endpoints/session-compact.json",
+      "why": "POST /v1/sessions/:id/compact 成功响应（无请求体）",
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "path": "endpoints/session-detail.json",
+      "why": "GET /v1/sessions/:id 成功响应（live 会话 + viewer 指针 + fork 血缘；子会话分支的 index 只有 id/name/cwd，故其余 index 字段在契约里 required:false）",
+      "response": {
+        "session": {
+          "id": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+          "cwd": "/home/u/proj",
+          "name": "协议三期",
+          "firstUserText": "今天继续做协议字段 schema",
+          "model": "ustc-dsf",
+          "status": "idle",
+          "ready": true,
+          "isStreaming": false,
+          "isCompacting": false,
+          "sessionFile": "/home/u/.pi/agent/sessions/--home-u-proj--/2026-12-17T09-00-00-000Z_6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3.jsonl",
+          "pid": 12345,
+          "startedAt": "2026-12-17T09:00:00.000Z",
+          "lastActivity": "2026-12-17T10:00:00.000Z"
+        },
+        "index": {
+          "id": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+          "cwd": "/home/u/proj",
+          "name": "协议三期",
+          "preview": "今天继续做协议字段 schema",
+          "model": "ustc-dsf",
+          "createdAt": "2026-12-17T08:59:00.000Z",
+          "empty": false,
+          "lastStatus": "done",
+          "parentSessionId": null,
+          "updatedAt": "2026-12-17T10:00:00.000Z",
+          "updatedAtMs": 1765965600000,
+          "size": 4096,
+          "projectDir": "--home-u-proj--"
+        },
+        "live": true,
+        "viewer": {
+          "pid": 23456,
+          "alive": true,
+          "mode": "viewer"
+        },
+        "parentId": "2c1d0a9e-7f88-4b3c-9d21-3e4f5a6b7c8d",
+        "lineage": {
+          "parentId": "2c1d0a9e-7f88-4b3c-9d21-3e4f5a6b7c8d",
+          "childIds": [],
+          "relation": "fork",
+          "source": "hub",
+          "at": "2026-12-17T09:00:00.000Z",
+          "depth": 1,
+          "kind": null
+        }
+      }
+    },
+    {
+      "path": "endpoints/session-entries.json",
+      "why": "GET /v1/sessions/:id/entries?since=u2&limit=200 成功响应（entries 是 pi 原始条目透传：内层键不建模，开放对象）",
+      "request": {
+        "since": "u2",
+        "limit": "200"
+      },
+      "response": {
+        "entries": [
+          {
+            "type": "message",
+            "id": "u2",
+            "parentId": "a1",
+            "timestamp": "2026-12-17T10:00:02.000Z",
+            "message": {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "第二条用户消息"
+                }
+              ]
+            }
+          },
+          {
+            "type": "model_change",
+            "id": "m1",
+            "parentId": "u2",
+            "timestamp": "2026-12-17T10:00:02.500Z",
+            "provider": "custom.ustc-pool",
+            "modelId": "ustc-dsf"
+          }
+        ],
+        "leafId": "m1",
+        "nextSince": "m1"
+      }
+    },
+    {
+      "path": "endpoints/session-history.json",
+      "why": "GET /v1/sessions/:id/history?limit=60&before=u1 成功响应（文件口径 source=file，含 toolCall 块与 usage）",
+      "request": {
+        "limit": "60",
+        "before": "u1"
+      },
+      "response": {
+        "source": "file",
+        "messages": [
+          {
+            "entryId": "u1",
+            "role": "user",
+            "text": "第一条用户消息",
+            "thinking": "",
+            "toolCallId": null,
+            "toolName": null,
+            "isError": false,
+            "toolCalls": [],
+            "blocks": [
+              {
+                "type": "text",
+                "index": 0,
+                "turnIndex": 0,
+                "messageIndex": 0,
+                "text": "第一条用户消息"
+              }
+            ],
+            "turnIndex": 0,
+            "messageIndex": 0,
+            "ts": "2026-12-17T09:59:00.000Z",
+            "usage": null,
+            "model": null,
+            "provider": null,
+            "durationMs": null,
+            "stopReason": null
+          },
+          {
+            "entryId": "a2",
+            "role": "assistant",
+            "text": "答复正文",
+            "thinking": "先读 README",
+            "toolCallId": null,
+            "toolName": null,
+            "isError": false,
+            "toolCalls": [
+              {
+                "id": "call-1",
+                "name": "read",
+                "args": {
+                  "path": "README.md"
+                }
+              }
+            ],
+            "blocks": [
+              {
+                "type": "thinking",
+                "index": 0,
+                "turnIndex": 0,
+                "messageIndex": 1,
+                "text": "先读 README"
+              },
+              {
+                "type": "toolCall",
+                "index": 1,
+                "turnIndex": 0,
+                "messageIndex": 1,
+                "id": "call-1",
+                "name": "read",
+                "args": {
+                  "path": "README.md"
+                }
+              },
+              {
+                "type": "text",
+                "index": 2,
+                "turnIndex": 0,
+                "messageIndex": 1,
+                "text": "答复正文"
+              }
+            ],
+            "turnIndex": 0,
+            "messageIndex": 1,
+            "ts": "2026-12-17T09:59:01.000Z",
+            "usage": {
+              "inputTokens": 120,
+              "outputTokens": 30
+            },
+            "model": "ustc-dsf",
+            "provider": "custom.ustc-pool",
+            "durationMs": 1200,
+            "stopReason": "end_turn"
+          }
+        ],
+        "hasMore": true,
+        "total": 4,
+        "nextBefore": "u1"
+      }
+    },
+    {
+      "path": "endpoints/session-inactive.json",
+      "why": "POST /v1/sessions/:id/inactive 成功响应（dispatch-r14 X13 字段面）：会话级不活跃标记 + stop",
+      "request": {
+        "inactive": true
+      },
+      "response": {
+        "ok": true,
+        "id": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+        "inactive": true,
+        "stopped": 1
+      }
+    },
+    {
+      "path": "endpoints/session-model.json",
+      "why": "POST /v1/sessions/:id/model 成功响应（pi 回 data.id，缺省回退请求的 modelId）",
+      "request": {
+        "provider": "custom.ustc-pool",
+        "modelId": "ustc-dsf"
+      },
+      "response": {
+        "model": "ustc-dsf"
+      }
+    },
+    {
+      "path": "endpoints/session-name.json",
+      "why": "POST /v1/sessions/:id/name 成功响应（回显写入的 name）",
+      "request": {
+        "name": "协议三期"
+      },
+      "response": {
+        "name": "协议三期"
+      }
+    },
+    {
+      "path": "endpoints/session-prompt.json",
+      "why": "POST /v1/sessions/:id/prompt 200 成功响应（非 attach 分支：disposition=started + claimed=true）",
+      "request": {
+        "text": "请看这两张截图",
+        "images": [
+          {
+            "type": "image",
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            "mimeType": "image/png"
+          }
+        ],
+        "streamingBehavior": "steer"
+      },
+      "response": {
+        "disposition": "started",
+        "claimed": true
+      }
+    },
+    {
+      "path": "endpoints/sessions-list.json",
+      "why": "GET /v1/sessions 成功响应（dispatch-r14 X13 字段面）：一行 live（带 pid/parked/liveness 与嵌套 lineage）+ 一行纯磁盘行（没有 pid/parked/liveness）",
+      "response": {
+        "sessions": [
+          {
+            "id": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+            "name": "协议三期",
+            "preview": "今天继续做协议字段 schema",
+            "cwd": "/home/u/proj",
+            "model": "ustc-dsf",
+            "updatedAt": "2026-12-17T10:00:00.000Z",
+            "createdAt": "2026-12-17T09:00:00.000Z",
+            "live": true,
+            "status": "thinking",
+            "inactive": false,
+            "pid": 12345,
+            "parked": false,
+            "liveness": "active",
+            "lastStatus": "running",
+            "lineage": {
+              "parentId": "2c1d0a9e-7f88-4b3c-9d21-3e4f5a6b7c8d",
+              "childIds": [],
+              "relation": "fork",
+              "source": "hub",
+              "at": "2026-12-17T09:00:00.000Z",
+              "depth": 1,
+              "kind": null
+            },
+            "empty": false
+          },
+          {
+            "id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+            "name": null,
+            "preview": null,
+            "cwd": "/home/u/other",
+            "model": null,
+            "updatedAt": "2026-12-16T08:00:00.000Z",
+            "createdAt": "2026-12-16T07:00:00.000Z",
+            "live": false,
+            "status": null,
+            "inactive": true,
+            "lastStatus": "done",
+            "lineage": {
+              "parentId": null,
+              "childIds": [],
+              "relation": null,
+              "source": null,
+              "at": null,
+              "depth": 0,
+              "kind": null
+            },
+            "empty": true
+          }
+        ],
+        "total": 2,
+        "truncated": false
+      }
+    },
+    {
+      "path": "endpoints/settings-get.json",
+      "why": "GET /v1/settings 成功响应（settings.json 已显式写 maxLive=8，error 为 null）",
+      "response": {
+        "settings": {
+          "maxLive": 8
+        },
+        "effective": {
+          "value": 8,
+          "source": "settings",
+          "file": "/home/u/.config/pi-hub/settings.json",
+          "error": null
+        },
+        "limits": {
+          "min": 1,
+          "max": 32
+        },
+        "live": {
+          "count": 1,
+          "cap": 8
+        },
+        "file": "/home/u/.config/pi-hub/settings.json",
+        "error": null
+      }
+    },
+    {
+      "path": "endpoints/settings-set.json",
+      "why": "POST /v1/settings 成功响应（与 GET 同形，error 恒为 null）",
+      "request": {
+        "maxLive": 8
+      },
+      "response": {
+        "settings": {
+          "maxLive": 8
+        },
+        "effective": {
+          "value": 8,
+          "source": "settings",
+          "file": "/home/u/.config/pi-hub/settings.json",
+          "error": null
+        },
+        "limits": {
+          "min": 1,
+          "max": 32
+        },
+        "live": {
+          "count": 1,
+          "cap": 8
+        },
+        "file": "/home/u/.config/pi-hub/settings.json",
+        "error": null
+      }
+    },
+    {
+      "path": "endpoints/subagent-steer.json",
+      "why": "POST /v1/subagents/:runId/steer 202 成功响应（通道 A：accepted=true，channel=prompt）",
+      "request": {
+        "session": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+        "text": "先看 P-PROTO lane 报告再收口",
+        "childId": "step:0"
+      },
+      "response": {
+        "accepted": true,
+        "runId": "8a1f0c3e-2b55-4d0a-9f61-1c2d3e4f5a6b",
+        "channel": "prompt"
+      }
+    },
+    {
+      "path": "endpoints/subagents.json",
+      "why": "GET /v1/subagents?session=<id>&agents=1&limit=20 成功响应（V2 面板：agents[] + truncated/source/scannedAt 都在）",
+      "request": {
+        "session": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+        "agents": "1",
+        "limit": "20"
+      },
+      "response": {
+        "session": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+        "total": 2,
+        "active": 1,
+        "states": {
+          "complete": 1,
+          "running": 1
+        },
+        "degraded": {
+          "unversioned": 0
+        },
+        "caps": [
+          "subagent-steer"
+        ],
+        "agents": [
+          {
+            "runId": "8a1f0c3e-2b55-4d0a-9f61-1c2d3e4f5a6b",
+            "stepCount": 1,
+            "label": "协议三期审计",
+            "agent": "researcher",
+            "state": "running",
+            "toolCount": 3,
+            "turnCount": 2,
+            "durationMs": 4200,
+            "startedAt": "2026-12-17T10:00:00.000Z",
+            "lastActivityAt": "2026-12-17T10:00:04.200Z",
+            "failureReason": null,
+            "alive": true,
+            "childSessionId": "9b2e1d4f-3c66-4e1b-8a72-2d3e4f5a6b7c"
+          }
+        ],
+        "truncated": false,
+        "source": "index",
+        "scannedAt": "2026-12-17T10:00:05.000Z"
+      }
+    },
+    {
+      "path": "endpoints/workspace.json",
+      "why": "GET /v1/workspace?path=...&list=1 成功响应（目录 + 一级列举；不带 list=1 时没有 home/entries）",
+      "request": {
+        "path": "/home/u/proj",
+        "list": "1"
+      },
+      "response": {
+        "path": "/home/u/proj",
+        "exists": true,
+        "isDir": true,
+        "home": "/home/u",
+        "entries": [
+          {
+            "name": "src",
+            "isDir": true
+          },
+          {
+            "name": "README.md",
+            "isDir": false
+          }
+        ]
+      }
+    },
+    {
+      "path": "endpoints/workspaces-inactive.json",
+      "why": "POST /v1/workspaces/inactive 成功响应（dispatch-r14 X13 字段面）：标不活跃并停掉该工作区 live 会话",
+      "request": {
+        "path": "/home/u/proj",
+        "inactive": true
+      },
+      "response": {
+        "ok": true,
+        "path": "/home/u/proj",
+        "inactive": true,
+        "stopped": 1,
+        "failed": 0
+      }
+    },
+    {
+      "path": "endpoints/workspaces.json",
+      "why": "GET /v1/workspaces 成功响应（dispatch-r14 X13 字段面）：按 POSIX 归一化 cwd 分组的工作区行",
+      "response": {
+        "workspaces": [
+          {
+            "path": "/home/u/proj",
+            "name": "proj",
+            "sessions": 3,
+            "live": 1,
+            "lastUsedAt": "2026-12-17T10:00:00.000Z",
+            "inactive": false
+          },
+          {
+            "path": "/home/u/other",
+            "name": "other",
+            "sessions": 1,
+            "live": 0,
+            "lastUsedAt": null,
+            "inactive": true
+          }
+        ],
+        "total": 2,
+        "truncated": false
+      }
     },
     {
       "path": "errors/admin_requires_token.json",
@@ -87,6 +688,14 @@
       "body": {
         "error": "动态码缺失或错误",
         "code": "bad_totp"
+      }
+    },
+    {
+      "path": "errors/body_too_large.json",
+      "http": 413,
+      "body": {
+        "error": "body too large",
+        "code": "body_too_large"
       }
     },
     {
@@ -154,6 +763,14 @@
       }
     },
     {
+      "path": "errors/commands_unavailable.json",
+      "http": 503,
+      "body": {
+        "error": "cannot list commands: upstream timeout",
+        "code": "commands_unavailable"
+      }
+    },
+    {
       "path": "errors/compact_unavailable.json",
       "http": 409,
       "body": {
@@ -194,11 +811,35 @@
       }
     },
     {
+      "path": "errors/empty_body.json",
+      "http": 400,
+      "body": {
+        "error": "empty body",
+        "code": "empty_body"
+      }
+    },
+    {
       "path": "errors/empty_message.json",
       "http": 400,
       "body": {
         "error": "消息内容为空",
         "code": "empty_message"
+      }
+    },
+    {
+      "path": "errors/entries_failed.json",
+      "http": 500,
+      "body": {
+        "error": "get_entries failed: upstream closed",
+        "code": "entries_failed"
+      }
+    },
+    {
+      "path": "errors/export_path_invalid.json",
+      "http": 500,
+      "body": {
+        "error": "export wrote outside exports dir: /tmp/evil.html",
+        "code": "export_path_invalid"
       }
     },
     {
@@ -223,6 +864,14 @@
       "body": {
         "error": "fork 锚点（entryId/userIndex）解析不出",
         "code": "fork_anchor_unresolved"
+      }
+    },
+    {
+      "path": "errors/fork_failed.json",
+      "http": 500,
+      "body": {
+        "error": "fork did not return a new session id",
+        "code": "fork_failed"
       }
     },
     {
@@ -290,11 +939,35 @@
       }
     },
     {
+      "path": "errors/invalid_enabled.json",
+      "http": 400,
+      "body": {
+        "error": "enabled must be a boolean",
+        "code": "invalid_enabled"
+      }
+    },
+    {
       "path": "errors/invalid_inactive.json",
       "http": 400,
       "body": {
         "error": "inactive 不是布尔",
         "code": "invalid_inactive"
+      }
+    },
+    {
+      "path": "errors/invalid_json.json",
+      "http": 400,
+      "body": {
+        "error": "invalid JSON body",
+        "code": "invalid_json"
+      }
+    },
+    {
+      "path": "errors/invalid_level.json",
+      "http": 400,
+      "body": {
+        "error": "level is required",
+        "code": "invalid_level"
       }
     },
     {
@@ -319,6 +992,14 @@
       "body": {
         "error": "mode 取值不合法",
         "code": "invalid_mode"
+      }
+    },
+    {
+      "path": "errors/invalid_model.json",
+      "http": 400,
+      "body": {
+        "error": "provider and modelId are required",
+        "code": "invalid_model"
       }
     },
     {
@@ -410,6 +1091,14 @@
       }
     },
     {
+      "path": "errors/invalid_session_name.json",
+      "http": 400,
+      "body": {
+        "error": "name is required",
+        "code": "invalid_session_name"
+      }
+    },
+    {
       "path": "errors/invalid_session_ttl.json",
       "http": 400,
       "body": {
@@ -458,6 +1147,14 @@
       }
     },
     {
+      "path": "errors/invalid_ui_answer.json",
+      "http": 400,
+      "body": {
+        "error": "value, confirmed or cancelled is required",
+        "code": "invalid_ui_answer"
+      }
+    },
+    {
       "path": "errors/ip_not_allowed.json",
       "http": 403,
       "body": {
@@ -471,6 +1168,14 @@
       "body": {
         "error": "该接口只接受本机请求",
         "code": "local_only"
+      }
+    },
+    {
+      "path": "errors/models_unavailable.json",
+      "http": 503,
+      "body": {
+        "error": "cannot list models: upstream timeout",
+        "code": "models_unavailable"
       }
     },
     {

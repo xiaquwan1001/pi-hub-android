@@ -23,19 +23,29 @@ const val MODE_HINT_MS = 3000L
  * 子代理是插件能力，入口搬进「＋」面板，紧挨「插件」排在末尾两项（面板里点它开既有列表覆盖层）。
  */
 fun composerPanelItems(): List<String> =
-    listOf("图片", "文件", "用量", "排队", "推理强度", "模型", "子代理", "插件")
+    listOf("image", "file", "usage", "queue", "reasoning", "model", "subagent", "plugins")
 
 /**
- * 「＋」面板「子代理」行的尾注：把徽标文案（[subagentBadgeText]）里的「子代理 」前缀去掉 ——
- * 行标签已经是「子代理」，右侧只留计数。空串 / 空清单 ⇒ `null`（不画尾巴，行仍可点开列表）。
+ * 面板一行的**显示文案**（i18n-r1）：[composerPanelItems] 给稳定 id（when 分支/顺序判据用），
+ * 文案键 = `composer.panel.<id>`（zh-CN/en 表），随 locale 切换。
  */
-fun composerSubagentTrailing(badge: String): String? =
-    badge.removePrefix("子代理 ").trim().takeIf { it.isNotEmpty() && it != "子代理" }
+fun composerPanelLabelKey(id: String): String = "composer.panel.$id"
+
+/**
+ * 「＋」面板「子代理」行的尾注：把徽标文案（[subagentBadgeText]）里的前缀（[Strings] 键
+ * `subagent.badgePrefix`）去掉 —— 行标签已经是「子代理」，右侧只留计数。
+ * 空串 / 空清单 ⇒ `null`（不画尾巴，行仍可点开列表）。
+ */
+fun composerSubagentTrailing(badge: String): String? {
+    val prefix = Strings.t("subagent.badgePrefix")
+    val tail = badge.removePrefix(prefix).trim()
+    return tail.takeIf { it.isNotEmpty() && it != prefix.trim() }
+}
 
 // ---------- dispatch-r5 lane A1 / DUAL-CLIENT-ALIGN #A2：「＋」面板「插件」行只留本会话可做的事 ----------
 
 /** 面板「插件」弹层的指路句：全局插件信息（主机已安装 / hub 已加载 / 客户端接入点）在设置页。 */
-const val COMPOSER_PLUGIN_HINT = "全局安装/加载的插件在：设置 → 插件"
+val COMPOSER_PLUGIN_HINT: String get() = Strings.t("composer.pluginHint")
 
 /** 弹层正文段：插件注入的斜杠命令。 */
 const val COMPOSER_PLUGIN_SEGMENT_COMMANDS = "commands"
@@ -62,4 +72,4 @@ fun composerPluginEntryItems(extensionCommandCount: Int): List<String> =
 
 /** 模式键切换后的气泡文案（两态）：[steer] = true 表示本轮插队（steer），false 表示排队（followUp）。 */
 fun sendModeHint(steer: Boolean): String =
-    if (steer) "已切到「插队」：这句话马上加进这一轮" else "已切到「排队」：等这一轮说完再发"
+    if (steer) Strings.t("composer.sendMode.steer") else Strings.t("composer.sendMode.followUp")

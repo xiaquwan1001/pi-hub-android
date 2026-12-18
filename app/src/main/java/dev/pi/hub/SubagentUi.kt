@@ -1,10 +1,13 @@
 package dev.pi.hub
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,6 +36,8 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,19 +46,32 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.launch
 
 /**
  * 子代理可见性的两块 UI（dispatch-r2 lane A1）：
@@ -87,14 +106,14 @@ internal fun SubagentListOverlay(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Outlined.Close, contentDescription = "关闭子代理列表", tint = c.onBackground)
+                    Icon(Icons.Outlined.Close, contentDescription = t("subagent.list.close"), tint = c.onBackground)
                 }
                 Column(
                     Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        "子代理",
+                        t("subagent.title"),
                         fontSize = 16.sp,
                         color = c.onBackground,
                         maxLines = 1,
@@ -111,13 +130,13 @@ internal fun SubagentListOverlay(
                     }
                 }
                 IconButton(onClick = onRefresh) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "刷新子代理", tint = c.onBackground)
+                    Icon(Icons.Outlined.Refresh, contentDescription = t("subagent.list.refresh"), tint = c.onBackground)
                 }
             }
             if (runs.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "这个会话还没有子代理记录（子代理刚启动时会话文件可能还没落盘）。",
+                        t("subagent.panel.empty"),
                         fontSize = 13.sp,
                         color = c.secondary,
                         modifier = Modifier.padding(horizontal = 32.dp),
@@ -142,6 +161,7 @@ internal fun SubagentListOverlay(
 private fun SubagentRunRow(run: SubagentRun, onOpen: () -> Unit) {
     val c = LocalPiColors.current
     val openable = subagentRowOpenable(run)
+    val rowAria = t("subagent.row.aria", "label" to run.label)
     Row(
         Modifier
             .fillMaxWidth()
@@ -159,7 +179,7 @@ private fun SubagentRunRow(run: SubagentRun, onOpen: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics {
-                    contentDescription = "子代理 ${run.label}"
+                    contentDescription = rowAria
                 },
             )
             Spacer(Modifier.height(2.dp))
@@ -203,9 +223,38 @@ internal fun SubagentChildScreen(
     onSteerDraft: (String) -> Unit,
     onSteerSend: () -> Unit,
     onClose: () -> Unit,
+    onOpenFile: (FileRef) -> Unit = {},
 ) {
     val c = LocalPiColors.current
+    val context = LocalContext.current
     BackHandler { onClose() }
+    // 附件/图片查看器（dispatch-r15 A-SUB，O2）：与主会话同一去向判据 [subagentAttachmentTap]
+    // （→ messageAttachmentTap）：图片全屏预览 / 文档走下载面板（onOpenFile）/ 本地打开 / 失效提示。
+    var viewerTarget by remember(view.token) { mutableStateOf<MessageAttachment?>(null) }
+    fun openAttachment(att: MessageAttachment) {
+        when (subagentAttachmentTap(att)) {
+            AttachmentTapAction.PREVIEW_IMAGE -> viewerTarget = att
+            AttachmentTapAction.DOWNLOAD_SHEET -> att.hubPath?.takeIf { it.isNotBlank() }?.let { path ->
+                onOpenFile(FileRef(raw = path, path = path, name = att.name))
+            }
+            AttachmentTapAction.OPEN_LOCAL -> {
+                val uri = att.uri
+                if (uri == null || !openLocalAttachment(context, uri)) {
+                    Toast.makeText(
+                        context,
+                        Strings.t("error.client.attachmentExpired", "name" to att.name),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+            AttachmentTapAction.EXPIRED ->
+                Toast.makeText(
+                    context,
+                    Strings.t("error.client.attachmentExpired", "name" to att.name),
+                    Toast.LENGTH_SHORT,
+                ).show()
+        }
+    }
     Surface(Modifier.fillMaxSize(), color = c.background) {
         Column(Modifier.fillMaxSize()) {
             Row(
@@ -218,14 +267,14 @@ internal fun SubagentChildScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Outlined.ArrowBack, contentDescription = "返回父会话", tint = c.onBackground)
+                    Icon(Icons.Outlined.ArrowBack, contentDescription = t("subagent.back"), tint = c.onBackground)
                 }
                 Column(
                     Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        "子代理 · ${view.title}",
+                        t("subagent.header.title", "title" to view.title),
                         fontSize = 16.sp,
                         color = c.onBackground,
                         maxLines = 1,
@@ -253,7 +302,10 @@ internal fun SubagentChildScreen(
                         .fillMaxWidth()
                         .background(c.userBubble)
                         .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .semantics { contentDescription = note },
+                        .semantics {
+                            contentDescription = note
+                            liveRegion = LiveRegionMode.Polite
+                        },
                 )
             }
             SubagentSwitchStrip(
@@ -269,22 +321,42 @@ internal fun SubagentChildScreen(
                 onDraft = onSteerDraft,
                 onSend = onSteerSend,
             )
+            // E1/E2：错误横幅常驻顶部（不替换已有正文）；空正文 + 404 走 subagent.child.notPersisted
+            val banner = subagentErrorBanner(view.messages.isNotEmpty(), view.error)
+            if (banner.isNotBlank()) {
+                Text(
+                    banner,
+                    fontSize = 12.sp,
+                    color = c.danger,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(c.danger.copy(alpha = 0.08f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics {
+                            contentDescription = banner
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                )
+            }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when {
-                    view.messages.isEmpty() && view.loading -> CircularProgressIndicator(
-                        Modifier.align(Alignment.Center).size(22.dp),
-                        color = c.primary,
-                        strokeWidth = 2.dp,
-                    )
+                    view.messages.isEmpty() && view.loading -> Column(
+                        Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(Modifier.size(22.dp), color = c.primary, strokeWidth = 2.dp)
+                        Text(t("subagent.child.loading"), fontSize = 12.sp, color = c.secondary)
+                    }
                     view.messages.isEmpty() -> Text(
-                        view.error?.let { "读取子会话失败：$it" }
-                            ?: "子会话还没有落盘的对话（子代理刚启动时会话文件可能还是空的）。",
+                        t("subagent.child.empty"),
                         fontSize = 13.sp,
                         color = c.secondary,
                         modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
                     )
                     else -> {
-                        // 换到另一行 = 换世代号 ⇒ 正文滚回顶部（滚动位置是**上一行**的，不能继承）
+                        // 换到另一行 = 换世代号 ⇒ 正文滚回最新（滚动位置是**上一行**的，不能继承）
+                        val scope = rememberCoroutineScope()
                         val listState = rememberLazyListState()
                         // 展开态只属于这一层：按世代号重置（切子代理不继承上一行的展开态；不写 prefs、不发请求）
                         val userExpanded = remember(view.token) { mutableStateMapOf<Long, Boolean>() }
@@ -292,34 +364,107 @@ internal fun SubagentChildScreen(
                         val toolExpanded = remember(view.token) { mutableStateMapOf<Long, Boolean>() }
                         // 正文走主展示层分组：工具/工具结果/仅思考 assistant 折进过程组，不再平铺
                         val items = remember(view.token, view.messages) { subagentDisplayItems(view.messages) }
+                        // 贴底跟随（S1，dispatch-r15 A-SUB）：复用 [FollowGate] + reverseLayout（第 0 项 = 最新）；
+                        // 换行/换子代理（view.token）时重置为跟随并滚到最新。
+                        val gate = remember(view.token) { FollowGate() }
+                        var following by remember(view.token) { mutableStateOf(true) }
+                        val atBottom by remember(listState) {
+                            derivedStateOf {
+                                ScrollPos(
+                                    listState.firstVisibleItemIndex,
+                                    listState.firstVisibleItemScrollOffset,
+                                ).atBottom
+                            }
+                        }
+                        val jumpVisible = subagentFollowVisible(following, atBottom)
+                        val jumpAria = t("subagent.jumpLatestAria")
                         LaunchedEffect(view.token) { listState.scrollToItem(0) }
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(items, key = { item -> item.key }) { item ->
-                                when (item) {
-                                    is DisplayItem.Single -> {
-                                        val msg = item.msg
-                                        val index = view.messages.indexOfFirst { it.key == msg.key }
-                                        val fold = subagentMessageFold(view.messages, index, userExpanded[msg.key])
-                                        SubagentChildMessage(
-                                            msg = msg,
-                                            fold = fold,
-                                            onToggleFold = { userExpanded[msg.key] = fold.collapsed },
-                                        )
+                        LaunchedEffect(listState, view.token) {
+                            var prev = ScrollPos(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                            snapshotFlow {
+                                Triple(
+                                    listState.firstVisibleItemIndex,
+                                    listState.firstVisibleItemScrollOffset,
+                                    listState.isScrollInProgress,
+                                )
+                            }.collect { (index, offset, scrolling) ->
+                                val next = ScrollPos(index, offset)
+                                if (scrolling) {
+                                    val towardsOlder = next.index > prev.index ||
+                                        (next.index == prev.index && next.offsetPx > prev.offsetPx)
+                                    gate.onUserScroll(next, movedTowardsNew = !towardsOlder)
+                                    following = gate.following
+                                }
+                                prev = next
+                            }
+                        }
+                        // 内容变更：只有仍开着跟随闸且贴底才自动贴底（用户上翻阅读时不拽回底部）
+                        LaunchedEffect(view.token, items.size) {
+                            if (gate.shouldSnap(SnapReason.Follow) && atBottom) {
+                                listState.scrollToItem(0)
+                            }
+                        }
+                        val reversed = remember(items) { items.asReversed() }
+                        val lastMsgKey = view.messages.lastOrNull()?.key
+                        Box(Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = listState,
+                                reverseLayout = true,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(reversed, key = { item -> item.key }) { item ->
+                                    when (item) {
+                                        is DisplayItem.Single -> {
+                                            val msg = item.msg
+                                            val index = view.messages.indexOfFirst { it.key == msg.key }
+                                            val fold = subagentMessageFold(view.messages, index, userExpanded[msg.key])
+                                            SubagentChildMessage(
+                                                msg = msg,
+                                                fold = fold,
+                                                onToggleFold = { userExpanded[msg.key] = fold.collapsed },
+                                                onOpenAttachment = { openAttachment(it) },
+                                                onOpenFile = onOpenFile,
+                                            )
+                                        }
+                                        is DisplayItem.Process -> {
+                                            // 在跑过程组（R5）：组内最后一条 == 最新消息且子代理还活着 ⇒ 自动展开（手动优先）
+                                            val groupAlive = view.alive &&
+                                                item.group.messages.lastOrNull()?.key == lastMsgKey
+                                            val expanded = subagentProcessActive(
+                                                userExpanded = processExpanded[item.group.key],
+                                                alive = groupAlive,
+                                            )
+                                            SubagentProcessGroup(
+                                                group = item.group,
+                                                expanded = expanded,
+                                                running = groupAlive,
+                                                toolExpanded = toolExpanded,
+                                                onToggle = { processExpanded[item.group.key] = !expanded },
+                                                onToggleTool = { key -> toolExpanded[key] = !(toolExpanded[key] ?: false) },
+                                            )
+                                        }
                                     }
-                                    is DisplayItem.Process -> {
-                                        val collapsed = subagentProcessCollapsed(processExpanded[item.group.key])
-                                        SubagentProcessGroup(
-                                            group = item.group,
-                                            collapsed = collapsed,
-                                            toolExpanded = toolExpanded,
-                                            onToggle = { processExpanded[item.group.key] = collapsed },
-                                            onToggleTool = { key -> toolExpanded[key] = !(toolExpanded[key] ?: false) },
-                                        )
+                                }
+                            }
+                            if (jumpVisible) {
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 12.dp),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = c.surfaceVariant,
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            gate.onUserScroll(ScrollPos(0, 0), movedTowardsNew = true)
+                                            following = gate.following
+                                            scope.launch { listState.scrollToItem(0) }
+                                        },
+                                        modifier = Modifier.semantics { contentDescription = jumpAria },
+                                    ) {
+                                        Text(t("subagent.jumpLatest"), fontSize = 12.sp, color = c.primary)
                                     }
                                 }
                             }
@@ -328,6 +473,15 @@ internal fun SubagentChildScreen(
                 }
             }
         }
+    }
+    // 全屏查看（O2）：与主会话同一查看器（双指缩放 / 单指平移 / 点空白关闭）
+    viewerTarget?.let { target ->
+        FullScreenImage(
+            context = context,
+            uri = target.uri,
+            title = target.name,
+            onDismiss = { viewerTarget = null },
+        )
     }
 }
 
@@ -344,21 +498,26 @@ private fun SubagentSwitchStrip(
     onSwitch: (SubagentRun) -> Unit,
 ) {
     val c = LocalPiColors.current
+    val listAria = t("subagent.list.aria")
     if (runs.isEmpty()) {
+        val emptyAria = t("subagent.list.emptyAria")
         Text(
-            "没有可切换的子代理（旧服务端没有 agents[]，或这个会话还没派出子代理）。",
+            t("subagent.list.empty"),
             fontSize = 11.sp,
             color = c.secondary,
             modifier = Modifier
                 .fillMaxWidth()
                 .background(c.surface)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
-                .semantics { contentDescription = "子代理列表为空" },
+                .semantics { contentDescription = emptyAria },
         )
         return
     }
     LazyRow(
-        Modifier.fillMaxWidth().background(c.surface),
+        Modifier
+            .fillMaxWidth()
+            .background(c.surface)
+            .semantics { contentDescription = listAria },
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -378,22 +537,26 @@ private fun SubagentSwitchStrip(
 @Composable
 private fun SubagentSwitchRow(run: SubagentRun, pick: SubagentRowPick, onClick: () -> Unit) {
     val c = LocalPiColors.current
-    val selected = pick == SubagentRowPick.SELECTED
+    val isSelected = pick == SubagentRowPick.SELECTED
     val blocked = pick == SubagentRowPick.BLOCKED
     val meta = buildString {
         append(subagentMetaText(run))
         val reason = subagentRowBlockedReason(run)
         if (reason.isNotEmpty()) append(" · ").append(reason)
     }
+    val rowAria = t("subagent.row.ariaMeta", "label" to run.label, "meta" to meta)
     Row(
         Modifier
             .height(44.dp)
             .width(168.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) c.surfaceVariant else c.background)
+            .background(if (isSelected) c.surfaceVariant else c.background)
             .then(if (blocked) Modifier else Modifier.clickable(onClick = onClick))
             .padding(horizontal = 10.dp, vertical = 5.dp)
-            .semantics { contentDescription = "子代理 ${run.label}（$meta）" },
+            .semantics {
+                contentDescription = rowAria
+                selected = isSelected
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 选中标记：3dp 竖条（不占文字宽度，也不依赖抽屉那套圆点语义）
@@ -402,7 +565,7 @@ private fun SubagentSwitchRow(run: SubagentRun, pick: SubagentRowPick, onClick: 
                 .width(3.dp)
                 .height(28.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(if (selected) c.primary else androidx.compose.ui.graphics.Color.Transparent),
+                .background(if (isSelected) c.primary else androidx.compose.ui.graphics.Color.Transparent),
         )
         Spacer(Modifier.width(7.dp))
         Column(Modifier.weight(1f)) {
@@ -448,6 +611,7 @@ private fun SubagentSteerBar(
 ) {
     val c = LocalPiColors.current
     val canSend = ui.enabled && !sending && draft.isNotBlank()
+    val inputAria = t("subagent.steer.inputAria")
     Column(
         Modifier
             .fillMaxWidth()
@@ -471,7 +635,7 @@ private fun SubagentSteerBar(
                 },
                 modifier = Modifier
                     .weight(1f)
-                    .semantics { contentDescription = "steer 输入框" },
+                    .semantics { contentDescription = inputAria },
             )
             Spacer(Modifier.width(8.dp))
             TextButton(
@@ -497,7 +661,10 @@ private fun SubagentSteerBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 2.dp)
-                    .semantics { contentDescription = hint },
+                    .semantics {
+                        contentDescription = hint
+                        liveRegion = LiveRegionMode.Polite
+                    },
             )
         }
     }
@@ -511,17 +678,22 @@ private fun SubagentSteerBar(
  * android-subagent-panel-r1：可折叠的 user 消息（首条任务默认折起）由 [fold] 决定显示有界预览还是全文；
  * `展开`/`收起` 只切换调用方的本地 remember 状态，这里不发请求、不碰任何写入动作。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SubagentChildMessage(
     msg: ChatMessage,
     fold: SubagentMessageFold,
     onToggleFold: () -> Unit,
+    onOpenAttachment: (MessageAttachment) -> Unit,
+    onOpenFile: (FileRef) -> Unit,
 ) {
     val c = LocalPiColors.current
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val (label, color) = when (msg.role) {
-        "user" -> "用户" to c.primary
-        "assistant" -> "助手" to c.onBackground
-        "tool", "toolResult" -> "工具" to c.secondary
+        "user" -> t("subagent.role.user") to c.primary
+        "assistant" -> t("subagent.role.assistant") to c.onBackground
+        "tool", "toolResult" -> t("subagent.role.tool") to c.secondary
         else -> msg.role to c.secondary
     }
     val textColor = when (msg.role) {
@@ -530,38 +702,79 @@ private fun SubagentChildMessage(
     }
     val folded = fold.collapsible && fold.collapsed
     val body = if (folded) fold.preview else msg.text
-    Column(Modifier.fillMaxWidth()) {
-        Text(label, fontSize = 10.sp, color = color, maxLines = 1)
-        Spacer(Modifier.height(2.dp))
-        if (msg.attachments.isNotEmpty()) {
-            SubagentAttachmentRows(attachments = msg.attachments, collapsed = folded)
-            if (body.isNotBlank()) Spacer(Modifier.height(4.dp))
-        }
-        if (body.isNotBlank()) {
-            MarkdownText(
-                text = body,
-                linkColor = c.primary,
-                codeBg = c.surfaceVariant,
-                color = textColor,
-                streaming = msg.streaming && !folded,
-            )
-        }
-        if (fold.collapsible) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onToggleFold)
-                    .padding(horizontal = 4.dp, vertical = 6.dp)
-                    .semantics { contentDescription = fold.toggleDescription },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    fold.toggleLabel,
-                    fontSize = 12.sp,
-                    color = c.primary,
-                    maxLines = 1,
+    // 只读长按菜单（R4）：只有「复制全文」；空文本不给菜单（纯函数 subagentCopyMenuActions）
+    val copyActions = subagentCopyMenuActions(msg.text)
+    var menuOpen by remember(msg.key) { mutableStateOf(false) }
+    val copiedToast = t("common.copied")
+    // 正文文件引用 chip（O3）：折叠预览不抽（半截路径会误判），展开后一次算出
+    val refs = remember(body, folded, msg.role) {
+        if (!folded && body.isNotBlank() && (msg.role == "user" || msg.role == "assistant")) {
+            findFileRefs(body, null)
+        } else emptyList()
+    }
+    Box(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = { if (copyActions.isNotEmpty()) menuOpen = true },
                 )
+        ) {
+            Text(label, fontSize = 10.sp, color = color, maxLines = 1)
+            Spacer(Modifier.height(2.dp))
+            if (msg.attachments.isNotEmpty()) {
+                SubagentAttachmentRows(
+                    attachments = msg.attachments,
+                    collapsed = folded,
+                    onOpenAttachment = onOpenAttachment,
+                )
+                if (body.isNotBlank()) Spacer(Modifier.height(4.dp))
+            }
+            if (body.isNotBlank()) {
+                MarkdownText(
+                    text = body,
+                    linkColor = c.primary,
+                    codeBg = c.surfaceVariant,
+                    color = textColor,
+                    streaming = msg.streaming && !folded,
+                )
+            }
+            if (refs.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                FileChipRow(refs, onOpen = onOpenFile)
+            }
+            if (fold.collapsible) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onToggleFold)
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .semantics { contentDescription = fold.toggleDescription },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        fold.toggleLabel,
+                        fontSize = 12.sp,
+                        color = c.primary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        if (copyActions.isNotEmpty()) {
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                copyActions.forEach { action ->
+                    DropdownMenuItem(
+                        text = { Text(action, fontSize = 13.sp, color = c.onBackground) },
+                        onClick = {
+                            clipboard.setText(AnnotatedString(msg.text))
+                            Toast.makeText(context, copiedToast, Toast.LENGTH_SHORT).show()
+                            menuOpen = false
+                        },
+                    )
+                }
             }
         }
     }
@@ -575,14 +788,15 @@ private fun SubagentChildMessage(
 @Composable
 private fun SubagentProcessGroup(
     group: ProcessGroup,
-    collapsed: Boolean,
+    expanded: Boolean,
+    running: Boolean,
     toolExpanded: Map<Long, Boolean>,
     onToggle: () -> Unit,
     onToggleTool: (Long) -> Unit,
 ) {
     val c = LocalPiColors.current
-    val expanded = !collapsed
-    val headerLabel = processHeaderLabel(group, userCollapsed = collapsed)
+    val headerLabel = processHeaderLabel(group, userCollapsed = !expanded)
+    val toggleAria = if (expanded) t("subagent.process.collapse") else t("subagent.process.expand")
     Column(Modifier.fillMaxWidth()) {
         Surface(
             color = c.surfaceVariant.copy(alpha = 0.6f),
@@ -590,13 +804,13 @@ private fun SubagentProcessGroup(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onToggle)
-                .semantics { contentDescription = if (expanded) "收起过程" else "展开过程" },
+                .semantics { contentDescription = toggleAria },
         ) {
             Row(
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (group.active) {
+                if (running || group.active) {
                     CircularProgressIndicator(Modifier.size(13.dp), color = c.secondary, strokeWidth = 2.dp)
                 } else {
                     Icon(
@@ -652,15 +866,16 @@ private fun SubagentProcessGroup(
 @Composable
 private fun SubagentReasoningRow(msg: ChatMessage) {
     val c = LocalPiColors.current
+    val reasoningLabel = t("subagent.reasoning")
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(c.surfaceVariant.copy(alpha = 0.6f))
             .padding(horizontal = 8.dp, vertical = 5.dp)
-            .semantics { contentDescription = "思考" },
+            .semantics { contentDescription = reasoningLabel },
     ) {
-        Text("思考", fontSize = 10.sp, color = c.secondary, maxLines = 1)
+        Text(reasoningLabel, fontSize = 10.sp, color = c.secondary, maxLines = 1)
         Spacer(Modifier.height(2.dp))
         MarkdownText(
             text = msg.reasoning,
@@ -682,13 +897,18 @@ private fun SubagentToolRow(msg: ChatMessage, expanded: Boolean, onToggle: () ->
     val summary = subagentToolSummary(msg)
     val argsText = msg.toolArgs.orEmpty()
     val outputText = msg.text
+    val toolAria = t("subagent.tool.aria", "name" to summary.name, "state" to summary.state)
+    val detailAria = if (expanded) t("subagent.tool.collapseDetail") else t("subagent.tool.expandDetail")
+    val argsLabel = t("subagent.tool.args")
+    val outputLabel = t("subagent.tool.output")
     Column(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 40.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onToggle)
             .padding(start = 6.dp, end = 4.dp, top = 5.dp, bottom = 4.dp)
-            .semantics { contentDescription = "工具 ${summary.name} · ${summary.state}" },
+            .semantics { contentDescription = toolAria },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
@@ -712,7 +932,7 @@ private fun SubagentToolRow(msg: ChatMessage, expanded: Boolean, onToggle: () ->
             Spacer(Modifier.width(4.dp))
             Icon(
                 if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                contentDescription = if (expanded) "收起工具详情" else "展开工具详情",
+                contentDescription = detailAria,
                 tint = c.secondary,
                 modifier = Modifier.size(14.dp),
             )
@@ -720,7 +940,7 @@ private fun SubagentToolRow(msg: ChatMessage, expanded: Boolean, onToggle: () ->
         if (expanded) {
             if (argsText.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
-                Text("参数", fontSize = 10.sp, color = c.secondary)
+                Text(argsLabel, fontSize = 10.sp, color = c.secondary)
                 Text(
                     argsText,
                     fontSize = 12.sp,
@@ -731,7 +951,7 @@ private fun SubagentToolRow(msg: ChatMessage, expanded: Boolean, onToggle: () ->
             }
             if (outputText.isNotBlank()) {
                 if (argsText.isNotBlank()) Spacer(Modifier.height(4.dp))
-                Text("输出", fontSize = 10.sp, color = c.secondary)
+                Text(outputLabel, fontSize = 10.sp, color = c.secondary)
                 Text(
                     outputText,
                     fontSize = 12.sp,
@@ -758,22 +978,31 @@ private fun SubagentToolRow(msg: ChatMessage, expanded: Boolean, onToggle: () ->
  * [SUBAGENT_COLLAPSED_ATTACHMENT_ROWS] 行 + 「附件 N 个」摘要；**不**铺开文档正文。
  */
 @Composable
-private fun SubagentAttachmentRows(attachments: List<MessageAttachment>, collapsed: Boolean) {
+private fun SubagentAttachmentRows(
+    attachments: List<MessageAttachment>,
+    collapsed: Boolean,
+    onOpenAttachment: (MessageAttachment) -> Unit,
+) {
     val c = LocalPiColors.current
     val visible = subagentVisibleAttachments(attachments, collapsed)
     val hidden = attachments.size - visible.size
+    val summaryAria = subagentAttachmentSummary(attachments)
+    val moreLabel = t("subagent.attachment.more", "n" to hidden)
     Column(
         Modifier
             .fillMaxWidth()
-            .semantics { contentDescription = subagentAttachmentSummary(attachments) },
+            .semantics { contentDescription = summaryAria },
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        visible.forEach { chip ->
+        visible.forEachIndexed { index, chip ->
+            // 可点击（O2）：点开与主会话同一去向（图片预览 / 文档下载面板 / 本地打开 / 失效提示）
+            val target = attachments.getOrNull(index)
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .background(c.surfaceVariant)
+                    .clickable(enabled = target != null) { target?.let(onOpenAttachment) }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -791,7 +1020,7 @@ private fun SubagentAttachmentRows(attachments: List<MessageAttachment>, collaps
         }
         if (hidden > 0) {
             Text(
-                "还有 $hidden 个附件（展开后显示）",
+                moreLabel,
                 fontSize = 11.sp,
                 color = c.secondary,
                 maxLines = 1,

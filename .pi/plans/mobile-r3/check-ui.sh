@@ -198,11 +198,26 @@
 #   先 assistant 后 toolCalls；autoExpandedTurns 轮级闩锁→按 group.key 的 autoShownGroups 组级闩锁、
 #   用户手动优先）+ HistoryBlocksTest / ProcessGroupTest / ProcessExpandTest / ProcessFoldTest 在册
 #   = 122 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 110。
+# dispatch-r15 A-I18N 的 #111（i18n 基础层 + 首批面域 settings/drawer/composer/common/time/error/subagent）
+#   = 123 条 PASS 行，最大编号 111。
+# dispatch-r15 A-SUB 的 #112/#113（子代理只读视图交互对齐主会话 + 反向门；差额 i18n 键锚定）
+#   = 125 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 113；
+#   同轮按实装改写两处**已存在**的谓词（意图不变、编号不变）：#74 的「列表空态文案」「退出入口返回父会话」→
+#   改为「键在源码 + zh-CN 值在表」双钉住（A-I18N 同口径；文案逐字未变）。
+#   阴性控制（实测见 .pi/plans/dispatch-r15/LANE-A-SUB.md）：a) 往 SubagentUi.kt 塞 MessageEditBox( ⇒ #112 反向门红；
+#   b) 删调用点 onOpenFile = { vm.openFileSheet(it) } ⇒ #112 红；c) 删附件 .clickable( ⇒ #112 红；
+#   d) 把某 subagent.* 键改回硬编码中文 ⇒ #113 键锚定 + check-i18n 棘轮红。
+# 2026-12-17 追加（用户三项需求：选择文本/会话区悬浮定位/一键已读+定期清理未读）的 #114/#115/#116
+#   = 128 条 PASS 行，最大编号 116（阴性控制见下方各条注释与 SelectableTextTest/ReadAtTest/DrawerAnchorTest）。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
 UI_MAIN="$REPO/app/src/main/java/dev/pi/hub/Ui.kt"
 SETTINGS_KT="$REPO/app/src/main/java/dev/pi/hub/Settings.kt"
+# i18n-r1（dispatch-r15 A-I18N）：文案表与运行时在本仓；已翻面域的 CJK 文案锚点改为「键在源码 + zh-CN 值在表」双钉住。
+STRINGS_KT="$REPO/app/src/main/java/dev/pi/hub/Strings.kt"
+STRINGS_ZH_KT="$REPO/app/src/main/java/dev/pi/hub/StringsZhCn.kt"
+STRINGS_EN_KT="$REPO/app/src/main/java/dev/pi/hub/StringsEn.kt"
 [ -f "$UI_MAIN" ] || { echo "FAIL 缺 $UI_MAIN"; exit 1; }
 # update-settings-r1（P0-6）：设置首页/二级页 composable 已搬到 Settings.kt，本脚本的设置页文案断言
 # 需要同时扫两个文件。**只扩不删**：拼成一个临时文件当 $UI，原有每条断言的谓词一字未改。
@@ -880,10 +895,15 @@ fi
 missing=""
 grep -qF 'fontScale != "follow"' "$SETTINGS_KT" && missing="$missing Settings:档位仍被 follow 挡住"
 grep -qF 'internal fun FontScaleSection(' "$SETTINGS_KT" || missing="$missing Settings:FontScaleSection 缺失"
-for t in '"small" to "小"' '"normal" to "标准"' '"large" to "大"' '"xlarge" to "特大"' '"xxlarge" to "特大+"'; do
+for t in '"small" to "settings.font.small"' '"normal" to "settings.font.normal"' '"large" to "settings.font.large"' '"xlarge" to "settings.font.xlarge"' '"xxlarge" to "settings.font.xxlarge"'; do
   grep -qF "$t" "$SETTINGS_KT" || missing="$missing 档位:$t"
 done
-grep -qF '当前跟着手机系统的字号缩放' "$SETTINGS_KT" || missing="$missing Settings:follow 态提示文案"
+# i18n-r1：档位文案进 Strings 表，zh-CN 基准值仍逐字钉住（表被改错必红）
+for t in '"settings.font.small" to "小"' '"settings.font.normal" to "标准"' '"settings.font.large" to "大"' '"settings.font.xlarge" to "特大"' '"settings.font.xxlarge" to "特大+"'; do
+  grep -qF "$t" "$STRINGS_ZH_KT" || missing="$missing 档位文案:$t"
+done
+grep -qF 't("settings.font.hintFollow")' "$SETTINGS_KT" || missing="$missing Settings:follow 态提示文案键没被消费"
+grep -qF '"settings.font.hintFollow" to "当前跟着手机系统的字号缩放' "$STRINGS_ZH_KT" || missing="$missing Settings:follow 态提示文案"
 if [ -z "$missing" ]; then
   pass "34 字号档位常驻（chips 不受「跟随系统」开关影响 + follow 态有说明）"
 else
@@ -1266,7 +1286,11 @@ COMPOSER_PANEL_T="$REPO/app/src/test/java/dev/pi/hub/ComposerPanelTest.kt"
 missing=""
 [ -f "$COMPOSER_PANEL" ] || missing="$missing 缺 ComposerPanel.kt"
 grep -qF 'fun composerPanelItems(): List<String>' "$COMPOSER_PANEL" || missing="$missing 缺 composerPanelItems()"
-grep -qF '"图片", "文件", "用量", "排队", "推理强度", "模型", "子代理", "插件"' "$COMPOSER_PANEL" || missing="$missing 八项/顺序不符（图片·文件·用量·排队·推理强度·模型·子代理·插件）"
+grep -qF 'listOf("image", "file", "usage", "queue", "reasoning", "model", "subagent", "plugins")' "$COMPOSER_PANEL" || missing="$missing 八项/顺序不符（image·file·usage·queue·reasoning·model·subagent·plugins）"
+# i18n-r1：id 稳定、文案在 Strings 表（zh-CN 逐字钉成今天的八项）
+for t in '"composer.panel.image" to "图片"' '"composer.panel.file" to "文件"' '"composer.panel.usage" to "用量"' '"composer.panel.queue" to "排队"' '"composer.panel.reasoning" to "推理强度"' '"composer.panel.model" to "模型"' '"composer.panel.subagent" to "子代理"' '"composer.panel.plugins" to "插件"'; do
+  grep -qF "$t" "$STRINGS_ZH_KT" || missing="$missing 面板文案:$t"
+done
 grep -qF 'composerPanelItems().forEach' "$UI_MAIN" || missing="$missing UI 没按纯函数顺序渲染面板（死函数）"
 grep -qF 'private fun ComposerPanel(' "$UI_MAIN" || missing="$missing 缺 ComposerPanel 实现"
 # ui-r16 R5 改写：＋ 从动作列格子变成输入框上方的面板开关，开合仍是同一个 panelExpanded。
@@ -1275,7 +1299,7 @@ grep -qF 'contentDescription = "扩展面板"' "$UI_MAIN" || missing="$missing �
 [ -f "$COMPOSER_PANEL_T" ] || missing="$missing 缺 ComposerPanelTest.kt"
 grep -qF 'composerPanelItems()' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言六项顺序"
 # ui-r17 T2「用量」入口：面板行 → InputBar 回调 → 调用点走既有 showUsage（复用弹窗，不新造）。
-grep -qF '"用量" -> ComposerPanelRow(' "$UI_MAIN" || missing="$missing 面板没有「用量」行"
+grep -qF '"usage" -> ComposerPanelRow(' "$UI_MAIN" || missing="$missing 面板没有「用量」行"
 grep -qF 'onOpenUsage: () -> Unit' "$UI_MAIN" || missing="$missing ComposerPanel/InputBar 缺 onOpenUsage 参数"
 grep -qF 'onOpenUsage = {' "$INPUTBAR_DUMP" || missing="$missing InputBar 没把「用量」接到 onOpenUsage"
 grep -qF 'onOpenUsage = { vm.showUsage() }' "$UI_MAIN" || missing="$missing 调用点没接既有 vm.showUsage()（会变成新造弹窗）"
@@ -1289,8 +1313,10 @@ fi
 # ---------- #51 composer-panel-r1 C-1：3 s 提示气泡常量与文案 ----------
 missing=""
 grep -qF 'const val MODE_HINT_MS = 3000L' "$COMPOSER_PANEL" || missing="$missing 缺 MODE_HINT_MS = 3000L"
-grep -qF '已切到「插队」：这句话马上加进这一轮' "$COMPOSER_PANEL" || missing="$missing 插队气泡文案不符"
-grep -qF '已切到「排队」：等这一轮说完再发' "$COMPOSER_PANEL" || missing="$missing 排队气泡文案不符"
+grep -qF 'Strings.t("composer.sendMode.steer")' "$COMPOSER_PANEL" || missing="$missing 插队气泡没走 Strings.t 键"
+grep -qF 'Strings.t("composer.sendMode.followUp")' "$COMPOSER_PANEL" || missing="$missing 排队气泡没走 Strings.t 键"
+grep -qF '"composer.sendMode.steer" to "已切到「插队」：这句话马上加进这一轮"' "$STRINGS_ZH_KT" || missing="$missing 插队气泡文案（zh-CN 基准）不符"
+grep -qF '"composer.sendMode.followUp" to "已切到「排队」：等这一轮说完再发"' "$STRINGS_ZH_KT" || missing="$missing 排队气泡文案（zh-CN 基准）不符"
 grep -qF 'fun sendModeHint(steer: Boolean): String' "$COMPOSER_PANEL" || missing="$missing 缺 sendModeHint()"
 grep -qF 'MODE_HINT_MS' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言气泡时长"
 grep -qF 'sendModeHint(steer = true)' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言插队文案"
@@ -1390,7 +1416,8 @@ grep -qF 'SETTINGS_SECTION_PAIRING' "$SETTINGS_KT" && missing="$missing 旧 pair
 grep -qF 'normalizeSettingsSection' "$SETTINGS_KT" "$VM" && missing="$missing 死代码 normalizeSettingsSection 又回来了"
 grep -qF 'private fun ConnectionSettingsPage(' "$SETTINGS_KT" || missing="$missing ConnectionSettingsPage"
 grep -qF 'private fun HostsSection(' "$SETTINGS_KT" || missing="$missing HostsSection"
-grep -qF 'SettingsPage(title = "连接与配对"' "$SETTINGS_KT" || missing="$missing 页面标题不是「连接与配对」"
+grep -qF 'SettingsPage(title = t("settings.category.connection")' "$SETTINGS_KT" || missing="$missing 页面标题不是「连接与配对」键"
+grep -qF '"settings.category.connection" to "连接与配对"' "$STRINGS_ZH_KT" || missing="$missing 页面标题 zh-CN 基准不是「连接与配对」"
 grep -qF 'SectionLabel("主机")' "$SETTINGS_KT" || missing="$missing 页面缺「主机」段"
 # ui-r16 R3（用户口径）：隐私窗口只罩**主机详情**（含配对/令牌），选主机列表层放开可真机截屏。
 # 判据两条：必须按 `inHostDetail` 开；**不得**再按整段 connection 开（旧口径，改回必红）。
@@ -2430,7 +2457,7 @@ grep -qF '/queue/remove' "$API_KT" || missing="$missing Api 没真打 /queue/rem
 grep -qF '/queue/update' "$API_KT" || missing="$missing Api 没真打 /queue/update"
 grep -qF 'fun queueRemove(kind: String, index: Int)' "$VM" || missing="$missing VM 缺 queueRemove 动作"
 grep -qF 'fun queueEdit(kind: String, index: Int, text: String)' "$VM" || missing="$missing VM 缺 queueEdit（撤回+回填）"
-grep -qF '"排队" -> {' "$UI_MAIN" || missing="$missing 面板没有「排队」分支"
+grep -qF '"queue" -> {' "$UI_MAIN" || missing="$missing 面板没有「排队」分支"
 grep -qF 'ComposerPanelQueue(queued, onQueueRemove, onQueueEdit, onQueueEditAll)' "$UI_MAIN" || missing="$missing 面板没把排队列表/动作接上"
 grep -qF 'Text("撤回"' "$UI_MAIN" || missing="$missing 面板没有「撤回」动作"
 grep -qF 'Text("编辑"' "$UI_MAIN" || missing="$missing 面板没有「编辑」动作"
@@ -2535,12 +2562,13 @@ missing=""
 [ -f "$SUBAGENT_KT" ] || missing="$missing 缺 SubagentRuns.kt（判据没抽离）"
 [ -f "$SUBAGENT_UI" ] || missing="$missing 缺 SubagentUi.kt（徽标/列表/只读页 UI）"
 [ -f "$SUBAGENT_TEST" ] || missing="$missing 缺 SubagentRunsTest.kt"
-grep -qF 'const val SUBAGENT_READ_ONLY_NOTE = "只读：子代理会话"' "$SUBAGENT_KT" 2>/dev/null || missing="$missing 缺只读提示常量（criterion ③）"
+grep -qF 'val SUBAGENT_READ_ONLY_NOTE: String get() = Strings.t("subagent.readOnlyNote")' "$SUBAGENT_KT" 2>/dev/null || missing="$missing 缺只读提示常量（criterion ③）"
+grep -qF '"subagent.readOnlyNote" to "只读：子代理会话"' "$STRINGS_ZH_KT" 2>/dev/null || missing="$missing 只读提示 zh-CN 基准文案被改写"
 grep -qF 'const val SUBAGENT_POLL_MS = 2000L' "$SUBAGENT_KT" 2>/dev/null || missing="$missing 轮询间隔不是 2 s"
 grep -qF 'fun subagentBadgeText(runs: List<SubagentRun>): String' "$SUBAGENT_KT" 2>/dev/null || missing="$missing 缺徽标纯函数 subagentBadgeText"
 BADGE_BODY73=$(awk '/^fun subagentBadgeText\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_KT" 2>/dev/null)
-grep -qF '在跑' <<< "$BADGE_BODY73" || missing="$missing 徽标文案缺「在跑」"
-grep -qF '子代理 ' <<< "$BADGE_BODY73" || missing="$missing 徽标文案缺「子代理 N 个」"
+grep -qF 'Strings.t("subagent.badge"' <<< "$BADGE_BODY73" || missing="$missing 徽标文案没走 Strings.t("subagent.badge")"
+grep -qF '"subagent.badge" to "子代理 {total} 个（在跑 {running}）"' "$STRINGS_ZH_KT" || missing="$missing 徽标文案 zh-CN 基准缺「子代理 N 个（在跑 k）」"
 grep -qF 'runs.count { it.alive }' <<< "$BADGE_BODY73" || missing="$missing 在跑计数没按 alive（与服务端 active 判据不同源）"
 ROW_BODY73=$(awk '/^fun subagentRowOf\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_KT" 2>/dev/null)
 grep -qF 'stepCount = (stepCount ?: 0).coerceAtLeast(0)' <<< "$ROW_BODY73" || missing="$missing stepCount 负值/缺失没降级成 0（criterion ①）"
@@ -2585,7 +2613,7 @@ grep -qF 'subagentBadge = if (s.id == st.currentId) st.subagentBadge else ""' "$
   missing="$missing 会话行没挂子代理徽标（抽屉的唯一发现性提示）"
 PANEL_BODY73=$(body63 ComposerPanel)
 [ -n "$PANEL_BODY73" ] || missing="$missing 抽不到 ComposerPanel 函数体"
-grep -qF '"子代理" -> ComposerPanelRow(' <<< "$PANEL_BODY73" || missing="$missing ＋ 面板没有「子代理」行"
+grep -qF '"subagent" -> ComposerPanelRow(' <<< "$PANEL_BODY73" || missing="$missing ＋ 面板没有「子代理」行"
 grep -qF 'trailing = composerSubagentTrailing(subagentBadge)' <<< "$PANEL_BODY73" ||
   missing="$missing 面板「子代理」行尾巴没走纯函数（0 个会画出「子代理 0 个」）"
 grep -qF 'onClick = onOpenSubagents,' <<< "$PANEL_BODY73" || missing="$missing 面板「子代理」行没接打开动作"
@@ -2681,7 +2709,9 @@ grep -qF 'Box(Modifier.fillMaxWidth().weight(1f))' <<< "$CHILD_UI74" || missing=
 STRIP_BODY74=$(awk '/^private fun SubagentSwitchStrip\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
 grep -qF 'LazyRow(' <<< "$STRIP_BODY74" || missing="$missing 列表不是一行横滑（LazyRow）"
 grep -qF 'subagentRowPick(run, selectedRunId)' <<< "$STRIP_BODY74" || missing="$missing 列表行状态没走纯函数（选中/可切/置灰）"
-grep -qF '没有可切换的子代理' <<< "$STRIP_BODY74" || missing="$missing 列表空态（旧服务端无 agents[]）没文案"
+# dispatch-r15 A-SUB：i18n 键锚定（键在源码 + zh-CN 值在表，意图不变）
+grep -qF 't("subagent.list.empty")' <<< "$STRIP_BODY74" || missing="$missing 列表空态（旧服务端无 agents[]）没走 subagent.list.empty"
+grep -qF '"subagent.list.empty" to "没有可切换的子代理（旧服务端没有 agents[]，或这个会话还没派出子代理）。"' "$STRINGS_ZH_KT" || missing="$missing 列表空态 zh-CN 基准被改写"
 ROW_BODY74=$(awk '/^private fun SubagentSwitchRow\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
 grep -qF 'subagentMetaText(run)' <<< "$ROW_BODY74" || missing="$missing 行副标题不是「状态 · agent · N 步」口径"
 grep -qF 'subagentRowBlockedReason(run)' <<< "$ROW_BODY74" || missing="$missing 置灰行没给原因"
@@ -2690,7 +2720,9 @@ grep -qF 'LaunchedEffect(view.token)' <<< "$CHILD_UI74" || missing="$missing 换
 grep -qF 'listState.scrollToItem(0)' <<< "$CHILD_UI74" || missing="$missing 换行后正文没滚回顶部"
 grep -qF 'onSwitch = { run -> vm.switchSubagentSession(run) }' "$UI_MAIN" ||
   missing="$missing MainScreen 没把列表点击接到 switchSubagentSession（点了还回父）"
-grep -qF 'contentDescription = "返回父会话"' "$SUBAGENT_UI" || missing="$missing 退出入口不是「返回父会话」"
+# dispatch-r15 A-SUB：退出入口文案走 subagent.back 键（zh-CN 基准仍是「返回父会话」）
+grep -qF 'contentDescription = t("subagent.back")' "$SUBAGENT_UI" || missing="$missing 退出入口没走 subagent.back（返回父会话）"
+grep -qF '"subagent.back" to "返回父会话"' "$STRINGS_ZH_KT" || missing="$missing 退出入口 zh-CN 基准不是「返回父会话」"
 # ④ steer：dispatch-r6 lane A2 起**已启用**（摊开在 caps 上）—— 旧口径「Api 不许有 /steer、入口恒禁用」推翻：
 #     现在要求 ① 纯函数 subagentSteerPlan 多一道 session 闸（caps 缺失仍退回 server_no_steer）；
 #     ② 路径只有一处拼写（subagentSteerPath），Api 不另拼；③ UI 按 caps 决定可用性、禁用时仍写「服务端未接线」，
@@ -2739,11 +2771,12 @@ PLUGINS_BODY75=$(awk '/^private fun PluginsBody\(/{b=1} b{print} b && /^}$/{exit
 PLUGINS_BODY75_CODE=$(printf '%s\n' "$PLUGINS_BODY75" | grep -v '^[[:space:]]*//' | grep -v '^[[:space:]]*\*')
 missing=""
 grep -qF 'internal const val SETTINGS_SECTION_PLUGINS = "plugins"' "$SETTINGS_KT" || missing="$missing 缺「插件」分类路由 id"
-grep -qF 'SettingsCategory(SETTINGS_SECTION_PLUGINS, "插件"' <<< "$CATS" || missing="$missing SETTINGS_CATEGORIES 里没有「插件」分类"
+grep -qF 'SettingsCategory(SETTINGS_SECTION_PLUGINS, "settings.category.plugins"' <<< "$CATS" || missing="$missing SETTINGS_CATEGORIES 里没有「插件」分类"
+grep -qF '"settings.category.plugins" to "插件"' "$STRINGS_ZH_KT" || missing="$missing 「插件」分类 zh-CN 基准文案被改写"
 grep -qF 'SETTINGS_SECTION_PLUGINS -> PluginsSettingsPage(vm, st)' "$SETTINGS_KT" || missing="$missing SettingsScreen 没把「插件」分类接到插件页"
 [ -n "$PLUGINS_PAGE75" ] || missing="$missing 抽不到 PluginsSettingsPage 函数体（插件二级页不存在）"
 [ -n "$PLUGINS_BODY75" ] || missing="$missing 抽不到 PluginsBody 函数体（三段正文不存在）"
-grep -qF 'SettingsPage(title = "插件"' <<< "$PLUGINS_PAGE75" || missing="$missing 插件二级页标题不是「插件」"
+grep -qF 'SettingsPage(title = t("settings.category.plugins")' <<< "$PLUGINS_PAGE75" || missing="$missing 插件二级页标题不是「插件」键"
 grep -qF 'vm.refreshExtensions()' <<< "$PLUGINS_PAGE75" || missing="$missing 进插件页没刷 /v1/plugins（刷新时机变了）"
 grep -qF 'PluginsBody(info)' <<< "$PLUGINS_PAGE75" || missing="$missing 插件页没渲染三段正文（PluginsBody）"
 grep -qF 'st.plugins' <<< "$PLUGINS_PAGE75" || missing="$missing 插件页没吃 st.plugins（数据源变了）"
@@ -2778,8 +2811,10 @@ missing=""
 [ -n "$PLUGIN_SHEET76" ] || missing="$missing 抽不到 ComposerPluginSheet 函数体（面板插件弹层）"
 grep -qF 'fun composerPluginEntryItems(extensionCommandCount: Int): List<String>' "$COMPOSER_PANEL" ||
   missing="$missing 缺纯函数 composerPluginEntryItems（面板插件行显示哪些段）"
-grep -qF 'const val COMPOSER_PLUGIN_HINT = "全局安装/加载的插件在：设置 → 插件"' "$COMPOSER_PANEL" ||
-  missing="$missing 缺指路句 COMPOSER_PLUGIN_HINT"
+grep -qF 'val COMPOSER_PLUGIN_HINT: String get() = Strings.t("composer.pluginHint")' "$COMPOSER_PANEL" ||
+  missing="$missing 缺指路句 COMPOSER_PLUGIN_HINT（Strings 键）"
+grep -qF '"composer.pluginHint" to "全局安装/加载的插件在：设置 → 插件"' "$STRINGS_ZH_KT" ||
+  missing="$missing 指路句 zh-CN 基准文案被改写"
 grep -qF 'composerPluginEntryItems(extensionCommands.size)' <<< "$PLUGIN_SHEET76" ||
   missing="$missing 弹层段序没走纯函数（另算一套）"
 grep -qF 'COMPOSER_PLUGIN_HINT' <<< "$PLUGIN_SHEET76" || missing="$missing 弹层没写指路句"
@@ -2863,10 +2898,13 @@ STEER_BAR78=$(awk '/^private fun SubagentSteerBar\(/{b=1} b{print} b && /^}$/{ex
 STEER_CALL78=$(grep -A9 'SubagentChildScreen(' "$UI_MAIN" 2>/dev/null)
 missing=""
 grep -qF 'const val SUBAGENT_STEER_CAPABILITY = "subagent-steer"' "$SUBAGENT_KT" || missing="$missing 缺能力位常量 subagent-steer"
-grep -qF 'const val SUBAGENT_STEER_PLACEHOLDER = "给这个子代理补一句（本轮插话）"' "$SUBAGENT_KT" ||
-  missing="$missing 缺占位文案（§2.3 原句）"
-grep -qF 'const val SUBAGENT_STEER_SEND_TEXT = "发送"' "$SUBAGENT_KT" || missing="$missing 缺发送键文案「发送」"
-grep -qF 'const val SUBAGENT_STEER_DISABLED_TEXT = "服务端未接线"' "$SUBAGENT_KT" || missing="$missing 禁用文案被改写"
+grep -qF 'val SUBAGENT_STEER_PLACEHOLDER: String get() = Strings.t("subagent.steer.placeholder")' "$SUBAGENT_KT" ||
+  missing="$missing 缺占位文案（§2.3 原句的 Strings 键）"
+grep -qF 'val SUBAGENT_STEER_SEND_TEXT: String get() = Strings.t("common.send")' "$SUBAGENT_KT" || missing="$missing 缺发送键文案「发送」键"
+grep -qF 'val SUBAGENT_STEER_DISABLED_TEXT: String get() = Strings.t("error.server_no_steer")' "$SUBAGENT_KT" || missing="$missing 禁用文案被改写"
+for t in '"subagent.steer.placeholder" to "给这个子代理补一句（本轮插话）"' '"common.send" to "发送"' '"error.server_no_steer" to "服务端未接线"'; do
+  grep -qF "$t" "$STRINGS_ZH_KT" || missing="$missing steer 文案 zh-CN 基准:$t"
+done
 [ -n "$STEER_AVAIL78" ] || missing="$missing 抽不到纯函数 subagentSteerAvailable（caps 解析）"
 grep -qF 'equals(SUBAGENT_STEER_CAPABILITY' <<< "$STEER_AVAIL78" || missing="$missing subagentSteerAvailable 没逐位比对能力位（含位判定变了）"
 grep -qF 'caps.orEmpty()' <<< "$STEER_AVAIL78" || missing="$missing subagentSteerAvailable 没把 caps 缺字段/空数组当空表"
@@ -2968,8 +3006,11 @@ for a in 'steer UI：caps 缺字段保持 disabled 且文案是服务端未接�
          'steer 防连点：sending 期间连点只发一次 POST'; do
   grep -qF "$a" "$SUBAGENT_TEST" 2>/dev/null || missing="$missing SubagentRunsTest 缺「$a」用例"
 done
+for t in subagent.steer.sent error.not_alive error.invalid_text error.unknown_run subagent.steer.network; do
+  grep -qF "\"$t\"" "$SUBAGENT_TEST" 2>/dev/null || missing="$missing 五码文案表在单测里没被引用「$t」"
+done
 for t in '已发送（服务端已接受）' '这个子代理已经结束了（不能插话）' '内容不能为空' '找不到这个子代理 run'; do
-  grep -qF "$t" "$SUBAGENT_TEST" 2>/dev/null || missing="$missing 五码文案表缺「$t」"
+  grep -qF "$t" "$STRINGS_ZH_KT" 2>/dev/null || missing="$missing 五码文案表 zh-CN 基准缺「$t」"
 done
 n_sub80=0
 [ -f "$SUBAGENT_TEST" ] && n_sub80=$(grep -c '@Test' "$SUBAGENT_TEST")
@@ -3766,8 +3807,10 @@ else
     missing="$missing 刷新键缺 enabled = !st.sessionsLoading（loading 期间禁用）"
   grep -qF 'Modifier.size(32.dp)' <<< "$SORT94" ||
     missing="$missing 刷新键缺 Modifier.size(32.dp)"
-  grep -qF 'contentDescription = "刷新会话列表"' <<< "$SORT94" ||
-    missing="$missing 刷新键缺 contentDescription = 刷新会话列表"
+  grep -qF 'contentDescription = Strings.t("drawer.refresh")' <<< "$SORT94" ||
+    missing="$missing 刷新键缺 contentDescription = Strings.t(\"drawer.refresh\")"
+  grep -qF '"drawer.refresh" to "刷新会话列表"' "$STRINGS_ZH_KT" ||
+    missing="$missing 刷新键 zh-CN 基准文案不是「刷新会话列表」"
   grep -qF 'CircularProgressIndicator' <<< "$SORT94" ||
     missing="$missing 刷新键缺 loading 转圈分支 CircularProgressIndicator"
   grep -qF 'Icons.Outlined.Refresh' <<< "$SORT94" ||
@@ -3950,8 +3993,10 @@ fi
 #   阴性控制（实测见 .pi/plans/search-clear-r1/LANE.md）：a) contentDescription 改回硬编码「清空」⇒ 本条红；
 #   b) IconButton 不绑定 onSearchChange("") ⇒ 本条红。
 missing=""
-grep -qF 'const val clearSearch = "清空搜索"' "$UI_MAIN" ||
-  missing="$missing UiCopy 缺 clearSearch = 清空搜索"
+grep -qF 'val clearSearch: String get() = Strings.t("composer.clearSearch")' "$UI_MAIN" ||
+  missing="$missing UiCopy 别名 clearSearch 不见了（应委托 Strings.t(\"composer.clearSearch\")）"
+grep -qF '"composer.clearSearch" to "清空搜索"' "$STRINGS_ZH_KT" ||
+  missing="$missing clearSearch zh-CN 基准文案不是「清空搜索」"
 SEARCH_CLEAR98=$(awk '/value = searchQuery,/{b=1} b{print} b && /^                \)$/{exit}' "$UI_MAIN")
 if [ -z "$SEARCH_CLEAR98" ]; then
   missing="$missing Ui.kt 抽不到搜索框 OutlinedTextField（value = searchQuery）"
@@ -4515,8 +4560,8 @@ if [ -z "$LOAD105" ]; then missing="$missing 抽不到 ViewModel.loadActiveSetti
 fi
 MAX105=$(vm_fn_body setMaxLiveFor)
 if [ -z "$MAX105" ]; then missing="$missing 抽不到 ViewModel.setMaxLiveFor"; else
-  grep -qF 'cur.settings?.minMaxLive ?: 1' <<< "$MAX105" || missing="$missing setMaxLiveFor 没读 limits.min"
-  grep -qF 'cur.settings?.maxMaxLive ?: 32' <<< "$MAX105" || missing="$missing setMaxLiveFor 没读 limits.max"
+  grep -qF 'cur.settings?.minMaxLive ?: 0' <<< "$MAX105" || missing="$missing setMaxLiveFor 没读 limits.min"
+  grep -qF 'cur.settings?.maxMaxLive ?: 1_000_000' <<< "$MAX105" || missing="$missing setMaxLiveFor 没读 limits.max"
   grep -qF 'apiFor(hostId).settingsSet(maxLive)' <<< "$MAX105" || missing="$missing setMaxLiveFor 没调 apiFor(hostId).settingsSet(maxLive)"
   grep -qF 'activeSettingsErrorText(err)' <<< "$MAX105" || missing="$missing setMaxLiveFor 失败没走 activeSettingsErrorText（401/400 提示）"
   grep -qF 'ensureApi()' <<< "$MAX105" && missing="$missing setMaxLiveFor 直接用了 ensureApi()"
@@ -4986,6 +5031,334 @@ if [ -z "$missing" ]; then
   pass "#110 dispatch-r14 A-PROCESS U1/U3：parseHistoryMessages 历史 assistant 按 blocks 保序（无 blocks 先 assistant 后 toolCalls；historyAssistantRows/legacyHistoryBlocks 纯函数 + HistoryBlocksTest 6 条含旧顺序阴控）+ Ui.kt autoExpandedTurns 轮级闩锁→autoShownGroups 组级闩锁（每段一次、override 手动优先、planAutoExpand 纯函数、ProcessGroupTest/ProcessExpandTest/ProcessFoldTest 阴控在册）"
 else
   fail "#110 安卓过程组 U1/U3 对齐缺:$missing"
+fi
+
+# ---------- #111 dispatch-r15 A-I18N：i18n 基础层 + 首批面域（settings/drawer/composer/common/time/error/subagent） ----------
+#   口径（.pi/plans/i18n-r1/RESEARCH.md §6–§8.3 + dispatch-r15 PLAN §0.1）：
+#     a) Strings.kt 运行时 API 齐（normalizeLocaleMode/resolveLocale(mode, systemLanguage)/setLocale/t/tOr/missing）；
+#     b) StringsZhCn.kt / StringsEn.kt 键集合双向相等、值非空、占位符一致、error.<code> ⊆ ERROR_CODES
+#        （调 scripts/check-i18n.mjs --android；棘轮=每文件 CJK 字面量 ≤ 基线，只许降不许升）；
+#     c) Prefs.localeMode 是**全局键**（不得走 PrefsKeys.scoped）；三档常量 + 坏值归一；
+#     d) UiState.localeMode + ViewModel.setLocaleMode（即改即生效 + 切档位清空一次性提示）+ init 落 locale；
+#     e) AppRoot 用 CompositionLocalProvider(LocalStrings provides …) 让组合期文案随 locale 重组；
+#     f) 显示页新增「语言」SectionLabel + ChipRow 三档（对齐 THEME_OPTIONS 排法），分类描述含「语言」；
+#     g) UiCopy 6 个文案常量迁入 Strings 表并保留旧常量名别名（技术占位符 serverUrl/token/cwd 不动）；
+#     h) 首批面域：time.*（formatTimeRelMs）、error.<code>（LiveFrame/ViewModel/SubagentRuns）、
+#        subagent.*（SubagentRuns/SubagentPanel）、composer.*（ComposerPanel）；
+#     i) 单测：StringsTest.kt（键集合/缺键/占位符/档位/resolveLocale/zh-CN 基准）+ FormatTimeTest 双 locale。
+#   阴性控制（实测见 .pi/plans/dispatch-r15/LANE-A-I18N.md）：
+#     a) check-i18n --selftest：删 EN 键 / 破占位符 / 注入硬编码中文 / 未知 error code 四类坏样本必红；
+#     b) 把 Ui.kt 的 `Strings.t("time.justNow")` 改回字面量「刚刚」⇒ 本条的 time.* 源码断言 + check-i18n 棘轮红；
+#     c) 把 localeMode 塞进 PrefsKeys.scoped ⇒ 本条 c) 红；
+#     d) 删掉 StringsTest 的英文档断言 ⇒ 本条 i) 红。
+missing=""
+I18N_TEST="$HUB_TESTS/StringsTest.kt"
+[ -f "$STRINGS_KT" ] || missing="$missing 缺 Strings.kt"
+[ -f "$STRINGS_ZH_KT" ] || missing="$missing 缺 StringsZhCn.kt"
+[ -f "$STRINGS_EN_KT" ] || missing="$missing 缺 StringsEn.kt"
+[ -f "$REPO/scripts/check-i18n.mjs" ] || missing="$missing 缺 scripts/check-i18n.mjs"
+for n in 'object Strings' 'fun normalizeLocaleMode(raw: String?): String' 'fun resolveLocale(mode: String, systemLanguage: String?): String' 'fun setLocale(locale: String)' 'fun t(key: String, vararg args: Pair<String, Any?>): String' 'fun tOr(key: String, fallback: String, vararg args: Pair<String, Any?>): String' 'val missing: MutableSet<String>'; do
+  grep -qF "$n" "$STRINGS_KT" || missing="$missing Strings.kt 缺「$n」"
+done
+# a/b) 键表完整性 + 占位符 + error 键域 + 硬编码棘轮（门自己跑一次；--selftest 证明门不是假绿）
+if [ -f "$REPO/scripts/check-i18n.mjs" ]; then
+  node "$REPO/scripts/check-i18n.mjs" --android >/dev/null 2>&1 || missing="$missing check-i18n.sh --android 失败"
+  node "$REPO/scripts/check-i18n.mjs" --android --selftest >/dev/null 2>&1 || missing="$missing check-i18n.sh --selftest 失败（阴控未全红/好样本未绿）"
+fi
+# c) Prefs.localeMode 全局键 + 三档常量
+for n in 'const val LOCALE_MODE_FOLLOW = "follow"' 'const val LOCALE_MODE_ZH_CN = "zh-CN"' 'const val LOCALE_MODE_EN = "en"' 'var localeMode: String' 'p.getString("localeMode", LOCALE_MODE_FOLLOW)'; do
+  grep -qF "$n" "$API_KT" || missing="$missing Api.kt 缺「$n」"
+done
+grep -qF 'PrefsKeys.scoped("localeMode"' "$API_KT" && missing="$missing Prefs.localeMode 走了 PrefsKeys.scoped（应为全局键）"
+grep -qF 'localeMode' "$REPO/app/src/main/java/dev/pi/hub/PrefsKeys.kt" && missing="$missing localeMode 混进 PrefsKeys（应为全局键）"
+# d) UiState / ViewModel.setLocaleMode / init 落 locale
+grep -qF 'val localeMode: String = LOCALE_MODE_FOLLOW' "$VM" || missing="$missing UiState 缺 localeMode"
+grep -qF 'localeMode = prefs.localeMode' "$VM" || missing="$missing 初始 state 没从 prefs 读 localeMode"
+grep -qF 'applyLocaleMode(prefs.localeMode)' "$VM" || missing="$missing init 没落一次生效 locale"
+SETLC_BODY=$(awk '/^    fun setLocaleMode\(mode: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+[ -n "$SETLC_BODY" ] || missing="$missing 抽不到 ViewModel.setLocaleMode 函数体"
+for n in 'prefs.localeMode = normalized' 'applyLocaleMode(normalized)' 'localeMode = normalized' 'error = null' 'statusText = null' 'warnBanner = null' 'uiNotice = null' 'appInfo = it.appInfo.copy(error = null)' 'activeSettings = it.activeSettings.copy(error = null)'; do
+  grep -qF "$n" <<< "$SETLC_BODY" || missing="$missing setLocaleMode 缺「$n」"
+done
+# e) AppRoot CompositionLocalProvider(LocalStrings provides …)
+grep -qF 'internal val LocalStrings = compositionLocalOf' "$UI_MAIN" || missing="$missing Ui.kt 缺 LocalStrings CompositionLocal"
+grep -qF 'CompositionLocalProvider(LocalStrings provides locale)' "$UI_MAIN" || missing="$missing AppRoot 没 provide LocalStrings"
+grep -qF 'Strings.resolveLocale(st.localeMode, systemLanguage)' "$UI_MAIN" || missing="$missing AppRoot 没按 st.localeMode + 系统语言解析 locale"
+SET_LOC_LINE=$(grep -nF 'Strings.setLocale(locale)' "$UI_MAIN" | head -1 | cut -d: -f1)
+PROVIDE_LINE=$(grep -nF 'CompositionLocalProvider(LocalStrings provides locale)' "$UI_MAIN" | head -1 | cut -d: -f1)
+[ -n "$SET_LOC_LINE" ] && [ -n "$PROVIDE_LINE" ] && [ "$SET_LOC_LINE" -lt "$PROVIDE_LINE" ] ||
+  missing="$missing AppRoot 没在 CompositionLocalProvider 之前同步把解析结果落到 Strings（P2-1）"
+# f) 显示页语言三档 + 分类描述含「语言」
+DISPLAY_BODY=$(awk '/^private fun DisplaySettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT" 2>/dev/null)
+[ -n "$DISPLAY_BODY" ] || missing="$missing 抽不到 DisplaySettingsPage 函数体"
+grep -qF 'SectionLabel(t("settings.language"))' <<< "$DISPLAY_BODY" || missing="$missing 显示页缺「语言」SectionLabel"
+grep -qF 'LOCALE_OPTIONS.forEach { (mode, labelKey) ->' <<< "$DISPLAY_BODY" || missing="$missing 显示页缺语言三档 ChipRow"
+grep -qF 'onClick = { vm.setLocaleMode(mode) }' <<< "$DISPLAY_BODY" || missing="$missing 语言 chip 没接 vm.setLocaleMode"
+for n in 'LOCALE_MODE_FOLLOW to "settings.locale.follow"' 'LOCALE_MODE_ZH_CN to "settings.locale.zhCn"' 'LOCALE_MODE_EN to "settings.locale.en"'; do
+  grep -qF "$n" "$SETTINGS_KT" || missing="$missing LOCALE_OPTIONS 缺「$n」"
+done
+grep -qF '"settings.category.display.subtitle" to "深浅色主题 / 字号 / 语言 / 运行中发送方式"' "$STRINGS_ZH_KT" ||
+  missing="$missing 设置分类「显示」描述没同步加「语言」"
+# g) UiCopy 6 个文案别名仍在（委托 Strings）；技术占位符 3 个不动
+for n in 'val pairCode: String get() = Strings.t("settings.pairCodePlaceholder")' 'val searchSessions: String get() = Strings.t("composer.searchPlaceholder")' 'val clearSearch: String get() = Strings.t("composer.clearSearch")' 'val composeMessage: String get() = Strings.t("composer.composePlaceholder")' 'val uiInput: String get() = Strings.t("composer.uiInputPlaceholder")' 'val uiEditor: String get() = Strings.t("composer.uiEditorPlaceholder")' 'const val serverUrl = "http://127.0.0.1:6768"' 'const val token = "~/.config/pi-hub/token"' 'const val cwd = EXAMPLE_PATH'; do
+  grep -qF "$n" "$UI_MAIN" || missing="$missing UiCopy 别名缺「$n」"
+done
+# h) 首批面域真用上 Strings.t
+for n in 'Strings.t("time.justNow")' 'Strings.t("time.minutesAgo", "n" to diff / 60_000L)' 'Strings.t("time.hoursAgo", "n" to diff / 3_600_000L)'; do
+  grep -qF "$n" "$UI_MAIN" || missing="$missing formatTimeRelMs 未走「$n」"
+done
+for n in 'Strings.t("error.client.activeUnauthorized401")' 'Strings.t("error.invalid_max_live", "message" to err.message)' 'Strings.t("error.session_not_found")'; do
+  grep -qF "$n" "$REPO/app/src/main/java/dev/pi/hub/LiveFrame.kt" || missing="$missing LiveFrame 错误码映射未走「$n」"
+done
+for n in 'Strings.t("error.invalid_code")' 'Strings.t("error.bad_signature")' 'Strings.t("error.unknown_ui_request")' 'Strings.errorText(err.errorCode' ; do
+  grep -qF "$n" "$VM" || missing="$missing ViewModel 错误码映射未走「$n」"
+done
+for n in 'Strings.t("subagent.readOnlyNote")' 'Strings.t("subagent.badge"' 'Strings.t("subagent.state.running")' 'Strings.t("error.server_no_steer")' 'Strings.t("error.not_alive")'; do
+  grep -qF "$n" "$SUBAGENT_KT" || missing="$missing SubagentRuns 文案未走「$n」"
+done
+grep -qF 'Strings.t("subagent.expand")' "$REPO/app/src/main/java/dev/pi/hub/SubagentPanel.kt" || missing="$missing SubagentPanel 折叠文案未走 Strings"
+grep -qF 't("drawer.newChat")' "$UI_MAIN" || missing="$missing 抽屉文案未走 Strings"
+# i) StringsTest + FormatTimeTest 双 locale
+if [ -f "$I18N_TEST" ]; then
+  for t in '两表键集合双向相等' '缺键返回 key 本身并记入 missing' '两表每键占位符集合一致' 'normalizeLocaleMode 只认三档 坏值回落 follow' 'resolveLocale follow 三支（zh-CN 中文 en-US 英文 ja 英文）' 'zh-CN 基准文案回归'; do
+    grep -qF "$t" "$I18N_TEST" || missing="$missing StringsTest 缺「$t」用例"
+  done
+  n_i18n=$(grep -c '@Test' "$I18N_TEST")
+  [ "${n_i18n:-0}" -ge 10 ] || missing="$missing StringsTest @Test=$n_i18n<10"
+else
+  missing="$missing 缺单测 StringsTest.kt"
+fi
+grep -qF 'englishLocaleProducesEnglishCopy' "$HUB_TESTS/FormatTimeTest.kt" || missing="$missing FormatTimeTest 缺英文档双 locale 断言"
+if [ -z "$missing" ]; then
+  pass "#111 dispatch-r15 A-I18N：i18n 基础层（Strings/ZH_CN/EN 键集合相等 · Prefs.localeMode 全局键 · setLocaleMode 即改即生效+清一次性提示 · AppRoot LocalStrings 重组 · 显示页语言三档 · UiCopy 别名保留）+ 首批面域（settings/drawer/composer/common/time/error/subagent）+ check-i18n --android/--selftest + StringsTest/FormatTimeTest 在册"
+else
+  fail "#111 android i18n 缺:$missing"
+fi
+
+# ---------- #112 dispatch-r15 A-SUB：子代理只读视图交互对齐主会话（只读不变量 + 反向门） ----------
+#   口径（.pi/plans/dispatch-r15/SUBAGENT-PARITY-AUDIT.md §1/§2.2/§4 T4–T6）：
+#     O2 附件 chip 可点（clickable → subagentAttachmentTap → messageAttachmentTap 三条去向：全屏预览 / 下载面板 / 失效提示）
+#     O3 正文文件引用复用 findFileRefs + FileChipRow（onOpen 走调用点传入的 onOpenFile）
+#     R4 只读长按菜单（combinedClickable + clipboard）只有「复制全文」（空文本不给菜单，纯函数 subagentCopyMenuActions）
+#     R5 在跑过程组自动展开（subagentProcessActive：未手动选择 alive 展开、手动优先）
+#     S1 贴底跟随 + 「↓ 最新」回底（FollowGate + jumpControlsVisibility 委托 subagentFollowVisible）
+#     E1/E2 错误横幅保留正文（subagentErrorBanner）；404 友好文案 subagentNotFoundText/subagentErrorStatus
+#     A1/A2/A3 steer 提示/结果 liveRegion=Polite、选中行 semantics{selected}、SubagentToolRow 触控高度 ≥40dp
+#   反向门（§2.2）：SubagentUi.kt 不得出现写入口（MessageEditBox(/RollbackEditDialog(/ReplyQuickActions(/
+#     InputBar(/ComposerPanel(/onSubmitEdit/forkSession/vm.send/vm.compact/vm.delete）与网络调用（与 #74/#78 并集）。
+#   阴性控制（实测见 .pi/plans/dispatch-r15/LANE-A-SUB.md）：
+#     a) 往 SubagentUi.kt 塞 MessageEditBox( ⇒ 本条反向门红；
+#     b) 删调用点 onOpenFile = { vm.openFileSheet(it) } ⇒ 本条红；
+#     c) 删 SubagentAttachmentRows 的 .clickable( ⇒ 本条红。
+missing=""
+SUBAGENT_PANEL="$REPO/app/src/main/java/dev/pi/hub/SubagentPanel.kt"
+SUBAGENT_PANEL_TEST="$HUB_TESTS/SubagentPanelTest.kt"
+ATT_BODY112=$(awk '/^private fun SubagentAttachmentRows\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
+CHILD_UI112=$(awk '/^internal fun SubagentChildScreen\(/{b=1} b{print} b && /^}$/{exit}' "$SUBAGENT_UI" 2>/dev/null)
+CALL112=$(grep -A10 'SubagentChildScreen(' "$UI_MAIN" 2>/dev/null)
+[ -f "$SUBAGENT_PANEL" ] || missing="$missing 缺 SubagentPanel.kt"
+[ -f "$SUBAGENT_PANEL_TEST" ] || missing="$missing 缺 SubagentPanelTest.kt"
+# 正向：只读交互对齐
+grep -qF 'combinedClickable(' "$SUBAGENT_UI" || missing="$missing SubagentUi 缺 combinedClickable（只读长按菜单）"
+grep -qF 'clipboard.setText(AnnotatedString(msg.text))' "$SUBAGENT_UI" || missing="$missing SubagentUi 缺剪贴板复制（clipboard.setText(AnnotatedString(msg.text))）"
+grep -qF 'subagentCopyMenuActions(' "$SUBAGENT_UI" || missing="$missing SubagentUi 长按菜单没走纯函数 subagentCopyMenuActions"
+[ -n "$ATT_BODY112" ] || missing="$missing 抽不到 SubagentAttachmentRows 函数体"
+grep -qF '.clickable(' <<< "$ATT_BODY112" || missing="$missing 子代理附件 chip 没有 clickable（点了无反应）"
+grep -qF 'onOpenAttachment' <<< "$ATT_BODY112" || missing="$missing 子代理附件 chip 没接 onOpenAttachment"
+grep -qF 'subagentAttachmentTap(' "$SUBAGENT_UI" || missing="$missing 子代理附件点击没走 subagentAttachmentTap（复用 messageAttachmentTap 三条去向）"
+grep -qF 'FullScreenImage(' "$SUBAGENT_UI" || missing="$missing 子代理附件图片缺全屏预览入口"
+grep -qF 'openLocalAttachment(' "$SUBAGENT_UI" || missing="$missing 子代理附件缺本地打开兜底"
+grep -qF 'findFileRefs(' "$SUBAGENT_UI" || missing="$missing 子代理正文没复用 findFileRefs"
+grep -qF 'FileChipRow(' "$SUBAGENT_UI" || missing="$missing 子代理正文没复用 FileChipRow"
+grep -qF 'FollowGate()' "$SUBAGENT_UI" || missing="$missing 子代理正文没接 FollowGate 贴底跟随"
+grep -qF 'subagentFollowVisible(' "$SUBAGENT_UI" || missing="$missing 子代理正文「↓ 最新」没走 subagentFollowVisible/jumpControlsVisibility"
+grep -qF 'SnapReason.Follow' "$SUBAGENT_UI" || missing="$missing 子代理正文自动贴底没走 FollowGate.shouldSnap(SnapReason.Follow)"
+grep -qF 'LiveRegionMode.Polite' "$SUBAGENT_UI" || missing="$missing 子代理 steer 提示/结果缺 liveRegion=Polite"
+grep -qF 'selected = isSelected' "$SUBAGENT_UI" || missing="$missing 子代理列表选中行缺 semantics { selected = … }"
+grep -qF 'heightIn(min = 40.dp)' "$SUBAGENT_UI" || missing="$missing SubagentToolRow 触控高度 <40dp"
+grep -qF 'subagentProcessActive(' "$SUBAGENT_UI" || missing="$missing 子代理过程组展开没走纯函数 subagentProcessActive"
+grep -qF 'subagentErrorBanner(' "$SUBAGENT_UI" || missing="$missing 子代理错误态没走顶部横幅纯函数 subagentErrorBanner"
+grep -qF 'onOpenFile = { vm.openFileSheet(it) }' <<< "$CALL112" || missing="$missing SubagentChildScreen 调用点没传 onOpenFile = { vm.openFileSheet(it) }"
+# 正向：纯函数落位（SubagentPanel / SubagentRuns）
+for fn112 in 'fun subagentCopyMenuActions(' 'fun subagentAttachmentTap(' 'fun subagentErrorBanner(' 'fun subagentProcessActive(' 'fun subagentFollowVisible('; do
+  grep -qF "$fn112" "$SUBAGENT_PANEL" || missing="$missing SubagentPanel.kt 缺 $fn112"
+done
+for fn112 in 'fun subagentNotFoundText(' 'fun subagentErrorStatus('; do
+  grep -qF "$fn112" "$SUBAGENT_KT" || missing="$missing SubagentRuns.kt 缺 $fn112"
+done
+# 反向门（§2.2）：只读页不得出现写入口 / 网络调用 / 父会话状态
+for bad112 in 'MessageEditBox(' 'RollbackEditDialog(' 'ReplyQuickActions(' 'InputBar(' 'ComposerPanel(' \
+              'onSubmitEdit' 'forkSession' 'vm.send' 'vm.compact' 'vm.delete' \
+              'ensureApi(' 'HubApi' 'execute(' 'steerSubagent(' 'startSse' 'EventSource' 'SSE' 'HttpURLConnection'; do
+  grep -qF "$bad112" "$SUBAGENT_UI" && missing="$missing SubagentUi.kt 出现只读页禁入项「$bad112」"
+ done
+[ -n "$CHILD_UI112" ] || missing="$missing 抽不到 SubagentChildScreen 函数体"
+for bad112 in 'startSse' 'currentId =' 'state.drafts' 'onSubmitEdit' 'forkSession' 'MessageEditBox('; do
+  grep -qF "$bad112" <<< "$CHILD_UI112" && missing="$missing SubagentChildScreen 体内出现禁入项「$bad112」"
+done
+# 单测在册（本轮基线 19 / 41；至少 +5 / +1）
+n_panel112=0; [ -f "$SUBAGENT_PANEL_TEST" ] && n_panel112=$(grep -c '@Test' "$SUBAGENT_PANEL_TEST")
+n_runs112=0; [ -f "$SUBAGENT_TEST" ] && n_runs112=$(grep -c '@Test' "$SUBAGENT_TEST")
+[ "${n_panel112:-0}" -ge 24 ] || missing="$missing SubagentPanelTest @Test=$n_panel112<24（+5 纯函数/阴控）"
+[ "${n_runs112:-0}" -ge 42 ] || missing="$missing SubagentRunsTest @Test=$n_runs112<42（+1 404 友好化）"
+for t112 in '复制菜单：非空文本只给复制全文 空文本不给菜单' '阴性控制_复制菜单空文本也给项必红' \
+            '附件点击去向：与主会话 messageAttachmentTap 逐条一致' '阴性控制_附件点击另算一套必红' \
+            '错误横幅：保留正文 空正文404友好 其它带原因' '阴性控制_错误横幅恒返回空串必红' \
+            '过程组在跑自动展开 手动优先 结束后折叠' '阴性控制_过程组忽略alive必红' \
+            '贴底跟随可见性：离开贴底给最新 贴底不给' '阴性控制_贴底跟随恒false必红'; do
+  grep -qF "$t112" "$SUBAGENT_PANEL_TEST" 2>/dev/null || missing="$missing SubagentPanelTest 缺「$t112」用例"
+done
+for t112 in '404 未落盘子会话给友好文案 其它状态给带码通用文案' '错误文案辨认状态码 unknown session 按404' '阴性控制_404分支删掉必红'; do
+  grep -qF "$t112" "$SUBAGENT_TEST" 2>/dev/null || missing="$missing SubagentRunsTest 缺「$t112」用例"
+done
+if [ -z "$missing" ]; then
+  pass "#112 dispatch-r15 A-SUB：子代理只读视图交互对齐（附件 chip clickable+subagentAttachmentTap、正文 findFileRefs+FileChipRow、长按只读菜单 combinedClickable+clipboard 只复制全文、FollowGate 贴底跟随+↓最新、过程组在跑展开 subagentProcessActive、错误横幅保留正文+404 友好 subagentErrorBanner/subagentNotFoundText、liveRegion/selected/≥40dp 触控；反向门 18 项写入口/网络禁入；SubagentPanelTest $n_panel112 / SubagentRunsTest $n_runs112 条）"
+else
+  fail "#112 子代理只读交互对齐缺:$missing"
+fi
+
+# ---------- #113 dispatch-r15 A-SUB：子代理差额 i18n 键锚定（键在表 + 源码走 t()/Strings.t） ----------
+#   口径（审计 §3.3）：A-I18N 已落 33 个 subagent.* 键；本批补差额键（child/steer/role/reasoning/process/tool/
+#   attachment.more/list/row/title/header/copyAll/jumpLatest）+ 会话面板/列表空态/复制与失效提示。
+#   阴性控制（实测见 LANE-A-SUB.md）：把某键改回硬编码中文 ⇒ check-i18n --android 棘轮红 + 本条键锚定红。
+missing=""
+for k113 in 'subagent.title' 'subagent.header.title' 'subagent.back' 'subagent.copyAll' 'subagent.jumpLatest' \
+            'subagent.jumpLatestAria' 'subagent.reasoning' 'subagent.role.user' 'subagent.role.assistant' \
+            'subagent.role.tool' 'subagent.process.expand' 'subagent.process.collapse' \
+            'subagent.tool.args' 'subagent.tool.output' 'subagent.tool.expandDetail' \
+            'subagent.tool.collapseDetail' 'subagent.tool.aria' 'subagent.attachment.more' \
+            'subagent.list.refresh' 'subagent.list.close' 'subagent.list.aria' 'subagent.list.empty' \
+            'subagent.list.emptyAria' 'subagent.panel.empty' 'subagent.row.aria' 'subagent.row.ariaMeta' \
+            'subagent.child.loading' 'subagent.child.empty' 'subagent.child.notPersisted' \
+            'subagent.child.loadFailed' 'subagent.child.unknownError' 'subagent.steer.send' \
+            'subagent.steer.disabled' 'subagent.steer.notAlive' 'subagent.steer.invalidText' \
+            'subagent.steer.unknownRun' 'subagent.steer.inputAria' 'common.copied' \
+            'error.client.attachmentExpired'; do
+  grep -qF "\"$k113\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k113"
+  grep -qF "\"$k113\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 $k113"
+done
+for k113 in 'subagent.copyAll' 'subagent.child.notPersisted' 'subagent.child.loadFailed' 'subagent.child.empty' 'subagent.child.loading'; do
+  grep -qF "\"$k113\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 基准缺 $k113"
+done
+# 源码真走键（不是只往表里塞键没人用）
+for pair113 in \
+  'SubagentPanel.kt:Strings.t("subagent.copyAll")' \
+  'SubagentRuns.kt:Strings.t("subagent.child.notPersisted")' \
+  'SubagentRuns.kt:Strings.t("subagent.child.loadFailed"' \
+  'SubagentUi.kt:t("subagent.title")' \
+  'SubagentUi.kt:t("subagent.header.title"' \
+  'SubagentUi.kt:t("subagent.back")' \
+  'SubagentUi.kt:t("subagent.jumpLatest")' \
+  'SubagentUi.kt:t("subagent.reasoning")' \
+  'SubagentUi.kt:t("subagent.role.user")' \
+  'SubagentUi.kt:t("subagent.role.assistant")' \
+  'SubagentUi.kt:t("subagent.role.tool")' \
+  'SubagentUi.kt:t("subagent.process.collapse")' \
+  'SubagentUi.kt:t("subagent.process.expand")' \
+  'SubagentUi.kt:t("subagent.tool.args")' \
+  'SubagentUi.kt:t("subagent.tool.output")' \
+  'SubagentUi.kt:t("subagent.tool.expandDetail")' \
+  'SubagentUi.kt:t("subagent.tool.collapseDetail")' \
+  'SubagentUi.kt:t("subagent.tool.aria"' \
+  'SubagentUi.kt:t("subagent.attachment.more"' \
+  'SubagentUi.kt:t("subagent.list.refresh")' \
+  'SubagentUi.kt:t("subagent.list.close")' \
+  'SubagentUi.kt:t("subagent.list.aria")' \
+  'SubagentUi.kt:t("subagent.list.empty")' \
+  'SubagentUi.kt:t("subagent.panel.empty")' \
+  'SubagentUi.kt:t("subagent.row.aria"' \
+  'SubagentUi.kt:t("subagent.row.ariaMeta"' \
+  'SubagentUi.kt:t("subagent.child.loading")' \
+  'SubagentUi.kt:t("subagent.child.empty")' \
+  'SubagentUi.kt:t("subagent.steer.inputAria")' \
+  'SubagentUi.kt:t("common.copied")'; do
+  f113=${pair113%%:*}; tok113=${pair113#*:}
+  grep -qF "$tok113" "$REPO/app/src/main/java/dev/pi/hub/$f113" || missing="$missing $f113 未走键 $tok113"
+done
+# 旧常量名 getter 别名形状保留（与 A-I18N 同形）
+grep -qF 'val SUBAGENT_EXPAND_TEXT: String get() = Strings.t("subagent.expand")' "$SUBAGENT_PANEL" ||
+  missing="$missing SubagentPanel 旧常量名 SUBAGENT_EXPAND_TEXT getter 别名被破坏"
+grep -qF 'val SUBAGENT_READ_ONLY_NOTE: String get() = Strings.t("subagent.readOnlyNote")' "$SUBAGENT_KT" ||
+  missing="$missing SubagentRuns 旧常量名 SUBAGENT_READ_ONLY_NOTE getter 别名被破坏"
+grep -qF 'val SUBAGENT_STEER_NOT_ALIVE_TEXT: String get() = Strings.t("error.not_alive")' "$SUBAGENT_KT" ||
+  missing="$missing SubagentRuns steer 五码仍按 error.<code>（PLAN §0.1.4）被改写"
+if [ -f "$REPO/scripts/check-i18n.mjs" ]; then
+  node "$REPO/scripts/check-i18n.mjs" --android >/dev/null 2>&1 || missing="$missing check-i18n --android 失败"
+  node "$REPO/scripts/check-i18n.mjs" --android --selftest >/dev/null 2>&1 || missing="$missing check-i18n --android --selftest 失败"
+fi
+if [ -z "$missing" ]; then
+  pass "#113 dispatch-r15 A-SUB：子代理差额 i18n 键落表并真用上（39 键 zh-CN/EN 双向存在，SubagentUi 全部 t(subagent.*) / Panel+Runs Strings.t，旧 SUBAGENT_*_TEXT getter 别名保留，steer 五码仍走 error.<code>；check-i18n --android/--selftest 绿）"
+else
+  fail "#113 子代理 i18n 差额键缺:$missing"
+fi
+
+# ---------- #114 文本选择 + 系统意图（用户 2026-12-17 追加） ----------
+missing=""
+SEL_KT="$REPO/app/src/main/java/dev/pi/hub/SelectableText.kt"
+SEL_TEST="$HUB_TESTS/SelectableTextTest.kt"
+[ -f "$SEL_KT" ] || missing="$missing 缺 SelectableText.kt"
+[ -f "$SEL_TEST" ] || missing="$missing 缺 SelectableTextTest.kt"
+grep -qF 'fun selectionSlice(' "$SEL_KT" || missing="$missing 缺纯函数 selectionSlice"
+grep -qF 'setTextIsSelectable(true)' "$SEL_KT" || missing="$missing TextView 未开启系统可选文本"
+grep -qF 'ACTION_PROCESS_TEXT' "$SEL_KT" || missing="$missing 缺 ACTION_PROCESS_TEXT 系统意图"
+grep -qF 'Intent.ACTION_SEND' "$SEL_KT" || missing="$missing 缺 ACTION_SEND 分享意图"
+grep -qF 'setCustomSelectionActionModeCallback' "$SEL_KT" || missing="$missing 缺系统选择 ActionMode 回调"
+grep -qF 'android.intent.action.PROCESS_TEXT' "$REPO/app/src/main/AndroidManifest.xml" || missing="$missing Manifest 缺 PROCESS_TEXT queries（Android 11+ 包可见性）"
+grep -qF 'SelectableTextDialog(' "$UI_MAIN" || missing="$missing Ui 未挂 SelectableTextDialog"
+grep -qF 'onSelectText = { selectOpen = true }' "$UI_MAIN" || missing="$missing 消息菜单未接选择文本"
+grep -qF 't("message.selectText")' "$UI_MAIN" || missing="$missing 消息菜单缺选择文本入口"
+for k114 in 'message.selectText' 'message.selectText.hint' 'message.copySelection' 'message.shareSelection' 'message.processSelection'; do
+  grep -qF "\"$k114\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k114"
+  grep -qF "\"$k114\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 $k114"
+done
+n_sel_test=0; [ -f "$SEL_TEST" ] && n_sel_test=$(grep -c '@Test' "$SEL_TEST")
+[ "${n_sel_test:-0}" -ge 3 ] || missing="$missing SelectableTextTest @Test=$n_sel_test<3"
+if [ -z "$missing" ]; then
+  pass "#114 选择文本 + 系统意图：原生可选 TextView（setTextIsSelectable/ActionMode 回调）+ ACTION_SEND 分享 + ACTION_PROCESS_TEXT 系统处理；消息长按菜单加「选择文本」并弹 SelectableTextDialog；selectionSlice 纯函数 + SelectableTextTest $n_sel_test 条"
+else
+  fail "#114 选择文本缺:$missing"
+fi
+
+# ---------- #115 会话区悬浮定位按钮 ----------
+missing=""
+grep -qF 'fun locateSessionRowIndex(' "$REPO/app/src/main/java/dev/pi/hub/DrawerRows.kt" || missing="$missing 缺 locateSessionRowIndex"
+grep -qF 'fun locateWorkspaceHeadIndex(' "$REPO/app/src/main/java/dev/pi/hub/DrawerRows.kt" || missing="$missing 缺 locateWorkspaceHeadIndex"
+grep -qF 'drawer.locateCurrent' "$UI_MAIN" || missing="$missing 悬浮按钮缺无障碍文案键 drawer.locateCurrent"
+grep -qF 'locateSessionRowIndex(rows, st.currentId)' "$UI_MAIN" || missing="$missing 悬浮按钮未按当前会话定位"
+grep -qF 'listState.scrollToItem(direct)' "$UI_MAIN" || missing="$missing 悬浮按钮未 scrollToItem"
+grep -qF '定位当前会话返回对应 SessionLine 的 index' "$HUB_TESTS/DrawerAnchorTest.kt" || missing="$missing 定位纯函数单测缺失"
+grep -qF "\"drawer.locateCurrent\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 drawer.locateCurrent"
+grep -qF "\"drawer.locateCurrent\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 drawer.locateCurrent"
+if [ -z "$missing" ]; then
+  pass "#115 会话区悬浮按钮「定位当前会话」：纯函数 locateSessionRowIndex/locateWorkspaceHeadIndex（折叠/截断退工作区头）+ DrawerContent 悬浮按钮点击 scrollToItem + 单测在册"
+else
+  fail "#115 会话区悬浮定位缺:$missing"
+fi
+
+# ---------- #116 一键已读 + 设置定期清理会话未读 ----------
+missing=""
+VM116="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+grep -qF 'fun markAllSessionsRead(' "$VM116" || missing="$missing VM 缺 markAllSessionsRead"
+grep -qF 'fun withAllReadAt(' "$API" || missing="$missing Api 缺 withAllReadAt 纯函数"
+grep -qF 'onMarkAllRead = { vm.markAllSessionsRead() }' "$UI_MAIN" || missing="$missing DrawerContent 未接一键已读"
+grep -qF 'onMarkAllRead' "$UI_MAIN" || missing="$missing DrawerContent 缺 onMarkAllRead"
+grep -qF 'drawer.markAllRead' "$UI_MAIN" || missing="$missing 一键已读按钮缺文案键"
+grep -qF 'UnreadCleanupSection(' "$SETTINGS_KT" || missing="$missing 设置页缺 UnreadCleanupSection"
+grep -qF 'setUnreadClearDays' "$VM116" || missing="$missing VM 缺 setUnreadClearDays"
+grep -qF 'maybeAutoClearUnread' "$VM116" || missing="$missing VM 缺 maybeAutoClearUnread"
+grep -qF 'fun unreadClearDue(' "$API" || missing="$missing Api 缺 unreadClearDue 纯函数"
+grep -qF 'fun normalizeUnreadClearDays(' "$API" || missing="$missing Api 缺 normalizeUnreadClearDays 纯函数"
+for k116 in 'drawer.markAllRead' 'drawer.markAllRead.done' 'settings.unreadCleanup' 'settings.unreadCleanup.off' 'settings.unreadCleanup.day1' 'settings.unreadCleanup.days7' 'settings.unreadCleanup.days30' 'settings.unreadCleanup.hint'; do
+  grep -qF "\"$k116\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k116"
+  grep -qF "\"$k116\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 $k116"
+done
+for t116 in 'withAllReadAt 把所有会话记成已读且取 max' '定期清理档位只认 0 1 7 30' '未读定期清理到期判据'; do
+  grep -qF "$t116" "$HUB_TESTS/ReadAtTest.kt" || missing="$missing ReadAtTest 缺「$t116」用例"
+done
+if [ -z "$missing" ]; then
+  pass "#116 一键已读 + 定期清理会话未读：顶部工作区管理按钮 onMarkAllRead→VM markAllSessionsRead→withAllReadAt；设置→数据与缓存 UnreadCleanupSection 0/1/7/30 天→setUnreadClearDays/maybeAutoClearUnread→unreadClearDue；ReadAtTest 3 条在册"
+else
+  fail "#116 一键已读/定期清理缺:$missing"
 fi
 
 rm -f "$UI_ALL"

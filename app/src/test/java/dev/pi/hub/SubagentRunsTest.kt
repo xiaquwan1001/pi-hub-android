@@ -2,6 +2,7 @@ package dev.pi.hub
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,7 +30,7 @@ class SubagentRunsTest {
             run(runId = "b", alive = false),
             run(runId = "c", alive = true),
         )
-        assertEquals("子代理 3 个（在跑 2）", subagentBadgeText(runs))
+        assertEquals(Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.badge", "total" to 3, "running" to 2), subagentBadgeText(runs))
     }
 
     @Test
@@ -41,8 +42,8 @@ class SubagentRunsTest {
     fun `stepCount 负值与缺失都降级成 0`() {
         assertEquals(0, run(stepCount = -3).stepCount)
         assertEquals(0, run(stepCount = null).stepCount)
-        assertEquals("0 步", subagentStepText(-3))
-        assertEquals("4 步", subagentStepText(4))
+        assertEquals(Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.steps", "n" to 0), subagentStepText(-3))
+        assertEquals(Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.steps", "n" to 4), subagentStepText(4))
     }
 
     @Test
@@ -62,9 +63,9 @@ class SubagentRunsTest {
     fun `坏入参整体降级成可显示的占位行`() {
         val bad = subagentRowOf(null, null, null, null, null, null, null)
         assertEquals("", bad.runId)
-        assertEquals("子代理", bad.label)
+        assertEquals(ZH_CN.getValue("subagent.labelFallback"), bad.label)
         assertEquals(SUBAGENT_STATE_UNKNOWN, bad.state)
-        assertEquals("状态未知", subagentStateText(bad.state))
+        assertEquals(ZH_CN.getValue("subagent.state.unknown"), subagentStateText(bad.state))
         assertEquals(0, bad.stepCount)
         assertNull(bad.childSessionId)
         assertFalse(bad.alive)
@@ -85,7 +86,7 @@ class SubagentRunsTest {
         assertEquals(SUBAGENT_READ_ONLY_NOTE, subagentReadOnlyNote(null))
         assertEquals(SUBAGENT_READ_ONLY_NOTE, subagentReadOnlyNote(true))
         assertEquals("", subagentReadOnlyNote(false))
-        assertEquals("只读：子代理会话", SUBAGENT_READ_ONLY_NOTE)
+        assertEquals(ZH_CN.getValue("subagent.readOnlyNote"), SUBAGENT_READ_ONLY_NOTE)
     }
 
     @Test
@@ -113,9 +114,15 @@ class SubagentRunsTest {
 
     @Test
     fun `页头 meta 省略空字段并带步数`() {
-        assertEquals("运行中 · worker · 2 步", subagentMetaText(run(state = "running", stepCount = 2)))
+        assertEquals(
+            listOf(ZH_CN.getValue("subagent.state.running"), "worker", Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.steps", "n" to 2)).joinToString(" · "),
+            subagentMetaText(run(state = "running", stepCount = 2)),
+        )
         val noAgent = subagentRowOf("r", "执行体", null, "complete", 0, "c", false)
-        assertEquals("已完成 · 0 步", subagentMetaText(noAgent))
+        assertEquals(
+            listOf(ZH_CN.getValue("subagent.state.completed"), Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.steps", "n" to 0)).joinToString(" · "),
+            subagentMetaText(noAgent),
+        )
     }
 
     // ---------- dispatch-r4 lane A3：视图内 a→b 就地切换 ----------
@@ -133,7 +140,7 @@ class SubagentRunsTest {
         assertEquals(SubagentRowPick.SWITCHABLE, subagentRowPick(three[1], "a"))
         assertEquals(SubagentRowPick.BLOCKED, subagentRowPick(three[2], "a"))
         assertEquals("", subagentRowBlockedReason(three[1]))
-        assertEquals("子会话未落盘", subagentRowBlockedReason(three[2]))
+        assertEquals(ZH_CN.getValue("subagent.blocked.notSaved"), subagentRowBlockedReason(three[2]))
         // 选中态只在清单里还找得到那一行时成立（清单换了就谁也不高亮，不猜第 0 行）
         assertEquals("a", subagentSelectedRunId(three, "a"))
         assertNull(subagentSelectedRunId(three, "gone"))
@@ -239,7 +246,7 @@ class SubagentRunsTest {
         assertFalse(subagentSteerAvailable(null))
         val ui = subagentSteerUi(null)
         assertFalse(ui.enabled)
-        assertEquals(SUBAGENT_STEER_DISABLED_TEXT, ui.note)
+        assertEquals(ZH_CN.getValue("error.server_no_steer"), ui.note)
         assertEquals("", ui.placeholder)
         assertEquals("", ui.sendLabel)
     }
@@ -249,7 +256,7 @@ class SubagentRunsTest {
         assertFalse(subagentSteerAvailable(emptyList()))
         val ui = subagentSteerUi(emptyList())
         assertFalse(ui.enabled)
-        assertEquals("服务端未接线", ui.note)
+        assertEquals(ZH_CN.getValue("error.server_no_steer"), ui.note)
         // 有别的能力位但没有 subagent-steer ⇒ 仍 disabled（不按「数组非空」放行）
         assertFalse(subagentSteerUi(listOf("subagent-resume", "subagent-list")).enabled)
     }
@@ -260,8 +267,8 @@ class SubagentRunsTest {
         assertTrue(subagentSteerAvailable(caps))
         val ui = subagentSteerUi(caps)
         assertTrue(ui.enabled)
-        assertEquals("给这个子代理补一句（本轮插话）", ui.placeholder)
-        assertEquals("发送", ui.sendLabel)
+        assertEquals(ZH_CN.getValue("subagent.steer.placeholder"), ui.placeholder)
+        assertEquals(ZH_CN.getValue("common.send"), ui.sendLabel)
         assertEquals("", ui.note)
     }
 
@@ -270,7 +277,7 @@ class SubagentRunsTest {
     fun `steer 文案：202 已发送且清空输入`() {
         for (status in listOf(200, 202, 204)) {
             val reply = subagentSteerReply(status)
-            assertEquals("已发送（服务端已接受）", reply.text)
+            assertEquals(ZH_CN.getValue("subagent.steer.sent"), reply.text)
             assertTrue(reply.clearInput)
             assertFalse(reply.dropCapability)
         }
@@ -279,7 +286,7 @@ class SubagentRunsTest {
     @Test
     fun `steer 文案：409 not_alive 说这个子代理已经结束了`() {
         val reply = subagentSteerReply(409, "not_alive")
-        assertEquals("这个子代理已经结束了（不能插话）", reply.text)
+        assertEquals(ZH_CN.getValue("error.not_alive"), reply.text)
         assertFalse(reply.clearInput) // 草稿留着，用户可复制
         assertFalse(reply.dropCapability)
     }
@@ -294,19 +301,22 @@ class SubagentRunsTest {
 
     @Test
     fun `steer 文案：400 invalid_text 内容不能为空`() {
-        assertEquals("内容不能为空", subagentSteerReply(400, "invalid_text").text)
+        assertEquals(ZH_CN.getValue("error.invalid_text"), subagentSteerReply(400, "invalid_text").text)
     }
 
     @Test
     fun `steer 文案：404 unknown_run 找不到这个子代理 run`() {
-        assertEquals("找不到这个子代理 run", subagentSteerReply(404, "unknown_run").text)
+        assertEquals(ZH_CN.getValue("error.unknown_run"), subagentSteerReply(404, "unknown_run").text)
     }
 
     @Test
     fun `steer 文案：其它码与断网兜底带状态码`() {
-        assertEquals("发送失败（HTTP 500）", subagentSteerReply(500).text)
-        assertEquals("发送失败（HTTP 502 upstream_error）", subagentSteerReply(502, "upstream_error").text)
-        assertEquals("发送失败（网络错误）", subagentSteerReply(0).text)
+        assertEquals(Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.steer.httpError", "status" to 500), subagentSteerReply(500).text)
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.steer.httpErrorCode", "status" to 502, "code" to "upstream_error"),
+            subagentSteerReply(502, "upstream_error").text,
+        )
+        assertEquals(ZH_CN.getValue("subagent.steer.network"), subagentSteerReply(0).text)
         // 五个码的文案互不相同（表不许退化成一句通用话）
         val five = listOf(
             subagentSteerReply(202).text,
@@ -483,5 +493,38 @@ class SubagentRunsTest {
         sim.switch(subagentChildSwitchPlan(rows(), "b", "b", previousToken = sim.generation))
         assertEquals(1, sim.cancelCount)
         assertEquals(1, sim.live[plan.token])
+    }
+
+    // ---------- dispatch-r15 A-SUB：404 友好化纯函数判据（审计 §4 T5） ----------
+
+    @Test
+    fun `404 未落盘子会话给友好文案 其它状态给带码通用文案`() {
+        Strings.setLocale(LOCALE_MODE_ZH_CN)
+        assertEquals(ZH_CN.getValue("subagent.child.notPersisted"), subagentNotFoundText(404))
+        val generic = subagentNotFoundText(500)
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.child.loadFailed", "message" to "HTTP 500"),
+            generic,
+        )
+        assertTrue(generic.contains("500"))
+        assertTrue(subagentNotFoundText(null).contains("0"))
+    }
+
+    @Test
+    fun `错误文案辨认状态码 unknown session 按404`() {
+        assertEquals(404, subagentErrorStatus("unknown session child-1"))
+        assertEquals(404, subagentErrorStatus("HTTP 404"))
+        assertEquals(500, subagentErrorStatus("HTTP 500"))
+        assertNull(subagentErrorStatus("boom"))
+        assertNull(subagentErrorStatus(""))
+        assertNull(subagentErrorStatus(null))
+    }
+
+    @Test
+    fun `阴性控制_404分支删掉必红`() {
+        // 旧形状（直出 err.message，不把 404 当成未落盘）⇒ 404 与 500 文案同形 ⇒ 必红
+        Strings.setLocale(LOCALE_MODE_ZH_CN)
+        assertNotEquals(subagentNotFoundText(404), subagentNotFoundText(500))
+        assertEquals(ZH_CN.getValue("subagent.child.notPersisted"), subagentNotFoundText(404))
     }
 }

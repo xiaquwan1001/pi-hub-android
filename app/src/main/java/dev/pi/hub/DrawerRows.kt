@@ -181,6 +181,23 @@ internal fun drawerRows(
 }
 
 /**
+ * 「定位当前会话」悬浮按钮的落点：返回当前会话行在 [rows] 里的 index；没有当前会话/行不可见返回 -1。
+ * 纯函数便于单测（[DrawerAnchorTest]）。
+ */
+internal fun locateSessionRowIndex(rows: List<DrawerRow>, sessionId: String?): Int {
+    val id = sessionId?.trim().orEmpty()
+    if (id.isEmpty()) return -1
+    return rows.indexOfFirst { it is DrawerRow.SessionLine && it.session.id == id }
+}
+
+/** 当前会话被折叠/截断时退到它所在工作区的头行（点击定位按钮先跳到头行/展开该组）。 */
+internal fun locateWorkspaceHeadIndex(rows: List<DrawerRow>, sessionId: String?): Int {
+    val id = sessionId?.trim().orEmpty()
+    if (id.isEmpty()) return -1
+    return rows.indexOfFirst { it is DrawerRow.WorkspaceHead && it.sessions.any { s -> s.id == id } }
+}
+
+/**
  * 单个工作区组的组内会话分页状态（dispatch-r11 A1）：`cursor` = 下一次 `before` 游标，
  * `total` = 服务端该 cwd 的会话数（组内口径），`loading`/`exhausted` = 请求中/已翻到底。
  */

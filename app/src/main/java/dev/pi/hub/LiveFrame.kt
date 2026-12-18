@@ -276,20 +276,24 @@ internal fun reduceLiveRows(current: List<SessionItem>, frame: LiveStatusFrame):
  * [ProtocolConst.ERROR_INVALID_INACTIVE] / [ProtocolConst.ERROR_SESSION_NOT_FOUND]）走具名常量。
  */
 internal fun activeSettingsErrorText(err: Throwable): String = when {
-    err is HubHttpException && err.code == 401 -> "未授权（401）：令牌无效或已过期"
-    err is HubHttpException && err.code == 403 -> "无权操作活跃设置（403）"
+    err is HubHttpException && err.code == 401 -> Strings.t("error.client.activeUnauthorized401")
+    err is HubHttpException && err.code == 403 -> Strings.t("error.client.activeForbidden403")
     err is HubHttpException && err.errorCode == ProtocolConst.ERROR_INVALID_MAX_LIVE ->
-        "上限超出允许范围（${err.message}）"
+        Strings.t("error.invalid_max_live", "message" to err.message)
     err is HubHttpException && err.errorCode == ProtocolConst.ERROR_INVALID_SETTINGS ->
-        "设置参数不合法（${err.message}）"
+        Strings.t("error.invalid_settings", "message" to err.message)
     err is HubHttpException && err.errorCode == ProtocolConst.ERROR_INVALID_INACTIVE ->
-        "不活跃参数不合法（${err.message}）"
+        Strings.t("error.invalid_inactive", "message" to err.message)
     err is HubHttpException && err.errorCode == ProtocolConst.ERROR_SESSION_NOT_FOUND ->
-        "会话不存在（可能已被删除）"
-    err is HubHttpException && err.code == 404 -> "旧版服务端不支持该接口（404）"
-    err is java.net.SocketTimeoutException -> "请求超时，请重试"
-    err is java.io.IOException && err.message.isNullOrBlank() -> "请求失败（连接被中断）"
-    else -> err.message ?: "请求失败（${err.javaClass.simpleName}）"
+        Strings.t("error.session_not_found")
+    err is HubHttpException && err.code == 404 -> Strings.t("error.client.oldServer404")
+    err is java.net.SocketTimeoutException -> Strings.t("error.client.requestTimeout")
+    err is java.io.IOException && err.message.isNullOrBlank() -> Strings.t("error.client.connectionInterrupted")
+    else -> {
+        val msg = err.message
+        if (msg.isNullOrBlank()) Strings.t("error.client.requestFailed", "class" to err.javaClass.simpleName)
+        else Strings.errorText((err as? HubHttpException)?.errorCode, msg)
+    }
 }
 
 /* ---------------------------- 极简 JSON 扫描（只读这两类帧） ---------------------------- */

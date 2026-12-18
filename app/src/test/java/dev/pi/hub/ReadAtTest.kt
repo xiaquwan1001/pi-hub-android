@@ -62,6 +62,40 @@ class ReadAtTest {
         assertEquals(cur, withReadAt(cur, "  ", 9L))
     }
 
+
+    @Test
+    fun `withAllReadAt 把所有会话记成已读且取 max(now, updatedMs)`() {
+        val cur = mapOf("a" to 10L)
+        val next = withAllReadAt(cur, listOf("a" to 200L, "b" to 50L, " " to 1L), nowMs = 100L)
+        assertEquals(200L, next.getValue("a"))
+        assertEquals(100L, next.getValue("b"))
+        assertEquals(2, next.size)
+    }
+
+    @Test
+    fun `定期清理档位只认 0 1 7 30 坏值回落关闭`() {
+        assertEquals(listOf(0, 1, 7, 30), UNREAD_CLEAR_DAY_OPTIONS)
+        assertEquals(0, normalizeUnreadClearDays(0))
+        assertEquals(1, normalizeUnreadClearDays(1))
+        assertEquals(7, normalizeUnreadClearDays(7))
+        assertEquals(30, normalizeUnreadClearDays(30))
+        assertEquals(0, normalizeUnreadClearDays(-1))
+        assertEquals(0, normalizeUnreadClearDays(3))
+        assertEquals(0, normalizeUnreadClearDays(Int.MAX_VALUE))
+    }
+
+    @Test
+    fun `未读定期清理到期判据：未启动或关闭不触发，跨天触发，时钟回拨不触发`() {
+        val day = UNREAD_CLEAR_DAY_MS
+        assertFalse(unreadClearDue(0L, 1, 100L * day))
+        assertFalse(unreadClearDue(10L * day, 0, 100L * day))
+        assertFalse(unreadClearDue(10L * day, 1, 10L * day + day - 1))
+        assertTrue(unreadClearDue(10L * day, 1, 11L * day))
+        assertTrue(unreadClearDue(10L * day, 7, 17L * day))
+        assertFalse(unreadClearDue(10L * day, 7, 16L * day))
+        assertFalse("时钟回拨不触发", unreadClearDue(10L * day, 1, 9L * day))
+    }
+
     @Test
     fun `withReadAt 超上限同样丢最早的`() {
         val cur = LinkedHashMap<String, Long>()

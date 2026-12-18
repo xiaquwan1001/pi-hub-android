@@ -345,31 +345,33 @@ class LiveFrameTest {
 
     @Test
     fun `活跃控制错误文案：401-400 错误码-404 各有明确提示`() {
-        assertTrue(
-            activeSettingsErrorText(HubHttpException(401, "unauthorized")).contains("401"),
+        // i18n-r1：文案走 Strings 表（zh-CN 基准与旧中文逐字一致；这里按表取值断言，不再裸写中文）。
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "error.client.activeUnauthorized401"),
+            activeSettingsErrorText(HubHttpException(401, "unauthorized")),
         )
-        assertTrue(
-            activeSettingsErrorText(
-                HubHttpException(400, "bad", ProtocolConst.ERROR_INVALID_MAX_LIVE),
-            ).contains("上限"),
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "error.invalid_max_live", "message" to "bad"),
+            activeSettingsErrorText(HubHttpException(400, "bad", ProtocolConst.ERROR_INVALID_MAX_LIVE)),
         )
-        assertTrue(
-            activeSettingsErrorText(
-                HubHttpException(400, "bad", ProtocolConst.ERROR_INVALID_SETTINGS),
-            ).contains("设置"),
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "error.invalid_settings", "message" to "bad"),
+            activeSettingsErrorText(HubHttpException(400, "bad", ProtocolConst.ERROR_INVALID_SETTINGS)),
         )
-        assertTrue(
-            activeSettingsErrorText(
-                HubHttpException(400, "bad", ProtocolConst.ERROR_INVALID_INACTIVE),
-            ).contains("不活跃"),
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "error.invalid_inactive", "message" to "bad"),
+            activeSettingsErrorText(HubHttpException(400, "bad", ProtocolConst.ERROR_INVALID_INACTIVE)),
         )
-        assertTrue(
-            activeSettingsErrorText(
-                HubHttpException(404, "unknown", ProtocolConst.ERROR_SESSION_NOT_FOUND),
-            ).contains("会话不存在"),
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "error.session_not_found"),
+            activeSettingsErrorText(HubHttpException(404, "unknown", ProtocolConst.ERROR_SESSION_NOT_FOUND)),
         )
-        assertTrue(
-            activeSettingsErrorText(HubHttpException(404, "not found")).contains("旧版服务端"),
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "error.client.oldServer404"),
+            activeSettingsErrorText(HubHttpException(404, "not found")),
         )
+        // zh-CN 基准文案钉住（表被改错时这两条先红）
+        assertTrue(activeSettingsErrorText(HubHttpException(401, "unauthorized")).contains("401"))
+        assertTrue(activeSettingsErrorText(HubHttpException(404, "not found")).contains("旧版服务端"))
     }
 }

@@ -177,4 +177,41 @@ class DrawerAnchorTest {
         ).map { it.key }
         assertEquals(keys.size, keys.toSet().size)
     }
+
+    // ---------- locateSessionRowIndex：会话区悬浮定位按钮 ----------
+
+    @Test
+    fun `定位当前会话返回对应 SessionLine 的 index，重排后仍按 id 命中`() {
+        val a = group("/w/a", 2)
+        val b = group("/w/b", 2)
+        val reordered = rows(listOf(b, a), recent = listOf(b, a))
+        val idxA2 = locateSessionRowIndex(reordered, "/w/a-2")
+        assertEquals("s-/w/a-2", reordered[idxA2].key)
+        val idxB1 = locateSessionRowIndex(reordered, "/w/b-1")
+        assertEquals("s-/w/b-1", reordered[idxB1].key)
+    }
+
+    @Test
+    fun `定位当前会话：空 id、不存在或被折叠隐藏返回 -1`() {
+        val a = group("/w/a", 2)
+        val list = rows(listOf(a), recent = listOf(a), collapsedPaths = setOf("/w/a"))
+        assertEquals(-1, locateSessionRowIndex(list, null))
+        assertEquals(-1, locateSessionRowIndex(list, "  "))
+        assertEquals(-1, locateSessionRowIndex(list, "missing"))
+        assertEquals(-1, locateSessionRowIndex(list, "/w/a-1"))
+    }
+
+
+    @Test
+    fun `定位当前会话：被折叠时退到所在工作区头行`() {
+        val a = group("/w/a", 2)
+        val b = group("/w/b", 1)
+        val list = rows(listOf(a, b), recent = listOf(a, b), collapsedPaths = setOf("/w/a"))
+        assertEquals(-1, locateSessionRowIndex(list, "/w/a-1"))
+        val head = locateWorkspaceHeadIndex(list, "/w/a-1")
+        assertTrue(head >= 0)
+        assertEquals("ws-/w/a", list[head].key)
+        assertEquals(-1, locateWorkspaceHeadIndex(list, "missing"))
+    }
+
 }

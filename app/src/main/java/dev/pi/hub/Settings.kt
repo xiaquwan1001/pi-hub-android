@@ -150,30 +150,40 @@ internal object SettingsDimens {
     val RadiusControl = 14.dp
 }
 
-/** 设置首页的一行：标题 + 一句「这里面有什么」+ 路由 id。 */
-internal data class SettingsCategory(val id: String, val title: String, val subtitle: String)
+/**
+ * 设置首页的一行：路由 id + 标题键 + 「这里面有什么」键（i18n-r1：文案在 [Strings] 表，
+ * 首页组合期 `t(key)` 取值，随 locale 切换；键而不是字面量 ⇒ 英文界面下也能按 key 查表）。
+ */
+internal data class SettingsCategory(val id: String, val titleKey: String, val subtitleKey: String)
 
 /**
- * 四类分组（顺序 = 用户从「要连上」到「看更新」的路径）。
+ * 五类分组（顺序 = 用户从「要连上」到「看更新」的路径）。
  *
  * 「连接与配对」的副标题别写成「… / 服务器运维」：gate B1 用这个子串判「独立运维分类还在不在」
  * （PLAN §4；运维已并入主机详情，见 [HostSettingsPage]）。
  */
 internal val SETTINGS_CATEGORIES: List<SettingsCategory> = listOf(
-    SettingsCategory(SETTINGS_SECTION_CONNECTION, "连接与配对", "主机 / 地址 / 配对 / 令牌 / 重启与更新"),
-    SettingsCategory(SETTINGS_SECTION_DISPLAY, "显示", "深浅色主题 / 字号 / 运行中发送方式"),
-    SettingsCategory(SETTINGS_SECTION_DATA, "数据与缓存", "本地缓存与清理 / 已隐藏的工作区"),
+    SettingsCategory(SETTINGS_SECTION_CONNECTION, "settings.category.connection", "settings.category.connection.subtitle"),
+    SettingsCategory(SETTINGS_SECTION_DISPLAY, "settings.category.display", "settings.category.display.subtitle"),
+    SettingsCategory(SETTINGS_SECTION_DATA, "settings.category.data", "settings.category.data.subtitle"),
     // dispatch-r5 A1（DUAL-CLIENT-ALIGN #A2）：全局插件信息（三段只读：主机 / hub / 客户端）
     // 从会话级「＋」面板搬到这一页；副标题刻意不重复三段标题原文（关键词只认插件页正文）。
-    SettingsCategory(SETTINGS_SECTION_PLUGINS, "插件", "主机侧已安装与已加载的插件"),
-    SettingsCategory(SETTINGS_SECTION_ABOUT, "关于与教程", "本版更新内容 / 使用教程 / 项目地址"),
+    SettingsCategory(SETTINGS_SECTION_PLUGINS, "settings.category.plugins", "settings.category.plugins.subtitle"),
+    SettingsCategory(SETTINGS_SECTION_ABOUT, "settings.category.about", "settings.category.about.subtitle"),
 )
 
-/** 主题三档的展示顺序（值与 `Prefs.themeMode` 一一对应）。 */
+/** 主题三档的展示顺序（值与 `Prefs.themeMode` 一一对应；右侧是 [Strings] 键）。 */
 private val THEME_OPTIONS = listOf(
-    THEME_MODE_SYSTEM to "跟随系统",
-    THEME_MODE_LIGHT to "浅色",
-    THEME_MODE_DARK to "深色",
+    THEME_MODE_SYSTEM to "settings.theme.system",
+    THEME_MODE_LIGHT to "settings.theme.light",
+    THEME_MODE_DARK to "settings.theme.dark",
+)
+
+/** 语言三档的展示顺序（值与 `Prefs.localeMode` 一一对应；右侧是 [Strings] 键）。 */
+private val LOCALE_OPTIONS = listOf(
+    LOCALE_MODE_FOLLOW to "settings.locale.follow",
+    LOCALE_MODE_ZH_CN to "settings.locale.zhCn",
+    LOCALE_MODE_EN to "settings.locale.en",
 )
 
 /** 与 `Ui.kt` 的 `PH_ALPHA` 同值（那边是 private，不能引用）；只给 [PiTextField] 的占位符用。 */
@@ -582,11 +592,11 @@ private fun SettingsHomePage(vm: AppViewModel, st: UiState) {
     val c = LocalPiColors.current
     val updateHint = updateHomeHint(st.appInfo.result, st.appInfo.versionName, st.appInfo.error, st.appInfo.checking)
     val hintColor = if (updateHint?.startsWith("发现新版本") == true) c.primary else c.secondary
-    SettingsPage(title = "设置", onBack = { vm.closeSettings() }) {
+    SettingsPage(title = t("settings.title"), onBack = { vm.closeSettings() }) {
         SETTINGS_CATEGORIES.forEach { cat ->
             NavRow(
-                title = cat.title,
-                subtitle = cat.subtitle,
+                title = t(cat.titleKey),
+                subtitle = t(cat.subtitleKey),
                 trailingText = if (cat.id == SETTINGS_SECTION_ABOUT) updateHint else null,
                 trailingColor = hintColor,
                 onClick = { vm.openSettingsSection(cat.id) },
@@ -626,7 +636,7 @@ private fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable
             IconButton(onClick = onBack, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
                 Icon(
                     Icons.Outlined.ArrowBack,
-                    contentDescription = "返回",
+                    contentDescription = t("common.back"),
                     tint = c.onBackground,
                     modifier = Modifier.size(20.dp),
                 )
@@ -656,7 +666,7 @@ private fun ConnectionSettingsPage(vm: AppViewModel, st: UiState, addressPrefill
         HostSettingsPage(vm, st, hostId, addressPrefill)
         return
     }
-    SettingsPage(title = "连接与配对", onBack = { vm.closeSettingsSection() }) {
+    SettingsPage(title = t("settings.category.connection"), onBack = { vm.closeSettingsSection() }) {
         HostsSection(vm, st)
         Spacer(Modifier.height(SettingsDimens.GapSection))
         HintText("点主机卡片进去看它的地址表、配对、访问令牌、默认工作目录与服务器运维。")
@@ -1440,45 +1450,59 @@ private fun reasonSuffix(reason: String?): String = when (reason) {
 
 @Composable
 private fun DisplaySettingsPage(vm: AppViewModel, st: UiState) {
-    SettingsPage(title = "显示", onBack = { vm.closeSettingsSection() }) {
-        SectionLabel("主题")
+    SettingsPage(title = t("settings.category.display"), onBack = { vm.closeSettingsSection() }) {
+        SectionLabel(t("settings.theme"))
         ChipRow {
-            THEME_OPTIONS.forEach { (mode, label) ->
+            THEME_OPTIONS.forEach { (mode, labelKey) ->
                 FilterChip(
                     selected = st.themeMode == mode,
                     onClick = { vm.setThemeMode(mode) },
-                    label = { Text(label, fontSize = 13.sp) },
+                    label = { Text(t(labelKey), fontSize = 13.sp) },
                 )
             }
         }
         HintText(
-            if (st.themeMode == THEME_MODE_SYSTEM) "跟随手机系统的深色/浅色设置"
-            else "固定为${if (st.themeMode == THEME_MODE_DARK) "深色" else "浅色"}，不随系统变化",
+            when (st.themeMode) {
+                THEME_MODE_SYSTEM -> t("settings.theme.hintSystem")
+                THEME_MODE_DARK -> t("settings.theme.hintFixedDark")
+                else -> t("settings.theme.hintFixedLight")
+            },
         )
         Spacer(Modifier.height(SettingsDimens.GapSection))
-        SectionLabel("字号")
+        // 语言（i18n-r1 §4.4）：三档与 `Prefs.localeMode` 一一对应；点一下即改（vm.setLocaleMode）。
+        SectionLabel(t("settings.language"))
+        ChipRow {
+            LOCALE_OPTIONS.forEach { (mode, labelKey) ->
+                FilterChip(
+                    selected = st.localeMode == mode,
+                    onClick = { vm.setLocaleMode(mode) },
+                    label = { Text(t(labelKey), fontSize = 13.sp) },
+                )
+            }
+        }
+        HintText(t("settings.locale.hint"))
+        Spacer(Modifier.height(SettingsDimens.GapSection))
+        SectionLabel(t("settings.font"))
         FontScaleSection(
             fontScale = st.fontScale,
             onSetFontScale = { vm.setFontScale(it) },
             onSetFontScaleFollow = { vm.setFontScaleFollow(it) },
         )
         Spacer(Modifier.height(SettingsDimens.GapSection))
-        SectionLabel("运行中发送")
+        SectionLabel(t("settings.streamingSend"))
         ChipRow {
             listOf(
-                STREAMING_SEND_STEER to "⇥ 插队",
-                STREAMING_SEND_FOLLOW_UP to "⏳ 排队",
-            ).forEach { (mode, label) ->
+                STREAMING_SEND_STEER to "settings.streamingSend.steer",
+                STREAMING_SEND_FOLLOW_UP to "settings.streamingSend.followUp",
+            ).forEach { (mode, labelKey) ->
                 FilterChip(
                     selected = st.streamingSendMode == mode,
                     onClick = { vm.setStreamingSendMode(mode) },
-                    label = { Text(label, fontSize = 13.sp) },
+                    label = { Text(t(labelKey), fontSize = 13.sp) },
                 )
             }
         }
-        HintText(
-            "插队（默认）= 一句话马上加进这一轮；排队 = 等这轮说完再发。输入框右侧竖排动作列里的那颗闪电/时钟键是同一个开关。",
-        )
+        HintText(t("settings.streamingSend.hint"))
     }
 }
 
@@ -1498,28 +1522,27 @@ internal fun FontScaleSection(
     val following = fontScale == "follow"
     ChipRow {
         listOf(
-            "small" to "小",
-            "normal" to "标准",
-            "large" to "大",
-            "xlarge" to "特大",
-            "xxlarge" to "特大+",
-        ).forEach { (mode, label) ->
+            "small" to "settings.font.small",
+            "normal" to "settings.font.normal",
+            "large" to "settings.font.large",
+            "xlarge" to "settings.font.xlarge",
+            "xxlarge" to "settings.font.xxlarge",
+        ).forEach { (mode, labelKey) ->
             FilterChip(
                 selected = !following && fontScale == mode,
                 // 选档位 = 切到手动档（setFontScale 本身会把 follow 关掉），不需要先关开关
                 onClick = { onSetFontScale(mode) },
-                label = { Text(label, fontSize = 13.sp) },
+                label = { Text(t(labelKey), fontSize = 13.sp) },
             )
         }
     }
     ToggleRow(
-        title = "跟随系统",
+        title = t("settings.font.follow"),
         checked = following,
         onCheckedChange = onSetFontScaleFollow,
     )
     HintText(
-        if (following) "当前跟着手机系统的字号缩放；选上面任一档位即改为 App 内固定字号。"
-        else "App 内固定字号（不受手机系统字号影响）；打开「跟随系统」就回到系统缩放。",
+        if (following) t("settings.font.hintFollow") else t("settings.font.hintManual"),
     )
 }
 
@@ -1528,7 +1551,7 @@ internal fun FontScaleSection(
 @Composable
 private fun DataSettingsPage(vm: AppViewModel, st: UiState) {
     val onUnhideWorkspace: (String) -> Unit = remember(vm) { { path -> vm.unhideWorkspace(path) } }
-    SettingsPage(title = "数据与缓存", onBack = { vm.closeSettingsSection() }) {
+    SettingsPage(title = t("settings.category.data"), onBack = { vm.closeSettingsSection() }) {
         SessionCacheSection(
             enabled = st.cacheEnabled,
             retentionDays = st.cacheRetentionDays,
@@ -1536,6 +1559,11 @@ private fun DataSettingsPage(vm: AppViewModel, st: UiState) {
             onSetEnabled = { vm.setCacheEnabled(it) },
             onSetRetention = { vm.setCacheRetentionDays(it) },
             onClear = { vm.clearCacheNow() },
+        )
+        Spacer(Modifier.height(SettingsDimens.GapPage))
+        UnreadCleanupSection(
+            days = st.unreadClearDays,
+            onSetDays = { vm.setUnreadClearDays(it) },
         )
         if (st.hiddenWorkspaces.isNotEmpty()) {
             Spacer(Modifier.height(SettingsDimens.GapPage))
@@ -1562,6 +1590,34 @@ private fun DataSettingsPage(vm: AppViewModel, st: UiState) {
     }
 }
 
+/**
+ * 定期清理会话未读（数据与缓存页）：档位 0/1/7/30 天，到达间隔自动把全部会话标为已读。
+ * 只影响本机未读绿点（readAt），不动服务端会话内容。
+ */
+@Composable
+private fun UnreadCleanupSection(
+    days: Int,
+    onSetDays: (Int) -> Unit,
+) {
+    SectionLabel(t("settings.unreadCleanup"))
+    ChipRow {
+        UNREAD_CLEAR_DAY_OPTIONS.forEach { option ->
+            val label = when (option) {
+                1 -> t("settings.unreadCleanup.day1")
+                7 -> t("settings.unreadCleanup.days7")
+                30 -> t("settings.unreadCleanup.days30")
+                else -> t("settings.unreadCleanup.off")
+            }
+            FilterChip(
+                selected = days == option,
+                onClick = { onSetDays(option) },
+                label = { Text(label, fontSize = 13.sp) },
+            )
+        }
+    }
+    HintText(t("settings.unreadCleanup.hint"))
+}
+
 /* ---------------------------- 5 插件（全局） ---------------------------- */
 
 /**
@@ -1580,7 +1636,7 @@ private fun PluginsSettingsPage(vm: AppViewModel, st: UiState) {
     val err = st.pluginsError
     // 与旧弹层同一时机：每次进来先刷一次（失败时 state 里只有错误，不复用上一次的旧列表）。
     LaunchedEffect(Unit) { vm.refreshExtensions() }
-    SettingsPage(title = "插件", onBack = { vm.closeSettingsSection() }) {
+    SettingsPage(title = t("settings.category.plugins"), onBack = { vm.closeSettingsSection() }) {
         when {
             // 错误优先：拉取失败时绝不能接着显示上一次的旧列表（A4 P0-4）。
             err != null -> {
@@ -1868,6 +1924,8 @@ private fun ActiveSessionsBody(vm: AppViewModel, hostId: String, st: ActiveSetti
     val c = LocalPiColors.current
     val min = settings.minMaxLive
     val max = settings.maxMaxLive
+    val unlimitedLabel = t("settings.maxLiveUnlimited")
+    val capText: (Int?) -> String = { v -> if ((v ?: 0) > 0) v.toString() else unlimitedLabel }
     val savedValue = settings.maxLive ?: settings.effectiveValue ?: min
     var editText by rememberSaveable(hostId, settings.maxLive, settings.effectiveValue) {
         mutableStateOf(savedValue.toString())
@@ -1877,7 +1935,7 @@ private fun ActiveSessionsBody(vm: AppViewModel, hostId: String, st: ActiveSetti
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "活跃 ${settings.liveCount}/${settings.effectiveValue ?: settings.liveCap ?: "?"}",
+                    "活跃 ${settings.liveCount}/${capText(settings.effectiveValue ?: settings.liveCap)}",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     color = c.onBackground,
@@ -1885,8 +1943,8 @@ private fun ActiveSessionsBody(vm: AppViewModel, hostId: String, st: ActiveSetti
                     overflow = TextOverflow.Ellipsis,
                 )
                 HintText(
-                    "生效上限 ${settings.effectiveValue ?: "?"}（来源 ${settings.effectiveSource ?: "未知"}），" +
-                        "允许范围 $min–$max",
+                    "生效上限 ${settings.effectiveValue ?: "?"}${if ((settings.effectiveValue ?: 0) == 0) "（$unlimitedLabel）" else ""}（来源 ${settings.effectiveSource ?: "未知"}），" +
+                        "允许范围 $min–$max（0=$unlimitedLabel）",
                 )
             }
             PiTextButton(text = "刷新", onClick = { vm.loadActiveSettingsFor(hostId, force = true) })
@@ -1900,7 +1958,7 @@ private fun ActiveSessionsBody(vm: AppViewModel, hostId: String, st: ActiveSetti
             )
             PiTextField(
                 value = editText,
-                onValueChange = { v -> editText = v.filter { it.isDigit() }.take(2) },
+                onValueChange = { v -> editText = v.filter { it.isDigit() }.take(7) },
                 modifier = Modifier.width(72.dp),
                 keyboardType = KeyboardType.Number,
                 centered = true,
@@ -1972,7 +2030,7 @@ private fun ActiveSessionsBody(vm: AppViewModel, hostId: String, st: ActiveSetti
 private fun AboutSettingsPage(vm: AppViewModel, st: UiState) {
     var notesOpen by rememberSaveable { mutableStateOf(false) }
     val hint = updateHomeHint(st.appInfo.result, st.appInfo.versionName, st.appInfo.error, st.appInfo.checking)
-    SettingsPage(title = "关于与教程", onBack = { vm.closeSettingsSection() }) {
+    SettingsPage(title = t("settings.category.about"), onBack = { vm.closeSettingsSection() }) {
         // 本版更新内容（vX）：离线来自 assets/CHANGELOG.md（gradle copyChangelog 生成）。
         NavRow(
             title = "本版更新内容（v${st.appInfo.versionName}）",
@@ -2023,13 +2081,13 @@ private fun AboutSettingsPage(vm: AppViewModel, st: UiState) {
 /** 设置/首连页尾部的「关于 ›」入口：一行可点，右侧带当前客户端版本。 */
 @Composable
 internal fun AboutEntryRow(versionName: String, onOpen: () -> Unit) {
-    NavRow(title = "关于", trailingText = "v$versionName", onClick = onOpen)
+    NavRow(title = t("settings.about"), trailingText = "v$versionName", onClick = onOpen)
 }
 
 /** 「使用教程 ›」入口：复用导航行的一份实现，不新造控件。 */
 @Composable
 internal fun TutorialEntryRow(onOpen: () -> Unit) {
-    NavRow(title = "使用教程", trailingText = "配对 / 换网络", onClick = onOpen)
+    NavRow(title = t("settings.tutorial"), trailingText = t("settings.tutorial.trailing"), onClick = onOpen)
 }
 
 /* --------------------------- 地址表的一行 --------------------------- */

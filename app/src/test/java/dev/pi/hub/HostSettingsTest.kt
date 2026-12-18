@@ -76,14 +76,15 @@ class HostSettingsTest {
             ),
             SETTINGS_CATEGORIES.map { it.id },
         )
-        assertEquals("连接与配对", SETTINGS_CATEGORIES.first().title)
-        assertEquals("关于与教程", SETTINGS_CATEGORIES.last().title)
+        // i18n-r1：分类标题/副标题是 Strings 键，zh-CN 取值与今天逐字一致。
+        assertEquals("连接与配对", ZH_CN.getValue(SETTINGS_CATEGORIES.first().titleKey))
+        assertEquals("关于与教程", ZH_CN.getValue(SETTINGS_CATEGORIES.last().titleKey))
     }
 
     @Test
     fun `SETTINGS_CATEGORIES 的 id 与标题都唯一`() {
         val ids = SETTINGS_CATEGORIES.map { it.id }
-        val titles = SETTINGS_CATEGORIES.map { it.title }
+        val titles = SETTINGS_CATEGORIES.map { ZH_CN.getValue(it.titleKey) }
         assertEquals(ids.size, ids.toSet().size)
         assertEquals(titles.size, titles.toSet().size)
     }
@@ -91,16 +92,16 @@ class HostSettingsTest {
     @Test
     fun `SETTINGS_CATEGORIES 没有独立服务器运维分类 运维并入主机详情`() {
         val banned = "服务器运维"
-        assertTrue(SETTINGS_CATEGORIES.none { it.title.contains(banned) })
-        assertTrue(SETTINGS_CATEGORIES.none { it.subtitle.contains(banned) })
+        assertTrue(SETTINGS_CATEGORIES.none { ZH_CN.getValue(it.titleKey).contains(banned) })
+        assertTrue(SETTINGS_CATEGORIES.none { ZH_CN.getValue(it.subtitleKey).contains(banned) })
         // 反锚义：gate B1 / check-ui #59 用的是这个子串，副标题里也不能再出现它。
         assertEquals(
             "主机 / 地址 / 配对 / 令牌 / 重启与更新",
-            SETTINGS_CATEGORIES.first().subtitle,
+            ZH_CN.getValue(SETTINGS_CATEGORIES.first().subtitleKey),
         )
         assertTrue(SETTINGS_CATEGORIES.all { it.id.isNotBlank() })
-        assertTrue(SETTINGS_CATEGORIES.all { it.title.isNotBlank() })
-        assertTrue(SETTINGS_CATEGORIES.all { it.subtitle.isNotBlank() })
+        assertTrue(SETTINGS_CATEGORIES.all { ZH_CN.getValue(it.titleKey).isNotBlank() })
+        assertTrue(SETTINGS_CATEGORIES.all { ZH_CN.getValue(it.subtitleKey).isNotBlank() })
     }
 
     // ---------- tlsFingerprintLabel：主机详情「证书指纹」那一行（tls-pinning-r2 #68） ----------

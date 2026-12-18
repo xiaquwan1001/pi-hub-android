@@ -21,15 +21,15 @@ const val SUBAGENT_COLLAPSE_TEXT_THRESHOLD = 160
 /** 折叠态最多露几行附件 chip（其余收进「共 N 个」摘要行）。 */
 const val SUBAGENT_COLLAPSED_ATTACHMENT_ROWS = 2
 
-/** 展开/收起控件的唯一文案拼写（纯函数给出，UI 只负责画与点）。 */
-const val SUBAGENT_EXPAND_TEXT = "展开"
-const val SUBAGENT_COLLAPSE_TEXT = "收起"
+/** 展开/收起控件的唯一文案拼写（纯函数给出，UI 只负责画与点）；i18n：`subagent.*` 键。 */
+val SUBAGENT_EXPAND_TEXT: String get() = Strings.t("subagent.expand")
+val SUBAGENT_COLLAPSE_TEXT: String get() = Strings.t("subagent.collapse")
 
 /** 无障碍文案（`contentDescription`）：首条 user 消息 = 子代理任务派发，其余 = 普通消息。 */
-const val SUBAGENT_EXPAND_TASK_DESC = "展开子代理任务"
-const val SUBAGENT_COLLAPSE_TASK_DESC = "收起子代理任务"
-const val SUBAGENT_EXPAND_MESSAGE_DESC = "展开这条消息"
-const val SUBAGENT_COLLAPSE_MESSAGE_DESC = "收起这条消息"
+val SUBAGENT_EXPAND_TASK_DESC: String get() = Strings.t("subagent.expandTask")
+val SUBAGENT_COLLAPSE_TASK_DESC: String get() = Strings.t("subagent.collapseTask")
+val SUBAGENT_EXPAND_MESSAGE_DESC: String get() = Strings.t("subagent.expandMessage")
+val SUBAGENT_COLLAPSE_MESSAGE_DESC: String get() = Strings.t("subagent.collapseMessage")
 
 /** 一条消息的折叠呈现（[collapsible] 为 false 时其余字段为空串/false，UI 不挂控件）。 */
 data class SubagentMessageFold(
@@ -146,8 +146,8 @@ fun subagentMessageFold(
 fun subagentAttachmentChips(attachments: List<MessageAttachment>): List<SubagentAttachmentChip> =
     attachments.map { att ->
         SubagentAttachmentChip(
-            label = att.name.trim().ifEmpty { "附件" },
-            kind = if (att.isImage) "图片" else "文档",
+            label = att.name.trim().ifEmpty { Strings.t("subagent.attachmentFallback") },
+            kind = if (att.isImage) Strings.t("subagent.attachmentImage") else Strings.t("subagent.attachmentDoc"),
             isImage = att.isImage,
         )
     }
@@ -167,9 +167,9 @@ fun subagentAttachmentSummary(attachments: List<MessageAttachment>): String {
     val images = attachments.count { it.isImage }
     val docs = attachments.size - images
     return buildString {
-        append("附件 ").append(attachments.size).append(" 个")
-        if (images > 0) append(" · 图片 ").append(images)
-        if (docs > 0) append(" · 文档 ").append(docs)
+        append(Strings.t("subagent.attachments", "n" to attachments.size))
+        if (images > 0) append(Strings.t("subagent.attachmentsImages", "n" to images))
+        if (docs > 0) append(Strings.t("subagent.attachmentsDocs", "n" to docs))
     }
 }
 
@@ -191,8 +191,52 @@ internal fun subagentDisplayItems(
     streaming: Boolean = false,
 ): List<DisplayItem> = buildDisplayItems(messages, streaming)
 
-/** 过程组默认折叠：`userExpanded = null`（还没点过）⇒ 折叠，用户显式点开后才展开。 */
-fun subagentProcessCollapsed(userExpanded: Boolean?): Boolean = userExpanded != true
+/** 过程组默认折叠：`userExpanded = null`（还没点过）⇒ 折叠，用户显式点开后才展开。
+ *  dispatch-r15 A-SUB：`alive` 传入时对齐主会话自动展开语义（未手动选择且在跑 ⇒ 展开，手动优先）
+ *  统一走 [subagentProcessActive]；默认 `false` 保留旧判据（旧单测/旧调用不动）。 */
+fun subagentProcessCollapsed(userExpanded: Boolean?, alive: Boolean = false): Boolean =
+    !subagentProcessActive(userExpanded, alive)
+
+/**
+ * 过程组是否展开（dispatch-r15 A-SUB，R5）：对齐主会话 `ProcessExpand.kt#planAutoExpand` 的口径 ——
+ * `userExpanded == null`（用户还没手动点过）⇒ 在跑（`alive`）时自动展开，跑完折起；
+ * 用户手动点过（`true`/`false`）⇒ 以手动为准（后续在跑/跑完都不覆盖）。
+ */
+fun subagentProcessActive(userExpanded: Boolean?, alive: Boolean): Boolean =
+    when (userExpanded) {
+        null -> alive
+        else -> userExpanded
+    }
+
+/**
+ * 消息气泡长按菜单的项（dispatch-r15 A-SUB，R4）——只读菜单只给「复制全文」：
+ * 非空文本 ⇒ `[复制全文]`；空白文本 ⇒ `[]`（不挂菜单，不弹一项点了没反应的菜单）。
+ */
+fun subagentCopyMenuActions(text: String): List<String> =
+    if (text.isBlank()) emptyList() else listOf(Strings.t("subagent.copyAll"))
+
+/** 附件 chip 点击去向：直接委托主会话同口径 [messageAttachmentTap]（预览图片 / 下载面板 / 本地打开 / 失效提示）。 */
+internal fun subagentAttachmentTap(att: MessageAttachment): AttachmentTapAction = messageAttachmentTap(att)
+
+/**
+ * 只读页错误横幅文案（dispatch-r15 A-SUB，E1/E2）：
+ * - 没有 error（空白）⇒ 空串（不挂横幅）；
+ * - 空正文 + 404（子会话未落盘）⇒ `subagent.child.notPersisted` 友好文案；
+ * - 其它（含已有正文时的中途失败）⇒ `subagent.child.loadFailed`（保留已有正文，不替换）。
+ */
+fun subagentErrorBanner(messagesNonEmpty: Boolean, error: String?): String {
+    val msg = error?.trim().orEmpty()
+    if (msg.isEmpty()) return ""
+    if (!messagesNonEmpty && subagentErrorStatus(msg) == 404) return subagentNotFoundText(404)
+    return Strings.t("subagent.child.loadFailed", "message" to msg)
+}
+
+/**
+ * 只读正文「↓ 最新」显隐（dispatch-r15 A-SUB，S1）：直接委托主会话 [jumpControlsVisibility]
+ * 的 `showLatest = !following && !atBottom`（贴底/跟随时不弹，离开贴底才给回底入口）。
+ */
+fun subagentFollowVisible(following: Boolean, atBottom: Boolean): Boolean =
+    jumpControlsVisibility(hasOlder = false, following = following, atBottom = atBottom).showLatest
 
 /** 工具行折叠态的纯数据摘要（工具名 / 完成失败 / 耗时 / 首行摘要）；排版与点击展开在 UI。 */
 data class SubagentToolSummary(
@@ -210,9 +254,9 @@ data class SubagentToolSummary(
 fun subagentToolSummary(msg: ChatMessage): SubagentToolSummary {
     val name = msg.toolName?.trim()?.takeIf { it.isNotEmpty() } ?: "tool"
     val state = when {
-        !msg.toolDone -> "执行中…"
-        msg.isError -> "失败"
-        else -> "完成"
+        !msg.toolDone -> Strings.t("subagent.tool.running")
+        msg.isError -> Strings.t("subagent.tool.failed")
+        else -> Strings.t("subagent.tool.done")
     }
     val duration = if (msg.toolDone) formatDurationLabel(msg.durationMs) else ""
     val detail = msg.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: ""

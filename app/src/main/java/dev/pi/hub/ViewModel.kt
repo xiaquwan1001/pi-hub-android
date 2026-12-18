@@ -221,6 +221,8 @@ data class UiState(
     /** 会话历史本地缓存开关 + 保留天数（0 = 不自动清理）。 */
     val cacheEnabled: Boolean = true,
     val cacheRetentionDays: Int = 7,
+    /** 定期清理会话未读的间隔天数（0 = 不自动清理；只认 0/1/7/30）。 */
+    val unreadClearDays: Int = 0,
     /** 缓存用量（设置页展示与「立即清理」后刷新）：**只含当前激活主机**的分目录（G8）。 */
     val cacheStats: CacheStats = CacheStats(),
     val thinkingLevel: String = "medium",
@@ -255,6 +257,8 @@ data class UiState(
     val fontScaleManual: String = "normal",
     /** 主题模式（§2.7 P0-2）：[THEME_MODE_SYSTEM] / LIGHT / DARK；AppRoot 据此决定 PiTheme(dark=...)。 */
     val themeMode: String = THEME_MODE_SYSTEM,
+    /** 语言档位（i18n-r1）：[LOCALE_MODE_FOLLOW] / ZH_CN / EN；AppRoot 据此 provides LocalStrings。 */
+    val localeMode: String = LOCALE_MODE_FOLLOW,
     /** 最近使用过的 cwd（主界面「工作目录」下拉，最近使用倒序）。 */
     val recentCwds: List<String> = emptyList(),
     /** 主机 home（服务端列举响应里的 `home`，或从已知绝对路径认出的 `/home/<user>`）；路径 `~` 缩写用。 */
@@ -507,6 +511,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             fontScale = prefs.fontScale,
             fontScaleManual = prefs.fontScaleManual,
             themeMode = prefs.themeMode,
+            localeMode = prefs.localeMode,
             streamingSendMode = prefs.streamingSendMode,
             // 未配置（无令牌）时列表保持空：Prefs.baseUrl 的出厂默认 127.0.0.1 不该冒充一个地址。
             hostAddresses = if (prefs.hasConfig()) addHostAddress(prefs.hostAddresses, prefs.baseUrl) else prefs.hostAddresses,
@@ -527,6 +532,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             versionNotice = initialVersionNotice(),
             cacheEnabled = prefs.cacheSessions,
             cacheRetentionDays = prefs.cacheRetentionDays,
+            unreadClearDays = prefs.unreadClearDays,
             readAt = prefs.readAt,
             processFoldedSessions = parseProcessFolded(foldPrefs.getString(PROCESS_FOLDED_KEY, "")),
         )
@@ -690,8 +696,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val answeredUi = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
     init {
+        // i18n-r1：进程启动先按「档位 + 系统语言」落一次生效 locale（纯函数/VM 的 t() 都读全局）。
+        applyLocaleMode(prefs.localeMode)
         if (prefs.hasConfig()) connect(silent = true)
     }
+
+    /** 档位 + 系统语言 → 生效 locale 并写进 [Strings]（系统语言取配置里的首个 locale 标签）。 */
+    private fun applyLocaleMode(mode: String) {
+        Strings.setLocale(Strings.resolveLocale(mode, systemLanguage()))
+    }
+
+    private fun systemLanguage(): String =
+        getApplication<Application>().resources.configuration.locales[0]?.toLanguageTag().orEmpty()
 
     private fun ensureApi(): HubApi {
         val cfg = prefs.config()
@@ -781,6 +797,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 refreshCommands()
                 rememberCwds(data.sessions)
                 seedReadAtIfEmpty(data.sessions)
+                maybeAutoClearUnread()
             }.onFailure { err ->
                 if (epoch != hostEpoch) return@onFailure
                 // 设备令牌被吊销 / 密钥失配 / 时钟偏差：401 时给「重新配对」提示（PLAN §6 真机项）
@@ -1495,14 +1512,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun pairingErrorMessage(err: Throwable, url: String): String = when (err) {
         is HubHttpException -> when (err.errorCode) {
-            ProtocolConst.ERROR_INVALID_CODE -> "配对码不对（6 位数字，看电脑上显示的那一组）"
-            ProtocolConst.ERROR_CODE_USED -> "这个码已经用过了，在电脑上重新生成一个"
-            ProtocolConst.ERROR_CODE_EXPIRED -> "配对码过期了（5 分钟有效），在电脑上重新生成一个"
-            ProtocolConst.ERROR_CODE_LOCKED -> "这个码输错太多次，在电脑上重新生成一个"
-            ProtocolConst.ERROR_RATE_LIMITED -> "请求太频繁（每分钟 10 次），过一会儿再试"
+            ProtocolConst.ERROR_INVALID_CODE -> Strings.t("error.invalid_code")
+            ProtocolConst.ERROR_CODE_USED -> Strings.t("error.code_used")
+            ProtocolConst.ERROR_CODE_EXPIRED -> Strings.t("error.code_expired")
+            ProtocolConst.ERROR_CODE_LOCKED -> Strings.t("error.code_locked")
+            ProtocolConst.ERROR_RATE_LIMITED -> Strings.t("error.rate_limited")
             ProtocolConst.ERROR_INVALID_NAME, ProtocolConst.ERROR_INVALID_PLATFORM ->
-                "设备名/平台被服务端拒绝，重试一次"
-            else -> err.message ?: "配对失败"
+                Strings.t("error.invalid_name")
+            else -> Strings.errorText(err.errorCode, err.message ?: Strings.t("error.client.pairingFailed"))
         }
         is java.net.UnknownHostException -> "找不到这台电脑：检查地址和网络（同一 Wi-Fi / Tailscale）"
         is java.net.ConnectException -> "连不上 pi-hub：确认电脑上 `pi-hub status` 显示在跑、地址里的端口对得上"
@@ -1525,9 +1542,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val http = err as? HubHttpException ?: return null
         if (http.code != 401) return null
         return when (http.errorCode) {
-            ProtocolConst.ERROR_DEVICE_REVOKED -> "设备已被吊销：在设置里「解除本机配对」后重新配对"
-            ProtocolConst.ERROR_BAD_SIGNATURE ->
-                "电脑端开了 PI_HUB_REQUIRE_SIGNATURE=1，本机只带令牌：关掉该开关或换用主令牌"
+            ProtocolConst.ERROR_DEVICE_REVOKED -> Strings.t("error.device_revoked")
+            ProtocolConst.ERROR_BAD_SIGNATURE -> Strings.t("error.bad_signature")
             else -> null
         }
     }
@@ -1912,6 +1928,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(themeMode = normalized) }
     }
 
+    /**
+     * 语言档位（i18n-r1 §4.4 / §6.6）：落盘 + 立即生效（[Strings] 全局 + `UiState.localeMode`
+     * 驱动 AppRoot 的 LocalStrings 重组）。桌面上已烘焙的**一次性提示**（error / warnBanner /
+     * statusText / uiNotice / appInfo.error / activeSettings.error）在切档位时清空（PLAN §0.1 裁决）：
+     * 它们是上一语言下的成品句子，不重算；此后产生的提示走 `Strings.t`。
+     */
+    fun setLocaleMode(mode: String) {
+        val normalized = Strings.normalizeLocaleMode(mode)
+        prefs.localeMode = normalized
+        applyLocaleMode(normalized)
+        _state.update {
+            it.copy(
+                localeMode = normalized,
+                error = null,
+                statusText = null,
+                warnBanner = null,
+                uiNotice = null,
+                appInfo = it.appInfo.copy(error = null),
+                activeSettings = it.activeSettings.copy(error = null),
+            )
+        }
+    }
+
     /** 执行中发送方式（r11 契约 B）：`steer` = 插队（默认）/ `followUp` = 排队；落盘后输入栏 chip 立即跟着变。 */
     fun setStreamingSendMode(mode: String) {
         val normalized = normalizeStreamingSendMode(mode)
@@ -2263,8 +2302,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (prefs.hosts.none { it.id == hostId }) return
         val cur = _state.value.activeSettings
         if (cur.hostId != hostId) return
-        val min = cur.settings?.minMaxLive ?: 1
-        val max = cur.settings?.maxMaxLive ?: 32
+        val min = cur.settings?.minMaxLive ?: 0
+        val max = cur.settings?.maxMaxLive ?: 1_000_000
         if (maxLive != null && (maxLive < min || maxLive > max)) {
             _state.update {
                 it.copy(activeSettings = it.activeSettings.copy(error = "上限需要在 $min–$max 之间"))
@@ -2426,6 +2465,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
                 refreshHome()
+                maybeAutoClearUnread()
             }.onFailure { err ->
                 if (epoch != hostEpoch) {
                     if (!quiet) _state.update { it.copy(sessionsLoading = false) }
@@ -2676,6 +2716,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 workspaces = mergeWorkspaces(list, prefs.workspaces),
             )
         }
+        maybeAutoClearUnread()
     }
 
     /** 把这次拿到的 cwd 记到 prefs（分页后首页只有 50 条，靠它保住老工作区不消失）。 */
@@ -3268,8 +3309,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val err = result.exceptionOrNull()
                 val code = (err as? HubHttpException)?.errorCode
                 warn(
-                    if (code == "unknown_entry") "该检查点已不存在，正在刷新刻度"
-                    else "跳到该检查点失败：${err?.message ?: "未知错误"}",
+                    if (code == "unknown_entry") Strings.t("error.unknown_entry")
+                    else Strings.t(
+                        "error.client.loadAroundFailed",
+                        "message" to (err?.message ?: Strings.t("error.client.unknown")),
+                    ),
                 )
                 if (code == "unknown_entry") refreshMarks(id)
                 return@launch
@@ -4155,6 +4199,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(readAt = next) }
     }
 
+    /** 顶部「一键已读」：把当前列表里所有会话标成本地已读（只动 readAt）。 */
+    fun markAllSessionsRead() {
+        val st = _state.value
+        val entries = st.sessions.map { it.id to it.updatedMs }
+        val next = withAllReadAt(st.readAt, entries, System.currentTimeMillis())
+        if (next != st.readAt) {
+            prefs.readAt = next
+            _state.update { it.copy(readAt = next) }
+        }
+        _state.update { it.copy(uiNotice = Strings.t("drawer.markAllRead.done")) }
+    }
+
+    /** 定期清理会话未读的档位（0 = 关闭）；从关闭切到开启时从此刻起算，不立刻清空现有未读。 */
+    fun setUnreadClearDays(days: Int) {
+        val next = normalizeUnreadClearDays(days)
+        val prev = _state.value.unreadClearDays
+        prefs.unreadClearDays = next
+        if (next > 0 && (prev <= 0 || prefs.lastUnreadClearAt <= 0L)) {
+            prefs.lastUnreadClearAt = System.currentTimeMillis()
+        }
+        _state.update { it.copy(unreadClearDays = next) }
+        maybeAutoClearUnread()
+    }
+
+    /** 到期检查：把当前所有会话标为本地已读并推进计时（只在会话列表存在/到期时动作）。 */
+    private fun maybeAutoClearUnread() {
+        val st = _state.value
+        val days = st.unreadClearDays
+        if (days <= 0) return
+        val now = System.currentTimeMillis()
+        val last = prefs.lastUnreadClearAt
+        if (last <= 0L) {
+            prefs.lastUnreadClearAt = now
+            return
+        }
+        if (!unreadClearDue(last, days, now)) return
+        prefs.lastUnreadClearAt = now
+        val next = withAllReadAt(st.readAt, st.sessions.map { it.id to it.updatedMs }, now)
+        if (next != st.readAt) {
+            prefs.readAt = next
+            _state.update { it.copy(readAt = next) }
+        }
+    }
+
     fun send(text: String) {
         val st0 = _state.value
         val atts = st0.pendingAttachments()
@@ -4767,9 +4855,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } ?: return@launch
             // 409 unknown_ui_request = 服务端已把这条请求清出 pending 表（过期/已被回收）
             val msg = if (err is HubHttpException && err.errorCode == "unknown_ui_request") {
-                "该请求已过期"
+                Strings.t("error.unknown_ui_request")
             } else if (err is HubHttpException && err.code == 409) {
-                "该请求已过期"
+                Strings.t("error.unknown_ui_request")
             } else {
                 "回答失败：${err.message}"
             }
@@ -4904,14 +4992,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }.onFailure { err ->
                 val msg = when {
-                    err is HubHttpException && err.errorCode == "nothing_to_export" -> "当前会话还没有内容"
-                    err is HubHttpException && err.code == 409 -> "当前会话还没有内容"
+                    err is HubHttpException && err.errorCode == "nothing_to_export" ->
+                        Strings.t("error.nothing_to_export")
+                    err is HubHttpException && err.code == 409 -> Strings.t("error.nothing_to_export")
                     err is HubHttpException && err.errorCode == "path_not_allowed" ->
-                        "服务端拒绝访问导出文件（路径不在上传目录内）"
-                    err is HubHttpException && err.code == 403 -> "服务端拒绝访问导出文件"
-                    err is HubHttpException && err.errorCode == "file_not_found" -> "服务端找不到导出文件"
-                    err is HubHttpException && err.code == 404 -> "服务端找不到导出文件（可能已被清理）"
-                    else -> "导出失败：${err.message}"
+                        Strings.t("error.client.exportPathNotAllowed")
+                    err is HubHttpException && err.code == 403 -> Strings.t("error.client.exportForbidden403")
+                    err is HubHttpException && err.errorCode == "file_not_found" ->
+                        Strings.t("error.client.exportFileNotFound")
+                    err is HubHttpException && err.code == 404 ->
+                        Strings.t("error.client.exportFileNotFoundCleaned")
+                    else -> Strings.t(
+                        "error.client.exportFailed",
+                        "message" to (err.message ?: Strings.t("error.client.unknown")),
+                    )
                 }
                 _state.update { it.copy(warnBanner = msg, warnLevel = BannerLevel.WARN) }
             }
@@ -5154,16 +5248,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 下载失败的一句话文案（PLAN §2.3 的四个分支 + 其余兜底），面板与横幅共用。 */
     private fun downloadErrorMessage(err: Throwable, name: String): String = when {
         err is HubHttpException && err.errorCode == "path_not_allowed" ->
-            "不在可下载范围（仅当前会话工作目录/上传目录）"
+            Strings.t("error.client.downloadPathNotAllowed")
         err is HubHttpException && err.errorCode == "session_files_disabled" ->
-            "服务器已关闭会话文件下载（PI_HUB_ALLOW_SESSION_FILES=0）"
+            Strings.t("error.session_files_disabled")
         err is HubHttpException && (err.errorCode == "file_not_found" || err.code == 404) ->
-            "服务端找不到 $name（可能已被清理）"
-        err is HubHttpException && err.errorCode == "not_a_file" -> "$name 是个目录，不能下载"
-        err is java.net.SocketTimeoutException -> "下载超时（60 s 没有收到数据）"
-        err is HubHttpException && err.code == 403 -> "服务端拒绝下载 $name"
-        err is java.io.IOException && err.message.isNullOrBlank() -> "下载失败（连接被中断）"
-        else -> "下载失败：${err.message ?: err.javaClass.simpleName}"
+            Strings.t("error.client.downloadFileNotFound", "name" to name)
+        err is HubHttpException && err.errorCode == "not_a_file" ->
+            Strings.t("error.not_a_file", "name" to name)
+        err is java.net.SocketTimeoutException -> Strings.t("error.client.downloadTimeout")
+        err is HubHttpException && err.code == 403 ->
+            Strings.t("error.client.downloadForbidden403", "name" to name)
+        err is java.io.IOException && err.message.isNullOrBlank() -> Strings.t("error.client.downloadInterrupted")
+        else -> Strings.t(
+            "error.client.downloadFailed",
+            "message" to (err.message ?: err.javaClass.simpleName),
+        )
     }
 
     /** 会话菜单「文件」：打开浏览面板，默认列表当前会话 cwd。 */
@@ -5222,9 +5321,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 浏览失败文案：老服务端（无此路由）必须说清是版本问题，不能只说「加载失败」。 */
     private fun fileListErrorMessage(err: Throwable): String = when {
         err is HubHttpException && err.code == 404 -> "服务端 < 0.13.1，不支持文件浏览"
-        err is HubHttpException && err.errorCode == "session_files_disabled" -> "服务器已关闭会话文件浏览"
-        err is HubHttpException && err.errorCode == "path_not_allowed" -> "这个目录不在可浏览范围"
-        err is HubHttpException && err.errorCode == "invalid_dir" -> "目录参数不合法"
+        err is HubHttpException && err.errorCode == "session_files_disabled" ->
+            Strings.t("error.client.browseSessionFilesDisabled")
+        err is HubHttpException && err.errorCode == "path_not_allowed" ->
+            Strings.t("error.client.browsePathNotAllowed")
+        err is HubHttpException && err.errorCode == "invalid_dir" -> Strings.t("error.invalid_dir")
         err is HubHttpException && err.code == 400 -> "这个会话还没有工作目录"
         err is java.net.SocketTimeoutException -> "读取目录超时，请重试"
         else -> "读取目录失败：${err.message}"

@@ -1108,8 +1108,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
             maxLive = maxLive,
             effectiveValue = effectiveValue,
             effectiveSource = effective?.optStringOrNull("source"),
-            minMaxLive = limits?.optInt("min", 1) ?: 1,
-            maxMaxLive = limits?.optInt("max", 32) ?: 32,
+            minMaxLive = limits?.optInt("min", 0) ?: 0,
+            maxMaxLive = limits?.optInt("max", 1_000_000) ?: 1_000_000,
             liveCount = live?.optInt("count", 0) ?: 0,
             liveCap = liveCap,
             file = obj.optStringOrNull("file"),
@@ -2398,6 +2398,37 @@ internal fun decodeReadAt(raw: String): Map<String, Long> {
     return out
 }
 
+/** 一键已读：把所有会话记成已读（时间戳取 max(now, 该会话 updatedMs)），纯函数便于单测。 */
+internal fun withAllReadAt(
+    map: Map<String, Long>,
+    sessions: List<Pair<String, Long>>,
+    nowMs: Long,
+): Map<String, Long> {
+    var out = map
+    for ((id, updatedMs) in sessions) {
+        val key = id.trim()
+        if (key.isEmpty()) continue
+        out = withReadAt(out, key, maxOf(nowMs, updatedMs))
+    }
+    return out
+}
+
+/** 定期清理会话未读的档位（天；0 = 不自动清理）。只认 0/1/7/30，坏值回落 0。 */
+internal val UNREAD_CLEAR_DAY_OPTIONS = listOf(0, 1, 7, 30)
+internal fun normalizeUnreadClearDays(value: Int): Int =
+    if (value in UNREAD_CLEAR_DAY_OPTIONS) value else 0
+
+internal const val UNREAD_CLEAR_DAY_MS = 86_400_000L
+
+/**
+ * 定期清理是否到期（纯函数）：intervalDays<=0 或从未启动（lastClearMs<=0）都不触发；
+ * 跨过 intervalDays 天即到期（now 往前调也不触发，结果确定）。
+ */
+internal fun unreadClearDue(lastClearMs: Long, intervalDays: Int, nowMs: Long): Boolean {
+    if (intervalDays <= 0 || lastClearMs <= 0L) return false
+    return nowMs >= lastClearMs && nowMs - lastClearMs >= intervalDays * UNREAD_CLEAR_DAY_MS
+}
+
 /** 记一条已读时间戳（纯函数：调用方负责落盘）。空 id 忽略；超上限丢最早的。 */
 internal fun withReadAt(map: Map<String, Long>, id: String, nowMs: Long): Map<String, Long> {
     val key = id.trim()
@@ -2450,6 +2481,11 @@ private fun unescapeReadAt(s: String): String {
 const val THEME_MODE_SYSTEM = "system"
 const val THEME_MODE_LIGHT = "light"
 const val THEME_MODE_DARK = "dark"
+
+/** 语言三档（i18n-r1 §0.1，两端同值）：`follow` = 跟随系统，`zh-CN` / `en` 固定。 */
+const val LOCALE_MODE_FOLLOW = "follow"
+const val LOCALE_MODE_ZH_CN = "zh-CN"
+const val LOCALE_MODE_EN = "en"
 
 /**
  * 执行中发送方式（r11-boot-steer 契约 B）：`steer` = 立即插队（默认，pi TUI 原生语义），
@@ -2786,6 +2822,16 @@ class Prefs(context: Context) {
         get() = decodeReadAt(p.getString("readAt", "") ?: "")
         set(v) = p.edit().putString("readAt", encodeReadAt(v)).apply()
 
+    /** 定期清理会话未读的间隔天数（0 = 不自动清理；只认 0/1/7/30）。 */
+    var unreadClearDays: Int
+        get() = normalizeUnreadClearDays(p.getInt("unreadClearDays", 0))
+        set(v) = p.edit().putInt("unreadClearDays", normalizeUnreadClearDays(v)).apply()
+
+    /** 上一次定期清理会话未读的时刻（0 = 还没启动过计时）。 */
+    var lastUnreadClearAt: Long
+        get() = p.getLong("lastUnreadClearAt", 0L)
+        set(v) = p.edit().putLong("lastUnreadClearAt", v).apply()
+
     /** 字号档位：follow / small / normal / large / xlarge / xxlarge。 */
     var fontScale: String
         get() = p.getString("fontScale", "follow") ?: "follow"
@@ -2806,6 +2852,15 @@ class Prefs(context: Context) {
     var themeMode: String
         get() = p.getString("themeMode", THEME_MODE_SYSTEM)?.ifBlank { THEME_MODE_SYSTEM } ?: THEME_MODE_SYSTEM
         set(v) = p.edit().putString("themeMode", v.trim().ifBlank { THEME_MODE_SYSTEM }).apply()
+
+    /**
+     * 语言档位（i18n-r1）：[LOCALE_MODE_FOLLOW] / [LOCALE_MODE_ZH_CN] / [LOCALE_MODE_EN]。
+     * **全局键**（按客户端偏好存，不走 [PrefsKeys.scoped]）：语言不是某台主机的配置。
+     * 坏值/缺省一律归一为 [LOCALE_MODE_FOLLOW]（默认档）。
+     */
+    var localeMode: String
+        get() = Strings.normalizeLocaleMode(p.getString("localeMode", LOCALE_MODE_FOLLOW) ?: LOCALE_MODE_FOLLOW)
+        set(v) = p.edit().putString("localeMode", Strings.normalizeLocaleMode(v)).apply()
 
     /**
      * 上次已经看过「本版更新内容」的 versionName（§2.7 P1-6）：与当前版本不等时弹**一次**

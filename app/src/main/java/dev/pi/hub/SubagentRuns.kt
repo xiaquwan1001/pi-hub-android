@@ -24,8 +24,8 @@ const val SUBAGENT_HISTORY_LIMIT = 100
 /** 子会话内容轮询间隔（PLAN dispatch-r2 §2 L1-A1 冻结值 2 s）；子会话**不开** SSE。 */
 const val SUBAGENT_POLL_MS = 2000L
 
-/** 只读页唯一提示（criterion ③）。 */
-const val SUBAGENT_READ_ONLY_NOTE = "只读：子代理会话"
+/** 只读页唯一提示（criterion ③）；文案进 [Strings] 键表（`subagent.readOnlyNote`，旧常量名保留作别名）。 */
+val SUBAGENT_READ_ONLY_NOTE: String get() = Strings.t("subagent.readOnlyNote")
 
 /** `state` 缺失/非字符串时的降级值（服务端 `runState()` 也把不认识的值降级成它）。 */
 const val SUBAGENT_STATE_UNKNOWN = "unknown"
@@ -110,7 +110,7 @@ fun subagentRowOf(
         ?: agentName.ifEmpty { subagentShortId(id) }
     return SubagentRun(
         runId = id,
-        label = labelText.ifEmpty { "子代理" },
+        label = labelText.ifEmpty { Strings.t("subagent.labelFallback") },
         agent = agentName,
         state = state?.trim()?.takeIf { it.isNotEmpty() } ?: SUBAGENT_STATE_UNKNOWN,
         stepCount = (stepCount ?: 0).coerceAtLeast(0),
@@ -123,19 +123,20 @@ fun subagentRowOf(
 fun subagentShortId(runId: String): String =
     if (runId.isBlank()) "" else runId.take(8)
 
-/** 状态 → 中文文案（面板行/页头共用；未知状态照样可读，不显示生英文）。 */
+/** 状态 → 文案（面板行/页头共用；未知状态照样可读，不显示生英文）。i18n：`subagent.state.*`。 */
 fun subagentStateText(state: String): String = when (state.trim().lowercase()) {
-    "running", "active" -> "运行中"
-    "complete", "completed", "done" -> "已完成"
-    "partial" -> "部分完成"
-    "failed", "error" -> "失败"
-    "rejected" -> "已拒绝"
-    "stopped", "cancelled", "canceled" -> "已停止"
-    else -> "状态未知"
+    "running", "active" -> Strings.t("subagent.state.running")
+    "complete", "completed", "done" -> Strings.t("subagent.state.completed")
+    "partial" -> Strings.t("subagent.state.partial")
+    "failed", "error" -> Strings.t("subagent.state.failed")
+    "rejected" -> Strings.t("subagent.state.rejected")
+    "stopped", "cancelled", "canceled" -> Strings.t("subagent.state.stopped")
+    else -> Strings.t("subagent.state.unknown")
 }
 
-/** 步数文案（负值/缺失已由 [subagentRowOf] 降到 0）。 */
-fun subagentStepText(stepCount: Int?): String = "${(stepCount ?: 0).coerceAtLeast(0)} 步"
+/** 步数文案（负值/缺失已由 [subagentRowOf] 降到 0）。i18n：`subagent.steps`。 */
+fun subagentStepText(stepCount: Int?): String =
+    Strings.t("subagent.steps", "n" to (stepCount ?: 0).coerceAtLeast(0))
 
 /** 面板行副标题：`状态 · agent · N 步`，空字段自动省略。 */
 fun subagentMetaText(run: SubagentRun): String = buildList {
@@ -156,7 +157,7 @@ fun subagentRowOpenable(run: SubagentRun): Boolean = !run.childSessionId.isNullO
 fun subagentBadgeText(runs: List<SubagentRun>): String {
     if (runs.isEmpty()) return ""
     val running = runs.count { it.alive }
-    return "子代理 ${runs.size} 个（在跑 $running）"
+    return Strings.t("subagent.badge", "total" to runs.size, "running" to running)
 }
 
 /**
@@ -184,6 +185,31 @@ fun subagentPollIntervalMs(attached: Boolean, alive: Boolean): Long? =
  */
 fun subagentHistorySignature(raw: List<String>): String =
     if (raw.isEmpty()) "0:" else "${raw.size}:${raw.last()}"
+
+/**
+ * 从只读页错误文案里认失败状态码（dispatch-r15 A-SUB，E2 404 友好化）：
+ *
+ * 服务端 `GET /v1/sessions/<child>/history` 未知会话回 404 `unknown session <id>`（`error.code`
+ * `unknown_session` / `session_not_found`），但 [SubagentChildView.error] 目前只透传 `err.message`
+ * （状态码没进 state）。这里只做文本识别：`unknown session ...` / `session_not_found` ⇒ 404，
+ * `HTTP 404` 这类带状态码的消息 ⇒ 取该码；认不出返回 `null`（不猜）。
+ */
+fun subagentErrorStatus(message: String?): Int? {
+    val m = message?.trim().orEmpty()
+    if (m.isEmpty()) return null
+    if (m.startsWith("unknown session", ignoreCase = true) || m == "session_not_found") return 404
+    val hit = Regex("""\b([45]\d{2})\b""").find(m) ?: return null
+    return hit.groupValues[1].toIntOrNull()
+}
+
+/**
+ * 只读页加载失败的 404 友好文案 / 其它状态码通用文案（dispatch-r15 A-SUB，E2）：
+ * 404 = 子会话文件还没落盘（子代理刚启动）⇒ `subagent.child.notPersisted`；
+ * 其它状态码给 `subagent.child.loadFailed`（带 `HTTP <status>`），空/未知状态按 0 不抛。
+ */
+fun subagentNotFoundText(status: Int?): String =
+    if (status == 404) Strings.t("subagent.child.notPersisted")
+    else Strings.t("subagent.child.loadFailed", "message" to "HTTP ${status ?: 0}")
 
 /** 「＋」面板「子代理」行的去向：直接看只读会话页（`view`）或先开列表覆盖层（`list`）。 */
 const val SUBAGENT_ENTRY_VIEW = "view"
@@ -237,7 +263,7 @@ fun subagentSelectedRunId(runs: List<SubagentRun>, selectedRunId: String?): Stri
 
 /** 置灰行的原因（可点的行返回空串，UI 据此不挂尾巴）。 */
 fun subagentRowBlockedReason(run: SubagentRun): String =
-    if (subagentRowOpenable(run)) "" else "子会话未落盘"
+    if (subagentRowOpenable(run)) "" else Strings.t("subagent.blocked.notSaved")
 
 /** 一次「就地换正文」的执行单：换到哪一行 + 新世代号（取消旧轮询是调用方的固定动作）。 */
 data class SubagentChildSwitchPlan(
@@ -288,19 +314,22 @@ const val SUBAGENT_STEER_PATH_PREFIX = "/v1/subagents"
 /** 能力位缺失时的拒绝理由（纯函数与 UI 文案共用同一拼写；= 服务端 409 `server_no_steer` 的 `error.code`）。 */
 const val SUBAGENT_NO_STEER_REASON = "server_no_steer"
 
-/** 入口禁用时的说明文案（旧服务端 / attach 父会话 / 扩展关闭，dispatch-r6 §2.3）。 */
-const val SUBAGENT_STEER_DISABLED_TEXT = "服务端未接线"
+/**
+ * 入口禁用时的说明文案（旧服务端 / attach 父会话 / 扩展关闭，dispatch-r6 §2.3）。
+ * i18n：文案在 [Strings] 键表（`error.server_no_steer`），旧常量名保留作别名。
+ */
+val SUBAGENT_STEER_DISABLED_TEXT: String get() = Strings.t("error.server_no_steer")
 
 /** caps 含位时的输入框占位与发送键文案（dispatch-r6 §2.3，与 web `subagent.js` 同口径）。 */
-const val SUBAGENT_STEER_PLACEHOLDER = "给这个子代理补一句（本轮插话）"
-const val SUBAGENT_STEER_SEND_TEXT = "发送"
+val SUBAGENT_STEER_PLACEHOLDER: String get() = Strings.t("subagent.steer.placeholder")
+val SUBAGENT_STEER_SEND_TEXT: String get() = Strings.t("common.send")
 
-/** steer 五种结局的行内文案（dispatch-r6 §2.3 逐条对齐，web 端同一句话）。 */
-const val SUBAGENT_STEER_SENT_TEXT = "已发送（服务端已接受）"
-const val SUBAGENT_STEER_NOT_ALIVE_TEXT = "这个子代理已经结束了（不能插话）"
-const val SUBAGENT_STEER_INVALID_TEXT_TEXT = "内容不能为空"
-const val SUBAGENT_STEER_UNKNOWN_RUN_TEXT = "找不到这个子代理 run"
-const val SUBAGENT_STEER_NETWORK_TEXT = "发送失败（网络错误）"
+/** steer 五种结局的行内文案（dispatch-r6 §2.3 逐条对齐，web 端同一句话）；键名见 [Strings] 表。 */
+val SUBAGENT_STEER_SENT_TEXT: String get() = Strings.t("subagent.steer.sent")
+val SUBAGENT_STEER_NOT_ALIVE_TEXT: String get() = Strings.t("error.not_alive")
+val SUBAGENT_STEER_INVALID_TEXT_TEXT: String get() = Strings.t("error.invalid_text")
+val SUBAGENT_STEER_UNKNOWN_RUN_TEXT: String get() = Strings.t("error.unknown_run")
+val SUBAGENT_STEER_NETWORK_TEXT: String get() = Strings.t("subagent.steer.network")
 
 /** steer 端点路径（**唯一拼写**：计划与 `Api.kt#steerSubagent` 都用它，不许各写一份）。 */
 fun subagentSteerPath(runId: String): String = "$SUBAGENT_STEER_PATH_PREFIX/$runId/steer"
@@ -387,8 +416,8 @@ fun subagentSteerReply(status: Int, errorCode: String? = null): SubagentSteerRep
         status == 400 && code == "invalid_text" -> SubagentSteerReply(SUBAGENT_STEER_INVALID_TEXT_TEXT)
         status == 404 && code == "unknown_run" -> SubagentSteerReply(SUBAGENT_STEER_UNKNOWN_RUN_TEXT)
         status <= 0 -> SubagentSteerReply(SUBAGENT_STEER_NETWORK_TEXT)
-        code.isEmpty() -> SubagentSteerReply("发送失败（HTTP $status）")
-        else -> SubagentSteerReply("发送失败（HTTP $status $code）")
+        code.isEmpty() -> SubagentSteerReply(Strings.t("subagent.steer.httpError", "status" to status))
+        else -> SubagentSteerReply(Strings.t("subagent.steer.httpErrorCode", "status" to status, "code" to code))
     }
 }
 

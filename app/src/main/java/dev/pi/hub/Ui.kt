@@ -64,6 +64,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
@@ -75,6 +76,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
@@ -256,13 +258,27 @@ internal object UiCopy {
     const val serverUrl = "http://127.0.0.1:6768"
     const val token = "~/.config/pi-hub/token"
     const val cwd = EXAMPLE_PATH
-    const val pairCode = "6 位配对码"
-    const val searchSessions = "搜索工作区/会话…"
+    // i18n-r1：六个文案占位符已迁入 [Strings] 键表（zh-CN 与旧值逐字一致），旧常量名保留作别名。
+    val pairCode: String get() = Strings.t("settings.pairCodePlaceholder")
+    val searchSessions: String get() = Strings.t("composer.searchPlaceholder")
     // search-clear-r1（PLAN §1）：搜索框 trailing × 的无障碍/长按文案（与 web `aria-label`/`title` 逐字一致）。
-    const val clearSearch = "清空搜索"
-    const val composeMessage = "给 Pi 发送消息…"
-    const val uiInput = "输入…"
-    const val uiEditor = "输入文本…"
+    val clearSearch: String get() = Strings.t("composer.clearSearch")
+    val composeMessage: String get() = Strings.t("composer.composePlaceholder")
+    val uiInput: String get() = Strings.t("composer.uiInputPlaceholder")
+    val uiEditor: String get() = Strings.t("composer.uiEditorPlaceholder")
+}
+
+/**
+ * 组合期生效 locale（`zh-CN` | `en`）：[AppRoot] 按 `st.localeMode` + 系统语言 provides。
+ * 读它的 [t] 会建立重组依赖 —— 切语言后组合期文案自动重绘（i18n-r1 §6.6）。
+ */
+internal val LocalStrings = compositionLocalOf { LOCALE_MODE_ZH_CN }
+
+/** 组合期取文案的唯一入口：读 [LocalStrings] 保证语言切换后重组；缺键回退链见 [Strings.tAt]。 */
+@Composable
+internal fun t(key: String, vararg args: Pair<String, Any?>): String {
+    val locale = LocalStrings.current
+    return Strings.tAt(locale, key, *args)
 }
 
 /** 输入框占位符统一渲染：`secondary` × [PH_ALPHA]，字号默认 [PH_FONT_SIZE]。 */
@@ -283,9 +299,17 @@ fun AppRoot(vm: AppViewModel) {
         THEME_MODE_DARK -> true
         else -> isSystemInDarkTheme()
     }
+    // 语言（i18n-r1）：`st.localeMode` + 系统语言 → 生效 locale；provide 给组合期 `t()`，
+    // 切档位（或 follow 下系统语言变）时读 LocalStrings 的 composable 全部重组。
+    val systemLanguage = LocalConfiguration.current.locales[0]?.toLanguageTag().orEmpty()
+    val locale = Strings.resolveLocale(st.localeMode, systemLanguage)
+    // 同步更新全局 locale（幂等）：组合期直接读 Strings.locale 的旧文案（UiCopy/格式化/子代理常量）
+    // 在同一次重组里就切到新语言，不等 post-composition 的 LaunchedEffect（复核 P2-1）。
+    Strings.setLocale(locale)
     PiTheme(dark = dark) {
         // 字号四档：只缩放 sp 文字（fontScale），dp 布局不变
         PiFontScaleProvider(st.fontScale) {
+        CompositionLocalProvider(LocalStrings provides locale) {
             when {
                 // 「使用教程」二级屏：不含 token/地址，可不设 FLAG_SECURE（与「关于」同口径）
                 st.showTutorial -> TutorialScreen(
@@ -337,6 +361,7 @@ fun AppRoot(vm: AppViewModel) {
             }
             // 版本变化的一次性提示（§2.7 P1-6）：`lastSeenVersion` 已落盘 ⇒ 同版本只弹一次
             st.versionNotice?.let { notice -> VersionNoticeDialog(notice) { vm.dismissVersionNotice() } }
+        }
         }
     }
 }
@@ -559,9 +584,9 @@ fun AboutScreen(
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Outlined.ArrowBack, contentDescription = "返回", tint = c.onBackground)
+                Icon(Icons.Outlined.ArrowBack, contentDescription = t("common.back"), tint = c.onBackground)
             }
-            Text("关于", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
+            Text(t("settings.about"), fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
         }
         Spacer(Modifier.height(12.dp))
         AboutContent(
@@ -1047,6 +1072,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     },
                     onCycleWorkspaceSort = { vm.cycleWorkspaceSortMode() },
                     onRefreshDrawer = { vm.refreshDrawer() },
+                    onMarkAllRead = { vm.markAllSessionsRead() },
                     // drawer-jank-r1 H4：已经为 null 时不再写父级 state（每次滚动起手避免整块 MainScreen 重组）。
                     onListScroll = { if (sheetTarget != null) sheetTarget = null },
                 )
@@ -1229,6 +1255,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 onSwitch = { run -> vm.switchSubagentSession(run) },
                 onSteerDraft = { vm.setSubagentSteerDraft(it) },
                 onSteerSend = { vm.sendSubagentSteer() },
+                onOpenFile = { vm.openFileSheet(it) },
                 onClose = { vm.closeSubagentSession() },
             )
         }
@@ -1518,7 +1545,7 @@ private fun ChatTopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onMenu) {
-                Icon(Icons.Outlined.Menu, contentDescription = "会话列表", tint = c.onBackground)
+                Icon(Icons.Outlined.Menu, contentDescription = t("drawer.menu"), tint = c.onBackground)
             }
             // 标题 + 状态两行放在同一个 52dp 行内：两行合计约 34dp，栏高与图标按钮都不变。
             Column(
@@ -2975,6 +3002,7 @@ private fun MessageItem(
             }
             val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.8f).dp
             var menuOpen by remember(msg.key) { mutableStateOf(false) }
+            var selectOpen by remember(msg.key) { mutableStateOf(false) }
             val press = remember(msg.key) { PressPointTracker() }
             val images = msg.attachments.filter { it.isImage }
             val docs = msg.attachments.filterNot { it.isImage }
@@ -3071,9 +3099,13 @@ private fun MessageItem(
                                 onShareTurn = onShareTurn,
                                 // 只有 user 且有 entryId 才给「编辑并发送」；生成中点了只给提示（见 startEditMessage）
                                 onEditResend = if (msg.entryId != null) onStartEdit else null,
+                                onSelectText = { selectOpen = true },
                             ),
                             onDismiss = { menuOpen = false },
                         )
+                    }
+                    if (selectOpen) {
+                        SelectableTextDialog(text = msg.text, onDismiss = { selectOpen = false })
                     }
                 }
             }
@@ -3081,6 +3113,7 @@ private fun MessageItem(
 
         "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             var menuOpen by remember(msg.key) { mutableStateOf(false) }
+            var selectOpen by remember(msg.key) { mutableStateOf(false) }
             val press = remember(msg.key) { PressPointTracker() }
             // mobile-r12 F5（主选）：思考画在「过程」组里（`buildDisplayItems` 把带思考的 assistant 折进组），
             // 组外不再出现第二个折叠头 —— 这里只渲染正文。
@@ -3141,9 +3174,13 @@ private fun MessageItem(
                                 onUsage = onUsage,
                                 onSelectTurn = onSelectTurn,
                                 onShareTurn = onShareTurn,
+                                onSelectText = { selectOpen = true },
                             ),
                             onDismiss = { menuOpen = false },
                         )
+                    }
+                    if (selectOpen) {
+                        SelectableTextDialog(text = msg.text, onDismiss = { selectOpen = false })
                     }
                 }
             }
@@ -3489,6 +3526,7 @@ private fun messageMenuActions(
     onSelectTurn: (() -> Unit)?,
     onShareTurn: (() -> Unit)?,
     onEditResend: (() -> Unit)? = null,
+    onSelectText: (() -> Unit)? = null,
 ): List<SheetAction> {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -3497,6 +3535,9 @@ private fun messageMenuActions(
         actions += SheetAction("复制全文") {
             clipboard.setText(AnnotatedString(text))
             Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+        }
+        if (onSelectText != null) {
+            actions += SheetAction(t("message.selectText")) { onSelectText() }
         }
         actions += SheetAction(if (speaking) "停止朗读" else "朗读") { onSpeak() }
     }
@@ -4032,9 +4073,9 @@ internal fun formatTimeRelMs(ts: Long, nowMs: Long): String {
     if (ts <= 0L) return ""
     val diff = nowMs - ts
     return when {
-        diff < 60_000L -> "刚刚"
-        diff < 3_600_000L -> "${diff / 60_000L} 分钟前"
-        diff < 86_400_000L -> "${diff / 3_600_000L} 小时前"
+        diff < 60_000L -> Strings.t("time.justNow")
+        diff < 3_600_000L -> Strings.t("time.minutesAgo", "n" to diff / 60_000L)
+        diff < 86_400_000L -> Strings.t("time.hoursAgo", "n" to diff / 3_600_000L)
         else -> {
             val t = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault())
             String.format("%d/%d %02d:%02d", t.monthValue, t.dayOfMonth, t.hour, t.minute)
@@ -4560,6 +4601,9 @@ private fun ComposerPanel(
     modifier: Modifier = Modifier,
 ) {
     val c = LocalPiColors.current
+    // i18n-r1：面板文案随 locale 重组（读 LocalStrings 建立重组依赖）。
+    val locale = LocalStrings.current
+    fun panelLabel(id: String): String = Strings.tAt(locale, composerPanelLabelKey(id))
     // 「排队」内联展开态（点标题行展开/收起；无消息时行仍可见，点开显示空态文案）。
     var queueExpanded by remember { mutableStateOf(false) }
     Column(
@@ -4572,41 +4616,42 @@ private fun ComposerPanel(
     ) {
         composerPanelItems().forEach { item ->
             when (item) {
-                "图片" -> ComposerPanelRow(Icons.Outlined.Image, item, onClick = onAddImage)
-                "文件" -> ComposerPanelRow(Icons.Outlined.NoteAdd, item, onClick = onAddFile)
-                "推理强度" -> ComposerPanelReasoningRow(thinkingLevel, thinkingLevels, onSelectThinking)
+                "image" -> ComposerPanelRow(Icons.Outlined.Image, panelLabel(item), onClick = onAddImage)
+                "file" -> ComposerPanelRow(Icons.Outlined.NoteAdd, panelLabel(item), onClick = onAddFile)
+                "reasoning" -> ComposerPanelReasoningRow(thinkingLevel, thinkingLevels, onSelectThinking)
                 // ui-r17 T2：复用回合末的用量弹窗（上下文占用 + 计费），只加入口。
-                "用量" -> ComposerPanelRow(
+                "usage" -> ComposerPanelRow(
                     icon = Icons.Outlined.Insights,
-                    label = item,
+                    label = panelLabel(item),
                     onClick = onOpenUsage,
                 )
                 // ui-r17 T4：排队中消息（查看 / 撤回 / 编辑）。展开后逐条列出，动作就地给。
-                "排队" -> {
+                "queue" -> {
                     ComposerPanelRow(
                         icon = Icons.Outlined.Schedule,
-                        label = item,
-                        trailing = if (queued.isEmpty()) "无" else "${queued.size} 条",
+                        label = panelLabel(item),
+                        trailing = if (queued.isEmpty()) Strings.tAt(locale, "composer.panel.queueEmpty")
+                        else Strings.tAt(locale, "composer.panel.queueCount", "n" to queued.size),
                         onClick = { queueExpanded = !queueExpanded },
                     )
                     if (queueExpanded) ComposerPanelQueue(queued, onQueueRemove, onQueueEdit, onQueueEditAll)
                 }
-                "模型" -> ComposerPanelRow(
+                "model" -> ComposerPanelRow(
                     icon = Icons.Outlined.Memory,
-                    label = item,
+                    label = panelLabel(item),
                     // 空态（新会话还没选/还没拿到模型）不画重复的「模型」：右侧只在真有名字时给尾部
                     trailing = currentModel?.takeIf { it.isNotBlank() }?.let { modelChipLabel(it) },
                     onClick = onOpenModelSheet,
                 )
                 // subagent-panel-entry-r1：子代理是插件能力，入口跟「插件」同区。
                 // 尾巴 = 既有徽标文案去掉「子代理 」前缀（[composerSubagentTrailing]）；0 个 → null，行仍可点。
-                "子代理" -> ComposerPanelRow(
+                "subagent" -> ComposerPanelRow(
                     icon = Icons.Outlined.AccountTree,
-                    label = item,
+                    label = panelLabel(item),
                     trailing = composerSubagentTrailing(subagentBadge),
                     onClick = onOpenSubagents,
                 )
-                else -> ComposerPanelRow(Icons.Outlined.Build, item, onClick = onOpenPlugins)
+                else -> ComposerPanelRow(Icons.Outlined.Build, panelLabel(item), onClick = onOpenPlugins)
             }
         }
     }
@@ -4817,6 +4862,8 @@ private fun DrawerContent(
     onCycleWorkspaceSort: () -> Unit,
     /** 刷新会话列表（android-jump-refresh-r1 F4）：同时刷 sessions + serverWorkspaces，loading 时转圈并禁用。 */
     onRefreshDrawer: () -> Unit,
+    /** 一键已读（顶部会话工作区管理按钮）：把所有会话的本地已读时间戳推到最新。 */
+    onMarkAllRead: () -> Unit = {},
     onListScroll: () -> Unit,
 ) {
     val c = LocalPiColors.current
@@ -4935,6 +4982,7 @@ private fun DrawerContent(
     }
     // 会话列表滚动状态必须留在 DrawerContent，头部逐级收起只读它，避免整块重组丢掉滚动位置。
     val listState = rememberLazyListState()
+    val locateScope = rememberCoroutineScope()
     // ui-r17 T3：位置按 **item key** 记，不按 index。
     // 关闭抽屉瞬间记首可见行 key（index/offset 只作回落）；打开后等刷新/重排落地，再按 key 找回那一行。
     // 保留 F3「一开就刷新」的新鲜度，去掉的是「刷新把用户位置冲掉」。
@@ -5045,12 +5093,12 @@ private fun DrawerContent(
         } else {
             // 从上到下：开启新对话 → 新建工作区 → 搜索历史对话；滚动时从下往上逐级收起，搜索行常驻。
             AnimatedVisibility(visible = headerLevel < 2) {
-                DrawerAction("开启新对话", Icons.Outlined.Add) { onNewChat(st.activeCwd) }
+                DrawerAction(t("drawer.newChat"), Icons.Outlined.Add) { onNewChat(st.activeCwd) }
             }
             AnimatedVisibility(visible = headerLevel < 1) {
-                DrawerAction("新建工作区", Icons.Outlined.CreateNewFolder) { onAddWorkspace() }
+                DrawerAction(t("drawer.newWorkspace"), Icons.Outlined.CreateNewFolder) { onAddWorkspace() }
             }
-            DrawerAction("搜索", Icons.Outlined.Search) { onToggleSearch() }
+            DrawerAction(t("drawer.search"), Icons.Outlined.Search) { onToggleSearch() }
             if (searchVisible) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -5076,13 +5124,25 @@ private fun DrawerContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (searchQuery.isBlank()) "工作区" else "搜索结果",
+                if (searchQuery.isBlank()) t("drawer.workspaces") else t("drawer.searchResults"),
                 fontSize = 11.sp,
                 color = c.secondary,
             )
             Spacer(Modifier.weight(1f))
             // 排序三档（ui-r18 T3）：只在非搜索态出现（搜索按相关度，不写回模式）。
             if (searchQuery.isBlank()) {
+                // 一键已读（顶部会话工作区管理）：把全部会话标为已读（只动本地 readAt）。
+                IconButton(
+                    onClick = onMarkAllRead,
+                    modifier = Modifier.size(32.dp).semantics { contentDescription = Strings.t("drawer.markAllRead") },
+                ) {
+                    Icon(
+                        Icons.Outlined.DoneAll,
+                        contentDescription = null,
+                        tint = c.secondary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
                 Text(sortMode.label, fontSize = 11.sp, color = c.secondary)
                 Spacer(Modifier.width(4.dp))
                 IconButton(
@@ -5101,7 +5161,7 @@ private fun DrawerContent(
                 IconButton(
                     onClick = onRefreshDrawer,
                     enabled = !st.sessionsLoading,
-                    modifier = Modifier.size(32.dp).semantics { contentDescription = "刷新会话列表" },
+                    modifier = Modifier.size(32.dp).semantics { contentDescription = Strings.t("drawer.refresh") },
                 ) {
                     if (st.sessionsLoading) {
                         CircularProgressIndicator(
@@ -5127,7 +5187,7 @@ private fun DrawerContent(
                     CircularProgressIndicator(Modifier.size(20.dp), color = c.primary, strokeWidth = 2.dp)
                 } else {
                     Text(
-                        if (searchQuery.isBlank()) "还没有会话" else "没有匹配的会话或工作区",
+                        if (searchQuery.isBlank()) t("drawer.emptyNoSessions") else t("drawer.emptyNoMatch"),
                         fontSize = 13.sp,
                         color = c.secondary,
                     )
@@ -5152,7 +5212,7 @@ private fun DrawerContent(
                 rows.forEach { row ->
                     item(key = row.key) {
                         when (row) {
-                            is DrawerRow.SearchHead -> DrawerGroupLabel("工作区")
+                            is DrawerRow.SearchHead -> DrawerGroupLabel(t("drawer.workspaces"))
                             is DrawerRow.WorkspaceHit -> WorkspaceSearchRow(
                                 workspace = row.workspace,
                                 server = serverByPath[row.workspace.path],
@@ -5243,6 +5303,50 @@ private fun DrawerContent(
                     }
                 }
             )
+            // 会话区悬浮按钮：立刻定位当前会话（重排/滚动后焦点丢了也能一步回到当前会话行；
+            // 当前行被折叠/截断时退到所在工作区头行并展开）。
+            val locateTarget = remember(rows, st.currentId) {
+                val direct = locateSessionRowIndex(rows, st.currentId)
+                if (direct >= 0) direct else locateWorkspaceHeadIndex(rows, st.currentId)
+            }
+            if (st.currentId != null && !st.sessionSelection && locateTarget >= 0) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 14.dp)
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            val direct = locateSessionRowIndex(rows, st.currentId)
+                            if (direct >= 0) {
+                                locateScope.launch { runCatching { listState.scrollToItem(direct) } }
+                            } else {
+                                val headIdx = locateWorkspaceHeadIndex(rows, st.currentId)
+                                val head = rows.getOrNull(headIdx) as? DrawerRow.WorkspaceHead
+                                if (head != null && head.collapsed) onToggleCollapsed(head.workspace.path)
+                                if (headIdx >= 0) {
+                                    locateScope.launch {
+                                        withFrameNanos { }
+                                        runCatching { listState.scrollToItem(headIdx) }
+                                    }
+                                }
+                            }
+                        }
+                        .semantics { contentDescription = Strings.t("drawer.locateCurrent") },
+                    shape = CircleShape,
+                    color = c.surfaceVariant,
+                    shadowElevation = 4.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Outlined.MyLocation,
+                            contentDescription = null,
+                            tint = c.primary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+            }
             }
         }
         if (dormantCount > 0 && !allDormantExpanded) {

@@ -21,18 +21,23 @@ class ComposerPanelTest {
         // ui-r17 T4：再添「排队」（查看/撤回/编辑排队中消息），与「用量」同批入表。
         // subagent-panel-entry-r1：子代理是插件能力 ⇒ 紧挨「插件」排在末尾两项（用户 2026-12-13 17:58
         // 截图：详情顶栏的徽标把标题/AI 工作状态挤掉了，入口搬进这里）。
+        // i18n-r1：面板项是稳定 id（when 分支/顺序用），显示文案在 Strings 表（zh-CN 逐字见下断言）。
         assertEquals(
-            listOf("图片", "文件", "用量", "排队", "推理强度", "模型", "子代理", "插件"),
+            listOf("image", "file", "usage", "queue", "reasoning", "model", "subagent", "plugins"),
             composerPanelItems(),
         )
         assertEquals(8, composerPanelItems().size)
+        assertEquals(
+            listOf("图片", "文件", "用量", "排队", "推理强度", "模型", "子代理", "插件"),
+            composerPanelItems().map { ZH_CN.getValue(composerPanelLabelKey(it)) },
+        )
     }
 
     @Test
     fun `子代理在插件区（紧邻插件、插件仍是最后一项）`() {
         val items = composerPanelItems()
-        val subagent = items.indexOf("子代理")
-        val plugin = items.indexOf("插件")
+        val subagent = items.indexOf("subagent")
+        val plugin = items.indexOf("plugins")
         assertTrue("面板里没有「子代理」行", subagent >= 0)
         assertEquals("子代理 必须紧邻「插件」（插件区）", plugin - 1, subagent)
         assertEquals("「插件」仍是面板最后一项", items.lastIndex, plugin)
@@ -41,31 +46,41 @@ class ComposerPanelTest {
     @Test
     fun `子代理行尾注去掉重复标签、0 个时不给尾巴`() {
         // 行标签已经是「子代理」，尾巴只留「N 个（在跑 k）」（文案源头仍是 subagentBadgeText）。
-        assertEquals("3 个（在跑 2）", composerSubagentTrailing(subagentBadgeText(
+        val tail = composerSubagentTrailing(subagentBadgeText(
             listOf(
                 SubagentRun("r1", "a", "agent", "running", 1, "child-1", alive = true),
                 SubagentRun("r2", "b", "agent", "done", 2, "child-2", alive = true),
                 SubagentRun("r3", "c", "agent", "done", 3, "child-3", alive = false),
             )
-        )))
+        ))
+        assertEquals("3 个（在跑 2）", tail)
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.badge", "total" to 3, "running" to 2)
+                .removePrefix(ZH_CN.getValue("subagent.badgePrefix")).trim(),
+            tail,
+        )
         // 旧服务端没有 agents[] / 空清单 ⇒ 空串 ⇒ null（不画「子代理 0 个」）。
         assertEquals("", subagentBadgeText(emptyList()))
         assertNull(composerSubagentTrailing(subagentBadgeText(emptyList())))
         assertNull(composerSubagentTrailing(""))
-        assertNull(composerSubagentTrailing("子代理 "))
+        assertNull(composerSubagentTrailing(ZH_CN.getValue("subagent.badgePrefix")))
     }
 
     @Test
     fun `面板不重复、不含已删掉的上下文 chip`() {
         val items = composerPanelItems()
         assertEquals(items.size, items.toSet().size)
-        assertTrue("上下文占用不迁移（用户明确已由回合结束统计代替）", items.none { it.contains("上下文") })
+        assertTrue("上下文占用不迁移（用户明确已由回合结束统计代替）", items.none { it.contains("context") })
+        assertTrue(
+            "上下文占用不迁移（标签面）",
+            items.none { ZH_CN.getValue(composerPanelLabelKey(it)).contains("上下文") },
+        )
     }
 
     @Test
     fun `气泡文案两态`() {
-        assertEquals("已切到「插队」：这句话马上加进这一轮", sendModeHint(steer = true))
-        assertEquals("已切到「排队」：等这一轮说完再发", sendModeHint(steer = false))
+        assertEquals(ZH_CN.getValue("composer.sendMode.steer"), sendModeHint(steer = true))
+        assertEquals(ZH_CN.getValue("composer.sendMode.followUp"), sendModeHint(steer = false))
     }
 
     // ---------- dispatch-r5 lane A1 / DUAL-CLIENT-ALIGN #A2：面板「插件」行只留本会话可做的事 ----------
@@ -110,7 +125,7 @@ class ComposerPanelTest {
 
     @Test
     fun `指路句指向全局设置页的插件页`() {
-        assertEquals("全局安装/加载的插件在：设置 → 插件", COMPOSER_PLUGIN_HINT)
+        assertEquals(ZH_CN.getValue("composer.pluginHint"), COMPOSER_PLUGIN_HINT)
         assertTrue("指路句没说去设置", COMPOSER_PLUGIN_HINT.contains("设置"))
         assertTrue("指路句没说插件页", COMPOSER_PLUGIN_HINT.contains("插件"))
     }

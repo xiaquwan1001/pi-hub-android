@@ -2,6 +2,7 @@ package dev.pi.hub
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,8 +36,8 @@ class SubagentPanelTest {
         assertTrue("预览不得超过 $SUBAGENT_PREVIEW_MAX_LINES 行，实测 ${lines.size}", lines.size <= SUBAGENT_PREVIEW_MAX_LINES)
         assertTrue("预览字符上界不超过 $SUBAGENT_PREVIEW_MAX_CHARS（视觉行有界）", fold.preview.length <= SUBAGENT_PREVIEW_MAX_CHARS + 1)
         assertTrue("预览必须短于全文", fold.preview.length < task.length)
-        assertEquals("展开", fold.toggleLabel)
-        assertEquals("展开子代理任务", fold.toggleDescription)
+        assertEquals(ZH_CN.getValue("subagent.expand"), fold.toggleLabel)
+        assertEquals(ZH_CN.getValue("subagent.expandTask"), fold.toggleDescription)
     }
 
     @Test
@@ -46,8 +47,8 @@ class SubagentPanelTest {
         assertTrue(fold.collapsible)
         assertFalse(fold.collapsed)
         assertEquals(task, fold.preview)
-        assertEquals("收起", fold.toggleLabel)
-        assertEquals("收起子代理任务", fold.toggleDescription)
+        assertEquals(ZH_CN.getValue("subagent.collapse"), fold.toggleLabel)
+        assertEquals(ZH_CN.getValue("subagent.collapseTask"), fold.toggleDescription)
     }
 
     @Test
@@ -56,7 +57,7 @@ class SubagentPanelTest {
         val fold = subagentUserFold("user", task, hasAttachments = false, isFirstUser = true, userExpanded = false)
         assertTrue(fold.collapsed)
         assertTrue(fold.preview.split("\n").size <= SUBAGENT_PREVIEW_MAX_LINES)
-        assertEquals("展开", fold.toggleLabel)
+        assertEquals(ZH_CN.getValue("subagent.expand"), fold.toggleLabel)
         // 用户显式收起非首条消息同样生效；显式展开覆盖首条默认折叠。
         assertTrue(subagentUserCollapsed(isFirstUser = false, userExpanded = false))
         assertFalse(subagentUserCollapsed(isFirstUser = true, userExpanded = true))
@@ -83,13 +84,13 @@ class SubagentPanelTest {
         val defaultFold = subagentUserFold("user", long, hasAttachments = false, isFirstUser = false, userExpanded = null)
         assertTrue(defaultFold.collapsible)
         assertFalse(defaultFold.collapsed)
-        assertEquals("收起", defaultFold.toggleLabel)
-        assertEquals("收起这条消息", defaultFold.toggleDescription)
+        assertEquals(ZH_CN.getValue("subagent.collapse"), defaultFold.toggleLabel)
+        assertEquals(ZH_CN.getValue("subagent.collapseMessage"), defaultFold.toggleDescription)
 
         val collapsed = subagentUserFold("user", long, hasAttachments = false, isFirstUser = false, userExpanded = false)
         assertTrue(collapsed.collapsed)
-        assertEquals("展开", collapsed.toggleLabel)
-        assertEquals("展开这条消息", collapsed.toggleDescription)
+        assertEquals(ZH_CN.getValue("subagent.expand"), collapsed.toggleLabel)
+        assertEquals(ZH_CN.getValue("subagent.expandMessage"), collapsed.toggleDescription)
 
         val attachments = listOf(MessageAttachment(name = "spec.pdf"))
         val attFold = subagentUserFold(
@@ -101,7 +102,7 @@ class SubagentPanelTest {
         )
         assertTrue(attFold.collapsible)
         assertFalse(attFold.collapsed)
-        assertEquals("收起", attFold.toggleLabel)
+        assertEquals(ZH_CN.getValue("subagent.collapse"), attFold.toggleLabel)
     }
 
     @Test
@@ -123,13 +124,13 @@ class SubagentPanelTest {
         // 阴性控制：把 toggleLabel/toggleDescription 删成空串，或把 collapsible 判成 false（UI 不挂控件）⇒ 必红。
         val expanded = subagentUserFold("user", taskText(12), hasAttachments = false, isFirstUser = true, userExpanded = true)
         assertTrue(expanded.collapsible)
-        assertEquals("收起", expanded.toggleLabel)
-        assertEquals("收起子代理任务", expanded.toggleDescription)
+        assertEquals(ZH_CN.getValue("subagent.collapse"), expanded.toggleLabel)
+        assertEquals(ZH_CN.getValue("subagent.collapseTask"), expanded.toggleDescription)
 
         val collapsed = subagentUserFold("user", taskText(12), hasAttachments = false, isFirstUser = true, userExpanded = false)
         assertTrue(collapsed.collapsible)
-        assertEquals("展开", collapsed.toggleLabel)
-        assertEquals("展开子代理任务", collapsed.toggleDescription)
+        assertEquals(ZH_CN.getValue("subagent.expand"), collapsed.toggleLabel)
+        assertEquals(ZH_CN.getValue("subagent.expandTask"), collapsed.toggleDescription)
 
         val longNonFirst = subagentUserFold(
             role = "user",
@@ -139,8 +140,8 @@ class SubagentPanelTest {
             userExpanded = true,
         )
         assertTrue(longNonFirst.collapsible)
-        assertEquals("收起", longNonFirst.toggleLabel)
-        assertEquals("收起这条消息", longNonFirst.toggleDescription)
+        assertEquals(ZH_CN.getValue("subagent.collapse"), longNonFirst.toggleLabel)
+        assertEquals(ZH_CN.getValue("subagent.collapseMessage"), longNonFirst.toggleDescription)
     }
 
     @Test
@@ -208,15 +209,20 @@ class SubagentPanelTest {
         )
         val chips = subagentAttachmentChips(attachments)
         assertEquals(4, chips.size)
-        assertEquals("文档", chips[0].kind)
+        assertEquals(ZH_CN.getValue("subagent.attachmentDoc"), chips[0].kind)
         assertEquals("需求.md", chips[0].label)
-        assertEquals("图片", chips[1].kind)
-        assertEquals("附件", chips[1].label)
-        assertEquals("图片", chips[2].kind)
+        assertEquals(ZH_CN.getValue("subagent.attachmentImage"), chips[1].kind)
+        assertEquals(ZH_CN.getValue("subagent.attachmentFallback"), chips[1].label)
+        assertEquals(ZH_CN.getValue("subagent.attachmentImage"), chips[2].kind)
 
         assertEquals(SUBAGENT_COLLAPSED_ATTACHMENT_ROWS, subagentVisibleAttachments(attachments, collapsed = true).size)
         assertEquals(4, subagentVisibleAttachments(attachments, collapsed = false).size)
-        assertEquals("附件 4 个 · 图片 2 · 文档 2", subagentAttachmentSummary(attachments))
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.attachments", "n" to 4) +
+                Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.attachmentsImages", "n" to 2) +
+                Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.attachmentsDocs", "n" to 2),
+            subagentAttachmentSummary(attachments),
+        )
         assertEquals("", subagentAttachmentSummary(emptyList()))
     }
 
@@ -248,7 +254,7 @@ class SubagentPanelTest {
         assertEquals(SUBAGENT_READ_ONLY_NOTE, subagentChildNote(SUBAGENT_READ_ONLY_NOTE, steerAvailable = false))
         assertEquals("", subagentChildNote("", steerAvailable = false))
         // 旧判据与常量保留（check-ui #73 锚点不删）：readOnly 缺省/true 仍给原提示，false 空串。
-        assertEquals("只读：子代理会话", SUBAGENT_READ_ONLY_NOTE)
+        assertEquals(ZH_CN.getValue("subagent.readOnlyNote"), SUBAGENT_READ_ONLY_NOTE)
         assertEquals(SUBAGENT_READ_ONLY_NOTE, subagentReadOnlyNote(readOnly = null))
         assertEquals("", subagentReadOnlyNote(readOnly = false))
     }
@@ -317,7 +323,7 @@ class SubagentPanelTest {
             )
         )
         assertEquals("tool", failed.name)
-        assertEquals("失败", failed.state)
+        assertEquals(ZH_CN.getValue("subagent.tool.failed"), failed.state)
         assertEquals("2.4s", failed.duration)
         assertEquals("ls: cannot access", failed.detail)
         assertTrue(failed.isError)
@@ -333,15 +339,129 @@ class SubagentPanelTest {
             )
         )
         assertEquals("bash", ok.name)
-        assertEquals("完成", ok.state)
+        assertEquals(ZH_CN.getValue("subagent.tool.done"), ok.state)
         assertEquals("45ms", ok.duration)
         assertEquals("done", ok.detail)
         assertFalse(ok.isError)
 
         val running = subagentToolSummary(ChatMessage(key = 3L, role = "tool", toolName = null, toolDone = false))
         assertEquals("tool", running.name)
-        assertEquals("执行中…", running.state)
+        assertEquals(ZH_CN.getValue("subagent.tool.running"), running.state)
         assertEquals("", running.duration)
         assertEquals("", running.detail)
+    }
+
+    // ---------- dispatch-r15 A-SUB：只读交互对齐的纯函数判据（审计 §4 T4） ----------
+
+    @Test
+    fun `复制菜单：非空文本只给复制全文 空文本不给菜单`() {
+        Strings.setLocale(LOCALE_MODE_ZH_CN)
+        val actions = subagentCopyMenuActions("正文内容")
+        assertEquals(listOf(ZH_CN.getValue("subagent.copyAll")), actions)
+        assertEquals("只读菜单只准有「复制全文」一项", 1, actions.size)
+        assertTrue("空文本必须不给菜单", subagentCopyMenuActions("").isEmpty())
+        assertTrue("空白文本同样不给菜单", subagentCopyMenuActions("  \n  ").isEmpty())
+    }
+
+    @Test
+    fun `阴性控制_复制菜单空文本也给项必红`() {
+        // 旧形状/坏样本：空文本也返回菜单项（或混入编辑/分叉）⇒ 必红
+        assertTrue(subagentCopyMenuActions("").isEmpty())
+        assertEquals(listOf(ZH_CN.getValue("subagent.copyAll")), subagentCopyMenuActions("要有正文"))
+    }
+
+    @Test
+    fun `附件点击去向：与主会话 messageAttachmentTap 逐条一致`() {
+        val image = MessageAttachment(name = "a.png", uri = "content://img", isImage = true)
+        assertEquals(AttachmentTapAction.PREVIEW_IMAGE, subagentAttachmentTap(image))
+        val docWithHub = MessageAttachment(name = "契约.pdf", hubPath = "/tmp/契约.pdf")
+        assertEquals(AttachmentTapAction.DOWNLOAD_SHEET, subagentAttachmentTap(docWithHub))
+        val localDoc = MessageAttachment(name = "notes.md", uri = "content://doc")
+        assertEquals(AttachmentTapAction.OPEN_LOCAL, subagentAttachmentTap(localDoc))
+        val expired = MessageAttachment(name = "old.pdf")
+        assertEquals(AttachmentTapAction.EXPIRED, subagentAttachmentTap(expired))
+        for (att in listOf(image, docWithHub, localDoc, expired)) {
+            assertEquals(messageAttachmentTap(att), subagentAttachmentTap(att))
+        }
+    }
+
+    @Test
+    fun `阴性控制_附件点击另算一套必红`() {
+        // 旧形状：子代理 chip 不可点 / 图片被当成下载 / 失效附件无提示 ⇒ 必红
+        val image = MessageAttachment(name = "a.png", uri = "content://img", isImage = true)
+        assertEquals(AttachmentTapAction.PREVIEW_IMAGE, subagentAttachmentTap(image))
+        assertNotEquals(AttachmentTapAction.DOWNLOAD_SHEET, subagentAttachmentTap(image))
+        assertEquals(AttachmentTapAction.EXPIRED, subagentAttachmentTap(MessageAttachment(name = "old.pdf")))
+    }
+
+    @Test
+    fun `错误横幅：保留正文 空正文404友好 其它带原因`() {
+        Strings.setLocale(LOCALE_MODE_ZH_CN)
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.child.loadFailed", "message" to "boom"),
+            subagentErrorBanner(messagesNonEmpty = true, error = "boom"),
+        )
+        assertEquals(
+            ZH_CN.getValue("subagent.child.notPersisted"),
+            subagentErrorBanner(messagesNonEmpty = false, error = "unknown session child-1"),
+        )
+        assertEquals(
+            Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.child.loadFailed", "message" to "boom"),
+            subagentErrorBanner(messagesNonEmpty = false, error = "boom"),
+        )
+        assertEquals("", subagentErrorBanner(messagesNonEmpty = true, error = null))
+        assertEquals("", subagentErrorBanner(messagesNonEmpty = false, error = "   "))
+    }
+
+    @Test
+    fun `阴性控制_错误横幅恒返回空串必红`() {
+        // 旧形状（E1：error 只在空消息分支显示，已有正文时无提示）⇒ 有正文时横幅为空 ⇒ 必红
+        Strings.setLocale(LOCALE_MODE_ZH_CN)
+        assertTrue(subagentErrorBanner(messagesNonEmpty = true, error = "中途失败").isNotBlank())
+        assertTrue(subagentErrorBanner(messagesNonEmpty = false, error = "unknown session child-1").isNotBlank())
+        assertNotEquals(
+            subagentErrorBanner(messagesNonEmpty = false, error = "unknown session child-1"),
+            subagentErrorBanner(messagesNonEmpty = false, error = "boom"),
+        )
+    }
+
+    @Test
+    fun `过程组在跑自动展开 手动优先 结束后折叠`() {
+        assertTrue(subagentProcessActive(userExpanded = null, alive = true))
+        assertFalse(subagentProcessActive(userExpanded = null, alive = false))
+        assertFalse(subagentProcessActive(userExpanded = false, alive = true))
+        assertTrue(subagentProcessActive(userExpanded = true, alive = false))
+        // 旧判据保留（alive 缺省 false）：没在跑时仍是默认折叠
+        assertTrue(subagentProcessCollapsed(null))
+        assertFalse(subagentProcessCollapsed(null, alive = true))
+    }
+
+    @Test
+    fun `阴性控制_过程组忽略alive必红`() {
+        // 旧形状：subagentProcessCollapsed(userExpanded) = userExpanded != true（永远不自动展开）⇒ 必红
+        assertTrue("未手动选择且在跑必须自动展开", subagentProcessActive(null, alive = true))
+        assertFalse("未手动选择且在跑不得判成折叠", subagentProcessCollapsed(null, alive = true))
+    }
+
+    @Test
+    fun `贴底跟随可见性：离开贴底给最新 贴底不给`() {
+        assertTrue(subagentFollowVisible(following = false, atBottom = false))
+        assertFalse(subagentFollowVisible(following = true, atBottom = false))
+        assertFalse(subagentFollowVisible(following = false, atBottom = true))
+        assertFalse(subagentFollowVisible(following = true, atBottom = true))
+    }
+
+    @Test
+    fun `阴性控制_贴底跟随恒false必红`() {
+        assertTrue("离开贴底必须给「↓ 最新」入口", subagentFollowVisible(following = false, atBottom = false))
+        // 委托主会话判据：与 jumpControlsVisibility 的 showLatest 逐条一致
+        for (f in listOf(true, false)) {
+            for (b in listOf(true, false)) {
+                assertEquals(
+                    jumpControlsVisibility(hasOlder = false, following = f, atBottom = b).showLatest,
+                    subagentFollowVisible(f, b),
+                )
+            }
+        }
     }
 }

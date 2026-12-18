@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 7ecce891ec9e982e1eb885648dff44aea0a8207890f97902533220eda3fe8ba5）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 f3c2a35b1754266014b18fc9e61ae8b1d5b77265af227e09f96b83a392698174）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -83,7 +83,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（107 条）。 */
+    /** 契约 errors[].code（120 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -191,7 +191,20 @@ object ProtocolGenerated {
         "unknown_ui_request",
         "unknown_update_id",
         "unsupported_native_command",
-        "web_disabled"
+        "web_disabled",
+        "body_too_large",
+        "commands_unavailable",
+        "empty_body",
+        "entries_failed",
+        "export_path_invalid",
+        "fork_failed",
+        "invalid_enabled",
+        "invalid_json",
+        "invalid_level",
+        "invalid_model",
+        "invalid_session_name",
+        "invalid_ui_answer",
+        "models_unavailable"
     )
 
     /** 契约 endpoints[].id → path 模板（79 条，按契约顺序；`:name` 占位符）。 */
@@ -662,8 +675,118 @@ object ProtocolGenerated {
         )
     )
 
-    /** 契约 endpoints[].request/response.fields（4 条端点字段 schema）。 */
+    /** 契约 endpoints[].request/response.fields（21 条端点字段 schema）。 */
     val ENDPOINT_FIELDS: Map<String, EndpointFields> = mapOf(
+        "health" to EndpointFields(
+            request = emptyList(),
+            response = listOf(
+                ProtoField(name = "ok", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "protocolVersion", type = "integer", required = true, nullable = false),
+                ProtoField(name = "version", type = "string", required = true, nullable = false),
+                ProtoField(name = "installedVersion", type = "string", required = true, nullable = true),
+                ProtoField(name = "versionSkew", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "webAssetsVersion", type = "string", required = true, nullable = true),
+                ProtoField(name = "webAssetsSkew", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "liveSessions", type = "integer", required = true, nullable = false),
+                ProtoField(name = "parkedLive", type = "integer", required = true, nullable = false),
+                ProtoField(name = "liveByLiveness", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "active", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "parked", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "inactive", type = "integer", required = true, nullable = false)
+                    )),
+                ProtoField(name = "autoStatus", type = "string", required = true, nullable = false),
+                ProtoField(name = "liveLimit", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "value", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "source", type = "string", required = true, nullable = false),
+                        ProtoField(name = "file", type = "string", required = true, nullable = false),
+                        ProtoField(name = "error", type = "string", required = true, nullable = true)
+                    )),
+                ProtoField(name = "idleMs", type = "number", required = true, nullable = false),
+                ProtoField(name = "unknownEvents", type = "integer", required = true, nullable = false),
+                ProtoField(name = "sessionLock", type = "string", required = true, nullable = false),
+                ProtoField(name = "piVersion", type = "string", required = true, nullable = true),
+                ProtoField(name = "piVersionCheckedAt", type = "string", required = true, nullable = true),
+                ProtoField(name = "startedAt", type = "string", required = true, nullable = false),
+                ProtoField(name = "restartId", type = "string", required = true, nullable = true),
+                ProtoField(name = "interrupted", type = "integer", required = true, nullable = false),
+                ProtoField(name = "listen", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "host", type = "string", required = true, nullable = false),
+                        ProtoField(name = "port", type = "integer", required = true, nullable = false)
+                    )),
+                ProtoField(name = "tls", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "enabled", type = "boolean", required = true, nullable = false),
+                        ProtoField(name = "fingerprint256", type = "string", required = false, nullable = false),
+                        ProtoField(name = "subject", type = "string", required = false, nullable = false),
+                        ProtoField(name = "validTo", type = "string", required = false, nullable = false),
+                        ProtoField(name = "selfSigned", type = "boolean", required = false, nullable = false)
+                    ))
+            )
+        ),
+        "settings-get" to EndpointFields(
+            request = emptyList(),
+            response = listOf(
+                ProtoField(name = "settings", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "maxLive", type = "integer", required = true, nullable = true)
+                    )),
+                ProtoField(name = "effective", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "value", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "source", type = "string", required = true, nullable = false),
+                        ProtoField(name = "file", type = "string", required = true, nullable = false),
+                        ProtoField(name = "error", type = "string", required = true, nullable = true)
+                    )),
+                ProtoField(name = "limits", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "min", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "max", type = "integer", required = true, nullable = false)
+                    )),
+                ProtoField(name = "live", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "count", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "cap", type = "integer", required = true, nullable = false)
+                    )),
+                ProtoField(name = "file", type = "string", required = true, nullable = false),
+                ProtoField(name = "error", type = "string", required = true, nullable = true)
+            )
+        ),
+        "settings-set" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "maxLive", type = "integer", required = true, nullable = true)
+            ),
+            response = listOf(
+                ProtoField(name = "settings", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "maxLive", type = "integer", required = true, nullable = true)
+                    )),
+                ProtoField(name = "effective", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "value", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "source", type = "string", required = true, nullable = false),
+                        ProtoField(name = "file", type = "string", required = true, nullable = false),
+                        ProtoField(name = "error", type = "string", required = true, nullable = true)
+                    )),
+                ProtoField(name = "limits", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "min", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "max", type = "integer", required = true, nullable = false)
+                    )),
+                ProtoField(name = "live", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "count", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "cap", type = "integer", required = true, nullable = false)
+                    )),
+                ProtoField(name = "file", type = "string", required = true, nullable = false),
+                ProtoField(name = "error", type = "string", required = true, nullable = true)
+            )
+        ),
+        "models" to EndpointFields(
+            request = emptyList(),
+            response = listOf(
+                ProtoField(name = "models", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                            ProtoField(name = "provider", type = "string", required = true, nullable = false),
+                            ProtoField(name = "id", type = "string", required = true, nullable = false),
+                            ProtoField(name = "name", type = "string", required = true, nullable = false),
+                            ProtoField(name = "contextWindow", type = "integer", required = true, nullable = true),
+                            ProtoField(name = "reasoning", type = "boolean", required = true, nullable = false),
+                            ProtoField(name = "input", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
+                            ProtoField(name = "cost", type = "object", required = true, nullable = true),
+                            ProtoField(name = "maxTokens", type = "integer", required = true, nullable = true)
+                        )))
+            )
+        ),
         "sessions-list" to EndpointFields(
             request = emptyList(),
             response = listOf(
@@ -738,6 +861,259 @@ object ProtocolGenerated {
                 ProtoField(name = "id", type = "string", required = true, nullable = false),
                 ProtoField(name = "inactive", type = "boolean", required = true, nullable = false),
                 ProtoField(name = "stopped", type = "integer", required = true, nullable = false)
+            )
+        ),
+        "subagents" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "session", type = "string", required = true, nullable = false),
+                ProtoField(name = "agents", type = "string", required = false, nullable = false),
+                ProtoField(name = "limit", type = "string", required = false, nullable = false)
+            ),
+            response = listOf(
+                ProtoField(name = "session", type = "string", required = true, nullable = true),
+                ProtoField(name = "total", type = "integer", required = true, nullable = false),
+                ProtoField(name = "active", type = "integer", required = true, nullable = false),
+                ProtoField(name = "states", type = "object", required = true, nullable = false),
+                ProtoField(name = "degraded", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "unversioned", type = "integer", required = true, nullable = false)
+                    )),
+                ProtoField(name = "caps", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
+                ProtoField(name = "agents", type = "array", required = false, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                            ProtoField(name = "runId", type = "string", required = true, nullable = false),
+                            ProtoField(name = "stepCount", type = "integer", required = true, nullable = false),
+                            ProtoField(name = "label", type = "string", required = true, nullable = true),
+                            ProtoField(name = "agent", type = "string", required = true, nullable = true),
+                            ProtoField(name = "state", type = "string", required = true, nullable = false),
+                            ProtoField(name = "toolCount", type = "integer", required = true, nullable = true),
+                            ProtoField(name = "turnCount", type = "integer", required = true, nullable = true),
+                            ProtoField(name = "durationMs", type = "integer", required = true, nullable = true),
+                            ProtoField(name = "startedAt", type = "string", required = true, nullable = true),
+                            ProtoField(name = "lastActivityAt", type = "string", required = true, nullable = true),
+                            ProtoField(name = "failureReason", type = "string", required = true, nullable = true),
+                            ProtoField(name = "alive", type = "boolean", required = true, nullable = false),
+                            ProtoField(name = "childSessionId", type = "string", required = true, nullable = true)
+                        ))),
+                ProtoField(name = "truncated", type = "boolean", required = false, nullable = false),
+                ProtoField(name = "source", type = "string", required = false, nullable = false),
+                ProtoField(name = "scannedAt", type = "string", required = false, nullable = false)
+            )
+        ),
+        "subagent-steer" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "session", type = "string", required = true, nullable = false),
+                ProtoField(name = "text", type = "string", required = true, nullable = false),
+                ProtoField(name = "childId", type = "string", required = false, nullable = false)
+            ),
+            response = listOf(
+                ProtoField(name = "accepted", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "runId", type = "string", required = true, nullable = false),
+                ProtoField(name = "channel", type = "string", required = true, nullable = false)
+            )
+        ),
+        "commands" to EndpointFields(
+            request = emptyList(),
+            response = listOf(
+                ProtoField(name = "commands", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                            ProtoField(name = "name", type = "string", required = true, nullable = false),
+                            ProtoField(name = "aliases", type = "array", required = false, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
+                            ProtoField(name = "usage", type = "string", required = false, nullable = false),
+                            ProtoField(name = "description", type = "string", required = false, nullable = true),
+                            ProtoField(name = "source", type = "string", required = false, nullable = true),
+                            ProtoField(name = "supported", type = "boolean", required = false, nullable = false),
+                            ProtoField(name = "hint", type = "string", required = false, nullable = true),
+                            ProtoField(name = "sourceInfo", type = "any", required = false, nullable = true),
+                            ProtoField(name = "subcommands", type = "array", required = false, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                                        ProtoField(name = "value", type = "string", required = true, nullable = false),
+                                        ProtoField(name = "description", type = "string", required = false, nullable = false)
+                                    )))
+                        )))
+            )
+        ),
+        "files" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "path", type = "string", required = true, nullable = false),
+                ProtoField(name = "session", type = "string", required = false, nullable = false),
+                ProtoField(name = "download", type = "string", required = false, nullable = false)
+            ),
+            response = emptyList()
+        ),
+        "workspace" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "path", type = "string", required = true, nullable = false),
+                ProtoField(name = "list", type = "string", required = false, nullable = false)
+            ),
+            response = listOf(
+                ProtoField(name = "path", type = "string", required = true, nullable = false),
+                ProtoField(name = "exists", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "isDir", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "home", type = "string", required = false, nullable = false),
+                ProtoField(name = "entries", type = "array", required = false, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                            ProtoField(name = "name", type = "string", required = true, nullable = false),
+                            ProtoField(name = "isDir", type = "boolean", required = true, nullable = false)
+                        )))
+            )
+        ),
+        "session-detail" to EndpointFields(
+            request = emptyList(),
+            response = listOf(
+                ProtoField(name = "session", type = "object", required = true, nullable = true, fields = listOf(
+                        ProtoField(name = "id", type = "string", required = true, nullable = false),
+                        ProtoField(name = "cwd", type = "string", required = true, nullable = false),
+                        ProtoField(name = "name", type = "string", required = true, nullable = true),
+                        ProtoField(name = "firstUserText", type = "string", required = true, nullable = true),
+                        ProtoField(name = "model", type = "string", required = true, nullable = true),
+                        ProtoField(name = "status", type = "string", required = true, nullable = false),
+                        ProtoField(name = "ready", type = "boolean", required = true, nullable = false),
+                        ProtoField(name = "isStreaming", type = "boolean", required = true, nullable = false),
+                        ProtoField(name = "isCompacting", type = "boolean", required = true, nullable = false),
+                        ProtoField(name = "sessionFile", type = "string", required = true, nullable = true),
+                        ProtoField(name = "pid", type = "integer", required = true, nullable = true),
+                        ProtoField(name = "startedAt", type = "string", required = true, nullable = false),
+                        ProtoField(name = "lastActivity", type = "string", required = true, nullable = false),
+                        ProtoField(name = "mode", type = "string", required = false, nullable = false),
+                        ProtoField(name = "ownerPid", type = "integer", required = false, nullable = true)
+                    )),
+                ProtoField(name = "index", type = "object", required = true, nullable = true, fields = listOf(
+                        ProtoField(name = "id", type = "string", required = true, nullable = false),
+                        ProtoField(name = "cwd", type = "string", required = true, nullable = true),
+                        ProtoField(name = "name", type = "string", required = true, nullable = true),
+                        ProtoField(name = "preview", type = "string", required = false, nullable = true),
+                        ProtoField(name = "model", type = "string", required = false, nullable = true),
+                        ProtoField(name = "createdAt", type = "string", required = false, nullable = true),
+                        ProtoField(name = "empty", type = "boolean", required = false, nullable = false),
+                        ProtoField(name = "lastStatus", type = "string", required = false, nullable = false),
+                        ProtoField(name = "parentSessionId", type = "string", required = false, nullable = true),
+                        ProtoField(name = "updatedAt", type = "string", required = false, nullable = false),
+                        ProtoField(name = "updatedAtMs", type = "number", required = false, nullable = false),
+                        ProtoField(name = "size", type = "integer", required = false, nullable = false),
+                        ProtoField(name = "projectDir", type = "string", required = false, nullable = false)
+                    )),
+                ProtoField(name = "live", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "readOnly", type = "boolean", required = false, nullable = false),
+                ProtoField(name = "viewer", type = "object", required = false, nullable = false, fields = listOf(
+                        ProtoField(name = "pid", type = "integer", required = true, nullable = true),
+                        ProtoField(name = "alive", type = "boolean", required = true, nullable = false),
+                        ProtoField(name = "mode", type = "string", required = true, nullable = false)
+                    )),
+                ProtoField(name = "parentId", type = "string", required = false, nullable = false),
+                ProtoField(name = "handedOffTo", type = "string", required = false, nullable = false),
+                ProtoField(name = "lineage", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "parentId", type = "string", required = true, nullable = true),
+                        ProtoField(name = "childIds", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
+                        ProtoField(name = "relation", type = "string", required = true, nullable = true),
+                        ProtoField(name = "source", type = "string", required = true, nullable = true),
+                        ProtoField(name = "at", type = "string", required = true, nullable = true),
+                        ProtoField(name = "depth", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "kind", type = "string", required = true, nullable = true),
+                        ProtoField(name = "goal", type = "string", required = false, nullable = true)
+                    ))
+            )
+        ),
+        "session-history" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "limit", type = "string", required = false, nullable = false),
+                ProtoField(name = "before", type = "string", required = false, nullable = false),
+                ProtoField(name = "around", type = "string", required = false, nullable = false)
+            ),
+            response = listOf(
+                ProtoField(name = "source", type = "string", required = true, nullable = false),
+                ProtoField(name = "fromFile", type = "boolean", required = false, nullable = false),
+                ProtoField(name = "messages", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                            ProtoField(name = "entryId", type = "string", required = false, nullable = true),
+                            ProtoField(name = "role", type = "string", required = true, nullable = false),
+                            ProtoField(name = "text", type = "string", required = true, nullable = false),
+                            ProtoField(name = "thinking", type = "string", required = true, nullable = false),
+                            ProtoField(name = "toolCallId", type = "string", required = true, nullable = true),
+                            ProtoField(name = "toolName", type = "string", required = true, nullable = true),
+                            ProtoField(name = "isError", type = "boolean", required = true, nullable = false),
+                            ProtoField(name = "toolCalls", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                                        ProtoField(name = "id", type = "string", required = false, nullable = true),
+                                        ProtoField(name = "name", type = "string", required = false, nullable = true),
+                                        ProtoField(name = "args", type = "any", required = true, nullable = true)
+                                    ))),
+                            ProtoField(name = "blocks", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                                        ProtoField(name = "type", type = "string", required = true, nullable = false),
+                                        ProtoField(name = "index", type = "integer", required = true, nullable = false),
+                                        ProtoField(name = "turnIndex", type = "integer", required = true, nullable = false),
+                                        ProtoField(name = "messageIndex", type = "integer", required = true, nullable = false),
+                                        ProtoField(name = "text", type = "string", required = false, nullable = false),
+                                        ProtoField(name = "id", type = "string", required = false, nullable = true),
+                                        ProtoField(name = "name", type = "string", required = false, nullable = true),
+                                        ProtoField(name = "args", type = "any", required = false, nullable = true)
+                                    ))),
+                            ProtoField(name = "turnIndex", type = "integer", required = true, nullable = false),
+                            ProtoField(name = "messageIndex", type = "integer", required = true, nullable = false),
+                            ProtoField(name = "ts", type = "string", required = true, nullable = true),
+                            ProtoField(name = "usage", type = "object", required = true, nullable = true),
+                            ProtoField(name = "model", type = "string", required = true, nullable = true),
+                            ProtoField(name = "provider", type = "string", required = true, nullable = true),
+                            ProtoField(name = "durationMs", type = "number", required = true, nullable = true),
+                            ProtoField(name = "stopReason", type = "string", required = true, nullable = true)
+                        ))),
+                ProtoField(name = "hasMore", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "total", type = "integer", required = true, nullable = false),
+                ProtoField(name = "nextBefore", type = "string", required = true, nullable = true),
+                ProtoField(name = "anchorIndex", type = "integer", required = false, nullable = false),
+                ProtoField(name = "hasOlder", type = "boolean", required = false, nullable = false),
+                ProtoField(name = "hasNewer", type = "boolean", required = false, nullable = false)
+            )
+        ),
+        "session-entries" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "since", type = "string", required = false, nullable = false),
+                ProtoField(name = "limit", type = "string", required = false, nullable = false)
+            ),
+            response = listOf(
+                ProtoField(name = "entries", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false)),
+                ProtoField(name = "leafId", type = "string", required = true, nullable = true),
+                ProtoField(name = "nextSince", type = "string", required = true, nullable = true)
+            )
+        ),
+        "session-prompt" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "text", type = "string", required = false, nullable = false),
+                ProtoField(name = "images", type = "array", required = false, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                            ProtoField(name = "type", type = "string", required = false, nullable = false),
+                            ProtoField(name = "data", type = "string", required = true, nullable = false),
+                            ProtoField(name = "mimeType", type = "string", required = true, nullable = false)
+                        ))),
+                ProtoField(name = "streamingBehavior", type = "string", required = false, nullable = false)
+            ),
+            response = listOf(
+                ProtoField(name = "disposition", type = "string", required = true, nullable = true),
+                ProtoField(name = "claimed", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "mode", type = "string", required = false, nullable = false),
+                ProtoField(name = "owner", type = "integer", required = false, nullable = true),
+                ProtoField(name = "forwarded", type = "boolean", required = false, nullable = false)
+            )
+        ),
+        "session-abort" to EndpointFields(
+            request = emptyList(),
+            response = listOf(
+                ProtoField(name = "ok", type = "boolean", required = true, nullable = false)
+            )
+        ),
+        "session-model" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "provider", type = "string", required = true, nullable = false),
+                ProtoField(name = "modelId", type = "string", required = true, nullable = false)
+            ),
+            response = listOf(
+                ProtoField(name = "model", type = "string", required = true, nullable = false)
+            )
+        ),
+        "session-name" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "name", type = "string", required = true, nullable = false)
+            ),
+            response = listOf(
+                ProtoField(name = "name", type = "string", required = true, nullable = false)
+            )
+        ),
+        "session-compact" to EndpointFields(
+            request = emptyList(),
+            response = listOf(
+                ProtoField(name = "ok", type = "boolean", required = true, nullable = false)
             )
         )
     )
