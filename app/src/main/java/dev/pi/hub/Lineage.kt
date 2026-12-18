@@ -202,3 +202,64 @@ internal fun lineageChainOf(
     if (!deeper || folded.first().label == "…") return folded
     return listOf(BreadcrumbSegment(null, "…", false)) + folded.take(BREADCRUMB_MAX_SEGMENTS - 1)
 }
+
+/**
+ * `session_added` 帧里平铺的 `parentSessionId` 归一（dispatch-r17 B①）：JSON null / 缺省 / 空白 /
+ * 字面量 `"null"`（旧 `optString` 会把 JSON null 变成它）都不算父 ⇒ 不造伪 lineage（否则点徽标会请求
+ * `/v1/sessions/null/…` 得到 404 unknown session null）。
+ */
+internal fun sessionAddedParentId(raw: String?): String? =
+    raw?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+
+/**
+ * `session_added` 行的血缘：行里带聚合血缘就原样用；否则用平铺 `parentSessionId` 兜底成 pi 原生派生
+ * （dispatch-r17 B①：null 父必须返回 null，不能造出 `parentId="null"` 的伪血缘）。
+ */
+internal fun addedSessionLineage(existing: SessionLineage?, rawParentId: String?): SessionLineage? =
+    existing ?: sessionAddedParentId(rawParentId)?.let {
+        SessionLineage(parentId = it, relation = "fork", source = "pi")
+    }
+
+/**
+ * 当前观察的工作区（dispatch-r17 B②）：有当前会话 ⇒ 那条会话的 cwd；无当前会话（或行里没 cwd）
+ * ⇒ `activeCwd`；再空 ⇒ 主机默认目录 `hostCwd`（`prefs.cwd`）。统一走 [canonicalWorkspacePath]
+ * （`normalizeCwd` + `~` 展开），与抽屉分组同口径。
+ */
+internal fun observedWorkspaceCwd(
+    currentId: String?,
+    sessions: List<SessionItem>,
+    activeCwd: String,
+    hostCwd: String,
+    home: String? = null,
+): String {
+    val currentSessionCwd = currentId?.let { id -> sessions.firstOrNull { it.id == id }?.cwd }
+    val raw = currentSessionCwd?.takeIf { it.isNotBlank() }
+        ?: activeCwd.takeIf { it.isNotBlank() }
+        ?: hostCwd
+    return canonicalWorkspacePath(raw, home)
+}
+
+/**
+ * 「交棒已建立」提示的收口判据（dispatch-r17 B②）：只当事件会话的 cwd 与**当前观察工作区**一致时
+ * 才弹全局横幅；别的工作区的交棒只插行/更新列表，不打断当前视图。事件没带 cwd 时不提示（不猜）。
+ */
+internal fun shouldNoticeHandoff(
+    eventCwd: String?,
+    currentId: String?,
+    sessions: List<SessionItem>,
+    activeCwd: String,
+    hostCwd: String,
+    home: String? = null,
+): Boolean {
+    val event = canonicalWorkspacePath(eventCwd, home)
+    if (event.isEmpty()) return false
+    return event == observedWorkspaceCwd(currentId, sessions, activeCwd, hostCwd, home)
+}
+
+/** 交棒提示文案（键表 `session.handoffNotice`）：父标题缺了退短 id、再缺退「上一会话」。 */
+internal fun handoffNoticeText(parentTitle: String?, parentId: String?, childTitle: String): String {
+    val parent = parentTitle?.takeIf { it.isNotBlank() }
+        ?: parentId?.takeIf { it.isNotBlank() }?.let { shortSessionId(it) }
+        ?: Strings.t("session.handoffParentFallback")
+    return Strings.t("session.handoffNotice", "parent" to parent, "child" to childTitle)
+}

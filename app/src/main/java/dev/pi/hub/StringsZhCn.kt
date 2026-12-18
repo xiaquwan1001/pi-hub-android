@@ -105,6 +105,16 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "settings.pairCodePlaceholder" to "6 位配对码",
     // dispatch-r16 admin-stuck：运维终态恢复后的「刷新服务端状态」（2026-12-18 用户报更新失败卡死修复）
     "settings.admin.refreshStatus" to "刷新服务端状态",
+    // dispatch-r17 续接默认开：重启/更新重建 idle 并主动发「继续」（子代理随重启中断需重派）
+    "settings.resumeAfterRestart.caption" to "默认开启：重启/更新会把中断的会话按 idle 重建并主动发一条「继续」；子代理随重启中断，未完成的需重新派发。关闭后只在运维卡里提示。",
+    "settings.resumeAfterRestart.dialogOn" to "重载后会按开关恢复中断会话（idle 重建并主动发一条「继续」；子代理随重启中断，未完成的需重新派发）。",
+    "settings.resumeAfterRestart.dialogOff" to "当前不恢复中断会话（只在运维页提示，不主动发「继续」）。",
+    "settings.resumeAfterRestart.restoredHint" to "（已按开关恢复并发送「继续」）",
+    "settings.resumeAfterRestart.notRestoredHint" to "（未自动恢复，内容还在磁盘上）",
+
+    // ---------- session（dispatch-r17 交接提示） ----------
+    "session.handoffNotice" to "交棒已建立：{parent} → {child}",
+    "session.handoffParentFallback" to "上一会话",
 
     // ---------- time ----------
     "time.justNow" to "刚刚",

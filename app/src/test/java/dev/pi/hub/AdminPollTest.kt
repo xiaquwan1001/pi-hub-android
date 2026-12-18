@@ -101,4 +101,14 @@ class AdminPollTest {
         assertTrue(adminErrorText(HubHttpException(409, "busy")).contains("已有重启/更新"))
         assertEquals("boom", adminErrorText(java.io.IOException("boom")))
     }
+
+    /** dispatch-r17 A：续接开关默认开（协商缺省/本地默认都是 true）；显式 false 仍保留。 */
+    @Test
+    fun adminStatusResumeAfterRestartDefaultsTrue() {
+        assertTrue(AdminStatus().resumeAfterRestart)
+        assertTrue(AdminStatus(resumeAfterRestart = true).resumeAfterRestart)
+        assertFalse(AdminStatus(resumeAfterRestart = false).resumeAfterRestart)
+        // canUpdate 仍以服务端返回为准（本地默认不冒充能力）
+        assertFalse(AdminStatus().canUpdate)
+    }
 }

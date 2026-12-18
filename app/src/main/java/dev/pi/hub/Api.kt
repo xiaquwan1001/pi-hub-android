@@ -525,7 +525,8 @@ data class AdminStatus(
     val updateMethod: String? = null,
     /** 关着自更新时服务端给的主机侧命令（按实际部署方式生成，可直接复制）。 */
     val updateHint: String? = null,
-    val resumeAfterRestart: Boolean = false,
+    /** 重启/更新后恢复中断会话并主动发「继续」（dispatch-r17：服务端默认开，缺省按 true 对齐）。 */
+    val resumeAfterRestart: Boolean = true,
     val restartInProgress: Boolean = false,
     val lastRestart: RestartState? = null,
     val updateInProgress: Boolean = false,
@@ -857,7 +858,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
             updateDisabledReason = obj.optStringOrNull("updateDisabledReason"),
             updateMethod = obj.optStringOrNull("updateMethod"),
             updateHint = obj.optStringOrNull("updateHint"),
-            resumeAfterRestart = obj.optBoolean("resumeAfterRestart", false),
+            // 缺省 fallback=true：服务端新旧口径默认都开（显式 false 仍以服务端返回为准）。
+            resumeAfterRestart = obj.optBoolean("resumeAfterRestart", true),
             restartInProgress = restart?.optBoolean("inProgress", false) ?: false,
             lastRestart = restart?.optJSONObject("last")?.let(::parseRestartState),
             updateInProgress = update?.optBoolean("inProgress", false) ?: false,
@@ -869,10 +871,10 @@ class HubApi(@Volatile var cfg: HubConfig) {
 
     /**
      * `POST /v1/admin/restart`（202 → `restartId`）。[confirm] 必须是字面量 `restart`（服务端二次确认）；
-     * [resume] = 新进程要不要把 live 会话按 idle 重建（恢不恢复中断的代理）。
+     * [resume] = 新进程要不要把 live 会话按 idle 重建并主动发「继续」（dispatch-r17 起默认 true）。
      * 失败一律抛 [HubHttpException]：409 `busy`（已有 restart/update 在跑）、403（鉴权不够）。
      */
-    fun adminRestart(confirm: String = "restart", resume: Boolean = false, reason: String? = null): RestartState {
+    fun adminRestart(confirm: String = "restart", resume: Boolean = true, reason: String? = null): RestartState {
         require(confirm == "restart") { "adminRestart 需要 confirm=\"restart\"" }
         val body = JSONObject().put("confirm", confirm).put("resume", resume)
         if (!reason.isNullOrBlank()) body.put("reason", reason)
@@ -893,7 +895,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * `POST /v1/admin/update`（202 → `updateId`）。服务端未开 `PI_HUB_ALLOW_SELF_UPDATE=1` 时
      * 回 403 `self_update_disabled` + `hint`（[HubHttpException.errorCode] 可判）。
      */
-    fun adminUpdate(confirm: String = "update", restart: Boolean = true, resume: Boolean = false): UpdateState {
+    fun adminUpdate(confirm: String = "update", restart: Boolean = true, resume: Boolean = true): UpdateState {
         require(confirm == "update") { "adminUpdate 需要 confirm=\"update\"" }
         val body = JSONObject().put("confirm", confirm).put("restart", restart).put("resume", resume)
         val obj = execute(req(ProtocolPaths.path("admin-update"), "POST", body))
@@ -2243,7 +2245,7 @@ fun parseUsage(obj: JSONObject?): UsageInfo? {
     )
 }
 
-private fun JSONObject.optStringOrNull(name: String): String? =
+internal fun JSONObject.optStringOrNull(name: String): String? =
     if (isNull(name)) null else optString(name).takeIf { it.isNotEmpty() }
 
 /** 缺失/`null` 一律 null（不用 0 冒充：`turnIndex:0` 是合法值）。 */

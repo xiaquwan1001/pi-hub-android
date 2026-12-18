@@ -221,4 +221,32 @@ class StringsTest {
         Strings.setLocale(LOCALE_MODE_ZH_CN)
         assertEquals("返回", Strings.t("common.back"))
     }
+
+    /** dispatch-r17：续接默认开 + 交接提示新键（双向存在、占位符可替换、en 真翻译）。 */
+    @Test
+    fun `dispatch-r17 续接与交棒键`() {
+        val keys = listOf(
+            "settings.resumeAfterRestart.caption",
+            "settings.resumeAfterRestart.dialogOn",
+            "settings.resumeAfterRestart.dialogOff",
+            "settings.resumeAfterRestart.restoredHint",
+            "settings.resumeAfterRestart.notRestoredHint",
+            "session.handoffNotice",
+            "session.handoffParentFallback",
+        )
+        for (k in keys) {
+            assertTrue("zh-CN 缺键: $k", ZH_CN.containsKey(k))
+            assertTrue("EN 缺键: $k", EN.containsKey(k))
+            assertNotEquals("英文档未翻译: $k", ZH_CN.getValue(k), EN.getValue(k))
+        }
+        assertEquals(
+            "交棒已建立：父 → 新",
+            Strings.t("session.handoffNotice", "parent" to "父", "child" to "新"),
+        )
+        // 新语义：caption 必须说明主动发「继续」与子代理需重派
+        val zhCaption = ZH_CN.getValue("settings.resumeAfterRestart.caption")
+        assertTrue(zhCaption.contains("继续"))
+        assertTrue(zhCaption.contains("子代理"))
+        assertTrue(zhCaption.contains("重新派发"))
+    }
 }

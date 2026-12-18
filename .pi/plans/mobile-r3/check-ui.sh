@@ -214,6 +214,14 @@
 #   （走 settings.admin.refreshStatus 键）+ AdminPollTest terminalStepsCarryFailedFlag）
 #   = 129 条 PASS 行，最大编号 117（阴性控制：旧卡死形状回潮/删按钮/删用例 ⇒ 必红，实测见
 #   .pi/plans/dispatch-r16/LANE-admin-stuck.md）。
+# dispatch-r17 a-cont 的 #118（A：续接默认开：AdminStatus.resumeAfterRestart 默认/解析 fallback=true、
+#   canUpdate 仍以服务端为准；ViewModel restart/update 未知状态 fallback=true；Settings 恢复开关 caption/dialog/
+#   运维卡提示走 settings.resumeAfterRestart.* 键表（新语义：重建 idle + 主动发「继续」，子代理需重派）+
+#   AdminPollTest/StringsTest 在册）与 #119（B：session_added 的 parentSessionId 遇 JSON null 不得字面量
+#   "null"（optStringOrNull + sessionAddedParentId/addedSessionLineage），交棒提示只在事件 cwd == 当前观察
+#   工作区时写 uiNotice（shouldNoticeHandoff/observedWorkspaceCwd + handoffNoticeText 走 session.handoff*
+#   键表）+ SessionAddedTest 4 新用例）= 131 条 PASS 行，最大编号 119（阴性控制：旧 false 默认/optString
+#   字面量 "null"/无条件 handoff 提示回潮 ⇒ 反向断言 + 单测必红，实测见 .pi/plans/dispatch-r17/LANE-a-cont.md）。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -5435,6 +5443,111 @@ if [ -z "$missing" ]; then
   pass "#117 dispatch-r16 admin-stuck：服务器运维终态不卡死（PollStep.failed + applyAdminStep 终态必清 adminProgress、结果落 adminNotice/adminNoticeError 按主机隔离 + 设置页失败红色提示与「刷新服务端状态」键按钮 + AdminPollTest failed 正负样本）；反向断言禁止旧卡死形状"
 else
   fail "#117 服务器运维更新失败卡死修复缺:$missing"
+fi
+
+# ---------- #118 dispatch-r17 a-cont A：续接默认开（重启/更新恢复 + 主动发「继续」） ----------
+#   用户 2026-12-18 10:4x 口径：重启/更新可对中断会话主动发一句「继续」，让 agent 知道子代理因重启需要
+#   重新派发；客户端远程控服务端更新/重启默认开。本批安卓侧：AdminStatus.resumeAfterRestart 默认/解析
+#   fallback=true；canUpdate 仍以服务端返回为准；VM restart/update 未知状态 fallback=true；Settings 恢复
+#   开关 checked fallback=true，caption/dialog/运维卡提示改走 settings.resumeAfterRestart.* 键表（新语义＋
+#   子代理需重派）。阴性控制（脚本内反向断言）：旧 false 默认 / 旧硬编码 caption 回潮 ⇒ #118 + AdminPollTest
+#   /StringsTest 必红。
+missing=""
+SETTINGS118="$SETTINGS_KT"
+API118="$API"
+VM118="$VM"
+ADMIN_POLL_T118="$HUB_TESTS/AdminPollTest.kt"
+STRINGS_T118="$HUB_TESTS/StringsTest.kt"
+grep -qF 'val resumeAfterRestart: Boolean = true' "$API118" || missing="$missing Api.kt AdminStatus.resumeAfterRestart 默认未改 true"
+grep -qF 'resumeAfterRestart = obj.optBoolean("resumeAfterRestart", true)' "$API118" || missing="$missing Api.kt adminStatus 解析 resumeAfterRestart fallback 未改 true"
+# 反向断言：旧 false 默认形状不得回潮
+grep -qF 'val resumeAfterRestart: Boolean = false' "$API118" && missing="$missing Api.kt 仍有 resumeAfterRestart 默认 false（旧形状）"
+grep -qF 'resumeAfterRestart = obj.optBoolean("resumeAfterRestart", false)' "$API118" && missing="$missing Api.kt 解析 fallback 仍是 false（旧形状）"
+# canUpdate 仍以服务端返回为准（不得改成默认 true）
+grep -qF 'canUpdate = obj.optBoolean("canUpdate", false)' "$API118" || missing="$missing Api.kt canUpdate 不再以服务端返回为准（缺省 false）"
+grep -qF 'canUpdate = obj.optBoolean("canUpdate", true)' "$API118" && missing="$missing Api.kt canUpdate 被改成默认 true（服务端说不能更新会变假能力）"
+for fn118 in restartHubFor updateHubFor; do
+  body118=$(vm_fn_body "$fn118")
+  [ -n "$body118" ] || missing="$missing 抽不到 ViewModel.$fn118"
+  grep -qF 'adminStatus?.resumeAfterRestart ?: true' <<< "$body118" || missing="$missing $fn118 未知状态 resume fallback 未改 true"
+done
+grep -qF 'adminStatus?.resumeAfterRestart ?: false' "$VM118" && missing="$missing ViewModel 仍有 resumeAfterRestart ?: false（旧默认关形状）"
+grep -qF 'checked = status?.resumeAfterRestart ?: true' "$SETTINGS118" || missing="$missing Settings 恢复开关 checked fallback 未改 true"
+grep -qF 'status?.resumeAfterRestart ?: false' "$SETTINGS118" && missing="$missing Settings 仍有 status?.resumeAfterRestart ?: false（旧形状）"
+grep -qF 'caption = t("settings.resumeAfterRestart.caption")' "$SETTINGS118" || missing="$missing Settings 恢复开关 caption 未走 settings.resumeAfterRestart.caption 键"
+grep -qF 't("settings.resumeAfterRestart.dialogOn")' "$SETTINGS118" || missing="$missing Settings 重启确认框未走 settings.resumeAfterRestart.dialogOn 键"
+grep -qF 't("settings.resumeAfterRestart.dialogOff")' "$SETTINGS118" || missing="$missing Settings 重启确认框未走 settings.resumeAfterRestart.dialogOff 键"
+grep -qF 't("settings.resumeAfterRestart.restoredHint")' "$SETTINGS118" || missing="$missing Settings 运维卡恢复提示未走 settings.resumeAfterRestart.restoredHint 键"
+# 反向断言：旧文案（“不重发消息”与新语义相反）不得残留
+grep -qF '不重发消息、不跑工具' "$SETTINGS118" && missing="$missing Settings 仍残留旧 caption「不重发消息、不跑工具」"
+grep -qF 'idle 重建，不重发消息' "$SETTINGS118" && missing="$missing Settings 仍残留旧确认框「不重发消息」（与主动发「继续」矛盾）"
+for k118 in 'settings.resumeAfterRestart.caption' 'settings.resumeAfterRestart.dialogOn' 'settings.resumeAfterRestart.dialogOff' 'settings.resumeAfterRestart.restoredHint' 'settings.resumeAfterRestart.notRestoredHint'; do
+  grep -qF "\"$k118\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k118"
+  grep -qF "\"$k118\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 $k118"
+done
+# zh-CN caption 新语义三要素：主动发「继续」+ 子代理随重启中断 + 未完成需重新派发
+zh_cap118=$(grep -F '"settings.resumeAfterRestart.caption" to ' "$STRINGS_ZH_KT" || true)
+grep -qF '继续' <<< "$zh_cap118" || missing="$missing zh-CN caption 未说明主动发「继续」"
+grep -qF '子代理' <<< "$zh_cap118" || missing="$missing zh-CN caption 未说明子代理随重启中断"
+grep -qF '重新派发' <<< "$zh_cap118" || missing="$missing zh-CN caption 未说明未完成子代理需重新派发"
+grep -qF 'fun adminStatusResumeAfterRestartDefaultsTrue' "$ADMIN_POLL_T118" || missing="$missing AdminPollTest 缺 resumeAfterRestart 默认值用例"
+grep -qF 'assertTrue(AdminStatus().resumeAfterRestart)' "$ADMIN_POLL_T118" || missing="$missing AdminPollTest 缺默认 true 断言"
+grep -qF 'assertFalse(AdminStatus().canUpdate)' "$ADMIN_POLL_T118" || missing="$missing AdminPollTest 缺 canUpdate 不被本地冒充断言"
+grep -qF 'dispatch-r17 续接与交棒键' "$STRINGS_T118" || missing="$missing StringsTest 缺 dispatch-r17 键表用例"
+if [ -z "$missing" ]; then
+  pass "#118 dispatch-r17 A：续接默认开（AdminStatus.resumeAfterRestart 默认/解析 fallback=true、canUpdate 仍以服务端为准；VM restart/update fallback=true；Settings 恢复开关 caption/dialog/运维卡提示走 settings.resumeAfterRestart.* 键表，新语义＝重建 idle 并主动发「继续」+ 子代理需重新派发；AdminPollTest/StringsTest 在册）"
+else
+  fail "#118 续接默认开缺:$missing"
+fi
+
+# ---------- #119 dispatch-r17 a-cont B：session_added null 血缘修复 + 交棒提示按工作区收口 ----------
+#   用户 2026-12-18 10:5x 口径：新建会话顶栏显示「交棒自 null」且交棒提示跨工作区弹全局浮窗。根因：
+#   ① onSessionAdded 的 e.optString("parentSessionId") 遇 JSON null 得字面量 "null"，造伪 lineage 并触发
+#   GET /v1/sessions/null/… 404；② reason=="handoff" 无条件写 uiNotice。修法：optStringOrNull + sessionAddedParentId
+#   /addedSessionLineage 不建伪血缘；shouldNoticeHandoff 只在事件 cwd == 当前观察工作区（当前会话 cwd，
+#   无当前会话时 activeCwd / hostCwd）时提示；文案走 session.handoffNotice 键。阴性控制（脚本内反向断言）：
+#   退回 e.optString("parentSessionId") 或无条件 handoff 提示 ⇒ #119 + SessionAddedTest 必红。
+missing=""
+LINEAGE119="$REPO/app/src/main/java/dev/pi/hub/Lineage.kt"
+ADDED_KT119="$HUB_TESTS/SessionAddedTest.kt"
+ADDED119=$(awk '/private fun onSessionAdded\(e: JSONObject\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+[ -n "$ADDED119" ] || missing="$missing 抽不到 VM.onSessionAdded 函数体"
+grep -qF 'internal fun JSONObject.optStringOrNull(name: String): String?' "$API" || missing="$missing Api.kt optStringOrNull 未改为 internal（onSessionAdded 无法复用判空）"
+grep -qF 'if (isNull(name)) null else optString(name)' "$API" || missing="$missing Api.kt optStringOrNull 没用 isNull 判 JSON null"
+if [ -n "$ADDED119" ]; then
+  grep -qF 'e.optStringOrNull("parentSessionId")' <<< "$ADDED119" || missing="$missing onSessionAdded 未用 optStringOrNull 读 parentSessionId"
+  grep -qF 'sessionAddedParentId(' <<< "$ADDED119" || missing="$missing onSessionAdded 未走 sessionAddedParentId 归一"
+  grep -qF 'addedSessionLineage(' <<< "$ADDED119" || missing="$missing onSessionAdded 未走 addedSessionLineage 建血缘"
+  grep -qF 'shouldNoticeHandoff(' <<< "$ADDED119" || missing="$missing onSessionAdded 交棒提示未按 shouldNoticeHandoff 收口"
+  grep -qF 'handoffNoticeText(' <<< "$ADDED119" || missing="$missing onSessionAdded 提示文案未走 handoffNoticeText"
+  # 反向断言：旧 bug 形状（optString 遇 null 变字面量 / 无条件 handoff 提示 / 硬编码中文）不得回潮
+  grep -qF 'e.optString("parentSessionId")' "$VM" && missing="$missing ViewModel 仍有 e.optString(\"parentSessionId\")（JSON null 会变字面量 \"null\"）"
+  grep -qF 'if (reason == "handoff") {' <<< "$ADDED119" && missing="$missing onSessionAdded 仍有无条件 if (reason == \"handoff\") 提示（跨工作区弹全局浮窗）"
+  grep -qF 'if (reason == "handoff" && shouldNoticeHandoff(' <<< "$ADDED119" || missing="$missing onSessionAdded 的 handoff 分支未同时判 shouldNoticeHandoff"
+fi
+grep -qF '"交棒已建立：' "$VM" && missing="$missing ViewModel 仍硬编码「交棒已建立：」（应走 session.handoffNotice 键）"
+for fn119 in 'internal fun sessionAddedParentId(' 'internal fun addedSessionLineage(' 'internal fun observedWorkspaceCwd(' 'internal fun shouldNoticeHandoff(' 'internal fun handoffNoticeText('; do
+  grep -qF "$fn119" "$LINEAGE119" || missing="$missing Lineage.kt 缺纯函数 $fn119"
+done
+grep -qF '"session.handoffNotice" to "交棒已建立：{parent} → {child}"' "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键/值 session.handoffNotice"
+grep -qF '"session.handoffNotice" to ' "$STRINGS_EN_KT" || missing="$missing EN 缺键 session.handoffNotice"
+grep -qF '"session.handoffParentFallback" to "上一会话"' "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 session.handoffParentFallback"
+grep -qF '"session.handoffParentFallback" to ' "$STRINGS_EN_KT" || missing="$missing EN 缺键 session.handoffParentFallback"
+if [ -f "$ADDED_KT119" ]; then
+  n_added119=$(grep -c '@Test' "$ADDED_KT119")
+  [ "${n_added119:-0}" -ge 8 ] || missing="$missing SessionAddedTest @Test=$n_added119<8"
+  for t119 in 'null parentSessionId 不建血缘' '同工作区 handoff 提示文案' '异工作区 handoff 不写 uiNotice' '无当前会话时按 activeCwd 判定'; do
+    grep -qF "$t119" "$ADDED_KT119" || missing="$missing SessionAddedTest 缺「$t119」用例"
+  done
+  grep -qF 'assertNull(sessionAddedParentId("null"))' "$ADDED_KT119" || missing="$missing SessionAddedTest 缺字面量 \"null\" 阴控断言"
+  grep -qF 'assertFalse(' "$ADDED_KT119" || missing="$missing SessionAddedTest 缺异工作区不提示阴控断言"
+else
+  missing="$missing 缺单测 SessionAddedTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#119 dispatch-r17 B：session_added null 血缘修复 + 交棒提示按工作区收口（optStringOrNull/sessionAddedParentId/addedSessionLineage 不造 parentId=\"null\" 伪血缘；shouldNoticeHandoff 只在事件 cwd == 当前观察工作区（当前会话 cwd / 无会话时 activeCwd→hostCwd，canonicalWorkspacePath 口径）时写 uiNotice；文案走 session.handoffNotice 键；SessionAddedTest 4 新用例 + 反向断言禁止旧 optString/无条件提示）"
+else
+  fail "#119 null 血缘/跨工作区交棒收口缺:$missing"
 fi
 
 rm -f "$UI_ALL"

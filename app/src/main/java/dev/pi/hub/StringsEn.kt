@@ -105,6 +105,16 @@ internal val EN: Map<String, String> = mapOf(
     "settings.pairCodePlaceholder" to "6-digit pair code",
     // dispatch-r16 admin-stuck：运维终态恢复后的「刷新服务端状态」（与 zh-CN 同键）
     "settings.admin.refreshStatus" to "Refresh server status",
+    // dispatch-r17 resume-after-restart on by default (sends Continue; subagents must be re-dispatched)
+    "settings.resumeAfterRestart.caption" to "On by default: restart/update rebuilds interrupted sessions as idle and sends a Continue message; subagents are interrupted by the restart, so unfinished ones must be re-dispatched. When off, it only shows a hint on the admin card.",
+    "settings.resumeAfterRestart.dialogOn" to "After reload, interrupted sessions are restored per this switch (rebuilt as idle with a Continue message; subagents interrupted by the restart must be re-dispatched if unfinished).",
+    "settings.resumeAfterRestart.dialogOff" to "Interrupted sessions are not restored (only a hint on the admin page; no Continue message).",
+    "settings.resumeAfterRestart.restoredHint" to "(restored per switch with a Continue message)",
+    "settings.resumeAfterRestart.notRestoredHint" to "(not auto-restored; content is still on disk)",
+
+    // ---------- session (dispatch-r17 handoff notice) ----------
+    "session.handoffNotice" to "Handoff created: {parent} → {child}",
+    "session.handoffParentFallback" to "Previous session",
 
     // ---------- time ----------
     "time.justNow" to "Just now",

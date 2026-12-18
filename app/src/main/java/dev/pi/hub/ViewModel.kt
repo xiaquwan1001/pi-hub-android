@@ -2175,9 +2175,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (hostId == _state.value.activeHostId && !prefs.hasConfig()) return
         if (_state.value.adminProgress != null && _state.value.adminForHost == hostId) return
         val resume = if (_state.value.adminForHost == hostId) {
-            _state.value.adminStatus?.resumeAfterRestart ?: false
+            _state.value.adminStatus?.resumeAfterRestart ?: true
         } else {
-            false
+            true
         }
         // 目标主机的 API 一次建好（非激活主机：HubApi(configFor(id))，绝不借全局 api）
         val target = apiFor(hostId)
@@ -2226,9 +2226,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (hostId == _state.value.activeHostId && !prefs.hasConfig()) return
         if (_state.value.adminProgress != null && _state.value.adminForHost == hostId) return
         val resume = if (_state.value.adminForHost == hostId) {
-            _state.value.adminStatus?.resumeAfterRestart ?: false
+            _state.value.adminStatus?.resumeAfterRestart ?: true
         } else {
-            false
+            true
         }
         val target = apiFor(hostId)
         viewModelScope.launch {
@@ -2268,8 +2268,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * **这一台**的「重载后恢复中断会话」开关（§2.4）：默认关（保守：不自动 spawn 任何会话）。
-     * 回调写状态前同样比对 [UiState.adminForHost]。
+     * **这一台**的「重启/更新后恢复中断会话」开关（§2.4）：dispatch-r17 起默认开（恢复 idle 并主动发
+     * 一条「继续」；显式关闭仍只提示不恢复）。回调写状态前同样比对 [UiState.adminForHost]。
      */
     fun setResumeAfterRestartFor(hostId: String, enabled: Boolean) {
         if (prefs.hosts.none { it.id == hostId }) return
@@ -5474,16 +5474,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * SSE `session_added`（PLAN r6-compat §3.2）：新会话（create/fork/handoff）出现时其它客户端也能
      * 当场看到。只动**列表**：插入/置顶新行 + 30 s `new` 徐标；**不切会话、不碰 messages 与滚动**。
-     * `reason:"handoff"` 额外给一条「交棒已建立：父 → 新」提示。
+     * `reason:"handoff"` 只在事件会话的 cwd 与当前观察工作区一致时给一条「交棒已建立：父 → 新」提示
+     * （dispatch-r17 B②：跨工作区不弹全局横幅）。
      */
     private fun onSessionAdded(e: JSONObject) {
         val row = e.optJSONObject("session") ?: return
         val item = sessionRowOf(row)
         if (item.id.isBlank()) return
         // 行里没带聚合血缘时（旧服务端/精简行）用平铺的 parentSessionId 兜底：会话头写的就是 pi 原生派生。
-        val parentId = item.lineage?.parentId ?: e.optString("parentSessionId").takeIf { it.isNotBlank() }
-        val lineage = item.lineage
-            ?: parentId?.let { SessionLineage(parentId = it, relation = "fork", source = "pi") }
+        // dispatch-r17 B①：JSON null 不得被 optString 变成字面量 "null"（造伪血缘 / 404 unknown session null）。
+        val parentId = item.lineage?.parentId ?: sessionAddedParentId(e.optStringOrNull("parentSessionId"))
+        val lineage = addedSessionLineage(item.lineage, parentId)
         val fresh = item.copy(lineage = lineage)
         val reason = e.optString("reason")
         val now = System.currentTimeMillis()
@@ -5495,20 +5496,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 nowMs = now,
                 maxRecent = RECENTLY_ADDED_MAX,
             )
+            val notice = if (reason == "handoff" && shouldNoticeHandoff(
+                    eventCwd = fresh.cwd,
+                    currentId = st.currentId,
+                    sessions = st.sessions,
+                    activeCwd = st.activeCwd,
+                    hostCwd = st.cwd,
+                    home = st.home,
+                )
+            ) {
+                handoffNoticeText(
+                    parentTitle = st.sessions.firstOrNull { it.id == lineage?.parentId }?.title,
+                    parentId = lineage?.parentId,
+                    childTitle = fresh.title,
+                )
+            } else {
+                st.uiNotice
+            }
             st.copy(
                 sessions = next,
                 // 新行要真能出现在组首：顺序表也得插进去，否则 `orderIndex` 里没它会掉到组尾。
                 sessionOrder = insertNewSessions(st.sessionOrder, orderEntries(next)),
                 sessionsTotal = if (next.size == st.sessions.size) st.sessionsTotal else st.sessionsTotal + 1,
                 recentlyAdded = recent,
-                uiNotice = if (reason == "handoff") {
-                    val parent = st.sessions.firstOrNull { it.id == lineage?.parentId }?.title
-                        ?: lineage?.parentId?.takeIf { it.isNotBlank() }?.let { shortSessionId(it) }
-                        ?: "上一会话"
-                    "交棒已建立：$parent → ${fresh.title}"
-                } else {
-                    st.uiNotice
-                },
+                uiNotice = notice,
             )
         }
     }

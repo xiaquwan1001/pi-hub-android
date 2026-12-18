@@ -1130,12 +1130,12 @@ private fun HostSettingsPage(
                 )
             }
             Spacer(Modifier.height(SettingsDimens.GapSection))
-            // 恢复开关默认关（§2.4 保守语义：不自动 spawn、不重放任何消息）。
+            // 恢复开关默认开（dispatch-r17 用户口径：重启/更新主动发一句「继续」，子代理随重启中断需重派）。
             ToggleRow(
                 title = "重载后恢复中断会话",
-                checked = status?.resumeAfterRestart ?: false,
+                checked = status?.resumeAfterRestart ?: true,
                 onCheckedChange = { vm.setResumeAfterRestartFor(hostId, it) },
-                caption = "打开后重启会把中断的会话按 idle 重建（不重发消息、不跑工具）；关闭时只在上面提示。",
+                caption = t("settings.resumeAfterRestart.caption"),
                 enabled = status != null,
             )
             Spacer(Modifier.height(SettingsDimens.GapSection))
@@ -1841,7 +1841,8 @@ private fun AdminStatusCard(status: AdminStatus, listen: ListenState?) {
         if (status.interrupted.isNotEmpty()) {
             HintText(
                 "上次重启中断了 ${status.interrupted.size} 个会话" +
-                    if (status.resumeAfterRestart) "（已按开关尝试恢复）" else "（未自动恢复，内容还在磁盘上）",
+                    if (status.resumeAfterRestart) t("settings.resumeAfterRestart.restoredHint")
+                    else t("settings.resumeAfterRestart.notRestoredHint"),
                 tone = HintTone.Warn,
             )
             status.interrupted.take(5).forEach { s ->
@@ -1899,8 +1900,8 @@ private fun RestartConfirmDialog(status: AdminStatus, onDismiss: () -> Unit, onC
                     }
                 }
                 HintText(
-                    if (status.resumeAfterRestart) "重载后会按开关尝试恢复（idle 重建，不重发消息）。"
-                    else "当前不恢复中断会话（只在运维页提示）。",
+                    if (status.resumeAfterRestart) t("settings.resumeAfterRestart.dialogOn")
+                    else t("settings.resumeAfterRestart.dialogOff"),
                 )
             }
         },
