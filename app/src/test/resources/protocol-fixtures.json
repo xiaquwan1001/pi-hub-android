@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "df6ff24855c4e43ca88b0c48189b886418c27991c1a80a978649090336cbb6ab",
+  "sha256": "e48cb48a058351112fffb05b8caa9399ddb57b6e84362f3d4f56a5c97e23edaa",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -1120,6 +1120,14 @@
       "body": {
         "error": "设置体不合法",
         "code": "invalid_settings"
+      }
+    },
+    {
+      "path": "errors/invalid_since.json",
+      "http": 400,
+      "body": {
+        "error": "since must be a valid ISO date-time",
+        "code": "invalid_since"
       }
     },
     {

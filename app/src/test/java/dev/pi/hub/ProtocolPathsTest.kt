@@ -92,8 +92,8 @@ class ProtocolPathsTest {
 
     @Test
     fun `ENDPOINT_PATHS 覆盖契约全部端点 id 且模板可拼装`() {
-        // 契约 endpoints[].id 全量（79 条，按契约顺序；契约增删端点时生成物与这里同步更新；
-        // dispatch-r13 新增 global-events；78→79）。
+        // 契约 endpoints[].id 全量（80 条，按契约顺序；契约增删端点时生成物与这里同步更新；
+        // dispatch-r13 新增 global-events；78→79；automation-boundaries-r1 新增 usage；79→80）。
         val contractIds = listOf(
             "health",
             "web-login",
@@ -124,6 +124,7 @@ class ProtocolPathsTest {
             "sessions-create",
             "workspaces",
             "workspaces-inactive",
+            "usage",
             "session-inactive",
             "subagents",
             "subagent-steer",

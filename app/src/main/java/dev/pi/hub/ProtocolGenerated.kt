@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 df6ff24855c4e43ca88b0c48189b886418c27991c1a80a978649090336cbb6ab）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 e48cb48a058351112fffb05b8caa9399ddb57b6e84362f3d4f56a5c97e23edaa）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -83,7 +83,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（120 条）。 */
+    /** 契约 errors[].code（121 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -135,6 +135,7 @@ object ProtocolGenerated {
         "invalid_session_ttl",
         "invalid_setting",
         "invalid_settings",
+        "invalid_since",
         "invalid_streaming_behavior",
         "invalid_text",
         "invalid_token",
@@ -207,7 +208,7 @@ object ProtocolGenerated {
         "models_unavailable"
     )
 
-    /** 契约 endpoints[].id → path 模板（79 条，按契约顺序；`:name` 占位符）。 */
+    /** 契约 endpoints[].id → path 模板（80 条，按契约顺序；`:name` 占位符）。 */
     val ENDPOINT_PATHS: Map<String, String> = mapOf(
         "health" to "/v1/health",
         "web-login" to "/v1/web/login",
@@ -238,6 +239,7 @@ object ProtocolGenerated {
         "sessions-create" to "/v1/sessions",
         "workspaces" to "/v1/workspaces",
         "workspaces-inactive" to "/v1/workspaces/inactive",
+        "usage" to "/v1/usage",
         "session-inactive" to "/v1/sessions/:id/inactive",
         "subagents" to "/v1/subagents",
         "subagent-steer" to "/v1/subagents/:runId/steer",
