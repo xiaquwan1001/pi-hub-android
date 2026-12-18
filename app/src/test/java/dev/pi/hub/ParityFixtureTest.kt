@@ -16,7 +16,9 @@ import org.junit.Test
  *   `workspace-sort` → [orderWorkspacePaths]、`group-indicator` → [workspaceGroupIndicator]、
  *   `dequeue-plan` → [dequeuePlan]、`attachment-tap` → [attachmentTapAction]；
  *   `jump-direction` 是 web 独有（安卓方向判定内联在 `Ui.kt`，见真源 `sides:["web"]`）⇒ 本端显式 skip；
- *   `selection` / `menu-placement` 的条目按 `sides` 分侧（各自只有本端纯函数能对同一输入求值）。
+ *   `selection` / `menu-placement` 的条目按 `sides` 分侧（各自只有本端纯函数能对同一输入求值）；
+ *   `selection` 跨端条目的共同交集是「全选当前组」：输入 `rows` 全部属当前组，安卓侧只把 `rows` 的 id
+ *   按形状喂给 [selectAllTargets]（cwd 过滤/空 id/去重差异仍由单端夹具覆盖）。
  * - 计数行：`PARITY-ANDROID cases=<本端适用数> pass=<通过> fail=<失败> skip=<单端他家数>`；
  *   parity-check 读这行与 web runner 对账。
  * - 禁 `org.json`（JVM 单测里 android.jar 的 org.json 是桩，调方法即抛）：照
@@ -285,7 +287,7 @@ class ParityFixtureTest {
             AttachmentTapAction.OPEN_LOCAL -> "open-local"
             AttachmentTapAction.EXPIRED -> "expired"
         }
-        // B-6：单端夹具，按 input.op 分派到 Selection.kt 的四个纯函数。
+        // B-6：按 input.op 分派到 Selection.kt 的纯函数（跨端共同交集只剩 select-all-targets；其余单端）。
         "selection" -> when (input.str("op")) {
             "toolbar-visible" -> selectionToolbarVisible(
                 sessionSelection = input.bool("sessionSelection"),
@@ -295,7 +297,11 @@ class ParityFixtureTest {
                 SessionRowTap.TOGGLE -> "toggle"
                 SessionRowTap.OPEN -> "open"
             }
-            "select-all-targets" -> selectAllTargets(input.strList("groupIds")).toList()
+            "select-all-targets" -> {
+                val groupIds = if (input.containsKey("groupIds")) input.strList("groupIds") else
+                    (input["rows"] as? List<*> ?: emptyList<Any?>()).map { it.asObj().str("id") }
+                selectAllTargets(groupIds).toList()
+            }
             "toggled-selection" -> toggledSelection(input.str("id"), input.strList("selected").toSet()).toList()
             else -> throw IllegalArgumentException("安卓 selection 无 op ${input["op"]}")
         }

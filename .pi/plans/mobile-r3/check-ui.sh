@@ -4700,11 +4700,16 @@ fi
 #   阴性控制（实测见 .pi/plans/dispatch-r12/LANE-A3.md）：a) workspaceHeaderIndicator 把 active 判成 UNREAD（绿点表示活跃）⇒ 本判据红；
 #   b) SessionRow 槽位改回有符号才画（无固定占位）⇒ 槽位无条件断言红；c) sessionLivenessBadge 去掉 active 压制（待唤醒可显示在 active 上）⇒ #107 + 单测红。
 missing=""
-for fn107 in 'internal enum class WorkspaceHeaderIndicator' 'internal fun workspaceHeaderIndicator(' 'internal fun workspaceGroupIndicator('; do
-  grep -qF "$fn107" "$UI_MAIN" || missing="$missing Ui 缺 $fn107"
+# PLAN-IMPL4 EXTRACT（A14）：WorkspaceHeaderIndicator 枚举与 workspaceHeaderIndicator 已抽到纯 Kotlin 文件
+# `WorkspaceHeader.kt`（A6/A5 纯逻辑层）；workspaceGroupIndicator 仍在 Ui.kt。
+WH_FILE107="$REPO/app/src/main/java/dev/pi/hub/WorkspaceHeader.kt"
+[ -f "$WH_FILE107" ] || missing="$missing 缺 WorkspaceHeader.kt（组头指示器纯函数）"
+for fn107 in 'internal enum class WorkspaceHeaderIndicator' 'internal fun workspaceHeaderIndicator('; do
+  grep -qF "$fn107" "$WH_FILE107" || missing="$missing WorkspaceHeader.kt 缺 $fn107"
 done
+grep -qF 'internal fun workspaceGroupIndicator(' "$UI_MAIN" || missing="$missing Ui 缺 internal fun workspaceGroupIndicator("
 grep -qF 'internal const val SESSION_STATUS_SLOT_DP = 16' "$UI_MAIN" || missing="$missing Ui 缺 SESSION_STATUS_SLOT_DP = 16 常量"
-WHI107=$(awk '/internal fun workspaceHeaderIndicator\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+WHI107=$(awk '/internal fun workspaceHeaderIndicator\(/{b=1} b{print} b && /^}$/{exit}' "$WH_FILE107")
 if [ -z "$WHI107" ]; then missing="$missing 抽不到 workspaceHeaderIndicator"; else
   ACT_LN107=$(grep -nF 'hasActive -> WorkspaceHeaderIndicator.SPINNER' <<< "$WHI107" | head -1 | cut -d: -f1)
   UNR_LN107=$(grep -nF 'hasUnread -> WorkspaceHeaderIndicator.UNREAD' <<< "$WHI107" | head -1 | cut -d: -f1)
@@ -4806,14 +4811,20 @@ fi
 ATT108="$REPO/app/src/main/java/dev/pi/hub/Attachments.kt"
 ATT_T108="$HUB_TESTS/AttachmentInteractionTest.kt"
 missing=""
+# PLAN-IMPL4 EXTRACT（A14）：AttachmentTapAction 枚举与 attachmentTapAction/pendingAttachmentTap/
+# messageAttachmentTap 已抽到纯 Kotlin 文件 `AttachmentIntent.kt`；Attachments.kt 只留 Compose 卡片等。
+ATT_INTENT108="$REPO/app/src/main/java/dev/pi/hub/AttachmentIntent.kt"
+[ -f "$ATT_INTENT108" ] || missing="$missing 缺 AttachmentIntent.kt（附件点击去向纯函数）"
 for needle108 in 'internal enum class AttachmentTapAction' 'internal fun attachmentTapAction(' \
-                  'internal fun pendingAttachmentTap(' 'internal fun messageAttachmentTap(' \
-                  'fun AttachmentCard(' 'val hubPath: String? = null' \
+                  'internal fun pendingAttachmentTap(' 'internal fun messageAttachmentTap('; do
+  grep -qF "$needle108" "$ATT_INTENT108" || missing="$missing AttachmentIntent.kt 缺 $needle108"
+done
+for needle108 in 'fun AttachmentCard(' 'val hubPath: String? = null' \
                   'internal fun restoredPendingAttachments(' 'internal fun mergePendingAttachments(' \
                   'internal fun attachPendingHubPaths('; do
   grep -qF "$needle108" "$ATT108" || missing="$missing Attachments.kt 缺 $needle108"
 done
-TAP108=$(awk '/internal fun attachmentTapAction\(/{b=1} b{print} b && /^}$/{exit}' "$ATT108")
+TAP108=$(awk '/internal fun attachmentTapAction\(/{b=1} b{print} b && /^}$/{exit}' "$ATT_INTENT108")
 for branch108 in 'isImage && !uri.isNullOrBlank() -> AttachmentTapAction.PREVIEW_IMAGE' \
                   '!hubPath.isNullOrBlank() -> AttachmentTapAction.DOWNLOAD_SHEET' \
                   '!uri.isNullOrBlank() -> AttachmentTapAction.OPEN_LOCAL' \

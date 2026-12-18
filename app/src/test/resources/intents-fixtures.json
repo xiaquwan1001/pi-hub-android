@@ -1118,6 +1118,72 @@
       "expected": false
     },
     {
+      "id": "selection-select-all-same-group-order",
+      "domain": "selection",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "select-all-targets",
+        "rows": [
+          {
+            "id": "s1",
+            "cwd": "/w/a"
+          },
+          {
+            "id": "s2",
+            "cwd": "/w/a"
+          },
+          {
+            "id": "s3",
+            "cwd": "/w/a/"
+          }
+        ],
+        "cwd": "/w/a"
+      },
+      "expected": [
+        "s1",
+        "s2",
+        "s3"
+      ]
+    },
+    {
+      "id": "selection-select-all-single-row",
+      "domain": "selection",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "select-all-targets",
+        "rows": [
+          {
+            "id": "only",
+            "cwd": "/w/a"
+          }
+        ],
+        "cwd": "/w/a"
+      },
+      "expected": [
+        "only"
+      ]
+    },
+    {
+      "id": "selection-select-all-empty-group",
+      "domain": "selection",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "select-all-targets",
+        "rows": [],
+        "cwd": "/w/a"
+      },
+      "expected": []
+    },
+    {
       "id": "selection-web-ids-in-group-normalized-cwd",
       "domain": "selection",
       "sides": [
