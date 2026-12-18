@@ -5,6 +5,28 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.50.0 — 2026-12-18（versionCode 78）
+
+**dispatch-r17：重启/更新续接默认开 + parentSessionId null 伪血缘修复 + 交棒提示按观察工作区收口（协议包 1.9.1）**
+
+> 计划与复核：套件根 `.pi/plans/dispatch-r17/`（a-cont 实现，独立复核 PASS-WITH-NOTES：0 P0 / 0 P1 / 2 P2）；
+> 本仓 lane 报告 `.pi/plans/dispatch-r17/LANE-release.md`。本版消费协议包 `pi-hub-protocol@1.9.1`。
+
+- **续接/自更新默认开（用户 2026-12-18 口径 A）**：`Api.kt` 的 `AdminStatus.resumeAfterRestart` 默认值与解析 fallback 改 `true`；
+  `adminRestart`/`adminUpdate` 的 `resume` 默认改 `true`；`ViewModel` 的 `restartHubFor`/`updateHubFor` 未知状态 fallback `true`（显式 `resumeAfterRestart=false` 仍压过默认，端到端生效）；
+  `Settings.kt` 恢复开关 `checked = status?.resumeAfterRestart ?: true`，说明文案改走 `settings.resumeAfterRestart.*` 键表（新语义：重启/更新重建 idle 会话并主动发「继续」，子代理随重启中断、未完成需重新派发；关闭只提示）；
+  zh/en 新增 5 个恢复开关键（未抬硬编码基线）。
+- **新建会话的 null 伪血缘修复（用户口径 B①）**：`ViewModel.onSessionAdded` 改用 `optStringOrNull("parentSessionId")` + `Lineage.sessionAddedParentId` 归一（null/缺省/空白/字面量 `"null"` → null），
+  不再把 JSON null 变字面量 `"null"`；新建会话不再出现「从 null 交接」伪徽标/伪面包屑，也不再触发 `/v1/sessions/null/*` 404。
+- **交棒提示按当前观察工作区收口（用户口径 B②）**：`Lineage.shouldNoticeHandoff`（当前会话 cwd → `activeCwd` → `hostCwd`，统一 `canonicalWorkspacePath`）
+  只在事件会话 cwd 与当前观察工作区相等时写 `uiNotice`（文案走 `session.handoffNotice`/`session.handoffParentFallback` 键）；
+  跨工作区交棒只静默插行/更新列表，不弹全局横幅；无事件 cwd 一律不弹。
+- **协议生成物/锁（s-cont）**：`ProtocolGenerated.kt` / `protocol-fixtures.json` / `protocol.lock.json` 随 `pi-hub-protocol@1.9.1` 端点摘要同步
+  （`packageVersion` 1.9.0 → 1.9.1，`contractSha256` `df6ff24855c4…`）。
+- **门/测试**：`check-ui.sh` 新增 `#118`（A 续接默认/文案）与 `#119`（B null 血缘/交棒收口，含反向断言），PASS #118/#119、fails=0 skips=0；
+  `scripts/check-i18n.mjs --android` PASS（zh 215 / en 215，硬编码 923 ≤ 基准）；
+  `:app:testDebugUnitTest` 绿（`SessionAddedTest` 8、`AdminPollTest` 12、`StringsTest` 14，0 失败）。
+
 ## v0.49.0 — 2026-12-18（versionCode 77）
 
 **dispatch-r15 + dispatch-r16：i18n 首期 + 子代理只读视图对齐 + 上限口径不限 + 服务器运维终态不卡死（协议包 1.9.0）**
