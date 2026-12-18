@@ -5,6 +5,16 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.54.0 — 2026-12-18（versionCode 83）
+
+**平台可移植性门 + 纯函数抽离（A14 存量清零）+ 协议自足默认转绿**
+
+- **A14 存量清零**：`Attachments.kt` 的 `attachmentTapAction`/`pendingAttachmentTap`/`messageAttachmentTap` 抽到 `AttachmentIntent.kt`，`Ui.kt#workspaceHeaderIndicator` 抽到 `WorkspaceHeader.kt`（纯 Kotlin，无平台 import；调用点与单测同步）。
+- **多选/菜单纯函数与语义修复**：新增 `Selection.kt`（全选/工具条显隐/行点击/切换 + `sessionSelectionAfterToggle`）与 `MenuPlacement.kt`（触点菜单定位）；取消最后一项自动退出多选态；`Ui.kt`/`ViewModel.kt` 改调用。
+- **平台层棘轮 + 平台 API 白名单**：新增 `scripts/platform-layer-check.mjs` + `platform-whitelist.txt`（20 文件带理由；P1 导入棘轮 + P2 纯逻辑占比 ≥19.2%）；协议自足 `protocol-check.mjs` 默认候选补兄弟仓 `../pi-hub-protocol`，本地 `--fast` 由 77 转 0（`--selftest` 11 组）。
+- **跨端行为夹具**：新增 `ParityFixtureTest.kt` 读 `intents-fixtures.json`（78 条夹具，跨端 51 条）；`check-subagent-panel.sh` 断言与 i18n/R5 真源同步；`check-ui.sh` 临时文件改 `mktemp` 防并发互踩。
+- 回归：`check-ui.sh` rc=0、`gate.sh --fast` rc=0、全量单测 1024/0、`check-i18n --android --strict-zero` CJK=0。
+
 ## v0.53.0 — 2026-12-18（versionCode 82）
 
 **i18n 全量清零（硬编码 CJK 923 → 0）+ locale 格式化；协议锁同步 `pi-hub-protocol@1.11.0`**
