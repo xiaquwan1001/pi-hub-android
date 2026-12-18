@@ -1013,6 +1013,7 @@ internal val EN: Map<String, String> = mapOf(
     "ui.newChatInWorkspace" to "New chat in this workspace",
     "ui.workspaceOptions" to "Workspace options ({n} sessions)",
     "ui.pinned" to "Pinned",
+    "ui.sessionMenu" to "Session actions",
     "ui.sessionCount" to "{n} sessions",
     "ui.lastUsedSuffix" to " · last used ",
     "ui.runningSuffixShort" to " · running",

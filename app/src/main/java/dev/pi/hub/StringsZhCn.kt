@@ -1013,6 +1013,7 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "ui.newChatInWorkspace" to "在此工作区新对话",
     "ui.workspaceOptions" to "工作区选项（共 {n} 个会话）",
     "ui.pinned" to "已固定",
+    "ui.sessionMenu" to "会话操作",
     "ui.sessionCount" to "{n} 个会话",
     "ui.lastUsedSuffix" to " · 最后使用 ",
     "ui.runningSuffixShort" to " · 运行中",

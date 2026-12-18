@@ -78,6 +78,7 @@ import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.PlayCircleOutline
@@ -165,6 +166,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -1094,6 +1096,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         statusText = topBarStatusText(st.statusText, st.streaming),
                         autoRead = st.autoRead,
                         onToggleAutoRead = { vm.toggleAutoRead() },
+                        onSessionMenu = { anchor -> st.currentId?.takeIf { it.isNotBlank() }?.let { id -> sheetTarget = ActionSheetTarget.SessionContentTarget(id, anchor) } },
                         onMenu = { scope.launch { drawerState.open() } },
                         onNew = { vm.newChat(null) },
                     )
@@ -1332,22 +1335,19 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             // F6：菜单不再重复标题/仓库地址（行本身已经写了），只留动作。
             title = null,
             subtitle = null,
-            // 顺序（PLAN ui-r10 F6）：重命名 / 复制为新分支 / 导出 / 分享 / 删除 / 压缩 / 多选。
+            // 顺序（web-pin-menu-r1 U2，与 web #session-menu 对齐）：列表级操作只留
+            // 重命名 / 删除 / 回收槽位（标记不活跃） / 多选（选择会话） / 固定会话。
+            // 内容级操作（复制为新分支 / 导出分享 / 压缩上下文 / 压缩前历史）移到会话内菜单
+            // （ActionSheetTarget.SessionContentTarget / ChatTopBar 的会话菜单键）。
             actions = listOf(
                 SheetAction(t("ui.rename")) { renameTarget = target.item },
-                SheetAction(t("ui.forkAsBranch")) { vm.forkSession(target.item.id) },
-                SheetAction(t("ui.exportHtml")) { vm.exportSession(target.item.id, share = false) },
-                SheetAction(t("ui.share")) { vm.shareSession(target.item.id) },
                 SheetAction(t("common.delete")) { deleteTarget = target.item },
-                SheetAction(t("ui.compactContext")) { vm.compactSession(target.item.id) },
                 // dispatch-r12 U1：会话级不活跃标记（回收槽位 = 停进程不删文件；取消标记 = 复活）。
                 if (target.item.inactive) {
                     SheetAction(t("ui.unmarkInactive")) { vm.setSessionInactive(target.item.id, false) }
                 } else {
                     SheetAction(t("ui.reclaimInactive")) { vm.setSessionInactive(target.item.id, true) }
                 },
-                // dispatch-r8 A2：`/history` 只给当前分支；压缩前历史与被放弃分支在这条只读视图里。
-                SheetAction(t("ui.preCompactHistory")) { vm.openSessionEntries(target.item.id) },
                 SheetAction(t("ui.multiSelectSessions")) {
                     vm.startSessionSelection(target.item.id)
                 },
@@ -1359,6 +1359,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             ),
             onDismiss = { sheetTarget = null },
         )
+        is ActionSheetTarget.SessionContentTarget -> SessionContentSheet(vm, target.id, target.anchor) { sheetTarget = null }
         is ActionSheetTarget.WorkspaceTarget -> ActionSheet(
             anchor = target.anchor,
             title = target.item.name,
@@ -1531,10 +1532,13 @@ private fun ChatTopBar(
     statusText: String? = null,
     autoRead: Boolean,
     onToggleAutoRead: () -> Unit,
+    /** 会话内菜单（web-pin-menu-r1 U2）：内容级操作（分叉/导出分享/压缩/压缩前历史）锚在触点处弹出。 */
+    onSessionMenu: (IntOffset) -> Unit,
     onMenu: () -> Unit,
     onNew: () -> Unit,
 ) {
     val c = LocalPiColors.current
+    val sessionMenuPress = remember { PressPointTracker() }
     // PLAN ui-r11 E3：只留 菜单 / 标题 / 自动朗读 / 新对话一行。原来的副行（cwd · model · status + 连接状态点 +
     // 状态 spinner）整行删除：它是常驻固定栏，把首屏消息区挤掉一行多的高度；
     // mobile-r12 F2：全局自动朗读开关回到顶栏（新建对话左边），不再只能从抽屉 ⋯ 菜单进——
@@ -1622,6 +1626,16 @@ private fun ChatTopBar(
                     }
                 }
             }
+            // 会话内菜单（web-pin-menu-r1 U2）：内容级操作入口（A1-a 锚定触点 ActionSheet；MoreHoriz，不沿用旧顶栏固定下拉入口）。
+            // 用 Box + clickable{} 承载（A12 入口基线棘轮只减不增，不新增声明式事件入口锚点）。
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .trackPressPoint(sessionMenuPress)
+                    .clickable(role = Role.Button) { onSessionMenu(sessionMenuPress.lastPress) },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Outlined.MoreHoriz, contentDescription = t("ui.sessionMenu"), tint = c.onBackground) }
             // 这里**没有**子代理徽标：它是插件能力，入口在「＋」面板的「子代理」行
             // （subagent-panel-entry-r1：用户 2026-12-13 17:58 截图——顶栏徽标把标题和
             // 「思考中…」状态挤掉了；详情顶栏只留 菜单/标题/自动朗读/新对话）。
@@ -7034,6 +7048,8 @@ private fun PathField(
 private sealed interface ActionSheetTarget {
     val anchor: IntOffset
     data class SessionTarget(val item: SessionItem, override val anchor: IntOffset) : ActionSheetTarget
+    /** 会话内入口（web-pin-menu-r1 U2）：内容级操作只作用于当前会话 [id]。 */
+    data class SessionContentTarget(val id: String, override val anchor: IntOffset) : ActionSheetTarget
     data class WorkspaceTarget(
         val item: Workspace,
         val count: Int,
@@ -7191,4 +7207,26 @@ private fun ActionSheet(
             }
         }
     }
+}
+
+/**
+ * 会话内内容级操作（web-pin-menu-r1 U2）：对齐 web 顶栏 ⋯（分叉/导出分享/压缩前历史）+ 会话条（压缩）。
+ * 由 ChatTopBar 的会话菜单键打开（锚在触点）；只作用于当前会话 [id]，不再对非当前会话 spawn pi。
+ */
+@Composable
+private fun SessionContentSheet(vm: AppViewModel, id: String, anchor: IntOffset, onDismiss: () -> Unit) {
+    ActionSheet(
+        anchor = anchor,
+        title = null,
+        subtitle = null,
+        // 顺序与 web 会话内入口一致：复制为新分支 / 导出 HTML / 分享 / 压缩上下文 / 压缩前历史。
+        actions = listOf(
+            SheetAction(t("ui.forkAsBranch")) { vm.forkSession(id) },
+            SheetAction(t("ui.exportHtml")) { vm.exportSession(id, share = false) },
+            SheetAction(t("ui.share")) { vm.shareSession(id) },
+            SheetAction(t("ui.compactContext")) { vm.compactSession(id) },
+            SheetAction(t("ui.preCompactHistory")) { vm.openSessionEntries(id) },
+        ),
+        onDismiss = onDismiss,
+    )
 }

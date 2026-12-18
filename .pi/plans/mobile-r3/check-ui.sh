@@ -518,25 +518,39 @@ THEME="$REPO/app/src/main/java/dev/pi/hub/Theme.kt"
 VM="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
 FMT="$REPO/app/src/test/java/dev/pi/hub/FormatTimeTest.kt"
 
-# 17) 会话长按菜单 ≥5 项，且含「重命名 / 复制为新分支 / 导出会话 / 压缩上下文 / 多选」四动作用全
+# 17) 会话长按菜单（web-pin-menu-r1 U2 精简）：只留列表级操作（重命名 / 删除 / 回收槽位 / 多选 / 固定），
+#     内容级操作（复制为新分支 / 导出 / 分享 / 压缩上下文 / 压缩前历史）移到会话内入口 SessionContentTarget。
 SESS_DUMP=$(mktemp)
-trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$AS_DUMP" "$SESS_DUMP"' EXIT
+SESSC_DUMP=$(mktemp)
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$AS_DUMP" "$SESS_DUMP" "$SESSC_DUMP"' EXIT
 python3 - "$UI" > "$SESS_DUMP" <<'PYEOF'
 import sys
 s = open(sys.argv[1], encoding='utf-8').read()
 start = s.find('is ActionSheetTarget.SessionTarget -> ActionSheet(')
-end = s.find('is ActionSheetTarget.WorkspaceTarget -> ActionSheet(', start)
+end = s.find('is ActionSheetTarget.SessionContentTarget -> SessionContentSheet(', start)
 print(s[start:end if end > start else len(s)])
+PYEOF
+python3 - "$UI" > "$SESSC_DUMP" <<'PYEOF'
+import sys
+s = open(sys.argv[1], encoding='utf-8').read()
+start = s.find('private fun SessionContentSheet(')
+print(s[start if start >= 0 else len(s):])
 PYEOF
 n_sess_actions=$(grep -cF 'SheetAction(' "$SESS_DUMP")
 missing=""
-for label in 'ui.rename' 'ui.forkAsBranch' 'ui.exportHtml' 'ui.share' 'common.delete' 'ui.compactContext' 'ui.multiSelectSessions'; do
-  grep -qF "SheetAction(t(\"$label\")" "$SESS_DUMP" || missing="$missing $label"
+for label in 'ui.rename' 'common.delete' 'ui.reclaimInactive' 'ui.unmarkInactive' 'ui.multiSelectSessions' 'ui.pinSession' 'ui.unpin'; do
+  grep -qF "t(\"$label\")" "$SESS_DUMP" || missing="$missing $label"
 done
-if [ "${n_sess_actions:-0}" -ge 7 ] && [ -z "$missing" ]; then
-  pass "17 会话长按菜单 $n_sess_actions 项（重命名/复制为新分支/导出/分享/删除/压缩/多选 齐）"
+for gone in 'ui.forkAsBranch' 'ui.exportHtml' 'ui.share' 'ui.compactContext' 'ui.preCompactHistory'; do
+  grep -qF "t(\"$gone\")" "$SESS_DUMP" && missing="$missing 列表菜单残留 $gone"
+done
+n_content_actions=$(grep -cF 'SheetAction(' "$SESSC_DUMP")
+content_order=$(grep -oE 'SheetAction\(t\("[a-zA-Z.]+"\)' "$SESSC_DUMP" | sed -E 's/.*\("([^"]+)".*/\1/' | tr '\n' ',' | sed 's/,$//')
+if [ "${n_sess_actions:-0}" -ge 5 ] && [ "${n_content_actions:-0}" -eq 5 ] && [ -z "$missing" ] \
+   && [ "$content_order" = 'ui.forkAsBranch,ui.exportHtml,ui.share,ui.compactContext,ui.preCompactHistory' ]; then
+  pass "17 会话长按菜单 $n_sess_actions 项列表级（重命名/删除/回收槽位/多选/固定）；会话内菜单 $n_content_actions 项内容级（分叉/导出/分享/压缩/压缩前历史）"
 else
-  fail "17 会话长按菜单项不足（SheetAction=$n_sess_actions<7 或缺:$missing）"
+  fail "17 会话菜单分流不符（列表 SheetAction=$n_sess_actions 内容 SheetAction=$n_content_actions 顺序=$content_order 缺:$missing）"
 fi
 
 # 18) 工具卡三类字段：耗时 / 失败色 / 参数段，一路从契约透传到渲染
@@ -3256,8 +3270,8 @@ ENTRIES_DLG86=$(awk '/^private fun SessionEntriesDialog\(/{b=1} b{print} b && /^
 ENTRIES_OPEN86=$(awk '/fun openSessionEntries\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
 ENTRIES_MORE86=$(awk '/fun loadMoreSessionEntries\(\)/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
 missing=""
-grep -qF 'SheetAction(t("ui.preCompactHistory")) { vm.openSessionEntries(target.item.id) }' "$UI_MAIN" ||
-  missing="$missing 会话长按菜单没有「压缩前历史」入口"
+grep -qF 'SheetAction(t("ui.preCompactHistory")) { vm.openSessionEntries(id) }' "$UI_MAIN" ||
+  missing="$missing 会话内菜单没有「压缩前历史」入口"
 grep -qF 'st.sessionEntries?.let { entries ->' "$UI_MAIN" || missing="$missing MainScreen 没挂只读 Dialog（有状态但没入口=死代码）"
 grep -qF 'SessionEntriesDialog(' "$UI_MAIN" || missing="$missing MainScreen 没渲染 SessionEntriesDialog"
 grep -qF 'onLoadMore = { vm.loadMoreSessionEntries() }' "$UI_MAIN" || missing="$missing Dialog 没接「加载后续条目」（nextSince 无处用）"
@@ -3283,7 +3297,7 @@ for n in 'while (' 'delay(' 'repeat(' 'startSse('; do
 done
 grep -qF 'mergeEntries(' "$VM" || missing="$missing VM 没用 mergeEntries 合并（同 entryId 覆盖没接线）"
 if [ -z "$missing" ]; then
-  pass "#86 长会话可见的「压缩前历史」只读入口（长按菜单 + 只读 Dialog，打开拉一次 / nextSince 续页，不写不轮询）"
+  pass "#86 长会话可见的「压缩前历史」只读入口（会话内菜单 + 只读 Dialog，打开拉一次 / nextSince 续页，不写不轮询）"
 else
   fail "#86 压缩前历史入口缺:$missing"
 fi
@@ -5766,6 +5780,38 @@ if [ -z "$missing" ]; then
   pass "#121 suite-decouple-ui-i18n-r1 G3 android i18n 全量：硬编码 CJK 923→0（check-i18n --android --strict-zero PASS + selftest PASS，基线全表 0 且脚本内注入 CJK 阴控必红）；两表 995 键双向相等 + EN 真翻译（仅 4 白名单同值键：语言自称×2 / 协议冻结 [附件] / time.dateFormat 模板）；Ui/Settings/ViewModel/Tutorial/FileBrowser 与 27 小文件全走键；LocaleFormat.kt 与 web locale-format.js 同口径（数字/小数/百分比/金额/文件大小/日期时刻/相对分档）+ formatTimeRelMs/formatFileSize/turnUsageChips 接线；LocaleFormatTest $n_lf121 条 + StringsTest $n_st121 条在册"
 else
   fail "#121 android i18n 全量缺:$missing"
+fi
+
+# ---------- #122 web-pin-menu-r1 U2：安卓会话列表菜单精简 + 会话内内容菜单（对齐 web） ----------
+#   口径：SessionTarget 只留列表级（重命名/删除/回收槽位/多选/固定）；SessionContentTarget 承接内容级
+#   （复制为新分支/导出/分享/压缩上下文/压缩前历史，只作用于当前会话）；ChatTopBar 有会话菜单键（MoreHoriz
+#   + trackPressPoint ⇒ onSessionMenu）接到 SessionContentTarget；不复活旧顶栏 MoreVert/DropdownMenu（#102）。
+#   阴性控制：SessionMenuTest.kt 源码变异（把 fork 塞回 SessionTarget / 删 ChatTopBar 会话菜单接线 / 内容菜单改
+#   非当前会话 id）必红。
+SESSMENU_TEST="$HUB_TESTS/SessionMenuTest.kt"
+missing=""
+grep -qF 'data class SessionContentTarget(val id: String, override val anchor: IntOffset) : ActionSheetTarget' "$UI_MAIN" ||
+  missing="$missing Ui.kt 缺 SessionContentTarget"
+grep -qF 'onSessionMenu: (IntOffset) -> Unit,' "$UI_MAIN" || missing="$missing ChatTopBar 缺 onSessionMenu 参数"
+grep -qF 'Icons.Outlined.MoreHoriz' "$UI_MAIN" || missing="$missing 会话菜单键图标不是 MoreHoriz"
+grep -qF 'clickable(role = Role.Button) { onSessionMenu(sessionMenuPress.lastPress) }' "$UI_MAIN" || missing="$missing 会话菜单键没接 onSessionMenu（需 role = Role.Button）"
+grep -qF 'ActionSheetTarget.SessionContentTarget(id, anchor)' "$UI_MAIN" || missing="$missing MainScreen 没接 SessionContentTarget"
+grep -qF 't("ui.sessionMenu")' "$UI_MAIN" || missing="$missing 会话菜单键缺无障碍文案 ui.sessionMenu"
+grep -qF '"ui.sessionMenu" to "会话操作"' "$STRINGS_ZH_KT" || missing="$missing StringsZhCn 缺 ui.sessionMenu"
+grep -qF '"ui.sessionMenu" to "Session actions"' "$STRINGS_EN_KT" || missing="$missing StringsEn 缺 ui.sessionMenu"
+if [ -f "$SESSMENU_TEST" ]; then
+  n_sm=$(grep -c '@Test' "$SESSMENU_TEST")
+  [ "${n_sm:-0}" -ge 4 ] || missing="$missing SessionMenuTest @Test=$n_sm<4"
+  for t_sm in '列表菜单只留列表级操作' '会话内菜单承接内容级操作且按序' 'ChatTopBar 会话菜单键接到当前会话' '阴性控制_把内容级操作塞回列表菜单必红'; do
+    grep -qF "$t_sm" "$SESSMENU_TEST" || missing="$missing SessionMenuTest 缺「$t_sm」用例"
+  done
+else
+  missing="$missing 缺单测 SessionMenuTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#122 web-pin-menu-r1 U2 安卓菜单分流：列表长按只留列表级（重命名/删除/回收槽位/多选/固定）+ 会话内 SessionContentTarget（分叉/导出/分享/压缩/压缩前历史，按序）+ ChatTopBar 会话菜单键（MoreHoriz + trackPressPoint → onSessionMenu；不复活 MoreVert/DropdownMenu）+ SessionMenuTest $n_sm 条（含阴控）"
+else
+  fail "#122 web-pin-menu-r1 U2 安卓菜单分流缺:$missing"
 fi
 
 rm -f "$UI_ALL"
