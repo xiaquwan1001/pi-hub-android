@@ -1123,3 +1123,14 @@ tappable/caption` 全 0），`bottomNavInset()` 只会走「48dp 兜底」那一
 - ＋ 圆键的 uiautomator bounds 被 app 窗口下沿（`dumpsys window displays`：`app=1200x2486`）裁成 18px 高（`[889,2468][1048,2486]`），视觉圆心约 (1020,2520)；按 dump bounds 点可稳定打开面板。
 - 装载后 App 配对到临时 hub `127.0.0.1:6791`（取证结束该 6791 进程已停），设备当前没有连生产 6768；需要真机日常用时按 `DEVICE-VERIFY-PAIRING.md` 重新对 6768 配对。
 
+---
+
+## dispatch-r16 / dispatch-r17 真机复验（2026-12-18）
+
+- 设备：P40 Pro `MDX5T20730009849`（dev-lease `pi-hub:r16-device`）；安装包：当前 r17 工作树自构 debug APK（`app/build/outputs/apk/debug/app-debug.apk`，versionCode 77 / versionName 0.49.0；r17 代码已含但版本号尚未 bump，确认 r17 release 后以签名包补核版本号）。
+- 配对：按 `DEVICE-VERIFY-PAIRING.md` 口径 `adb reverse tcp:6768 tcp:6768` + 生产 hub 一次性码配对，`hub journal 11:34:15 pair claim 3c49e779-… ELS-AN00`。
+- **r17 新建会话/交接收口**：新会话页（`master` 配对后首屏 + 从抽屉进入）已实测：无「交棒自 null / 派生自 null」伪血缘、无「unknown session null」错误横幅；截图 `r17-01-newchat.png`、`r17-02-drawer.png`（2026-12-18 11:35 重写）；hub journal 11:30–11:36 区间 `sessions/null` 命中 **0 次**（旧 0.49.0 包 10:49:04 曾 6 连 404，见 journal）。抽屉会话列表正常，未见 null 血缘徽标。
+- **r17 交接提示按工作区收口**：真机未触发跨工作区 handoff（避免在生产 hub 新建额外会话）；该条由 JVM 单测（`SessionAddedTest` 8/8）+ check-ui #119 + web `web-ui` 纯函数/阴控复核覆盖。
+- **r16 运维卡死修复**：真机未点「更新/重启服务端」（生产 hub 未授权重启）；由 JVM 单测（`AdminPollTest` 12/12）+ check-ui #117（含 4 组阴控）+ 独立复核覆盖，UI 终态表现待用户下次实际更新时观察。
+- 结论：本段记录只声明实际做过的真机项；未做的项已逐条标明由哪条机检覆盖。**dispatch-r16 / dispatch-r17 真机证据落盘**。
+
