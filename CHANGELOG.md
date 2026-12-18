@@ -5,6 +5,16 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.49.0 — 2026-12-18（versionCode 77）
+
+**dispatch-r15 + dispatch-r16：i18n 首期 + 子代理只读视图对齐 + 上限口径不限 + 服务器运维终态不卡死（协议包 1.9.0）**
+
+- **i18n 首期（X15）**：新增 `Strings.kt` 基础层（`t`/`tAt`/`tOr`/`resolveLocale`/`normalizeLocaleMode`/`errorText`，回退链「当前 locale 表 → zh-CN 基准表 → key 本身 + missing」，占位符 `{name}`）+ `StringsZhCn.kt` / `StringsEn.kt` 手写键表；三档 `follow`/`zh-CN`/`en`（默认 `follow`），持久化 prefs 全局键 `localeMode`；`Ui.kt` 在 `CompositionLocalProvider` 之前同步 locale，切档清一次性提示；已翻面域 settings/drawer/composer/common/time/error.<code> 与 `UiCopy` 别名；`zh-CN` 基准与已验收中文逐字一致；硬编码 CJK 棘轮只降不升（`SubagentUi.kt` 26 → 0）。
+- **子代理只读视图对齐主会话（X16）**：只读不变量保持（零写入口、无新网络调用、2s 轮询 + 世代号）；消息复制长按菜单（`combinedClickable`）、附件 chip clickable 复用 `Attachments.kt` 三条去向、文件 chip `FileChipRow`、贴底跟随与「↓ 最新」、错误横幅保留已有正文 + 404 友好文案、在跑过程组自动展开、可访问性（`semantics selected` / `liveRegion` / 触控 ≥40dp）、`subagent.*` 键补齐。
+- **上限口径不限**：设置页「活跃会话」消费 server `maxLive = 0`（不限）。
+- **dispatch-r16 服务器运维终态不卡死（用户 2026-12-18 报「更新 fail 两次一直卡死没机会刷新」）**：`AdminPoll.kt` 的 `PollStep` 增 `failed` 标记（failed/error/超时终态 `failed=true`）；`ViewModel.kt` 新增 `applyAdminStep`——**终态必清 `adminProgress`**，结果落 `adminNotice`/`adminNoticeError` 并按主机隔离（`deleteHost`/`loadAdminStatusFor` 同口径），restart/update 轮询调用点统一走它；`Settings.kt` 运维卡终态提示（失败 `HintTone.Danger`）与「刷新服务端状态」按钮（走 `settings.admin.refreshStatus` 键）；`AdminPollTest.kt` 增 `terminalStepsCarryFailedFlag` 正负样本。
+- **门/测试**：`check-ui.sh` 129 PASS / fails=0（新增 #111 i18n 基础层、#112/#113 子代理只读反向门、#117 运维终态不卡死 + 旧卡死形状反向断言）；`scripts/check-i18n.mjs --android`（含 `CROSS_CLIENT_ALIAS_KEYS` 白名单 + 5 类 selftest 坏样本）；`:app:testDebugUnitTest` 全绿（`StringsTest`/`SelectableTextTest`/`ReadAtTest`/`DrawerAnchorTest`/`AdminPollTest` 等）；`gen --check` 绿。
+
 ## v0.48.0 — 2026-12-17（versionCode 76）
 
 **dispatch-r13/r14：附件交互统一 + 全局 SSE 实时状态 + 过程组 U1/U3 对齐 + 顶栏 I-4 移除/C6 滚动（协议包 1.8.0）**
