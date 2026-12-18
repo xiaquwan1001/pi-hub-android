@@ -5,88 +5,71 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * android-jump-refresh-r1 F3：`JumpControls.kt` 的冻结真值表（PLAN §2.1）逐行断言。
+ * 用户 2026-12-18 口径：跳转 pill 跟最近一次真实滚动方向走（修复「三颗悬浮按钮一直占视野」）。
  *
- * 8 行真值表（hasOlder / following / atBottom → showOldest / showLatest）全部覆盖；
- * 末尾两条是**显式阴性控制**用例：把「贴底也弹 ↓最新」或「无更早且贴底也弹 ↑最早」写进判据时必红。
+ * 真值表（following / atBottom / direction → showOldest / showLatest）逐行断言；
+ * 末尾是**显式阴性控制**：把「不看方向，离开贴底就常显」写回判据时必红。
  */
 class JumpControlsTest {
 
-    // 行 1：false / true / true → false / false
     @Test
-    fun `无更早且跟随且贴底时两键都隐藏`() {
-        val v = jumpControlsVisibility(hasOlder = false, following = true, atBottom = true)
-        assertFalse(v.showOldest)
-        assertFalse(v.showLatest)
+    fun `贴底且跟随时两键都收起`() {
+        for (d in JumpDirection.values()) {
+            val v = jumpControlsVisibility(following = true, atBottom = true, direction = d)
+            assertFalse(v.showOldest)
+            assertFalse(v.showLatest)
+        }
     }
 
-    // 行 2：false / false / true → false / false
     @Test
-    fun `无更早且离开跟随但贴底时仍隐藏两键`() {
-        val v = jumpControlsVisibility(hasOlder = false, following = false, atBottom = true)
-        assertFalse(v.showOldest)
-        assertFalse(v.showLatest)
+    fun `离开贴底但仍在跟随时两键都收起`() {
+        for (d in JumpDirection.values()) {
+            val v = jumpControlsVisibility(following = true, atBottom = false, direction = d)
+            assertFalse(v.showOldest)
+            assertFalse(v.showLatest)
+        }
     }
 
-    // 行 3：false / false / false → true / true
     @Test
-    fun `无更早且离开跟随且未贴底时两键都显示`() {
-        val v = jumpControlsVisibility(hasOlder = false, following = false, atBottom = false)
+    fun `离开贴底且往上滚时只显示最早`() {
+        val v = jumpControlsVisibility(following = false, atBottom = false, direction = JumpDirection.TowardOlder)
         assertTrue(v.showOldest)
+        assertFalse(v.showLatest)
+    }
+
+    @Test
+    fun `离开贴底且往下滚时只显示最新`() {
+        val v = jumpControlsVisibility(following = false, atBottom = false, direction = JumpDirection.TowardNewer)
+        assertFalse(v.showOldest)
         assertTrue(v.showLatest)
     }
 
-    // 行 4：false / true / false → false / false
     @Test
-    fun `无更早且仍在跟随但未贴底时两键都隐藏`() {
-        val v = jumpControlsVisibility(hasOlder = false, following = true, atBottom = false)
+    fun `离开贴底但还没滚动过时两键都收起`() {
+        val v = jumpControlsVisibility(following = false, atBottom = false, direction = JumpDirection.None)
         assertFalse(v.showOldest)
         assertFalse(v.showLatest)
     }
 
-    // 行 5：true / true / true → true / false
     @Test
-    fun `有更早且跟随且贴底时只显示最早`() {
-        val v = jumpControlsVisibility(hasOlder = true, following = true, atBottom = true)
-        assertTrue(v.showOldest)
-        assertFalse(v.showLatest)
+    fun `阴性控制_不看方向离开贴底常住必红`() {
+        // 旧判据（!following && !atBottom 就常显）在这里必红：方向为 None 时两键都必须收起。
+        val none = jumpControlsVisibility(following = false, atBottom = false, direction = JumpDirection.None)
+        assertFalse("未滚动过不得弹 ↑ 最早", none.showOldest)
+        assertFalse("未滚动过不得弹 ↓ 最新", none.showLatest)
+        // 反向也不可漏出：往上滚时不能同时弹 ↓ 最新，往下滚时不能弹 ↑ 最早。
+        val up = jumpControlsVisibility(following = false, atBottom = false, direction = JumpDirection.TowardOlder)
+        assertFalse("往上滚不得弹 ↓ 最新（否则同时占两处视野）", up.showLatest)
+        val down = jumpControlsVisibility(following = false, atBottom = false, direction = JumpDirection.TowardNewer)
+        assertFalse("往下滚不得弹 ↑ 最早", down.showOldest)
     }
 
-    // 行 6：true / false / false → true / true
     @Test
-    fun `有更早且离开跟随且未贴底时两键都显示`() {
-        val v = jumpControlsVisibility(hasOlder = true, following = false, atBottom = false)
-        assertTrue(v.showOldest)
-        assertTrue(v.showLatest)
-    }
-
-    // 行 7：true / true / false → true / false
-    @Test
-    fun `有更早且跟随但未贴底时只显示最早`() {
-        val v = jumpControlsVisibility(hasOlder = true, following = true, atBottom = false)
-        assertTrue(v.showOldest)
-        assertFalse(v.showLatest)
-    }
-
-    // 行 8：true / false / true → true / false
-    @Test
-    fun `有更早且离开跟随但贴底时只显示最早`() {
-        val v = jumpControlsVisibility(hasOlder = true, following = false, atBottom = true)
-        assertTrue(v.showOldest)
-        assertFalse(v.showLatest)
-    }
-
-    // 阴性控制 1：贴底时不论 following 都不得弹「↓ 最新」；把 showLatest 改成只看 !following 会必红。
-    @Test
-    fun `阴性控制_贴底时也弹↓最新必红`() {
-        assertFalse(jumpControlsVisibility(hasOlder = true, following = false, atBottom = true).showLatest)
-        assertFalse(jumpControlsVisibility(hasOlder = false, following = false, atBottom = true).showLatest)
-    }
-
-    // 阴性控制 2：无更早且贴底时不得弹「↑ 最早」；把 showOldest 改成恒 true 会必红。
-    @Test
-    fun `阴性控制_无更早且贴底时也弹↑最早必红`() {
-        assertFalse(jumpControlsVisibility(hasOlder = false, following = true, atBottom = true).showOldest)
-        assertFalse(jumpControlsVisibility(hasOlder = false, following = false, atBottom = true).showOldest)
+    fun `阴性控制_贴底时任何方向都不得弹任一键`() {
+        for (d in JumpDirection.values()) {
+            val v = jumpControlsVisibility(following = false, atBottom = true, direction = d)
+            assertFalse(v.showOldest)
+            assertFalse(v.showLatest)
+        }
     }
 }

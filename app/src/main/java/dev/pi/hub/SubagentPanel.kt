@@ -235,8 +235,12 @@ fun subagentErrorBanner(messagesNonEmpty: Boolean, error: String?): String {
  * 只读正文「↓ 最新」显隐（dispatch-r15 A-SUB，S1）：直接委托主会话 [jumpControlsVisibility]
  * 的 `showLatest = !following && !atBottom`（贴底/跟随时不弹，离开贴底才给回底入口）。
  */
-fun subagentFollowVisible(following: Boolean, atBottom: Boolean): Boolean =
-    jumpControlsVisibility(hasOlder = false, following = following, atBottom = atBottom).showLatest
+internal fun subagentFollowVisible(
+    following: Boolean,
+    atBottom: Boolean,
+    direction: JumpDirection = JumpDirection.None,
+): Boolean =
+    jumpControlsVisibility(following = following, atBottom = atBottom, direction = direction).showLatest
 
 /** 工具行折叠态的纯数据摘要（工具名 / 完成失败 / 耗时 / 首行摘要）；排版与点击展开在 UI。 */
 data class SubagentToolSummary(

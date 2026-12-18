@@ -54,14 +54,21 @@ class RunCollapseTest {
         assertEquals(13, collapseRunLanding(10, 13, 20, 5))
     }
 
-    // ⑦ 可用性：本轮有展开态过程组 ⇒ 显示；全部折叠 ⇒ 隐藏。判据不看流式状态（纯 Boolean 入参）。
+    // ⑦ 可用性（用户 2026-12-18）：本轮有展开态过程组 **且** 视野在该展开过程中部才显示。
     @Test
-    fun `本轮有展开态过程组时显示收起本轮`() {
-        assertTrue(collapseRunVisibility(turnHasExpandedGroup = true))
+    fun `本轮有展开态过程组且视野在过程中部时显示收起本轮`() {
+        assertTrue(collapseRunVisibility(turnHasExpandedGroup = true, viewportInProcessMiddle = true))
     }
 
     @Test
     fun `本轮没有展开态过程组时隐藏收起本轮`() {
-        assertFalse(collapseRunVisibility(turnHasExpandedGroup = false))
+        assertFalse(collapseRunVisibility(turnHasExpandedGroup = false, viewportInProcessMiddle = true))
+        assertFalse(collapseRunVisibility(turnHasExpandedGroup = false, viewportInProcessMiddle = false))
+    }
+
+    // ⑧ 阴性控制：组头/组尾可见（不在中部）⇒ pill 必须收起，否则又常驻占视野。
+    @Test
+    fun `阴性控制_视野不在过程中部时也弹必红`() {
+        assertFalse("组头/组尾可见时不该弹 pill", collapseRunVisibility(turnHasExpandedGroup = true, viewportInProcessMiddle = false))
     }
 }

@@ -3569,7 +3569,8 @@ for bad90 in 'density' '.dp' 'heightPx' 'offsetPx'; do
 done
 for a90 in '视口偏本轮底部时回到底部端' '视口偏本轮顶部时回到顶部端' '两侧等距时取底部端' \
            '整轮可见时取底部端' '没有可回锚的轮时返回 null' \
-           '本轮有展开态过程组时显示收起本轮' '本轮没有展开态过程组时隐藏收起本轮'; do
+           '本轮有展开态过程组且视野在过程中部时显示收起本轮' '本轮没有展开态过程组时隐藏收起本轮' \
+           '阴性控制_视野不在过程中部时也弹必红'; do
   grep -qF "$a90" "$RCT90" 2>/dev/null || missing="$missing RunCollapseTest 缺「$a90」用例"
 done
 if [ -z "$missing" ]; then
@@ -3747,14 +3748,16 @@ fi
 if [ -f "$JC93" ]; then
   grep -qF 'internal fun jumpControlsVisibility(' "$JC93" ||
     missing="$missing JumpControls.kt 缺 internal fun jumpControlsVisibility("
-  for arg93 in 'hasOlder: Boolean,' 'following: Boolean,' 'atBottom: Boolean,'; do
+  for arg93 in 'following: Boolean,' 'atBottom: Boolean,' 'direction: JumpDirection,'; do
     grep -qF "$arg93" "$JC93" || missing="$missing JumpControls.kt 缺入参 $arg93"
   done
-  # 判据口径也钉住（PLAN §2.1）：showLatest 只看 !following && !atBottom；showOldest = hasOlder || showLatest。
-  grep -qF 'val showLatest = !following && !atBottom' "$JC93" ||
-    missing="$missing JumpControls.kt 的 showLatest 不是 !following && !atBottom（贴底/跟随时不弹↓最新）"
-  grep -qF 'val showOldest = hasOlder || showLatest' "$JC93" ||
-    missing="$missing JumpControls.kt 的 showOldest 不是 hasOlder || showLatest"
+  # 判据口径也钉住（用户 2026-12-18 方向口径）：离开贴底后只显示当前滚动方向那一边的胶囊。
+  grep -qF 'val away = !following && !atBottom' "$JC93" ||
+    missing="$missing JumpControls.kt 缺 away = !following && !atBottom"
+  grep -qF 'showOldest = away && direction == JumpDirection.TowardOlder' "$JC93" ||
+    missing="$missing JumpControls.kt 的 showOldest 不是 away && direction == TowardOlder（上滚才弹↑最早）"
+  grep -qF 'showLatest = away && direction == JumpDirection.TowardNewer' "$JC93" ||
+    missing="$missing JumpControls.kt 的 showLatest 不是 away && direction == TowardNewer（下滚才弹↓最新）"
   for ext93 in 'import androidx' 'import android'; do
     grep -qF "$ext93" "$JC93" && missing="$missing JumpControls.kt 引入了 Android 依赖（$ext93，应为纯函数）"
   done
@@ -3762,18 +3765,17 @@ else
   missing="$missing 缺 JumpControls.kt"
 fi
 if [ -f "$JCT93" ]; then
-  for t93 in '无更早且跟随且贴底时两键都隐藏' '无更早且离开跟随但贴底时仍隐藏两键' \
-             '无更早且离开跟随且未贴底时两键都显示' '无更早且仍在跟随但未贴底时两键都隐藏' \
-             '有更早且跟随且贴底时只显示最早' '有更早且离开跟随且未贴底时两键都显示' \
-             '有更早且跟随但未贴底时只显示最早' '有更早且离开跟随但贴底时只显示最早' \
-             '贴底时也弹↓最新必红' '无更早且贴底时也弹↑最早必红'; do
+  for t93 in '贴底且跟随时两键都收起' '离开贴底但仍在跟随时两键都收起' \
+             '离开贴底且往上滚时只显示最早' '离开贴底且往下滚时只显示最新' \
+             '离开贴底但还没滚动过时两键都收起' \
+             '阴性控制_不看方向离开贴底常住必红' '阴性控制_贴底时任何方向都不得弹任一键'; do
     grep -qF "$t93" "$JCT93" || missing="$missing JumpControlsTest 缺「$t93」用例"
   done
 else
   missing="$missing 缺 JumpControlsTest.kt"
 fi
 if [ -z "$missing" ]; then
-  pass "#93 I-2「↓ 最新」= 消息区底部浮动 pill（BottomCenter + bottom 12dp，无 fillMaxWidth/顶部锚点；点击 onUserScroll(ScrollPos(0,0),true) + scrollToItem(0,0)）+ LazyColumn contentPadding top/bottom ≥ 56dp + JumpControls 纯函数/8 行真值表/2 阴性控制单测在册"
+  pass "#93 I-2「↓ 最新」= 消息区底部浮动 pill（BottomCenter + bottom 12dp，无 fillMaxWidth/顶部锚点；点击 onUserScroll(ScrollPos(0,0),true) + scrollToItem(0,0)）+ LazyColumn contentPadding top/bottom ≥ 56dp + JumpControls 方向口径真值表/2 阴性控制单测在册"
 else
   fail "#93 I-2 / 跳转控件缺:$missing"
 fi
@@ -4956,7 +4958,7 @@ else
   missing="$missing 缺单测 GlobalLiveSseTest.kt"
 fi
 grep -qF '"global-events"' "$PROT_T109" || missing="$missing ProtocolPathsTest 端点 id 列表没补 global-events（78→79）"
-grep -qF '79 条' "$PROT_T109" || missing="$missing ProtocolPathsTest 端点计数注释没更新为 79 条"
+grep -qF '80 条' "$PROT_T109" || missing="$missing ProtocolPathsTest 端点计数注释没更新为 80 条（usage 端点新增后）"
 if [ -z "$missing" ]; then
   pass "#109 dispatch-r13 A-LIVE：全局事件流 GET /v1/events（契约 id global-events）——Api.globalEvents 走 ProtocolPaths + 复用 readSseStream（认证/callTimeout=0/边界解析同口径，无路径字面量）+ ViewModel.startGlobalSse 在 connect 起流（不依赖 peek.follow/currentId，心跳判死/退避重连/404 静默）+ 切主机/换地址/删光主机/退后台/onCleared 断开、回前台重起 + applyGlobalEvent 只分四类全局帧不碰 messages + LiveFrame globalFrameKind + applyLiveStatusFrameToState（无当前会话也落行/liveCount/组头蓝转圈）+ GlobalLiveSseTest 6 条 + ProtocolPathsTest 78→79 在册"
 else
@@ -5218,7 +5220,7 @@ for t112 in '复制菜单：非空文本只给复制全文 空文本不给菜单
             '附件点击去向：与主会话 messageAttachmentTap 逐条一致' '阴性控制_附件点击另算一套必红' \
             '错误横幅：保留正文 空正文404友好 其它带原因' '阴性控制_错误横幅恒返回空串必红' \
             '过程组在跑自动展开 手动优先 结束后折叠' '阴性控制_过程组忽略alive必红' \
-            '贴底跟随可见性：离开贴底给最新 贴底不给' '阴性控制_贴底跟随恒false必红'; do
+            '贴底跟随可见性：离开贴底且往下滚给最新 其余不给' '阴性控制_贴底跟随恒false必红'; do
   grep -qF "$t112" "$SUBAGENT_PANEL_TEST" 2>/dev/null || missing="$missing SubagentPanelTest 缺「$t112」用例"
 done
 for t112 in '404 未落盘子会话给友好文案 其它状态给带码通用文案' '错误文案辨认状态码 unknown session 按404' '阴性控制_404分支删掉必红'; do
@@ -5548,6 +5550,61 @@ if [ -z "$missing" ]; then
   pass "#119 dispatch-r17 B：session_added null 血缘修复 + 交棒提示按工作区收口（optStringOrNull/sessionAddedParentId/addedSessionLineage 不造 parentId=\"null\" 伪血缘；shouldNoticeHandoff 只在事件 cwd == 当前观察工作区（当前会话 cwd / 无会话时 activeCwd→hostCwd，canonicalWorkspacePath 口径）时写 uiNotice；文案走 session.handoffNotice 键；SessionAddedTest 4 新用例 + 反向断言禁止旧 optString/无条件提示）"
 else
   fail "#119 null 血缘/跨工作区交棒收口缺:$missing"
+fi
+
+# ---------- #120 用户 2026-12-18：三颗悬浮 pill 跟方向/中部走（不再常驻占视野） ----------
+#   口径：
+#   a) 「↑ 最早 / ↓ 最新」只在用户**往上/往下滚**时出现，否则收起：MessageList 记 `jumpDirection`
+#      （只在 `next != prev` 的真实滚动帧更新；贴底/点跳转/进度条 seek 重置 None），传给
+#      `jumpControlsVisibility(following, atBottom, direction)`；子代理正文同样接 `jumpDirection`。
+#   b) 「收起本轮」pill 只在视野落在**展开态过程组的中部**（组头与组尾都在视口外）时才弹：
+#      `ProcessViewport.kt#viewportInExpandedProcessMiddle` 纯函数按 `visibleItemsInfo` 几何判定，
+#      MessageList 用 `derivedStateOf` 接 `viewportInProcessMiddle` 再进 `collapseRunVisibility`。
+#   阴性控制：a) 删掉方向门（回到 !following && !atBottom 常显）⇒ JumpControlsTest 方向用例 + 本条锚点红；
+#             b) 去掉 `viewportInProcessMiddle` 入参（只看 turnHasExpandedGroup）⇒ RunCollapseTest 必红。
+PVT120="$REPO/app/src/main/java/dev/pi/hub/ProcessViewport.kt"
+PVTT120="$HUB_TESTS/ProcessViewportTest.kt"
+missing=""
+[ -n "$ML_BODY89" ] || missing="$missing 抽不到 MessageList 函数体"
+grep -qF 'var jumpDirection by remember(st.currentId)' <<< "$ML_BODY89" ||
+  missing="$missing MessageList 缺 jumpDirection 状态（滚动方向）"
+grep -qF 'jumpDirection = if (towardsOlder) JumpDirection.TowardOlder else JumpDirection.TowardNewer' <<< "$ML_BODY89" ||
+  missing="$missing MessageList 没按 towardsOlder 更新 jumpDirection"
+grep -qF 'if (next != prev)' <<< "$ML_BODY89" ||
+  missing="$missing jumpDirection 更新没有 next != prev 闸（isScrollInProgress 翻转帧会误翻方向）"
+[ "$(grep -cF 'jumpDirection = JumpDirection.None' <<< "$ML_BODY89")" -ge 4 ] ||
+  missing="$missing jumpDirection 重置点不足 4 处（贴底/回到最早/点最新/进度条 seek）"
+grep -qF 'direction = jumpDirection,' <<< "$ML_BODY89" ||
+  missing="$missing MessageList 没把 jumpDirection 传进 jumpControlsVisibility"
+grep -qF 'viewportInExpandedProcessMiddle(' <<< "$ML_BODY89" ||
+  missing="$missing MessageList 没接 viewportInExpandedProcessMiddle（中部判据）"
+grep -qF 'viewportInProcessMiddle = viewportInProcessMiddle,' <<< "$ML_BODY89" ||
+  missing="$missing collapseRunVisibility 没接 viewportInProcessMiddle"
+grep -qF 'viewportInProcessMiddle by remember(listState)' <<< "$ML_BODY89" ||
+  missing="$missing viewportInProcessMiddle 没走 derivedStateOf（布局变化不驱动可见性）"
+grep -qF 'subagentFollowVisible(following, atBottom, jumpDirection)' "$REPO/app/src/main/java/dev/pi/hub/SubagentUi.kt" ||
+  missing="$missing 子代理正文没把滚动方向传给 subagentFollowVisible"
+if [ -f "$PVT120" ]; then
+  grep -qF 'internal fun viewportInExpandedProcessMiddle(' "$PVT120" ||
+    missing="$missing ProcessViewport.kt 缺 viewportInExpandedProcessMiddle 纯函数"
+  for ext120 in 'import androidx' 'import android'; do
+    grep -qF "$ext120" "$PVT120" && missing="$missing ProcessViewport.kt 引入了 Android 依赖（$ext120）"
+  done
+else
+  missing="$missing 缺 ProcessViewport.kt"
+fi
+if [ -f "$PVTT120" ]; then
+  for t120 in '展开过程组两端都越过视口时判为中部' '组头还在视口内时不算中部' \
+             '组尾收起过程还在视口内时不算中部' '阴性控制_整组可见或未展开时不得判为中部'; do
+    grep -qF "$t120" "$PVTT120" || missing="$missing ProcessViewportTest 缺「$t120」用例"
+  done
+else
+  missing="$missing 缺 ProcessViewportTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#120 悬浮 pill 跟滚动方向/过程中部走：↑最早 仅上滚、↓最新 仅下滚（无方向/贴底/跟随一律收起；真实滚动帧更新并 4 处重置）；收起本轮 仅当展开过程组覆盖整屏（组头组尾都在视口外）才弹；纯函数 ProcessViewport + JumpControls 方向真值表/阴性控制单测在册"
+else
+  fail "#120 pill 方向/中部收口缺:$missing"
 fi
 
 rm -f "$UI_ALL"

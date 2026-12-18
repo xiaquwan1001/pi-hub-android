@@ -444,23 +444,32 @@ class SubagentPanelTest {
     }
 
     @Test
-    fun `贴底跟随可见性：离开贴底给最新 贴底不给`() {
-        assertTrue(subagentFollowVisible(following = false, atBottom = false))
-        assertFalse(subagentFollowVisible(following = true, atBottom = false))
-        assertFalse(subagentFollowVisible(following = false, atBottom = true))
-        assertFalse(subagentFollowVisible(following = true, atBottom = true))
+    fun `贴底跟随可见性：离开贴底且往下滚给最新 其余不给`() {
+        val down = JumpDirection.TowardNewer
+        assertTrue(subagentFollowVisible(following = false, atBottom = false, direction = down))
+        assertFalse(subagentFollowVisible(following = true, atBottom = false, direction = down))
+        assertFalse(subagentFollowVisible(following = false, atBottom = true, direction = down))
+        assertFalse(subagentFollowVisible(following = true, atBottom = true, direction = down))
+        // 往上滚 / 没滚过 ⇒ 不给「↓ 最新」（方向口径）
+        assertFalse(subagentFollowVisible(following = false, atBottom = false, direction = JumpDirection.TowardOlder))
+        assertFalse(subagentFollowVisible(following = false, atBottom = false, direction = JumpDirection.None))
     }
 
     @Test
     fun `阴性控制_贴底跟随恒false必红`() {
-        assertTrue("离开贴底必须给「↓ 最新」入口", subagentFollowVisible(following = false, atBottom = false))
+        assertTrue(
+            "离开贴底且往下滚必须给「↓ 最新」入口",
+            subagentFollowVisible(following = false, atBottom = false, direction = JumpDirection.TowardNewer),
+        )
         // 委托主会话判据：与 jumpControlsVisibility 的 showLatest 逐条一致
         for (f in listOf(true, false)) {
             for (b in listOf(true, false)) {
-                assertEquals(
-                    jumpControlsVisibility(hasOlder = false, following = f, atBottom = b).showLatest,
-                    subagentFollowVisible(f, b),
-                )
+                for (d in JumpDirection.values()) {
+                    assertEquals(
+                        jumpControlsVisibility(following = f, atBottom = b, direction = d).showLatest,
+                        subagentFollowVisible(f, b, d),
+                    )
+                }
             }
         }
     }

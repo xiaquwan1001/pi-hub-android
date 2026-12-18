@@ -368,6 +368,7 @@ internal fun SubagentChildScreen(
                         // 换行/换子代理（view.token）时重置为跟随并滚到最新。
                         val gate = remember(view.token) { FollowGate() }
                         var following by remember(view.token) { mutableStateOf(true) }
+                        var jumpDirection by remember(view.token) { mutableStateOf(JumpDirection.None) }
                         val atBottom by remember(listState) {
                             derivedStateOf {
                                 ScrollPos(
@@ -376,7 +377,7 @@ internal fun SubagentChildScreen(
                                 ).atBottom
                             }
                         }
-                        val jumpVisible = subagentFollowVisible(following, atBottom)
+                        val jumpVisible = subagentFollowVisible(following, atBottom, jumpDirection)
                         val jumpAria = t("subagent.jumpLatestAria")
                         LaunchedEffect(view.token) { listState.scrollToItem(0) }
                         LaunchedEffect(listState, view.token) {
@@ -394,6 +395,9 @@ internal fun SubagentChildScreen(
                                         (next.index == prev.index && next.offsetPx > prev.offsetPx)
                                     gate.onUserScroll(next, movedTowardsNew = !towardsOlder)
                                     following = gate.following
+                                    if (next != prev) {
+                                        jumpDirection = if (towardsOlder) JumpDirection.TowardOlder else JumpDirection.TowardNewer
+                                    }
                                 }
                                 prev = next
                             }
@@ -460,6 +464,7 @@ internal fun SubagentChildScreen(
                                         onClick = {
                                             gate.onUserScroll(ScrollPos(0, 0), movedTowardsNew = true)
                                             following = gate.following
+                                            jumpDirection = JumpDirection.None
                                             scope.launch { listState.scrollToItem(0) }
                                         },
                                         modifier = Modifier.semantics { contentDescription = jumpAria },

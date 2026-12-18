@@ -12,12 +12,17 @@ package dev.pi.hub
  */
 
 /**
- * pill 的可用性：本轮只要还有**展开态**的过程组就显示。
+ * pill 的可用性：本轮有**展开态**过程组**且**视野正落在该展开过程的中部才显示。
  *
  * 判据**不看流式状态**：运行中与已结束都能收（运行中收起后，后续新工具按 `ProcessExpand` 的
- * 「本轮已折叠」继承，不会自己再弹开）。入参由调用方逐组用 `resolveGroupExpanded` 算出。
+ * 「本轮已折叠」继承，不会自己再弹开）。`turnHasExpandedGroup` 由调用方逐组用
+ * `resolveGroupExpanded` 算出；`viewportInProcessMiddle` 由 [viewportInExpandedProcessMiddle]
+ * 按布局几何算出（用户 2026-12-18：组头/组尾可见时本就有就地入口，pill 不占视野）。
  */
-internal fun collapseRunVisibility(turnHasExpandedGroup: Boolean): Boolean = turnHasExpandedGroup
+internal fun collapseRunVisibility(
+    turnHasExpandedGroup: Boolean,
+    viewportInProcessMiddle: Boolean,
+): Boolean = turnHasExpandedGroup && viewportInProcessMiddle
 
 /**
  * 收完之后视口停在哪一条（边界回锚，`INTENT.md` §3.3 冻结）。

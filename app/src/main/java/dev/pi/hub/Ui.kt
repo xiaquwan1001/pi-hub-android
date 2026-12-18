@@ -1995,6 +1995,8 @@ private fun MessageList(
     // 这里镜像一份并在所有改闸点同步（滚动 collector / 手势 / onSeek / requestSnapBottom /
     // scrollToOldest / I-2 点击），驱动 `jumpControlsVisibility` 的 `following` 入参。
     var followingUi by remember(st.currentId) { mutableStateOf(gate.following) }
+    // 最近一次真实滚动方向（用户 2026-12-18：跳转 pill 跟方向走，反向/未滚/贴底一律收起）。
+    var jumpDirection by remember(st.currentId) { mutableStateOf(JumpDirection.None) }
     // 精确贴底（`ScrollPos.atBottom`）也镜像成可观察状态：`index == 0 && offset == 0`。
     val atBottom by remember(listState) {
         derivedStateOf {
@@ -2027,6 +2029,7 @@ private fun MessageList(
         if (reason == SnapReason.ExplicitSend) gate.onExplicitSend()
         if (reason == SnapReason.FirstPlace) gate.onPlaced()
         followingUi = gate.following
+        jumpDirection = JumpDirection.None
         scope.launch { runCatching { listState.scrollToItem(0) } }
     }
     // 跟随闸：只有**真实滚动帧**才改（R2 结论 2：非滚动帧开门是「被拽到底」的一半根因），
@@ -2047,6 +2050,10 @@ private fun MessageList(
                 val wasFollowing = gate.following
                 gate.onUserScroll(next, movedTowardsNew = !towardsOlder)
                 followingUi = gate.following
+                // 只在真的动了的时候改方向（isScrollInProgress 翻转的重复帧不算滚动）。
+                if (next != prev) {
+                    jumpDirection = if (towardsOlder) JumpDirection.TowardOlder else JumpDirection.TowardNewer
+                }
                 if (gate.following != wasFollowing) {
                     ScrollTrace.log(
                         "FOLLOW",
@@ -2078,6 +2085,7 @@ private fun MessageList(
         if (target < 0) return@LaunchedEffect
         gate.onUserScroll(ScrollPos(target, 0), movedTowardsNew = false)
         followingUi = gate.following
+        jumpDirection = JumpDirection.None
         jumping = true
         try {
             runCatching { listState.scrollToItem(target) }
@@ -2608,21 +2616,42 @@ private fun MessageList(
         val hits = if (turnKey == null) emptyList() else reversed.indices.filter { turnKeyOf(reversed[it]) == turnKey }
         if (hits.isEmpty()) null else hits.first() to hits.last()
     }
-    val showCollapseRun = collapseRunVisibility(
-        turnHasExpandedGroup = currentTurnKey != null && runGroups.any { runGroup ->
+    // 本轮展开态过程组的 key 集合（用户 2026-12-18：pill 只在视野落在某个**展开组的中部**时出现）。
+    val expandedRunGroupKeys: Set<Long> = if (currentTurnKey == null) emptySet() else runGroups
+        .filter { runGroup ->
             resolveGroupExpanded(
                 override = expandedGroups[runGroup.key],
                 turnCollapsed = collapsedTurns[currentTurnKey] == true,
                 active = runGroup.active,
                 foldedAll = processFolded,
             )
-        },
+        }
+        .map { it.key }
+        .toSet()
+    val expandedRunGroupKeysState = rememberUpdatedState(expandedRunGroupKeys)
+    val viewportInProcessMiddle by remember(listState) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            viewportInExpandedProcessMiddle(
+                expandedKeys = expandedRunGroupKeysState.value,
+                visible = info.visibleItemsInfo.mapNotNull { vi ->
+                    val spanKey = vi.key as? Long ?: return@mapNotNull null
+                    VisibleItemSpan(spanKey, vi.offset, vi.size)
+                },
+                viewportStartOffset = info.viewportStartOffset,
+                viewportEndOffset = info.viewportEndOffset,
+            )
+        }
+    }
+    val showCollapseRun = collapseRunVisibility(
+        turnHasExpandedGroup = expandedRunGroupKeys.isNotEmpty(),
+        viewportInProcessMiddle = viewportInProcessMiddle,
     )
-    // 跳转双键显隐（android-jump-refresh-r1 F3）：hasOlder = historyTruncated，following/atBottom 用上面镜像的状态。
+    // 跳转双键显隐（android-jump-refresh-r1 F3 + 2026-12-18 方向口径）：direction = 最近一次真实滚动方向。
     val jumpVisibility = jumpControlsVisibility(
-        hasOlder = st.historyTruncated,
         following = followingUi,
         atBottom = atBottom,
+        direction = jumpDirection,
     )
     // 消息区 = 列表 + 右侧进度条 + 顶部/底部/左侧浮动 pill 叠层（chat-scroll-r1 S1 / jump-refresh-r1）：
     // 两个跳转 pill 都是 Box 叠层子项（行容器零高），列表不动，右侧 18dp 竖条接手势，正文不被挤占。
@@ -2770,6 +2799,7 @@ private fun MessageList(
                 onSeek = { idx ->
                     gate.onUserScroll(ScrollPos(idx, 0), movedTowardsNew = idx == 0)
                     followingUi = gate.following
+                    jumpDirection = JumpDirection.None
                 },
                 // 拖到**还没加载**的刻度：按位置拉 `history?around=<entryId>`（PLAN §0.1 的「必须能触发懒加载」）。
                 onLoadAround = { entryId -> vm.loadAround(entryId) },
@@ -2827,6 +2857,7 @@ private fun MessageList(
                         onClick = {
                             gate.onUserScroll(ScrollPos(0, 0), movedTowardsNew = true)
                             followingUi = gate.following
+                            jumpDirection = JumpDirection.None
                             jumping = true
                             scope.launch {
                                 try {

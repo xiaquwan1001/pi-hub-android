@@ -1134,3 +1134,13 @@ tappable/caption` 全 0），`bottomNavInset()` 只会走「48dp 兜底」那一
 - **r16 运维卡死修复**：真机未点「更新/重启服务端」（生产 hub 未授权重启）；由 JVM 单测（`AdminPollTest` 12/12）+ check-ui #117（含 4 组阴控）+ 独立复核覆盖，UI 终态表现待用户下次实际更新时观察。
 - 结论：本段记录只声明实际做过的真机项；未做的项已逐条标明由哪条机检覆盖。**dispatch-r16 / dispatch-r17 真机证据落盘**。
 
+
+---
+
+## 悬浮 pill 方向/中部收口真机复验（2026-12-18，e2e 真机）
+
+- 设备：P40 Pro `MDX5T20730009849`（dev-lease `pi-hub:pill-direction`）；安装包：当前工作树自搭 debug APK（0.51.0 → 本次发布 0.52.0 前源码，`app/build/outputs/apk/debug/app-debug.apk`）；`adb reverse tcp:6768 tcp:6768` 连生产 hub，打开既有会话只读验证（未发送消息、未新建会话）。
+- **静止不占视野**：进入会话首屏 dump 无 `↑ 最早` / `↓ 最新` / `收起本轮` 任一文案（旧版在 `historyTruncated` 时 `↑ 最早` 常驻）。
+- **上滚才出「↑ 最早」**：手指下拖（朝更早方向）一帧后 dump 仅 `↑ 最早`（截图 `pill-01-scroll-up.png` / `pill-05-middle-oldest.png`）；反向（手指上拖朝更新方向）后 dump 仅 `↓ 最新`（`pill-03-latest-pill.png` / `pill-06-latest.png`），两者不同时出现。
+- **「收起本轮」只看展开过程组的中部**：在当前轮展开态过程组里，组尾 `收起过程` 仍在视口内时 dump 只有 `收起过程`、无 `收起本轮`（`before_scroll` 读数）；往更早方向滚到组头/组尾都出视口后 dump 出现 `↑ 最早` + `收起本轮`（`pill-08-middle-collapse.png` 真机截图）；组头 `过程 · 思考 31 轮、调用工具 44 次` 刚展开可见时 dump 无 `收起本轮`（`expanded_header_visible` 读数）。
+- 读数取自 `adb shell uiautomator dump` 文本匹配（正则含 `最早|最新|收起本轮|收起过程`）与 `/tmp/pi-hub-ui-r3/pill-0*.png` 截图；未改生产 hub 配置、未动 systemd。
