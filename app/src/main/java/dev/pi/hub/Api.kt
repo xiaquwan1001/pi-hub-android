@@ -475,6 +475,17 @@ data class LiveSessionInfo(
     val id: String,
     val title: String? = null,
     val streaming: Boolean = false,
+    /** 只增（重启控制台）：首条用户内容摘要 / 工作区 / 子进程 pid / 判活状态。 */
+    val preview: String? = null,
+    val cwd: String? = null,
+    val pid: Long? = null,
+    val liveness: String? = null,
+    val inactive: Boolean = false,
+    val meaningful: Boolean = true,
+    /** 能否在重启后被重建（旧服务端缺字段 ⇒ 默认 true，对齐旧行为）。 */
+    val resumeEligible: Boolean = true,
+    /** 不能重建的原因：no_cwd / no_session_file / empty / inactive。 */
+    val resumeSkipReason: String? = null,
 )
 
 /** 重启前 live 会话快照里的一行（`resumeAfterRestart=false` 时只提示、不重建）。 */
@@ -485,6 +496,11 @@ data class InterruptedSession(
     val wasStreaming: Boolean = false,
     val at: String? = null,
     val resumed: Boolean = false,
+    /** 只增（重启控制台）：重启时是否勾选了重建 / 是否已投「继续」/ 跳过原因 / 自定义提示。 */
+    val continueNotified: Boolean = false,
+    val resumeSelected: Boolean = true,
+    val reason: String? = null,
+    val prompt: String? = null,
 )
 
 /** 一次 restart 的状态（`GET /v1/admin/restart/:id` 与 `status.restart.last` 同形）。 */
@@ -873,10 +889,18 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * [resume] = 新进程要不要把 live 会话按 idle 重建并主动发「继续」（dispatch-r17 起默认 true）。
      * 失败一律抛 [HubHttpException]：409 `busy`（已有 restart/update 在跑）、403（鉴权不够）。
      */
-    fun adminRestart(confirm: String = "restart", resume: Boolean = true, reason: String? = null): RestartState {
+    fun adminRestart(
+        confirm: String = "restart",
+        resume: Boolean = true,
+        reason: String? = null,
+        resumeSessions: List<String>? = null,
+        resumePrompts: Map<String, String>? = null,
+    ): RestartState {
         require(confirm == "restart") { Strings.t("api.adminRestartNeedsConfirm") }
         val body = JSONObject().put("confirm", confirm).put("resume", resume)
         if (!reason.isNullOrBlank()) body.put("reason", reason)
+        if (resumeSessions != null) body.put("resumeSessions", JSONArray(resumeSessions))
+        if (resumePrompts != null && resumePrompts.isNotEmpty()) body.put("resumePrompts", JSONObject(resumePrompts as Map<*, *>))
         val obj = execute(req(ProtocolPaths.path("admin-restart"), "POST", body))
         return RestartState(
             id = obj.optStringOrNull("restartId") ?: "",
@@ -894,9 +918,17 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * `POST /v1/admin/update`（202 → `updateId`）。服务端未开 `PI_HUB_ALLOW_SELF_UPDATE=1` 时
      * 回 403 `self_update_disabled` + `hint`（[HubHttpException.errorCode] 可判）。
      */
-    fun adminUpdate(confirm: String = "update", restart: Boolean = true, resume: Boolean = true): UpdateState {
+    fun adminUpdate(
+        confirm: String = "update",
+        restart: Boolean = true,
+        resume: Boolean = true,
+        resumeSessions: List<String>? = null,
+        resumePrompts: Map<String, String>? = null,
+    ): UpdateState {
         require(confirm == "update") { Strings.t("api.adminUpdateNeedsConfirm") }
         val body = JSONObject().put("confirm", confirm).put("restart", restart).put("resume", resume)
+        if (resumeSessions != null) body.put("resumeSessions", JSONArray(resumeSessions))
+        if (resumePrompts != null && resumePrompts.isNotEmpty()) body.put("resumePrompts", JSONObject(resumePrompts as Map<*, *>))
         val obj = execute(req(ProtocolPaths.path("admin-update"), "POST", body))
         return UpdateState(
             id = obj.optStringOrNull("updateId") ?: "",
@@ -950,6 +982,10 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 wasStreaming = o.optBoolean("wasStreaming", false),
                 at = o.optStringOrNull("at"),
                 resumed = o.optBoolean("resumed", false),
+                continueNotified = o.optBoolean("continueNotified", false),
+                resumeSelected = o.optBoolean("resumeSelected", true),
+                reason = o.optStringOrNull("reason"),
+                prompt = o.optStringOrNull("prompt"),
             )
         }
         return out
@@ -965,6 +1001,14 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 id = id,
                 title = o.optStringOrNull("title"),
                 streaming = o.optBoolean("streaming", false),
+                preview = o.optStringOrNull("preview"),
+                cwd = o.optStringOrNull("cwd"),
+                pid = o.optLong("pid", 0L).takeIf { it > 0 },
+                liveness = o.optStringOrNull("liveness"),
+                inactive = o.optBoolean("inactive", false),
+                meaningful = o.optBoolean("meaningful", true),
+                resumeEligible = o.optBoolean("resumeEligible", true),
+                resumeSkipReason = o.optStringOrNull("resumeSkipReason"),
             )
         }
         return out

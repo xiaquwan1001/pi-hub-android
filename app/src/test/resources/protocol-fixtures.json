@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "2537e57ba2aea88bfc7bc9c08bc611852655d44d66e4a0c2c7dfe7c52ba478cd",
+  "sha256": "0ac62f7466292b40a8f14de996a4b3f83df8c084aa04be221d4130fc9d6878d5",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -1064,6 +1064,14 @@
       "body": {
         "error": "编辑后的文本不能为空",
         "code": "invalid_queue_text"
+      }
+    },
+    {
+      "path": "errors/invalid_resume_selection.json",
+      "http": 400,
+      "body": {
+        "error": "resumeSessions must be an array of session ids",
+        "code": "invalid_resume_selection"
       }
     },
     {

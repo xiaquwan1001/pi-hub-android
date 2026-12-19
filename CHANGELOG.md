@@ -5,6 +5,15 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.57.0 — 2026-12-19（versionCode 87）
+
+**重启控制台（活跃会话全量明细 + 逐会话勾选重建 + 自定义继续提示）**
+
+- **主机详情「服务器运维」→ 重启控制台**：点「重启服务器 / 更新服务器」弹出 `RestartConsoleDialog`，全量列出会被打断的活跃会话（不再只显示前 6 条）：标题、内容摘要、工作区、pid、生成中；每行复选框可独立选择「重启后重建并投继续提示」，可「全选 / 全不选」，可填一条自定义继续提示（留空用默认）；不可重建的行（缺会话文件/空会话/inactive）仍显示但禁用勾选并注明原因。确认时发 `resumeSessions`（全选=省略走服务端全部语义；子集=白名单）与 `resumePrompts`。
+- **运维卡结果逐行展示**：上次重启中断的会话全量列出并逐行标注 `已重建并投「继续」/ 已重建 / 未勾选重建 / 跳过：<原因>`（i18n 原因标签），不再 take(5) 截断；live 会话行同时显示可重建数量。
+- **Api/ViewModel 接线**：`LiveSessionInfo` 增 `preview/cwd/pid/liveness/inactive/meaningful/resumeEligible/resumeSkipReason`；`InterruptedSession` 增 `continueNotified/resumeSelected/reason/prompt`；`adminRestart` / `adminUpdate` 增 `resumeSessions` / `resumePrompts`（旧服务端缺字段按默认降级）。
+- **单测/门（实跑）**：`AdminPollTest` 新增 `adminResumeSelection` / `adminResumePrompts` / `adminSkipReasonLabel` 用例；`:app:assembleDebug :app:testDebugUnitTest` BUILD SUCCESSFUL；`check-i18n --android --strict-zero` PASS（1053 键双向相等）；`check-ui.sh` fails=0；A12 棘轮基线经复审 247→251（新增 4 个入口）。
+
 ## v0.56.1 — 2026-12-19（versionCode 86）
 
 **分组切换条收敛 + 路径联想排除自身候选（web-group-ux-r1，X19/X20）**

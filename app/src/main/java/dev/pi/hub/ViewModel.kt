@@ -2173,7 +2173,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 重启**这一台**的服务端（§2.3）：`POST /v1/admin/restart` → 轮询 `GET /v1/admin/restart/:id` 直到
      * `state=ready`（新进程已监听）或超时。确认框在 UI 侧（列出 live 会话 + 二次确认）。
      */
-    fun restartHubFor(hostId: String) {
+    fun restartHubFor(
+        hostId: String,
+        resumeSessions: List<String>? = null,
+        resumePrompts: Map<String, String>? = null,
+    ) {
         if (prefs.hosts.none { it.id == hostId }) return
         if (hostId == _state.value.activeHostId && !prefs.hasConfig()) return
         if (_state.value.adminProgress != null && _state.value.adminForHost == hostId) return
@@ -2195,7 +2199,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             val posted = withContext(Dispatchers.IO) {
-                runCatching { target.adminRestart(confirm = "restart", resume = resume, reason = "app") }
+                runCatching {
+                    target.adminRestart(
+                        confirm = "restart",
+                        resume = resume,
+                        reason = "app",
+                        resumeSessions = resumeSessions,
+                        resumePrompts = resumePrompts,
+                    )
+                }
             }
             posted.onFailure { err ->
                 if (_state.value.adminForHost != hostId) return@launch
@@ -2224,7 +2236,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 更新**这一台**的服务端（§2.3）：没开 `PI_HUB_ALLOW_SELF_UPDATE` 时 403 + `hint`，原样显示。 */
-    fun updateHubFor(hostId: String) {
+    fun updateHubFor(
+        hostId: String,
+        resumeSessions: List<String>? = null,
+        resumePrompts: Map<String, String>? = null,
+    ) {
         if (prefs.hosts.none { it.id == hostId }) return
         if (hostId == _state.value.activeHostId && !prefs.hasConfig()) return
         if (_state.value.adminProgress != null && _state.value.adminForHost == hostId) return
@@ -2245,7 +2261,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             val posted = withContext(Dispatchers.IO) {
-                runCatching { target.adminUpdate(confirm = "update", restart = true, resume = resume) }
+                runCatching {
+                    target.adminUpdate(
+                        confirm = "update",
+                        restart = true,
+                        resume = resume,
+                        resumeSessions = resumeSessions,
+                        resumePrompts = resumePrompts,
+                    )
+                }
             }
             posted.onFailure { err ->
                 if (_state.value.adminForHost != hostId) return@launch

@@ -111,4 +111,33 @@ class AdminPollTest {
         // canUpdate 仍以服务端返回为准（本地默认不冒充能力）
         assertFalse(AdminStatus().canUpdate)
     }
+
+    /** 重启控制台选择：全选 ⇒ null（服务端“全部”语义）；子集 ⇒ 只发勾选；开关关 ⇒ null。 */
+    @Test
+    fun adminResumeSelectionReturnsWhitelistOnlyWhenSubset() {
+        val live = listOf(
+            LiveSessionInfo(id = "a"),
+            LiveSessionInfo(id = "b"),
+            LiveSessionInfo(id = "c"),
+            LiveSessionInfo(id = "x", resumeEligible = false, resumeSkipReason = "no_session_file"),
+        )
+        assertEquals(null, adminResumeSelection(live, setOf("a", "b", "c"), resumeEnabled = true))
+        assertEquals(listOf("a", "c"), adminResumeSelection(live, setOf("a", "c"), resumeEnabled = true))
+        assertEquals(emptyList<String>(), adminResumeSelection(live, emptySet(), resumeEnabled = true))
+        assertEquals(null, adminResumeSelection(live, emptySet(), resumeEnabled = false))
+    }
+
+    @Test
+    fun adminResumePromptsOnlyForSelectedAndBlankMeansNull() {
+        assertEquals(null, adminResumePrompts(listOf("a"), "   "))
+        assertEquals(null, adminResumePrompts(emptyList(), "继续"))
+        assertEquals(mapOf("a" to "继续", "b" to "继续"), adminResumePrompts(listOf("a", "b"), " 继续 "))
+    }
+
+    @Test
+    fun adminSkipReasonLabelFallsBackToRawCode() {
+        assertTrue(adminSkipReasonLabel("no_session_file").contains("会话文件"))
+        assertEquals("weird_code", adminSkipReasonLabel("weird_code"))
+        assertEquals("", adminSkipReasonLabel(null))
+    }
 }

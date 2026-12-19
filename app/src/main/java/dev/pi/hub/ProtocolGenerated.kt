@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 2537e57ba2aea88bfc7bc9c08bc611852655d44d66e4a0c2c7dfe7c52ba478cd）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 0ac62f7466292b40a8f14de996a4b3f83df8c084aa04be221d4130fc9d6878d5）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -83,7 +83,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（121 条）。 */
+    /** 契约 errors[].code（122 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -205,7 +205,8 @@ object ProtocolGenerated {
         "invalid_model",
         "invalid_session_name",
         "invalid_ui_answer",
-        "models_unavailable"
+        "models_unavailable",
+        "invalid_resume_selection"
     )
 
     /** 契约 endpoints[].id → path 模板（80 条，按契约顺序；`:name` 占位符）。 */

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -803,7 +804,8 @@ private fun HostSettingsPage(
     var repair by rememberSaveable { mutableStateOf(false) }
     var confirmUnpair by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    var confirmRestart by rememberSaveable { mutableStateOf(false) }
+    // 重启控制台：null = 关；“restart” / “update” = 当前打开的模式（弹层可勾选重建哪些会话）。
+    var consoleMode by rememberSaveable { mutableStateOf<String?>(null) }
     val home = st.home
     // 状态卡只显示属于这台主机的那份（adminForHost 拦串台：A 的状态不能盖到 B）。
     val status = st.adminStatus.takeIf { st.adminForHost == hostId }
@@ -1143,13 +1145,13 @@ private fun HostSettingsPage(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SettingsDimens.GapRow)) {
                 PrimaryButton(
                     text = t("settings.hostDetail.restartServer"),
-                    onClick = { confirmRestart = true },
+                    onClick = { consoleMode = "restart" },
                     enabled = status != null && progress == null,
                     modifier = Modifier.weight(1f),
                 )
                 SecondaryButton(
                     text = t("settings.hostDetail.updateServer"),
-                    onClick = { vm.updateHubFor(hostId) },
+                    onClick = { consoleMode = "update" },
                     enabled = status?.canUpdate == true && progress == null,
                     modifier = Modifier.weight(1f),
                 )
@@ -1241,14 +1243,17 @@ private fun HostSettingsPage(
             dismissButton = { PiTextButton(t("settings.hostDetail.cancelButton"), onClick = { confirmUnpair = false }) },
         )
     }
-    val restartTarget = st.adminStatus?.takeIf { st.adminForHost == hostId }
-    if (confirmRestart && restartTarget != null) {
-        RestartConfirmDialog(
-            status = restartTarget,
-            onDismiss = { confirmRestart = false },
-            onConfirm = {
-                confirmRestart = false
-                vm.restartHubFor(hostId)
+    val consoleTarget = st.adminStatus?.takeIf { st.adminForHost == hostId }
+    val mode = consoleMode
+    if (mode != null && consoleTarget != null) {
+        RestartConsoleDialog(
+            status = consoleTarget,
+            mode = mode,
+            onDismiss = { consoleMode = null },
+            onConfirm = { selected, prompts ->
+                consoleMode = null
+                if (mode == "update") vm.updateHubFor(hostId, selected, prompts)
+                else vm.restartHubFor(hostId, selected, prompts)
             },
         )
     }
@@ -1830,7 +1835,11 @@ private fun AdminStatusCard(status: AdminStatus, listen: ListenState?) {
         // 点「更新服务端」到底会跑什么：npm 全局装 / git 检出拉取（服务端 env 决定），
         // 手机端看得见才能判断这台机器上点下去有没有意义。
         status.updateMethod?.takeIf { it.isNotBlank() }?.let { AdminRow(t("settings.about.updateMethod"), it) }
-        AdminRow(t("settings.about.liveSessions"), t("settings.about.liveCount", "n" to status.liveSessions.size))
+        AdminRow(
+            t("settings.about.liveSessions"),
+            t("settings.about.liveCount", "n" to status.liveSessions.size) +
+                " · " + t("settings.about.eligibleCount", "n" to status.liveSessions.count { it.resumeEligible }),
+        )
         status.lastRestart?.let { last ->
             AdminRow(
                 t("settings.about.lastRestart"),
@@ -1845,13 +1854,21 @@ private fun AdminStatusCard(status: AdminStatus, listen: ListenState?) {
                     else t("settings.resumeAfterRestart.notRestoredHint"),
                 tone = HintTone.Warn,
             )
-            status.interrupted.take(5).forEach { s ->
-                // 会话标题只占一行（审计 P0-2）：以前单条 7 行会把状态卡撑成一堵字墙、把按钮推出首屏。
+            // 全量展示（不再 take(5) 截断）：每行带逐会话结果（已重建/未勾选/跳过原因）。
+            status.interrupted.forEach { s ->
+                val outcome = when {
+                    !s.resumeSelected -> t("settings.about.rowDeselected")
+                    s.resumed && s.continueNotified -> t("settings.about.rowResumedContinued")
+                    s.resumed -> t("settings.about.rowResumed")
+                    else -> t("settings.about.rowSkipped", "reason" to adminSkipReasonLabel(s.reason))
+                }
                 Text(
-                    "· " + (s.title ?: s.sessionId.take(8)) + if (s.wasStreaming) t("settings.about.wasGenerating") else "",
+                    "· " + (s.title ?: s.sessionId.take(8)) +
+                        (if (s.wasStreaming) t("settings.about.wasGenerating") else "") +
+                        "　" + outcome,
                     fontSize = 12.sp,
                     color = c.secondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -1872,40 +1889,143 @@ private fun AdminRow(label: String, value: String) {
     }
 }
 
-/** 重启二次确认：列出 live 会话（§2.3 要求用户看见会被打断的是什么）+ 当前 resume 开关状态。 */
+/**
+ * 重启/更新控制台：全量列出会被打断的活跃会话（标题 + 内容摘要 + 工作区 + pid + 生成中），
+ * 可逐会话勾选「重启后重建并投继续提示」，可填一条自定义继续提示；
+ * 不可重建的行（缺会话文件/空会话/inactive）仍显示但复选框禁用并注明原因。
+ *
+ * 纯选择逻辑在 [adminResumeSelection] / [adminResumePrompts]（有单测）。
+ */
 @Composable
-private fun RestartConfirmDialog(status: AdminStatus, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+private fun RestartConsoleDialog(
+    status: AdminStatus,
+    mode: String,
+    onDismiss: () -> Unit,
+    onConfirm: (List<String>?, Map<String, String>?) -> Unit,
+) {
+    val c = LocalPiColors.current
+    val isUpdate = mode == "update"
+    val eligibleIds = remember(status.liveSessions) {
+        status.liveSessions.filter { it.resumeEligible }.map { it.id }
+    }
+    var selected by remember(status.liveSessions, status.resumeAfterRestart) {
+        mutableStateOf(eligibleIds.toSet())
+    }
+    var prompt by rememberSaveable { mutableStateOf("") }
+    val picked = eligibleIds.filter { it in selected }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(t("settings.restart.title"), fontSize = 16.sp) },
+        title = { Text(t(if (isUpdate) "settings.restartConsole.titleUpdate" else "settings.restartConsole.title"), fontSize = 16.sp) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(SettingsDimens.GapInner)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(SettingsDimens.GapInner),
+            ) {
                 HintText(
-                    t("settings.restart.note") +
-                        if (status.mode == "systemd") "systemd" else "reexec",
+                    t(if (isUpdate) "settings.restartConsole.noteUpdate" else "settings.restartConsole.note", "n" to status.liveSessions.size),
                     tone = HintTone.Body,
                 )
                 if (status.liveSessions.isEmpty()) {
                     HintText(t("settings.restart.noRunning"))
+                } else if (!status.resumeAfterRestart) {
+                    HintText(t("settings.resumeAfterRestart.dialogOff"), tone = HintTone.Warn)
+                    HintText(t("settings.restartConsole.disabledResume"), tone = HintTone.Body)
                 } else {
-                    HintText(t("settings.restart.willInterrupt"), tone = HintTone.Warn)
-                    status.liveSessions.take(6).forEach { s ->
-                        HintText(
-                            "· " + (s.title ?: s.id.take(8)) + if (s.streaming) t("settings.restart.generating") else "",
-                            tone = HintTone.Body,
+                    HintText(t("settings.resumeAfterRestart.dialogOn"), tone = HintTone.Body)
+                    HintText(t("settings.restartConsole.pickHint", "eligible" to eligibleIds.size), tone = HintTone.Body)
+                }
+                if (status.liveSessions.isNotEmpty()) {
+                    status.liveSessions.forEach { s ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                            Checkbox(
+                                checked = s.id in selected,
+                                onCheckedChange = { on ->
+                                    selected = if (on) selected + s.id else selected - s.id
+                                },
+                                enabled = status.resumeAfterRestart && s.resumeEligible,
+                            )
+                            Column(Modifier.weight(1f)) {
+                                val title = s.title?.takeIf { it.isNotBlank() } ?: t("settings.restartConsole.unnamed")
+                                Text(
+                                    title + if (s.streaming) t("settings.restart.generating") else "",
+                                    fontSize = 13.sp,
+                                    color = c.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val preview = s.preview?.takeIf { it.isNotBlank() && it != s.title }
+                                if (preview != null) {
+                                    Text(
+                                        preview,
+                                        fontSize = 11.sp,
+                                        color = c.secondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                val meta = buildList {
+                                    s.cwd?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                    s.pid?.let { add("pid $it") }
+                                }.joinToString(" · ")
+                                if (meta.isNotEmpty()) {
+                                    Text(
+                                        meta,
+                                        fontSize = 10.sp,
+                                        color = c.secondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (!s.resumeEligible) {
+                                    Text(
+                                        t("settings.restartConsole.notEligible", "reason" to adminSkipReasonLabel(s.resumeSkipReason)),
+                                        fontSize = 10.sp,
+                                        color = c.secondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (status.resumeAfterRestart && eligibleIds.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(SettingsDimens.GapRow)) {
+                            PiTextButton(
+                                text = t("settings.restartConsole.selectAll"),
+                                onClick = { selected = eligibleIds.toSet() },
+                                enabled = picked.size != eligibleIds.size,
+                            )
+                            PiTextButton(
+                                text = t("settings.restartConsole.selectNone"),
+                                onClick = { selected = emptySet() },
+                                enabled = picked.isNotEmpty(),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = prompt,
+                            onValueChange = { prompt = it },
+                            label = { Text(t("settings.restartConsole.promptLabel"), fontSize = 12.sp) },
+                            placeholder = { Text(t("settings.restartConsole.promptPlaceholder"), fontSize = 12.sp) },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 1,
+                            maxLines = 3,
                         )
                     }
-                    if (status.liveSessions.size > 6) {
-                        HintText(t("settings.restart.more", "n" to (status.liveSessions.size - 6)))
-                    }
                 }
-                HintText(
-                    if (status.resumeAfterRestart) t("settings.resumeAfterRestart.dialogOn")
-                    else t("settings.resumeAfterRestart.dialogOff"),
-                )
             }
         },
-        confirmButton = { DangerTextButton(t("settings.restart.confirm"), onConfirm) },
+        confirmButton = {
+            DangerTextButton(
+                t(if (isUpdate) "settings.restartConsole.confirmUpdate" else "settings.restartConsole.confirmRestart"),
+                onClick = {
+                    val selection = adminResumeSelection(status.liveSessions, selected, status.resumeAfterRestart)
+                    // 显式选择（非 null）时，才把自定义提示映射到选中会话；null = 全部可重建时也映射到全部可重建 id。
+                    val targets = selection ?: eligibleIds
+                    val prompts = if (status.resumeAfterRestart) adminResumePrompts(targets, prompt) else null
+                    onConfirm(selection, prompts)
+                },
+            )
+        },
         dismissButton = { PiTextButton(t("settings.restart.cancel"), onDismiss) },
     )
 }

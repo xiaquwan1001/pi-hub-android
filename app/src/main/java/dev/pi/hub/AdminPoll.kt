@@ -81,6 +81,38 @@ internal fun adminErrorText(err: Throwable): String {
 }
 
 /**
+ * 重启控制台的勾选 → 请求里的 `resumeSessions`：
+ * - 恢复开关关着 ⇒ null（选择不生效）；
+ * - 全部可重建会话都勾了 ⇒ null（沿用服务端「全部」语义，含重启前新出现的会话）；
+ * - 否则只发勾选的 id（不勾 = 不重建）；空选也发空列表。
+ */
+internal fun adminResumeSelection(
+    liveSessions: List<LiveSessionInfo>,
+    selectedIds: Set<String>,
+    resumeEnabled: Boolean,
+): List<String>? {
+    if (!resumeEnabled) return null
+    val eligible = liveSessions.filter { it.resumeEligible }.map { it.id }
+    val picked = eligible.filter { it in selectedIds }
+    return if (picked.size == eligible.size) null else picked
+}
+
+/** 自定义继续提示→ `resumePrompts`（留空 null；只给选中的重建会话）。 */
+internal fun adminResumePrompts(selectedIds: List<String>, promptText: String): Map<String, String>? {
+    val text = promptText.trim()
+    if (text.isEmpty() || selectedIds.isEmpty()) return null
+    return selectedIds.associateWith { text }
+}
+
+/** 跳过原因（no_session_file / lock_conflict / …）→ 本地化短标签；未知原因原样回退。 */
+internal fun adminSkipReasonLabel(reason: String?): String {
+    val key = reason?.trim().orEmpty()
+    if (key.isEmpty()) return ""
+    val label = Strings.tOr("admin.skip.$key", key)
+    return label
+}
+
+/**
  * `startedAt`（ISO）→ 运维卡的「运行时长」一行（纯函数，便于单测）：
  * 秒 / 分钟 / 小时+分 / 天+小时四档；时间解析失败或时钟回拨返回 null（显示「未知」，不编造）。
  */
