@@ -5,6 +5,15 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.56.0 — 2026-12-19（versionCode 85）
+
+**工作区自定义分组 + 固定标记 / 列表菜单精简**
+
+- **工作区自定义分组（workspace-groups-r1，X19）**：新增 `WorkspaceGroups.kt` 纯函数（手写 JSON 解析、零 Android 依赖；坏值归一化、移动剥旧组、分组 CRUD/顺序、tab 过滤口径，与 web `workspace-groups.js` 同形）；抽屉顶部分组切换条（全部 / 自定义组 / 未分组 + 管理分组），点 chip 快速过滤切换，非搜索态先过滤再走排序三档与 `pinnedFirst`，搜索态隐藏并跨全部分组；工作区菜单加「移动到分组」；分组管理弹层支持新建/改名/上移下移/删除二次确认；本地偏好 prefs `workspaceGroups`（不改协议）。
+- **固定标记 + 会话列表菜单精简（web-pin-menu-r1 U1/U2）**：工作区组头/会话行显示主题色图钉「已固定」；会话列表长按菜单只留列表级操作（重命名/删除/回收槽位/多选/固定），内容级操作（复制为新分支/导出分享/压缩上下文/压缩前历史）移入会话内 `SessionContentTarget` 菜单（顶栏 MoreHoriz 入口）。
+- **单测**：新增 `WorkspaceGroupsTest`（14 条：归一化/往返/移动幂等/CRUD/顺序/tab 过滤/阴控对照）；全量单测通过。
+- **门（实跑）**：`check-ui.sh` fails=0（新增 #123）；`check-i18n --android --strict-zero` PASS（zh-CN=en=1013，CJK 0）；`:app:testDebugUnitTest` BUILD SUCCESSFUL。
+
 ## v0.55.0 — 2026-12-18（versionCode 84）
 
 **渲染层隐藏 acceptance-report 报告块 + 0.54.0 真机取证落盘**
