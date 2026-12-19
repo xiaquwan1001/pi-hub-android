@@ -104,29 +104,35 @@ class WorkspaceGroupsTest {
     }
 
     @Test
-    fun `workspaceInGroupTab 全部 未分组 自定义组`() {
+    fun `workspaceInGroupTab 全部 自定义组 未归属只在全部`() {
         assertTrue(workspaceInGroupTab(sample, ALL_GROUP_TAB, "/a"))
-        assertTrue(workspaceInGroupTab(sample, UNGROUPED_GROUP_TAB, "/x"))
+        assertTrue(workspaceInGroupTab(sample, ALL_GROUP_TAB, "/x"))
         assertFalse(workspaceInGroupTab(sample, "g2", "/a"))
         assertTrue(workspaceInGroupTab(sample, "g2", "/c"))
+        assertFalse(workspaceInGroupTab(sample, "g2", "/x"))
     }
 
     @Test
-    fun `workspaceGroupTabs 顺序与未分组出现条件`() {
+    fun `workspaceGroupTabs 只有全部与自定义组 无未分组`() {
         assertEquals(
-            listOf(ALL_GROUP_TAB, "g1", "g2", UNGROUPED_GROUP_TAB),
+            listOf(ALL_GROUP_TAB, "g1", "g2"),
             workspaceGroupTabs(sample, listOf("/a", "/c", "/x")),
         )
-        assertFalse(UNGROUPED_GROUP_TAB in workspaceGroupTabs(sample, listOf("/a", "/c")))
+        assertEquals(
+            listOf(ALL_GROUP_TAB),
+            workspaceGroupTabs(emptyList(), listOf("/x")),
+        )
+        assertFalse(UNGROUPED_GROUP_TAB in workspaceGroupTabs(sample, listOf("/a", "/c", "/x")))
     }
 
     @Test
     fun `activeWorkspaceGroupTab 与 resolveGroupTab`() {
         assertEquals("g2", activeWorkspaceGroupTab(sample, "/c"))
-        assertEquals(UNGROUPED_GROUP_TAB, activeWorkspaceGroupTab(sample, "/x"))
+        assertEquals("", activeWorkspaceGroupTab(sample, "/x"))
         assertEquals("", activeWorkspaceGroupTab(sample, ""))
         assertEquals("g1", resolveGroupTab(sample, "g1"))
         assertEquals(ALL_GROUP_TAB, resolveGroupTab(sample, "gone"))
+        assertEquals(ALL_GROUP_TAB, resolveGroupTab(sample, UNGROUPED_GROUP_TAB))
     }
 
     @Test

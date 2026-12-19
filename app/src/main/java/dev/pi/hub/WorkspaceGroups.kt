@@ -182,29 +182,30 @@ internal fun moveWorkspaceGroup(groups: List<WorkspaceGroupEntry>, id: String?, 
     return out
 }
 
-/** 分组切换条的 tab id 列表（有序）：全部 → 自定义组（按序）→ 未分组（仅当存在未归属工作区时）。 */
+/**
+ * 分组切换条的 tab id 列表（有序）：全部 → 自定义组（按序）。
+ * 不显示「未分组」：未归属工作区只出现在「全部」（web-group-ux-r1，与 web workspace-groups.js 同口径）。
+ * `workspacePaths` 参数保留兼容（不再参与 tab 生成）。
+ */
 internal fun workspaceGroupTabs(groups: List<WorkspaceGroupEntry>, workspacePaths: List<String>): List<String> {
     val base = normalizeWorkspaceGroups(groups)
     val tabs = ArrayList<String>()
     tabs.add(ALL_GROUP_TAB)
     base.forEach { tabs.add(it.id) }
-    val grouped = base.flatMap { it.paths }.toSet()
-    if (workspacePaths.map { normalizeCwd(it) }.any { it.isNotEmpty() && !grouped.contains(it) }) {
-        tabs.add(UNGROUPED_GROUP_TAB)
-    }
     return tabs
 }
 
-/** 当前活跃工作区所在 tab id（用于对应 chip 指示点）；空路径 → `""`。 */
+/** 当前活跃工作区所在 tab id（用于对应 chip 指示点）；未归属/空路径 → `""`。 */
 internal fun activeWorkspaceGroupTab(groups: List<WorkspaceGroupEntry>, rawPath: String?): String {
     val path = normalizeCwd(rawPath)
     if (path.isEmpty()) return ""
-    return groupOfWorkspace(groups, path).ifEmpty { UNGROUPED_GROUP_TAB }
+    return groupOfWorkspace(groups, path)
 }
 
-/** 选中 tab 是否仍有效（组被删 / 坏值 ⇒ 回落 ALL）。 */
+/** 选中 tab 是否仍有效（组被删 / 旧「未分组」值 / 坏值 ⇒ 回落 ALL）。 */
 internal fun resolveGroupTab(groups: List<WorkspaceGroupEntry>, tabId: String?): String {
-    if (tabId == ALL_GROUP_TAB || tabId == UNGROUPED_GROUP_TAB) return tabId
+    if (tabId == ALL_GROUP_TAB) return ALL_GROUP_TAB
+    if (tabId == UNGROUPED_GROUP_TAB) return ALL_GROUP_TAB
     val base = normalizeWorkspaceGroups(groups)
     return if (base.any { it.id == tabId }) tabId!! else ALL_GROUP_TAB
 }

@@ -989,6 +989,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     var activeGroupTab by rememberSaveable { mutableStateOf(ALL_GROUP_TAB) }
     var moveGroupTarget by remember { mutableStateOf<Workspace?>(null) }
     var showGroupManage by remember { mutableStateOf(false) }
+    var groupManageCreateOnly by remember { mutableStateOf(false) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
     // 会话头部面包屑（PLAN r6-compat §3）：`祖先 › 父 › 当前`，最多 3 段，更早的祖先折叠成 `…`。
     // 当前会话行不在已载入列表里（刚建/刚 handoff 过来的那一瞬间）就不画。
@@ -1042,7 +1043,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     searchVisible = searchVisible,
                     activeGroupTab = activeGroupTab,
                     onSelectGroupTab = { activeGroupTab = it },
-                    onOpenGroupManage = { showGroupManage = true },
+                    onOpenGroupManage = { groupManageCreateOnly = false; showGroupManage = true },
+                    onCreateGroup = { groupManageCreateOnly = true; showGroupManage = true },
                     onSearchChange = { searchQuery = it },
                     onToggleSearch = { searchVisible = !searchVisible; if (!searchVisible) searchQuery = "" },
                     onNewChat = { path ->
@@ -1478,7 +1480,12 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         )
     }
     if (showGroupManage) {
-        GroupManageDialog(st = st, vm = vm, onDismiss = { showGroupManage = false })
+        GroupManageDialog(
+            st = st,
+            vm = vm,
+            createOnly = groupManageCreateOnly,
+            onDismiss = { showGroupManage = false; groupManageCreateOnly = false },
+        )
     }
     if (showModelSheet) {
         ModelSheet(
@@ -4915,6 +4922,7 @@ private fun DrawerContent(
     activeGroupTab: String,
     onSelectGroupTab: (String) -> Unit,
     onOpenGroupManage: () -> Unit,
+    onCreateGroup: () -> Unit,
     onSearchChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
     onNewChat: (String?) -> Unit,
@@ -5208,6 +5216,7 @@ private fun DrawerContent(
                     activeTab = activeGroupTab,
                     onSelect = onSelectGroupTab,
                     onManage = onOpenGroupManage,
+                    onCreate = onCreateGroup,
                 )
             }
         }
@@ -6008,13 +6017,18 @@ private fun buildWorkspaceGroups(
     return groups
 }
 
-/** 工作区自定义分组切换条（workspace-groups-r1 G1/G3/G8）：全部 / 自定义组 / 未分组 + 管理分组。 */
+/**
+ * 工作区自定义分组切换条（workspace-groups-r1 / web-group-ux-r1）：
+ * 全部 / 自定义组（按序）+ 末尾「新建分组」。未归属工作区只出现在「全部」，不显示「未分组」chip；
+ * 再次点击当前已选中的自定义组 = 打开分组管理（改名/排序/删除）。
+ */
 @Composable
 private fun WorkspaceGroupTabsRow(
     st: UiState,
     activeTab: String,
     onSelect: (String) -> Unit,
     onManage: () -> Unit,
+    onCreate: () -> Unit,
 ) {
     val c = LocalPiColors.current
     val workspacePaths = remember(st.workspaces, st.serverWorkspaces, st.sessions, st.home) {
@@ -6033,18 +6047,17 @@ private fun WorkspaceGroupTabsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tabs.forEach { id ->
-            val label = when (id) {
-                ALL_GROUP_TAB -> t("drawer.groupAll")
-                UNGROUPED_GROUP_TAB -> t("drawer.groupUngrouped")
-                else -> st.workspaceGroups.firstOrNull { it.id == id }?.name ?: id
-            }
+            val label = if (id == ALL_GROUP_TAB) t("drawer.groupAll")
+                else st.workspaceGroups.firstOrNull { it.id == id }?.name ?: id
             val selected = id == current
             Row(
                 Modifier
                     .heightIn(min = 40.dp)
                     .clip(pillShape)
                     .border(1.dp, if (selected) c.primary else c.outline, pillShape)
-                    .clickable { onSelect(id) }
+                    .clickable {
+                        if (id != ALL_GROUP_TAB && id == current) onManage() else onSelect(id)
+                    }
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -6064,11 +6077,11 @@ private fun WorkspaceGroupTabsRow(
             Modifier
                 .heightIn(min = 40.dp)
                 .clip(pillShape)
-                .clickable { onManage() }
+                .clickable { onCreate() }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(t("drawer.groupManage"), fontSize = 12.sp, color = c.secondary)
+            Text(t("drawer.groupCreate"), fontSize = 12.sp, color = c.secondary)
         }
     }
 }
@@ -6124,9 +6137,18 @@ private fun MoveGroupDialog(
     )
 }
 
-/** 分组管理弹层（workspace-groups-r1 G6/G7）：改名/上移下移/删除（二次确认）/新建。 */
+/**
+ * 分组弹层（workspace-groups-r1 G6/G7 / web-group-ux-r1）：
+ * `createOnly = true` = 顶栏「新建分组」入口，只显示新建表单，建完自动关层；
+ * 默认 = 完整管理（改名/上移下移/删除二次确认/新建）。
+ */
 @Composable
-private fun GroupManageDialog(st: UiState, vm: AppViewModel, onDismiss: () -> Unit) {
+private fun GroupManageDialog(
+    st: UiState,
+    vm: AppViewModel,
+    createOnly: Boolean = false,
+    onDismiss: () -> Unit,
+) {
     val c = LocalPiColors.current
     var editingId by remember { mutableStateOf<String?>(null) }
     var editingName by remember { mutableStateOf("") }
@@ -6134,16 +6156,16 @@ private fun GroupManageDialog(st: UiState, vm: AppViewModel, onDismiss: () -> Un
     var newName by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(t("drawer.groupManage")) },
+        title = { Text(if (createOnly) t("drawer.groupCreate") else t("drawer.groupManage")) },
         text = {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().let { if (createOnly) it else it.heightIn(max = 360.dp).verticalScroll(rememberScrollState()) },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (st.workspaceGroups.isEmpty()) {
+                if (!createOnly && st.workspaceGroups.isEmpty()) {
                     Text(t("drawer.groupEmpty"), fontSize = 12.sp, color = c.secondary)
                 }
-                st.workspaceGroups.forEachIndexed { index, group ->
+                if (!createOnly) st.workspaceGroups.forEachIndexed { index, group ->
                     if (editingId == group.id) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
@@ -6198,6 +6220,7 @@ private fun GroupManageDialog(st: UiState, vm: AppViewModel, onDismiss: () -> Un
                         if (newName.isNotBlank()) {
                             vm.newWorkspaceGroup(newName)
                             newName = ""
+                            if (createOnly) onDismiss()
                         }
                     }) { Text(t("drawer.groupCreate"), color = c.primary, fontSize = 12.sp) }
                 }
@@ -7101,7 +7124,8 @@ internal fun localPathSuggestions(
     val filtered = if (resolved.isEmpty()) {
         candidates.toList()
     } else if (resolved.startsWith("/")) {
-        candidates.filter { it.startsWith(resolved) || it == resolved }
+        // 选中/输入完整目录后不再把同值自身当候选（web-group-ux-r1，与 web cwd-picker.js 同口径）。
+        candidates.filter { it != resolved && it.startsWith(resolved) }
     } else {
         candidates.filter { it.substringAfterLast('/').contains(resolved, ignoreCase = true) }
     }
@@ -7196,12 +7220,15 @@ private fun PathSuggestionList(
     val resolvedDir = resolveHomePath(typedDir, home).trimEnd('/').ifEmpty { "/" }
     val hostDir = listing.dir.trimEnd('/').ifEmpty { "/" }
     val hostReady = !listing.unsupported && !listing.loading && listing.error == null && hostDir == resolvedDir
+    val resolvedQuery = resolveHomePath(query, home).trim().trimEnd('/')
     val hostEntries = if (hostReady) {
         listing.entries
             .filter { it.isDir }
             // 点开头的目录只在明确输入 `.` 时才列，避免候选被 .cache/.git 淹没
             .filter { fragment.startsWith(".") || !it.name.startsWith(".") }
             .filter { fragment.isEmpty() || it.name.startsWith(fragment, ignoreCase = true) }
+            // 当前输入本身（完整路径）不再作为候选 -- 选完目录后不弹同值气泡。
+            .filter { e -> (resolvedDir.trimEnd('/') + "/" + e.name) != resolvedQuery }
             .take(60)
     } else {
         emptyList()

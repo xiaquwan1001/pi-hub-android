@@ -5848,8 +5848,13 @@ grep -qF 'val tab = resolveGroupTab(st.workspaceGroups, activeGroupTab)' "$UI_MA
 grep -qF 'all.filter { workspaceInGroupTab(st.workspaceGroups, tab, it.workspace.path) }' "$UI_MAIN" || missing="$missing 过滤未走 workspaceInGroupTab 纯函数"
 grep -qF 'if (searchQuery.isBlank()) {' "$UI_MAIN" || missing="$missing 搜索态未隐藏分组 tab"
 grep -qF 'private fun WorkspaceGroupTabsRow(' "$UI_MAIN" || missing="$missing 缺分组切换条 WorkspaceGroupTabsRow"
+grep -qF 'Text(t("drawer.groupCreate"), fontSize = 12.sp, color = c.secondary)' "$UI_MAIN" || missing="$missing 分组切换条末按钮不是「新建分组」"
+grep -qF 'if (id != ALL_GROUP_TAB && id == current) onManage() else onSelect(id)' "$UI_MAIN" || missing="$missing 再次点击当前自定义组未接管理弹层"
+grep -qF 'UNGROUPED_GROUP_TAB -> t("drawer.groupUngrouped")' "$UI_MAIN" && missing="$missing 分组切换条仍画「未分组」chip"
 grep -qF 'private fun MoveGroupDialog(' "$UI_MAIN" || missing="$missing 缺移动到分组弹层 MoveGroupDialog"
 grep -qF 'private fun GroupManageDialog(' "$UI_MAIN" || missing="$missing 缺分组管理弹层 GroupManageDialog"
+grep -qF 'createOnly: Boolean = false' "$UI_MAIN" || missing="$missing GroupManageDialog 缺 createOnly 模式（新建分组按钮只开新建表单）"
+grep -qF 'if (createOnly) onDismiss()' "$UI_MAIN" || missing="$missing 新建分组模式建完未关层"
 grep -qF 't("drawer.groupMoveTo"), enabled = target.item.path.isNotBlank()' "$UI_MAIN" || missing="$missing 工作区菜单缺「移动到分组」"
 grep -qF 't("ui.groupDeleteConfirm", "name" to group.name)' "$UI_MAIN" || missing="$missing 删除分组缺二次确认"
 grep -qF 'heightIn(min = 40.dp)' "$UI_MAIN" || missing="$missing 分组 chip 触控高度不足 40dp"
@@ -5864,7 +5869,7 @@ if [ -f "$WG_TEST" ]; then
   [ "${n_wg123:-0}" -ge 13 ] || missing="$missing WorkspaceGroupsTest @Test=$n_wg123<13"
   for t123 in '坏值回空表' '跨组路径保首次' '往返一致' 'moveWorkspaceToGroup 剥离旧组且幂等' \
               'createWorkspaceGroup 追加且空名忽略' 'renameWorkspaceGroup 与 deleteWorkspaceGroup' \
-              'workspaceInGroupTab 全部 未分组 自定义组' 'workspaceGroupTabs 顺序与未分组出现条件' \
+              'workspaceInGroupTab 全部 自定义组 未归属只在全部' 'workspaceGroupTabs 只有全部与自定义组 无未分组' \
               'activeWorkspaceGroupTab 与 resolveGroupTab' '阴性控制 坏实现必被上述判据抓红'; do
     grep -qF "$t123" "$WG_TEST" || missing="$missing WorkspaceGroupsTest 缺「$t123」用例"
   done
@@ -5875,6 +5880,28 @@ if [ -z "$missing" ]; then
   pass "#123 workspace-groups-r1 X19：工作区自定义分组（WorkspaceGroups.kt 纯函数 15 条 + prefs/save 单入口 + tab 过滤前置于排序/固定 + 搜索态隐藏跨组 + 移动/管理弹层/删除二次确认 + ≥40dp + i18n 键齐全 + WorkspaceGroupsTest $n_wg123 条含阴控）"
 else
   fail "#123 workspace-groups-r1 X19 缺:$missing"
+fi
+
+# ---------- #124 web-group-ux-r1（X19/X20）：分组无未分组 chip / 新建分组按钮 / 新建表单无模型选择 / cwd 不弹自身候选 ----------
+missing=""
+grep -qF 'val tab = resolveGroupTab(st.workspaceGroups, activeGroupTab)' "$UI_MAIN" || missing="$missing DrawerContent 未按分组 tab 过滤"
+grep -qF 'val tabs = remember(st.workspaceGroups, workspacePaths) { workspaceGroupTabs(st.workspaceGroups, workspacePaths) }' "$UI_MAIN" || missing="$missing 分组 tab 来源变了"
+grep -qF 'UNGROUPED_GROUP_TAB' "$REPO/app/src/main/java/dev/pi/hub/WorkspaceGroups.kt" || missing="$missing WorkspaceGroups.kt 缺兼容常量"
+grep -qF '.filter { it != resolved && it.startsWith(resolved) }' "$UI_MAIN" || missing="$missing 本地路径候选未排除当前输入自身"
+grep -qF "e -> (resolvedDir.trimEnd('/') + \"/\" + e.name) != resolvedQuery" "$UI_MAIN" || missing="$missing 主机目录候选未排除当前输入自身"
+grep -qF 'fun AddWorkspaceDialog(' "$UI_MAIN" || missing="$missing 缺 AddWorkspaceDialog"
+if sed -n '/private fun AddWorkspaceDialog(/,/^}/p' "$UI_MAIN" | grep -qE 'ModelSheet|model-select|new-model|模型\(可选\)'; then
+  missing="$missing 新建工作区弹层又出现模型选择（应只保留输入栏模型入口）"
+fi
+if [ -f "$HUB_TESTS/PathDisplayTest.kt" ]; then
+  grep -qF 'localSuggestionsExcludeSelfExactMatchAndRespectLimit' "$HUB_TESTS/PathDisplayTest.kt" || missing="$missing PathDisplayTest 缺自身候选排除用例"
+else
+  missing="$missing 缺单测 PathDisplayTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#124 web-group-ux-r1：无未分组 chip（未归属进全部）+ 顶栏新建分组按钮走 createOnly 弹层 + 新建工作区无重复模型选择 + cwd 联想排除当前输入自身（PathDisplayTest 含用例）"
+else
+  fail "#124 web-group-ux-r1 缺:$missing"
 fi
 
 rm -f "$UI_ALL"

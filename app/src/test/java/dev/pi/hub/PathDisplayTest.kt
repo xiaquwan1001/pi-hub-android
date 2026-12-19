@@ -1,6 +1,7 @@
 package dev.pi.hub
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -118,10 +119,13 @@ class PathDisplayTest {
     }
 
     @Test
-    fun localSuggestionsIncludeAncestorsAndRespectLimit() {
-        val sources = listOf("$home/pi-hub-suite/pi-hub")
+    fun localSuggestionsExcludeSelfExactMatchAndRespectLimit() {
+        val sources = listOf("$home/pi-hub-suite/pi-hub", "$home/pi-hub-suite/pi-hub-backup")
         val got = localPathSuggestions("$home/pi-hub-suite/pi-hub", sources, home)
-        assertTrue(got.contains("$home/pi-hub-suite/pi-hub"))
+        // 当前输入完整目录后，不再把同值自身当候选（web-group-ux-r1，与 web cwd-picker.js 同口径）；兄弟目录仍可补全。
+        assertFalse(got.contains("$home/pi-hub-suite/pi-hub"))
+        assertTrue(got.contains("$home/pi-hub-suite/pi-hub-backup"))
+        assertFalse(localPathSuggestions("$home/pi-hub-suite/pi-hub/", sources, home).contains("$home/pi-hub-suite/pi-hub"))
         assertTrue(localPathSuggestions("", sources, home, limit = 1).size == 1)
     }
 
