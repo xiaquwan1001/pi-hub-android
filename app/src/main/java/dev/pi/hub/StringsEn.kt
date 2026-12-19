@@ -392,6 +392,8 @@ internal val EN: Map<String, String> = mapOf(
     "queue.reorderWarnDontAsk" to "Don't ask again",
     "queue.reorderWarnOk" to "Continue",
     "queue.conflictRefreshed" to "Queue changed by another client; refreshed",
+    // queue-reorder-r1 复核 P2-4：known:false 下用 id 改序被 400 invalid_queue_move 拒绝后刷新快照的提示
+    "queue.snapshotRefreshed" to "Queue refreshed; please try again",
     "queue.notMovable" to "This queued message cannot be reordered",
     "queue.moveFailed" to "Failed to reorder the queue: {message}",
     // ---------- share ----------

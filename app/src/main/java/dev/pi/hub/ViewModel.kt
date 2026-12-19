@@ -4935,6 +4935,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         ProtocolConst.ERROR_QUEUE_ENTRY_NOT_MOVABLE ->
                             _state.update { it.copy(uiNotice = Strings.t("queue.notMovable")) }
+                        // 复核 P2-4：known:false（hub 重启/影子重建）用 id 改序被 400 拒绝 → 刷新快照降级。
+                        ProtocolConst.ERROR_INVALID_QUEUE_MOVE -> {
+                            val refreshed = withContext(Dispatchers.IO) {
+                                runCatching { ensureApi().queueGet(sid) }.getOrNull()
+                            }
+                            if (token == queueOpToken && _state.value.currentId == sid &&
+                                refreshed != null && refreshed.items != null
+                            ) {
+                                val merged = applyQueueSnapshot(currentQueueSnapshot(), refreshed, inFlight = false)
+                                if (!merged.stale) applyQueueSnapshotToState(sid, merged.snapshot, reconcileAttachments = true)
+                            }
+                            _state.update { it.copy(uiNotice = Strings.t("queue.snapshotRefreshed")) }
+                        }
                         else -> _state.update {
                             it.copy(
                                 uiNotice = Strings.t(

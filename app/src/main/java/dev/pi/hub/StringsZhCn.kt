@@ -392,6 +392,8 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "queue.reorderWarnDontAsk" to "不再提示",
     "queue.reorderWarnOk" to "继续重排",
     "queue.conflictRefreshed" to "队列已被其它客户端修改，已刷新",
+    // queue-reorder-r1 复核 P2-4：known:false 下用 id 改序被 400 invalid_queue_move 拒绝后刷新快照的提示
+    "queue.snapshotRefreshed" to "队列已刷新，请重试",
     "queue.notMovable" to "这条排队消息不可调整",
     "queue.moveFailed" to "调整排队顺序失败：{message}",
     // ---------- share ----------
