@@ -5,6 +5,15 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.56.1 — 2026-12-19（versionCode 86）
+
+**分组切换条收敛 + 路径联想排除自身候选（web-group-ux-r1，X19/X20）**
+
+- **分组切换条（X19）**：不显示「未分组」chip，未归属任何自定义分组的工作区只出现在「全部」，无自定义组时仅「全部」；末按钮改为「新建分组」（只开新建表单 createOnly 弹层，建完自动关层）；完整分组管理（改名/上移下移/删除二次确认）改为再次点击当前已选中的自定义组 chip 进入（与 web 同口径）。
+- **路径联想排除当前输入自身（X20）**：`localPathSuggestions` 与 `PathSuggestionList` 的 hostEntries 排除与当前完整路径同值的自身候选，选完/输入完整目录后不再出现同名候选行（与 web `cwd-picker.js` 同口径）；新建工作区弹层保持只输路径，无重复模型选择。
+- **单测**：`WorkspaceGroupsTest` / `PathDisplayTest` 更新并新增无未分组、自身候选排除用例；`:app:testDebugUnitTest`（目标用例）BUILD SUCCESSFUL。
+- **门（实跑）**：`check-ui.sh` fails=0（#123 更新 + 新增 #124）；`check-i18n --android --strict-zero` PASS；`:app:testDebugUnitTest --tests WorkspaceGroupsTest --tests PathDisplayTest` BUILD SUCCESSFUL。
+
 ## v0.56.0 — 2026-12-19（versionCode 85）
 
 **工作区自定义分组 + 固定标记 / 列表菜单精简**
