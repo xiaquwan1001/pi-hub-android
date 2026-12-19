@@ -5,6 +5,14 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.57.3 — 2026-12-19（versionCode 90）
+
+**排队/插队消息独立底部弹出面板 +「＋」面板点 × 收回后不再重开**
+
+- **排队独立底部弹出面板（android-queue-sheet-r1）**：输入栏「排队 N」徽标点击改为打开独立 `ModalBottomSheet` 底部弹出面板（标题「排队中消息」+ 关闭，内容复用 `ComposerPanelQueue`：插队/排队分组、来源徽标、换 kind、↑↓ 改序、每条编辑/撤回、撤回并编辑（全部）、空态）；「编辑 / 全部编辑」先收起 sheet 再回填输入框；「排队」不再夹在 ＋ 功能面板（`composerPanelItems()` 8→7 项）。i18n 新增 `queue.sheetTitle`。
+- **＋ 面板点 × 无法收回修复**：根因 `PopupProperties(focusable=false)` 的 outside-dismiss 在 DOWN 收起、同手势 UP 又命中宿主把 `panelExpanded` 置回 true；改为 `PopupProperties(focusable = true)` 让弹层独占外部触摸（同一次点击不再透传宿主），保留只开/无 toggle 语义与正反断言。
+- **测试/门**：`ComposerPanelTest` 18 条、`QueueOpsTest` 32 条，`:app:testDebugUnitTest` 全量 tests=1087 / fail=0（reviewer `--rerun-tasks` 独立重跑）；`check-ui.sh` 138 PASS / fails=0 / skips=0；`check-i18n --android` 1076/1076、硬编码 CJK=0；`bash .pi/plans/android-queue-sheet-r1/gate.sh --lane review` rc=0（pass=9 fail=0），reviewer PASS-WITH-NOTES（P1 已关闭，无阻断）。
+
 ## v0.57.2 — 2026-12-19（versionCode 89）
 
 **协议锁同步 pi-hub-protocol 1.12.1（无用户可见行为变更；含 v0.57.1 全部修复）**
