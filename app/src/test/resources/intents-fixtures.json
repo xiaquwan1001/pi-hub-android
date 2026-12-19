@@ -76,7 +76,7 @@
       }
     },
     {
-      "id": "all-read-at-invalid-updated-falls-back-now",
+      "id": "all-read-at-missing-updated-falls-back-now",
       "domain": "all-read-at",
       "sides": [
         "web",
