@@ -2500,7 +2500,7 @@ grep -qF '/queue/update' "$API_KT" || missing="$missing Api 没真打 /queue/upd
 grep -qF 'fun queueRemove(kind: String, index: Int)' "$VM" || missing="$missing VM 缺 queueRemove 动作"
 grep -qF 'fun queueEdit(kind: String, index: Int, text: String)' "$VM" || missing="$missing VM 缺 queueEdit（撤回+回填）"
 grep -qF '"queue" -> {' "$UI_MAIN" || missing="$missing 面板没有「排队」分支"
-grep -qF 'ComposerPanelQueue(queued, onQueueRemove, onQueueEdit, onQueueEditAll)' "$UI_MAIN" || missing="$missing 面板没把排队列表/动作接上"
+grep -qF 'ComposerPanelQueue(' "$UI_MAIN" && grep -qF 'onQueueMove = onQueueMove,' "$UI_MAIN" || missing="$missing 面板没把排队列表/动作接上"
 grep -qF 't("ui.recall")' "$UI_MAIN" || missing="$missing 面板没有「撤回」动作"
 grep -qF 't("ui.edit")' "$UI_MAIN" || missing="$missing 面板没有「编辑」动作"
 grep -qF 'queueBadgeText(queued.size)' "$INPUTBAR_DUMP" || grep -qF 'queueBadgeText(queued.size)' "$UI_MAIN" || missing="$missing 输入栏没有「排队 N」徽标"
@@ -5007,7 +5007,7 @@ else
   missing="$missing 缺单测 GlobalLiveSseTest.kt"
 fi
 grep -qF '"global-events"' "$PROT_T109" || missing="$missing ProtocolPathsTest 端点 id 列表没补 global-events（78→79）"
-grep -qF '80 条' "$PROT_T109" || missing="$missing ProtocolPathsTest 端点计数注释没更新为 80 条（usage 端点新增后）"
+grep -qF '82 条' "$PROT_T109" || missing="$missing ProtocolPathsTest 端点计数注释没更新为 82 条（queue-reorder-r1 新端点后）"
 if [ -z "$missing" ]; then
   pass "#109 dispatch-r13 A-LIVE：全局事件流 GET /v1/events（契约 id global-events）——Api.globalEvents 走 ProtocolPaths + 复用 readSseStream（认证/callTimeout=0/边界解析同口径，无路径字面量）+ ViewModel.startGlobalSse 在 connect 起流（不依赖 peek.follow/currentId，心跳判死/退避重连/404 静默）+ 切主机/换地址/删光主机/退后台/onCleared 断开、回前台重起 + applyGlobalEvent 只分四类全局帧不碰 messages + LiveFrame globalFrameKind + applyLiveStatusFrameToState（无当前会话也落行/liveCount/组头蓝转圈）+ GlobalLiveSseTest 6 条 + ProtocolPathsTest 78→79 在册"
 else
@@ -5902,6 +5902,139 @@ if [ -z "$missing" ]; then
   pass "#124 web-group-ux-r1：无未分组 chip（未归属进全部）+ 顶栏新建分组按钮走 createOnly 弹层 + 新建工作区无重复模型选择 + cwd 联想排除当前输入自身（PathDisplayTest 含用例）"
 else
   fail "#124 web-group-ux-r1 缺:$missing"
+fi
+
+
+# ---------- #125 queue-reorder-r1 Stage 3：Android 端改序/切 kind/来源徽标/丢失面警告/降级/409/单飞 ----------
+#   口径（DESIGN §6 Stage 3 + §5.1/§5.2 + web model-queue.js/state.js）：
+#   纯函数 QueueOps.kt（无 Android/Compose/org.json 依赖）：queueItemsOf/queueSupportsReorder/movePlan/
+#   toggleKindTarget（保持原相对位置钳制 min(fromIndex,targetLen)）/toggleKindPlan（请求省略 to.index）/
+#   sourceBadgeOf（不产 plugin）/reconcileQueuedAttachments（id 优先 + 文本守卫 + 文本 FIFO 回绑）/
+#   applyQueueSnapshot（version 合并 + in-flight 同旧帧不闪回 + 旧帧 items=null）/queueMoveRequestBody/
+#   dragPlan（跨组 stub 返回 null）/queueMoveEnabled+queueKindToggleEnabled（首尾/locked/单飞禁用）；
+#   Api.kt：queueMove（POST session-queue-move，切 kind 省略 to.index）+ queueGet（GET session-queue-get）+
+#   queueSnapshotOf 解析 items/version/known + HubHttpException.data（error.data.current）；ProtocolConst 新增
+#   queue_conflict/queue_entry_not_movable/invalid_queue_move 具名常量；
+#   ViewModel：queueMove 乐观更新 + 单飞 in-flight token（dequeueAll/openSessionNow/newChat/selectHost/abort
+#   作废，对齐 web P2-2）+ 会话校验 + 409 error.data.current 优先回滚/无 data 回退 GET queue + 500/网络回滚 +
+#   附件按 id 对账 + 首次改序/切 kind 丢失面确认（prefs queueReorderWarned「不再提示」）+ SSE queue 帧走
+#   applyQueueSnapshot（旧帧保留文本差）；Ui.kt：分组头 + kind 切换 chip（省略 to.index）/来源徽标/↑↓（≥40dp +
+#   contentDescription）/首尾与 locked 禁用/旧服务端无 items 隐藏新控件/确认对话框（Checkbox 不再提示）/
+#   既有撤回/编辑/撤回并编辑不回归；
+#   阴性控制（真实变异必红，见 REPORT-S3 + QueueOpsTest 的 阴性控制_* 用例）：
+#     a) toggleKindTarget 回退追加末尾 ⇒ QueueOpsTest「阴性控制_切kind回退追加末尾必红」+ 钳制用例红；
+#     b) reconcileQueuedAttachments id 命中不校验文本 ⇒ 「阴性控制_id命中不校验文本必红」+ 文本守卫用例红；
+#     c) 旧帧不降级（queueSupportsReorder 恒 true）⇒ 「阴性控制_旧帧不降级必红」+ 旧帧兼容用例红；
+#     d) dragPlan 跨组放开 ⇒ 「阴性控制_跨组拖动放开必红」红；
+#     e) 同 kind to=index=len 误判非 noop ⇒ 「阴性控制_同kind等价目标误判非noop必红」红。
+missing=""
+QO125="$REPO/app/src/main/java/dev/pi/hub/QueueOps.kt"
+API125="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+VM125="$VM"
+UI125="$UI_MAIN"
+PROTO125="$REPO/app/src/main/java/dev/pi/hub/ProtocolConst.kt"
+QOT125="$HUB_TESTS/QueueOpsTest.kt"
+for fn125 in 'fun queueItemsOf(' 'fun queueSupportsReorder(' 'fun movePlan(' 'fun toggleKindTarget(' \
+              'fun toggleKindPlan(' 'fun sourceBadgeOf(' 'fun reconcileQueuedAttachments(' \
+              'fun reconcileQueuedAttachmentsInMap(' 'fun applyQueueSnapshot(' 'fun queueWithRows(' \
+              'fun queueMoveRequestBody(' 'fun dragPlan(' 'fun queueMoveEnabled(' 'fun queueKindToggleEnabled('; do
+  grep -qF "$fn125" "$QO125" || missing="$missing QueueOps.kt 缺 $fn125"
+done
+for ext125 in 'import android' 'import androidx' 'org.json'; do
+  grep -qF "$ext125" "$QO125" && missing="$missing QueueOps.kt 引入了非纯 JVM 依赖（$ext125）"
+done
+grep -qF 'minOf(fromIndex, targetLen)' "$QO125" || missing="$missing toggleKindTarget 未按 min(fromIndex,targetLen) 钳制（切 kind 沉底）"
+grep -qF 'if (toKind != item.kind) return null' "$QO125" || missing="$missing dragPlan 跨组 stub 缺失（第一阶段不接线）"
+grep -qF 'nextRows[rowIndex].text == record.text' "$QO125" || missing="$missing reconcileQueuedAttachments 缺 id 命中文本守卫"
+grep -qF 'if (inFlight && frameVersion <= prevVersion)' "$QO125" || missing="$missing applyQueueSnapshot 缺 in-flight 同/旧帧不闪回"
+grep -qF 'items = if (hasItems) rows else null' "$QO125" || missing="$missing applyQueueSnapshot 旧帧未保留 items=null 降级"
+# Api：新端点 + items/version/known 解析 + 409 error.data
+grep -qF 'fun queueMove(id: String, body: QueueMoveRequest)' "$API125" || missing="$missing Api.kt 缺 queueMove"
+grep -qF 'fun queueGet(id: String)' "$API125" || missing="$missing Api.kt 缺 queueGet"
+grep -qF 'ProtocolPaths.path("session-queue-move", "id" to id)' "$API125" || missing="$missing queueMove 未走契约 id session-queue-move"
+grep -qF 'ProtocolPaths.path("session-queue-get", "id" to id)' "$API125" || missing="$missing queueGet 未走契约 id session-queue-get"
+grep -qF 'val data: JSONObject? = null' "$API125" || missing="$missing HubHttpException 缺 data 字段（409 error.data.current）"
+grep -qF 'val data = err?.optJSONObject("data")' "$API125" || missing="$missing httpError 未解析 error.data"
+grep -qF 'QueueItem(' "$API125" || missing="$missing queueSnapshotOf 未解析 items[]"
+for c125 in 'ERROR_INVALID_QUEUE_MOVE' 'ERROR_QUEUE_CONFLICT' 'ERROR_QUEUE_ENTRY_NOT_MOVABLE'; do
+  grep -qF "const val $c125 =" "$PROTO125" || missing="$missing ProtocolConst 缺 $c125"
+done
+# ViewModel：queueMove/confirm/单飞/409/回退/作废/附件对账
+for vm125 in 'fun queueMove(id: String, toKind: String, toIndex: Int?)' 'fun confirmQueueReorder(dontAsk: Boolean)' \
+             'private fun runQueueMove(' 'private fun invalidateQueueOps()' \
+             'ProtocolConst.ERROR_QUEUE_CONFLICT' 'ProtocolConst.ERROR_QUEUE_ENTRY_NOT_MOVABLE' \
+             'http.data?.optJSONObject("current")' 'ensureApi().queueGet(sid)' \
+             'reconcileQueuedAttachmentsInMap(queuedAttachments' 'prefs.queueReorderWarned'; do
+  grep -qF "$vm125" "$VM125" || missing="$missing ViewModel 缺 $vm125"
+done
+grep -qF 'ensureApi().queueMove(sid, body)' "$VM125" || missing="$missing ViewModel 没发 POST /queue/move（ensureApi().queueMove）"
+grep -qF 'toggleKindPlan(rows, id)' "$VM125" || missing="$missing ViewModel 切 kind 未走 toggleKindPlan（省略 to.index）"
+grep -qF 'queueMoveInFlight' "$VM125" || missing="$missing ViewModel 缺改序单飞标记"
+grep -qF 'queueOpToken' "$VM125" || missing="$missing ViewModel 缺操作 token（切会话/清队列作废挂起回调）"
+VM_OPEN125=$(vm_fn_body openSessionNow)
+grep -qF 'invalidateQueueOps()' <<< "$VM_OPEN125" || missing="$missing openSessionNow 未作废改序 token（切会话迟到回包会画旧队列）"
+grep -qF 'queueItems = null,' <<< "$VM_OPEN125" || missing="$missing openSessionNow 未清 queueItems"
+grep -qF 'queueReorderConfirm = null,' <<< "$VM_OPEN125" || missing="$missing openSessionNow 未清挂起的改序确认"
+VM_EDITALL125=$(vm_fn_body queueEditAll)
+grep -qF 'invalidateQueueOps()' <<< "$VM_EDITALL125" || missing="$missing queueEditAll 未作废改序 token（web P2-2 对齐）"
+VM_ABORT125=$(vm_fn_body abort)
+grep -qF 'invalidateQueueOps()' <<< "$VM_ABORT125" || missing="$missing abort 未作废改序 token"
+VM_NEW125=$(vm_fn_body newChat)
+grep -qF 'invalidateQueueOps()' <<< "$VM_NEW125" || missing="$missing newChat 未作废改序 token"
+VM_APPLY125=$(awk '/private fun applyEvent\(session: SseSession, e: JSONObject\)/{b=1} b{print} b && /^    }$/{exit}' "$VM")
+grep -qF 'applyQueueSnapshot(prev, frame, inFlight = queueMoveInFlight)' <<< "$VM_APPLY125" || missing="$missing SSE queue 帧未走 applyQueueSnapshot（version 合并 + in-flight 不闪回）"
+grep -qF 'reconcileQueuedAttachmentsInMap(queuedAttachments, id, queueRowsOf(next))' <<< "$VM_APPLY125" || missing="$missing SSE 新帧未按 id 对账附件"
+grep -qF 'queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed)' <<< "$VM_APPLY125" || missing="$missing SSE 旧帧保留文本差消费附件登记"
+grep -qF 'fun queueMove(' "$UI125" && missing="$missing Ui.kt 不应定义 queueMove"
+# Ui：分组头/kind chip/来源徽标/↑↓/≥40dp/contentDescription/locked/降级/警告对话框
+for ui125 in 'queue.groupSteering' 'queue.groupQueue' 'queueKindToggleLabel(msg)' 'queueKindToggleEnabled(msg, busy)' \
+             'sourceBadgeOf(msg)' 'queue.moveUpDesc' 'queue.moveDownDesc' 'queueKindToggleDescription(msg)' \
+             'Icons.Outlined.KeyboardArrowUp' 'Icons.Outlined.KeyboardArrowDown' \
+             'queueMoveEnabled(msg, -1, kindCount, busy)' 'queueMoveEnabled(msg, 1, kindCount, busy)' \
+             'onQueueMove(it, targetKind, null)' 'QueueReorderWarnDialog' 'Checkbox(checked = dontAsk' \
+             'queue.reorderWarn' 'queue.reorderWarnDontAsk' 'queue.reorderWarnOk' 'supportsReorder' \
+             'queueItems: List<QueueItem>?,' 'queueMoveBusy: Boolean,'; do
+  grep -qF "$ui125" "$UI125" || missing="$missing Ui.kt 缺 $ui125"
+done
+# 触控 ≥40dp：kind chip + 上下移按钮都带 heightIn(min=40.dp) / widthIn(min=40.dp)
+grep -qF 'modifier = Modifier.heightIn(min = 40.dp),' "$UI125" || missing="$missing Ui.kt kind 切换 chip 触控 <40dp"
+grep -qF 'modifier = Modifier.heightIn(min = 40.dp).widthIn(min = 40.dp),' "$UI125" || missing="$missing Ui.kt ↑↓ 按钮触控 <40dp"
+grep -cF 'modifier = Modifier.heightIn(min = 40.dp).widthIn(min = 40.dp),' "$UI125" | grep -qE '^[2-9]' ||
+  missing="$missing Ui.kt ↑↓ 两个按钮都要 ≥40dp 触控"
+# 旧服务端无 items 时隐藏新控件：新控件都在 if (supportsReorder) 内，且 queueSupportsReorder(null)=false 有测试钉
+grep -qF 'if (supportsReorder) {' "$UI125" || missing="$missing Ui.kt 新控件未受 supportsReorder 闸门（旧服务端会露出新按钮）"
+# i18n：新键两表齐全
+for k125 in queue.groupSteering queue.groupQueue queue.kindSteering queue.kindQueue queue.kindSwitchLabel \
+            queue.kindSwitchDesc queue.moveUpTitle queue.moveDownTitle queue.moveUpDesc queue.moveDownDesc \
+            queue.sourceSystem queue.sourceSystemPlain queue.sourceUnknown queue.reorderWarn \
+            queue.reorderWarnDontAsk queue.reorderWarnOk queue.conflictRefreshed queue.notMovable queue.moveFailed; do
+  grep -qF "\"$k125\" to" "$STRINGS_ZH_KT" || missing="$missing StringsZhCn 缺 $k125"
+  grep -qF "\"$k125\" to" "$STRINGS_EN_KT" || missing="$missing StringsEn 缺 $k125"
+done
+if [ -f "$QOT125" ]; then
+  n_qr125=$(grep -c '@Test' "$QOT125")
+  [ "${n_qr125:-0}" -ge 16 ] || missing="$missing QueueOpsTest @Test=$n_qr125<16（应含 queue-reorder-r1 用例）"
+  for t125 in 'queueItemsOf：新帧按 items 归一 kind 内下标并重排 steering 在前' \
+              '旧帧兼容：无 items 时合成为 legacy 行且不支持新控件' \
+              '切 kind 保持原相对位置：A 从插队 0 切排队落到 followUp 0（不沉底）' \
+              '切 kind 保持原相对位置：X 从排队 0 切插队置顶 steering 0' \
+              '切 kind 钳制：目标组够长停同槽位，不够长落目标组末尾' \
+              '同 kind 等价目标与越界：to=index=len 规范化为末尾并判 noop，坏下标返回 null' \
+              '请求体：同 kind 带 to index，切 kind 省略 to index，expectedVersion 与 opId 可选' \
+              '首尾与锁定禁用：首项不可上移、末项不可下移、locked 扩展位恒禁用、单飞禁用' \
+              '跨组拖动第一阶段 stub：dragPlan 跨组返回 null 不产生 move 请求，同组走 movePlan' \
+              '附件按 id 对账：切 kind 改序后附件跟着项走，文本守卫防 id 复用串台' \
+              '阴性控制_切kind回退追加末尾必红' '阴性控制_id命中不校验文本必红' \
+              '阴性控制_旧帧不降级必红' '阴性控制_跨组拖动放开必红'; do
+    grep -qF "$t125" "$QOT125" || missing="$missing QueueOpsTest 缺「$t125」用例"
+  done
+else
+  missing="$missing 缺 QueueOpsTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#125 queue-reorder-r1 Stage 3（Android）：QueueOps 纯函数（移动/切 kind 钳制 min(fromIndex,targetLen)/来源徽标/附件 id 对账+文本守卫/快照 version 合并/跨组拖动 stub/请求体省略 to.index）+ Api queueMove/queueGet/items/version/error.data + ViewModel 乐观+单飞 token+409 current/GET 回退+丢失面确认 prefs + Ui 分组/切换 chip/来源徽标/↑↓ ≥40dp/locked/旧帧降级/确认对话框 + i18n 键两表 + QueueOpsTest $n_qr125 条（含阴控）"
+else
+  fail "#125 queue-reorder-r1 Stage 3 缺:$missing"
 fi
 
 rm -f "$UI_ALL"

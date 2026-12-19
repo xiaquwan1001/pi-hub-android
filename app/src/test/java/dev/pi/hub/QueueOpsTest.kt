@@ -108,4 +108,336 @@ class QueueOpsTest {
         assertEquals("草稿", plan.text)
         assertEquals(listOf(""), plan.rows.map { it.text })
     }
+
+    // ---------- queue-reorder-r1 Stage 3：与 web model-queue.js 同口径 ----------
+
+    private fun item(
+        id: String?,
+        kind: String,
+        index: Int,
+        text: String,
+        source: String = QUEUE_SOURCE_USER,
+        tag: QueueSourceTag? = null,
+        locked: Boolean = false,
+    ): QueueItem = QueueItem(id = id, kind = kind, index = index, text = text, source = source, sourceTag = tag, locked = locked)
+
+    private fun rowsOf(steering: List<Pair<String, String>>, followUp: List<Pair<String, String>>): List<QueueItem> =
+        steering.mapIndexed { i, (id, text) -> item(id, QUEUE_KIND_STEERING, i, text) } +
+            followUp.mapIndexed { i, (id, text) -> item(id, QUEUE_KIND_FOLLOW_UP, i, text) }
+
+    @Test
+    fun `queueItemsOf：新帧按 items 归一 kind 内下标并重排 steering 在前`() {
+        val items = listOf(
+            item("q3", QUEUE_KIND_FOLLOW_UP, 9, "C", source = QUEUE_SOURCE_UNKNOWN, locked = false),
+            item("q1", QUEUE_KIND_STEERING, 7, "A", source = QUEUE_SOURCE_SYSTEM, tag = QueueSourceTag("auto", "timer")),
+            item("q2", QUEUE_KIND_STEERING, 8, "B"),
+        )
+        val rows = queueItemsOf(listOf("A", "B"), listOf("C"), items)
+        assertEquals(listOf("q1", "q2", "q3"), rows.map { it.id })
+        assertEquals(listOf(QUEUE_KIND_STEERING, QUEUE_KIND_STEERING, QUEUE_KIND_FOLLOW_UP), rows.map { it.kind })
+        assertEquals(listOf(0, 1, 0), rows.map { it.index })
+        assertTrue(rows.none { it.legacy })
+        assertEquals(QUEUE_SOURCE_SYSTEM, rows[0].source)
+        assertEquals(QueueSourceTag("auto", "timer"), rows[0].sourceTag)
+        assertEquals("非法 source（如 plugin）收口为 unknown", QUEUE_SOURCE_UNKNOWN, rows[2].source)
+        assertTrue(queueSupportsReorder(rows))
+        val noId = queueItemsOf(emptyList(), emptyList(), listOf(QueueItem(kind = QUEUE_KIND_STEERING, index = 0, text = "A")))
+        assertTrue("缺 id 的行不支持新控件", noId.all { it.id == null })
+        assertFalse(queueSupportsReorder(emptyList()))
+    }
+
+    @Test
+    fun `旧帧兼容：无 items 时合成为 legacy 行且不支持新控件`() {
+        val rows = queueItemsOf(listOf("A", "B"), listOf("C"), null)
+        assertEquals(listOf("A", "B", "C"), rows.map { it.text })
+        assertEquals(listOf(0, 1, 0), rows.map { it.index })
+        assertTrue(rows.all { it.legacy && it.id == null && it.source == QUEUE_SOURCE_UNKNOWN && !it.locked })
+        assertFalse("旧服务端帧不支持改序/切 kind 控件", queueSupportsReorder(null))
+        assertFalse("空 items 也算旧帧/无控件", queueSupportsReorder(emptyList()))
+        val emptyItems = queueItemsOf(emptyList(), emptyList(), emptyList())
+        assertTrue(emptyItems.isEmpty())
+    }
+
+    @Test
+    fun `同 kind 改序：上移下移 splice 语义、其余项相对顺序不变`() {
+        val rows = rowsOf(listOf("a" to "A", "b" to "B", "c" to "C"), listOf("x" to "X"))
+        val up = movePlan(rows, "b", QUEUE_KIND_STEERING, 0)!!
+        assertEquals(listOf("B", "A", "C", "X"), up.next.map { it.text })
+        assertEquals(listOf("b", "a", "c", "x"), up.next.map { it.id })
+        assertEquals(listOf(0, 1, 2), up.next.filter { it.kind == QUEUE_KIND_STEERING }.map { it.index })
+        assertFalse(up.omitIndex)
+        assertFalse(up.noop)
+        val down = movePlan(rows, "b", QUEUE_KIND_STEERING, 2)!!
+        assertEquals(listOf("A", "C", "B", "X"), down.next.map { it.text })
+        assertTrue("重复上移到原位不改顺序", movePlan(rows, "a", QUEUE_KIND_STEERING, 0)!!.noop)
+    }
+
+    @Test
+    fun `切 kind 保持原相对位置：A 从插队 0 切排队落到 followUp 0（不沉底）`() {
+        val rows = rowsOf(listOf("a" to "A", "b" to "B", "c" to "C"), listOf("x" to "X"))
+        val plan = toggleKindPlan(rows, "a")!!
+        assertEquals(QUEUE_KIND_FOLLOW_UP, plan.toKind)
+        assertEquals(0, plan.toIndex)
+        assertEquals(listOf("B", "C", "A", "X"), plan.next.map { it.text })
+        assertEquals(listOf("b", "c", "a", "x"), plan.next.map { it.id })
+        assertTrue("切 kind 请求省略 to.index", plan.omitIndex)
+        assertEquals(QueueKindTarget(QUEUE_KIND_FOLLOW_UP, 0), toggleKindTarget(rows[0], rows))
+    }
+
+    @Test
+    fun `切 kind 保持原相对位置：X 从排队 0 切插队置顶 steering 0`() {
+        val rows = rowsOf(listOf("a" to "A", "b" to "B", "c" to "C"), listOf("x" to "X"))
+        val plan = toggleKindPlan(rows, "x")!!
+        assertEquals(QUEUE_KIND_STEERING, plan.toKind)
+        assertEquals(0, plan.toIndex)
+        assertEquals(listOf("X", "A", "B", "C"), plan.next.map { it.text })
+        assertTrue(plan.omitIndex)
+        assertEquals(QueueKindTarget(QUEUE_KIND_STEERING, 0), toggleKindTarget(rows.last(), rows))
+    }
+
+    @Test
+    fun `切 kind 钳制：目标组够长停同槽位，不够长落目标组末尾`() {
+        val rows = rowsOf(
+            listOf("a" to "A", "b" to "B", "c" to "C"),
+            listOf("x" to "X", "y" to "Y", "z" to "Z", "w" to "W", "q" to "Q", "r" to "R"),
+        )
+        val z = toggleKindPlan(rows, "z")!!
+        assertEquals(2, z.toIndex)
+        assertEquals(listOf("A", "B", "Z", "C"), z.next.filter { it.kind == QUEUE_KIND_STEERING }.map { it.text })
+        val r = toggleKindPlan(rows, "r")!!
+        assertEquals("fromIndex 5 钳制到目标组长 3", 3, r.toIndex)
+        assertEquals(listOf("A", "B", "C", "R"), r.next.filter { it.kind == QUEUE_KIND_STEERING }.map { it.text })
+        // 显式跨 kind 下标（拖动落点）给显式值；省略由服务端/本地同一钳制公式
+        val explicit = movePlan(rows, "z", QUEUE_KIND_STEERING, 1)!!
+        assertEquals(listOf("A", "Z", "B", "C"), explicit.next.filter { it.kind == QUEUE_KIND_STEERING }.map { it.text })
+        assertEquals(1, explicit.toIndex)
+    }
+
+    @Test
+    fun `同 kind 等价目标与越界：to=index=len 规范化为末尾并判 noop，坏下标返回 null`() {
+        val rows = rowsOf(listOf("a" to "A", "b" to "B"), emptyList())
+        assertTrue("to.index == 删除前长度 ⇒ 等价末尾（noop）", movePlan(rows, "b", QUEUE_KIND_STEERING, 2)!!.noop)
+        assertEquals(1, movePlan(rows, "b", QUEUE_KIND_STEERING, 2)!!.toIndex)
+        assertNull("同 kind 必须给下标", movePlan(rows, "a", QUEUE_KIND_STEERING, null))
+        assertNull("越界", movePlan(rows, "a", QUEUE_KIND_STEERING, 5))
+        assertNull("负数", movePlan(rows, "a", QUEUE_KIND_STEERING, -1))
+        assertNull("未知 kind", movePlan(rows, "a", "other", 0))
+        assertNull("未知 id", movePlan(rows, "nope", QUEUE_KIND_STEERING, 0))
+    }
+
+    @Test
+    fun `请求体：同 kind 带 to index，切 kind 省略 to index，expectedVersion 与 opId 可选`() {
+        val rows = rowsOf(listOf("a" to "A", "b" to "B"), listOf("x" to "X"))
+        val moveBody = queueMoveRequestBody(movePlan(rows, "b", QUEUE_KIND_STEERING, 0)!!, 7, "op-1")
+        assertEquals("b", moveBody.itemId)
+        assertEquals("steering", moveBody.fromKind)
+        assertEquals(1, moveBody.fromIndex)
+        assertEquals(0, moveBody.toIndex)
+        assertFalse(moveBody.omitIndex)
+        assertEquals(7, moveBody.expectedVersion)
+        assertEquals("op-1", moveBody.opId)
+
+        val toggleBody = queueMoveRequestBody(toggleKindPlan(rows, "a")!!, 7, "op-2")
+        assertEquals("followUp", toggleBody.toKind)
+        assertEquals("切 kind 省略 to.index（请求体不带该键）", null, toggleBody.toIndex)
+        assertTrue(toggleBody.omitIndex)
+        assertEquals(7, toggleBody.expectedVersion)
+        assertEquals("op-2", toggleBody.opId)
+
+        val noVersion = queueMoveRequestBody(toggleKindPlan(rows, "a")!!, null, "")
+        assertNull(noVersion.expectedVersion)
+        assertNull(noVersion.opId)
+    }
+
+    @Test
+    fun `来源徽标：system 带 tag、unknown 外部、user 无徽标、legacy 不显示，不产 plugin`() {
+        val sys = item("q1", QUEUE_KIND_STEERING, 0, "T", source = QUEUE_SOURCE_SYSTEM, tag = QueueSourceTag("auto", "timer"))
+        assertEquals("系统通知：auto:timer", sourceBadgeOf(sys))
+        val plain = item("q2", QUEUE_KIND_STEERING, 1, "T", source = QUEUE_SOURCE_SYSTEM, tag = null)
+        assertEquals("系统通知", sourceBadgeOf(plain))
+        val ext = item("q3", QUEUE_KIND_STEERING, 2, "T", source = QUEUE_SOURCE_UNKNOWN)
+        assertEquals("外部", sourceBadgeOf(ext))
+        val user = item("q4", QUEUE_KIND_STEERING, 3, "T", source = QUEUE_SOURCE_USER)
+        assertNull(sourceBadgeOf(user))
+        val legacy = item(null, QUEUE_KIND_STEERING, 0, "T", source = QUEUE_SOURCE_SYSTEM, tag = QueueSourceTag("x", null)).copy(legacy = true)
+        assertNull("旧帧不显示来源徽标", sourceBadgeOf(legacy))
+        val plugin = queueItemsOf(emptyList(), emptyList(), listOf(item("q5", QUEUE_KIND_STEERING, 0, "T", source = "plugin")))
+        assertEquals("不产出 plugin：收口成 unknown", QUEUE_SOURCE_UNKNOWN, plugin[0].source)
+        assertEquals("外部", sourceBadgeOf(plugin[0]))
+    }
+
+    @Test
+    fun `首尾与锁定禁用：首项不可上移、末项不可下移、locked 扩展位恒禁用、单飞禁用`() {
+        val a = item("a", QUEUE_KIND_STEERING, 0, "A")
+        val b = item("b", QUEUE_KIND_STEERING, 1, "B")
+        assertFalse(queueMoveEnabled(a, -1, 2, false))
+        assertTrue(queueMoveEnabled(a, 1, 2, false))
+        assertTrue(queueMoveEnabled(b, -1, 2, false))
+        assertFalse(queueMoveEnabled(b, 1, 2, false))
+        assertFalse("单飞在途禁用", queueMoveEnabled(a, 1, 2, true))
+        val locked = a.copy(locked = true)
+        assertFalse("locked 扩展位禁用上移", queueMoveEnabled(locked, 1, 2, false))
+        assertFalse("locked 扩展位禁用切 kind", queueKindToggleEnabled(locked, false))
+        assertTrue(queueKindToggleEnabled(a, false))
+        assertFalse(queueKindToggleEnabled(a, true))
+        // 系统项默认不锁（locked 恒 false）：仍可改序/切 kind
+        val system = item("s", QUEUE_KIND_STEERING, 0, "【pi:auto】T", source = QUEUE_SOURCE_SYSTEM, locked = false)
+        assertTrue(queueKindToggleEnabled(system, false))
+        val rows = listOf(system, b.copy(index = 1))
+        assertEquals(2, toggleKindPlan(rows, "s")!!.next.size)
+    }
+
+    @Test
+    fun `跨组拖动第一阶段 stub：dragPlan 跨组返回 null 不产生 move 请求，同组走 movePlan`() {
+        val rows = rowsOf(listOf("a" to "A", "b" to "B"), listOf("x" to "X"))
+        assertNull("跨组拖动不接线（Stage 4 放开）", dragPlan(rows, "a", QUEUE_KIND_FOLLOW_UP, 0))
+        assertNull("跨组拖动（另一方向）同样不接线", dragPlan(rows, "x", QUEUE_KIND_STEERING, 0))
+        val same = dragPlan(rows, "b", QUEUE_KIND_STEERING, 0)!!
+        assertEquals(listOf("B", "A", "X"), same.next.map { it.text })
+    }
+
+    @Test
+    fun `附件按 id 对账：切 kind 改序后附件跟着项走，文本守卫防 id 复用串台`() {
+        val attA = listOf(QueuedAttachmentEntry(name = "a.png", isImage = true))
+        val attB = listOf(QueuedAttachmentEntry(name = "b.png", isImage = true))
+        val records = listOf(
+            QueuedAttachmentRecord("A", attA, id = "q1"),
+            QueuedAttachmentRecord("B", attB, id = "q2"),
+        )
+        // 改序后 q2 在前：附件跟着 id 走
+        val movedRows = listOf(
+            item("q2", QUEUE_KIND_STEERING, 0, "B"),
+            item("q1", QUEUE_KIND_FOLLOW_UP, 0, "A"),
+        )
+        val reordered = reconcileQueuedAttachments(records, movedRows)
+        assertEquals(listOf("q2", "q1"), reordered.map { it.id })
+        assertEquals("B", reordered[0].text)
+        assertEquals(attB, reordered[0].attachments)
+
+        // id 复用但文本不符 ⇒ 不认领（落回文本 FIFO 绑到真正同文本的新 id）
+        val reused = listOf(item("q1", QUEUE_KIND_STEERING, 0, "B"), item("q2", QUEUE_KIND_STEERING, 1, "A"))
+        val rebound = reconcileQueuedAttachments(listOf(QueuedAttachmentRecord("A", attA, id = "q1")), reused)
+        assertEquals(listOf("q2"), rebound.map { it.id })
+        assertEquals(attA, rebound[0].attachments)
+
+        // id 复用且无同文本行 ⇒ 丢弃登记（不绑到别项）
+        val gone = reconcileQueuedAttachments(
+            listOf(QueuedAttachmentRecord("A", attA, id = "q1")),
+            listOf(item("q1", QUEUE_KIND_STEERING, 0, "B")),
+        )
+        assertTrue(gone.isEmpty())
+    }
+
+    @Test
+    fun `附件对账：无 id 记录按文本 FIFO 认领并回写 id，重复文本按 FIFO`() {
+        val attA = listOf(QueuedAttachmentEntry(name = "a.png", isImage = true))
+        val attB = listOf(QueuedAttachmentEntry(name = "b.png", isImage = true))
+        val rows = listOf(item("q1", QUEUE_KIND_STEERING, 0, "同文"), item("q2", QUEUE_KIND_STEERING, 1, "同文"))
+        val bound = reconcileQueuedAttachments(
+            listOf(QueuedAttachmentRecord("同文", attA), QueuedAttachmentRecord("同文", attB)),
+            rows,
+        )
+        assertEquals(listOf("q1", "q2"), bound.map { it.id })
+        assertEquals(attA, bound[0].attachments)
+        assertEquals(attB, bound[1].attachments)
+        // 同文本时按 id 优先，不被文本 FIFO 抢位
+        val idFirst = reconcileQueuedAttachments(
+            listOf(QueuedAttachmentRecord("同文", attB, id = "q2"), QueuedAttachmentRecord("同文", attA, id = "q1")),
+            rows,
+        )
+        assertEquals(listOf("q1", "q2"), idFirst.map { it.id })
+        assertEquals(attA, idFirst[0].attachments)
+        assertEquals(attB, idFirst[1].attachments)
+    }
+
+    @Test
+    fun `快照合并：更旧 version 丢弃、in-flight 同 version 丢弃、旧帧保留 items null`() {
+        val base = QueueSnapshot(
+            steering = listOf("A"), followUp = listOf("X"),
+            items = listOf(item("q1", QUEUE_KIND_STEERING, 0, "A"), item("q2", QUEUE_KIND_FOLLOW_UP, 0, "X")),
+            version = 7, versionKnown = true,
+        )
+        val older = base.copy(version = 6, steering = listOf("B"))
+        assertTrue(applyQueueSnapshot(base, older).stale)
+        assertEquals(base, applyQueueSnapshot(base, older).snapshot)
+        val sameInFlight = base.copy(steering = emptyList(), followUp = emptyList(), items = emptyList())
+        assertTrue(applyQueueSnapshot(base, sameInFlight, inFlight = true).stale)
+        assertFalse(applyQueueSnapshot(base, sameInFlight, inFlight = false).stale)
+        val newer = base.copy(steering = listOf("B"), version = 8)
+        val merged = applyQueueSnapshot(base, newer)
+        assertFalse(merged.stale)
+        assertEquals(8, merged.snapshot.version)
+        assertEquals(listOf("B"), merged.snapshot.steering)
+        val legacy = applyQueueSnapshot(base, QueueSnapshot(steering = listOf("L"), followUp = emptyList()))
+        assertFalse(legacy.stale)
+        assertNull(legacy.snapshot.items)
+        assertEquals(listOf("L"), legacy.snapshot.steering)
+        assertEquals("旧帧缺 version 时保留当前 version", 7, legacy.snapshot.version)
+    }
+
+    @Test
+    fun `乐观快照 queueWithRows 保留 version 且归一 index`() {
+        val prev = QueueSnapshot(
+            steering = listOf("A", "B"), followUp = listOf("X"),
+            items = listOf(item("a", QUEUE_KIND_STEERING, 0, "A"), item("b", QUEUE_KIND_STEERING, 1, "B"), item("x", QUEUE_KIND_FOLLOW_UP, 0, "X")),
+            version = 4, versionKnown = true,
+        )
+        val plan = toggleKindPlan(queueItemsOf(prev.steering, prev.followUp, prev.items), "a")!!
+        val optimistic = queueWithRows(prev, plan.next)
+        assertEquals(listOf("B"), optimistic.steering)
+        assertEquals(listOf("A", "X"), optimistic.followUp)
+        assertEquals(listOf(0, 1), optimistic.items!!.filter { it.kind == QUEUE_KIND_FOLLOW_UP }.map { it.index })
+        assertEquals(4, optimistic.version)
+        assertTrue(optimistic.versionKnown)
+    }
+
+    // ---------- 阴性控制（坏实现必被上述判据抓红） ----------
+
+    @Test
+    fun `阴性控制_切kind回退追加末尾必红`() {
+        val rows = rowsOf(listOf("a" to "A", "b" to "B", "c" to "C"), listOf("x" to "X"))
+        val good = toggleKindPlan(rows, "a")!!
+        val badAppend = rowsOf(listOf("b" to "B", "c" to "C"), listOf("x" to "X", "a" to "A"))
+        assertEquals("正确实现保持原相对位置 A 在 X 前", listOf("A", "X"), good.next.filter { it.kind == QUEUE_KIND_FOLLOW_UP }.map { it.text })
+        assertFalse("回退成追加末尾的坏结果必须与判据不等", good.next.map { it.id } == badAppend.map { it.id })
+        assertEquals("判据值本身抓坏实现", 0, good.toIndex)
+        assertFalse("坏实现 toIndex 落在末尾 1", good.toIndex == 1)
+    }
+
+    @Test
+    fun `阴性控制_id命中不校验文本必红`() {
+        val att = listOf(QueuedAttachmentEntry(name = "a.png", isImage = true))
+        val records = listOf(QueuedAttachmentRecord("A", att, id = "q1"))
+        val rows = listOf(item("q1", QUEUE_KIND_STEERING, 0, "B"), item("q2", QUEUE_KIND_STEERING, 1, "A"))
+        val bound = reconcileQueuedAttachments(records, rows)
+        assertEquals("id 命中但文本不符不认领，落回文本 FIFO 绑 q2", listOf("q2"), bound.map { it.id })
+        assertFalse("忽略文本守卫会把附件串到 q1", bound.map { it.id } == listOf("q1"))
+    }
+
+    @Test
+    fun `阴性控制_旧帧不降级必红`() {
+        val legacyRows = queueItemsOf(listOf("A"), emptyList(), null)
+        assertTrue(legacyRows.all { it.legacy })
+        assertFalse("旧帧必须降级为不支持新控件", queueSupportsReorder(null))
+        // 若把旧帧当支持（坏实现）：把 legacy 清成 false 且补 id 就会放行 ⇒ 判据依赖 legacy/id 标记
+        assertFalse("无 items 的帧不得产出可改序控件", queueSupportsReorder(null))
+        assertTrue("坏实现（把旧帧标成非 legacy 且有 id）会放行 ⇒ 本判据可抓", queueSupportsReorder(legacyRows.map { it.copy(legacy = false, id = "fake") }))
+        assertFalse(queueSupportsReorder(legacyRows))
+    }
+
+    @Test
+    fun `阴性控制_跨组拖动放开必红`() {
+        val rows = rowsOf(listOf("a" to "A", "b" to "B"), listOf("x" to "X"))
+        assertNull("跨组拖动 stub 必须返回 null", dragPlan(rows, "a", QUEUE_KIND_FOLLOW_UP, 1))
+        val wouldBe = movePlan(rows, "a", QUEUE_KIND_FOLLOW_UP, 1)
+        assertTrue("若放开 stub 会产出 move 请求（非 null）⇒ 本断言抓红", wouldBe != null)
+    }
+
+    @Test
+    fun `阴性控制_同kind等价目标误判非noop必红`() {
+        val rows = rowsOf(listOf("a" to "A", "b" to "B"), emptyList())
+        val plan = movePlan(rows, "b", QUEUE_KIND_STEERING, 2)!!
+        assertTrue("to.index=删除前长度 规范化为末尾后等价当前（noop）", plan.noop)
+        assertEquals("规范化为 len-1", 1, plan.toIndex)
+    }
 }

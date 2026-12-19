@@ -75,6 +75,8 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Menu
@@ -100,6 +102,7 @@ import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FilterChip
@@ -1167,9 +1170,12 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         onOpenSubagents = { vm.openSubagents() },
                         queueSteering = st.queueSteering,
                         queueFollowUp = st.queueFollowUp,
+                        queueItems = st.queueItems,
+                        queueMoveBusy = st.queueMoveBusy,
                         onQueueRemove = { kind, index -> vm.queueRemove(kind, index) },
                         onQueueEdit = { kind, index, text -> vm.queueEdit(kind, index, text) },
                         onQueueEditAll = { vm.queueEditAll() },
+                        onQueueMove = { itemId, toKind, toIndex -> vm.queueMove(itemId, toKind, toIndex) },
                         onAddImage = {
                             imagePicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -1415,6 +1421,14 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             onDismiss = { sheetTarget = null },
         )
         null -> {}
+    }
+
+    // queue-reorder-r1：首次改序/切 kind 的丢失面确认（可勾「不再提示」；prefs 记住）。
+    st.queueReorderConfirm?.let {
+        QueueReorderWarnDialog(
+            onConfirm = { dontAsk -> vm.confirmQueueReorder(dontAsk) },
+            onDismiss = { vm.cancelQueueReorder() },
+        )
     }
 
     renameTarget?.let { target ->
@@ -4250,10 +4264,16 @@ private fun InputBar(
     onOpenSubagents: () -> Unit,
     queueSteering: List<String>,
     queueFollowUp: List<String>,
+    /** queue-reorder-r1：`queue` 帧的 `items`（null = 旧服务端无 items ⇒ 隐藏新控件走旧行为）。 */
+    queueItems: List<QueueItem>?,
+    /** 改序/切 kind 单飞在途（禁用按钮与撤回/编辑）。 */
+    queueMoveBusy: Boolean,
     onQueueRemove: (String, Int) -> Unit,
     onQueueEdit: (String, Int, String) -> Unit,
     /** 「撤回并编辑（全部）」（queue-parity-r1）：一次取回队列全部文本并回填输入框。 */
     onQueueEditAll: () -> Unit,
+    /** queue-reorder-r1：改序/切 kind（toIndex==null = 切 kind，请求省略 to.index）。 */
+    onQueueMove: (String, String, Int?) -> Unit,
     onAddImage: () -> Unit,
     onAddFile: () -> Unit,
     onRemoveAttachment: (Long) -> Unit,
@@ -4289,6 +4309,11 @@ private fun InputBar(
     val steer = sendMode != STREAMING_SEND_FOLLOW_UP
     // 排队消息（T4）：面板「排队」项与输入栏徽标共用这一份（纯函数 queuedMessages，单测 QueueOpsTest）。
     val queued = remember(queueSteering, queueFollowUp) { queuedMessages(queueSteering, queueFollowUp) }
+    // queue-reorder-r1：统一行（新帧 items 或旧帧合成）+ 是否支持新控件（旧服务端无 items ⇒ false）。
+    val queueRows = remember(queueSteering, queueFollowUp, queueItems) {
+        queueItemsOf(queueSteering, queueFollowUp, queueItems)
+    }
+    val queueCanReorder = remember(queueItems) { queueSupportsReorder(queueItems) }
     // ＋ 面板由 InputBar 本地管：点 ＋ 开/合，选一项后收起（点输入框不自动收）。
     var panelExpanded by remember { mutableStateOf(false) }
     // 模式键气泡：切换后 [MODE_HINT_MS] 自动消失；null = 不显示。不复用服务端提示横幅（语义不同）。
@@ -4381,9 +4406,13 @@ private fun InputBar(
                     onOpenSubagents()
                 },
                 queued = queued,
+                queueRows = queueRows,
+                queueSupportsReorder = queueCanReorder,
+                queueMoveBusy = queueMoveBusy,
                 onQueueRemove = onQueueRemove,
                 onQueueEdit = onQueueEdit,
                 onQueueEditAll = onQueueEditAll,
+                onQueueMove = onQueueMove,
                 modifier = panelModifier,
             )
         }
@@ -4677,9 +4706,13 @@ private fun ComposerPanel(
     subagentBadge: String,
     onOpenSubagents: () -> Unit,
     queued: List<QueuedMessage>,
+    queueRows: List<QueueItem>,
+    queueSupportsReorder: Boolean,
+    queueMoveBusy: Boolean,
     onQueueRemove: (String, Int) -> Unit,
     onQueueEdit: (String, Int, String) -> Unit,
     onQueueEditAll: () -> Unit,
+    onQueueMove: (String, String, Int?) -> Unit,
     /** 外层（ui-r18：Popup 悬浮层）给的限宽/滚动修饰符；面板不再自己撑满整屏宽。 */
     modifier: Modifier = Modifier,
 ) {
@@ -4717,7 +4750,18 @@ private fun ComposerPanel(
                         else Strings.tAt(locale, "composer.panel.queueCount", "n" to queued.size),
                         onClick = { queueExpanded = !queueExpanded },
                     )
-                    if (queueExpanded) ComposerPanelQueue(queued, onQueueRemove, onQueueEdit, onQueueEditAll)
+                    if (queueExpanded) {
+                        ComposerPanelQueue(
+                            queued = queued,
+                            rows = queueRows,
+                            supportsReorder = queueSupportsReorder,
+                            busy = queueMoveBusy,
+                            onQueueRemove = onQueueRemove,
+                            onQueueEdit = onQueueEdit,
+                            onQueueEditAll = onQueueEditAll,
+                            onQueueMove = onQueueMove,
+                        )
+                    }
                 }
                 "model" -> ComposerPanelRow(
                     icon = Icons.Outlined.Memory,
@@ -4741,7 +4785,9 @@ private fun ComposerPanel(
 }
 
 /**
- * 「排队」展开区（ui-r17 T4）：每条排队文本 + 「撤回」「编辑」两个动作。
+ * 「排队」展开区（ui-r17 T4 + queue-reorder-r1 Stage 3）：每条排队文本 +「撤回」「编辑」两个动作；
+ * 新服务端帧（带 `items`）额外给 分组头 / kind 切换 chip（保持原相对位置）/ 来源徽标 / ↑ / ↓：
+ * 首项不可上移、末项不可下移、`locked` 扩展位与 in-flight 单飞禁用；旧服务端帧（无 items）不渲染新控件。
  *
  * 「编辑」= 从队列撤回 + 原文回填输入框（见 AppViewModel.queueEdit）——不直接改服务端那条，
  * 免得用户在没确认的情况下被改掉还没发出去的话。
@@ -4749,9 +4795,13 @@ private fun ComposerPanel(
 @Composable
 private fun ComposerPanelQueue(
     queued: List<QueuedMessage>,
+    rows: List<QueueItem>,
+    supportsReorder: Boolean,
+    busy: Boolean,
     onQueueRemove: (String, Int) -> Unit,
     onQueueEdit: (String, Int, String) -> Unit,
     onQueueEditAll: () -> Unit,
+    onQueueMove: (String, String, Int?) -> Unit,
 ) {
     val c = LocalPiColors.current
     Column(
@@ -4761,35 +4811,158 @@ private fun ComposerPanelQueue(
             .semantics { contentDescription = Strings.t("ui.queuedMessages") },
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (queued.isEmpty()) {
+        if (rows.isEmpty()) {
             Text(queueEmptyHint(), fontSize = 12.sp, color = c.secondary)
         }
-        queued.forEach { msg ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (supportsReorder) {
+            // 两段分组头只渲染非空组（插队/排队），组内每行按 §5.1 顺序排。
+            for (kind in listOf(QUEUE_KIND_STEERING, QUEUE_KIND_FOLLOW_UP)) {
+                val group = rows.filter { it.kind == kind }
+                if (group.isEmpty()) continue
                 Text(
-                    queueDisplayText(msg.text),
-                    fontSize = 13.sp,
-                    color = c.onBackground,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    t(if (kind == QUEUE_KIND_STEERING) "queue.groupSteering" else "queue.groupQueue", "n" to group.size),
+                    fontSize = 11.sp,
+                    color = c.secondary,
                 )
-                TextButton(onClick = { onQueueEdit(msg.kind, msg.index, msg.text) }) {
-                    Text(t("ui.edit"), fontSize = 12.sp, color = c.primary)
+                group.forEach { msg ->
+                    ComposerQueueRow(
+                        msg = msg,
+                        kindCount = group.size,
+                        supportsReorder = true,
+                        busy = busy,
+                        onQueueRemove = onQueueRemove,
+                        onQueueEdit = onQueueEdit,
+                        onQueueMove = onQueueMove,
+                    )
                 }
-                TextButton(onClick = { onQueueRemove(msg.kind, msg.index) }) {
-                    Text(t("ui.recall"), fontSize = 12.sp, color = c.warn)
-                }
+            }
+        } else {
+            rows.forEach { msg ->
+                ComposerQueueRow(
+                    msg = msg,
+                    kindCount = 0,
+                    supportsReorder = false,
+                    busy = busy,
+                    onQueueRemove = onQueueRemove,
+                    onQueueEdit = onQueueEdit,
+                    onQueueMove = onQueueMove,
+                )
             }
         }
         if (queued.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onQueueEditAll) {
+                TextButton(onClick = onQueueEditAll, enabled = !busy) {
                     Text(t("ui.recallAllAndEdit"), fontSize = 12.sp, color = c.primary)
                 }
             }
         }
     }
+}
+
+/** 排队面板的一行（旧帧与新帧共用；新帧加 kind 切换 chip / 来源徽标 / ↑↓，触控 ≥40dp + contentDescription）。 */
+@Composable
+private fun ComposerQueueRow(
+    msg: QueueItem,
+    kindCount: Int,
+    supportsReorder: Boolean,
+    busy: Boolean,
+    onQueueRemove: (String, Int) -> Unit,
+    onQueueEdit: (String, Int, String) -> Unit,
+    onQueueMove: (String, String, Int?) -> Unit,
+) {
+    val c = LocalPiColors.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (supportsReorder) {
+            val targetKind = if (msg.kind == QUEUE_KIND_STEERING) QUEUE_KIND_FOLLOW_UP else QUEUE_KIND_STEERING
+            TextButton(
+                onClick = { msg.id?.let { onQueueMove(it, targetKind, null) } },
+                enabled = queueKindToggleEnabled(msg, busy),
+                modifier = Modifier.heightIn(min = 40.dp),
+            ) {
+                Text(
+                    queueKindToggleLabel(msg),
+                    fontSize = 11.sp,
+                    color = if (queueKindToggleEnabled(msg, busy)) c.primary else c.secondary,
+                    modifier = Modifier.semantics { contentDescription = queueKindToggleDescription(msg) },
+                )
+            }
+            sourceBadgeOf(msg)?.let { badge ->
+                Text(badge, fontSize = 10.sp, color = c.warn, maxLines = 1)
+            }
+        }
+        Text(
+            queueDisplayText(msg.text),
+            fontSize = 13.sp,
+            color = c.onBackground,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (supportsReorder) {
+            IconButton(
+                onClick = { msg.id?.let { onQueueMove(it, msg.kind, msg.index - 1) } },
+                enabled = queueMoveEnabled(msg, -1, kindCount, busy),
+                modifier = Modifier.heightIn(min = 40.dp).widthIn(min = 40.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.KeyboardArrowUp,
+                    contentDescription = t("queue.moveUpDesc", "text" to queueDisplayText(msg.text)),
+                    tint = if (queueMoveEnabled(msg, -1, kindCount, busy)) c.primary else c.secondary,
+                )
+            }
+            IconButton(
+                onClick = { msg.id?.let { onQueueMove(it, msg.kind, msg.index + 1) } },
+                enabled = queueMoveEnabled(msg, 1, kindCount, busy),
+                modifier = Modifier.heightIn(min = 40.dp).widthIn(min = 40.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = t("queue.moveDownDesc", "text" to queueDisplayText(msg.text)),
+                    tint = if (queueMoveEnabled(msg, 1, kindCount, busy)) c.primary else c.secondary,
+                )
+            }
+        }
+        TextButton(onClick = { onQueueEdit(msg.kind, msg.index, msg.text) }, enabled = !busy && !msg.locked) {
+            Text(t("ui.edit"), fontSize = 12.sp, color = c.primary)
+        }
+        TextButton(onClick = { onQueueRemove(msg.kind, msg.index) }, enabled = !busy && !msg.locked) {
+            Text(t("ui.recall"), fontSize = 12.sp, color = c.warn)
+        }
+    }
+}
+
+/**
+ * queue-reorder-r1：首次改序/切 kind 的丢失面确认对话框（同 web `#queue-warn` 文案）；
+ * 「不再提示」勾选确认后由 ViewModel 落 prefs（`queueReorderWarned`）。
+ */
+@Composable
+private fun QueueReorderWarnDialog(
+    onConfirm: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var dontAsk by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(t("queue.reorderWarn"), fontSize = 14.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = dontAsk, onCheckedChange = { dontAsk = it })
+                    Text(
+                        t("queue.reorderWarnDontAsk"),
+                        fontSize = 13.sp,
+                        modifier = Modifier.clickable { dontAsk = !dontAsk },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(dontAsk) }) { Text(t("queue.reorderWarnOk")) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(t("common.cancel")) }
+        },
+    )
 }
 
 /** 面板里的一行：40dp 行高 + Icon + Text（[trailing] 是右侧次要信息，如当前模型）。 */

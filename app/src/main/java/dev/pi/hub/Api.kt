@@ -309,8 +309,65 @@ data class NativeCommandResult(
     val removed: Int = 0,
 )
 
-data class QueueSnapshot(val steering: List<String>, val followUp: List<String>) {
+/**
+ * 队列快照（`queue` 事件 / `/queue/…` 回包 / `GET /queue`）：
+ * [items] 为契约只增字段（queue-reorder-r1）；旧服务端没有 ⇒ null（UI 隐藏排序/切 kind 控件）。
+ * [version] 同样只增（旧帧 versionKnown=false ⇒ 不参与版本合并）。
+ */
+data class QueueSnapshot(
+    val steering: List<String>,
+    val followUp: List<String>,
+    val items: List<QueueItem>? = null,
+    val version: Int = 0,
+    val versionKnown: Boolean = false,
+    val known: Boolean = true,
+) {
     val texts: List<String> get() = (steering + followUp).filter { it.isNotBlank() }
+}
+
+/**
+ * `queue` 事件 / `/queue/…` 回包 / `GET /v1/sessions/:id/queue` 的统一解析（queue-reorder-r1 Stage 3）：
+ * `items` 存在（哪怕空数组）才算新服务端帧；缺省/为 null ⇒ `items = null`（旧帧降级）。
+ */
+internal fun queueSnapshotOf(obj: JSONObject): QueueSnapshot {
+    fun strings(key: String): List<String> {
+        val arr = obj.optJSONArray(key) ?: return emptyList()
+        val out = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { out += it }
+        return out
+    }
+    fun nonNullString(o: JSONObject, key: String): String? =
+        if (!o.has(key) || o.isNull(key)) null else o.optString(key).takeIf { it.isNotBlank() }
+    val itemsArr = if (obj.has("items") && !obj.isNull("items")) obj.optJSONArray("items") else null
+    val items = itemsArr?.let { arr ->
+        val out = ArrayList<QueueItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val kind = o.optString("kind")
+            if (kind != QUEUE_KIND_STEERING && kind != QUEUE_KIND_FOLLOW_UP) continue
+            val tagObj = if (o.has("sourceTag") && !o.isNull("sourceTag")) o.optJSONObject("sourceTag") else null
+            val tag = tagObj?.let { QueueSourceTag(it.optString("source"), nonNullString(it, "kind")) }
+            out += QueueItem(
+                id = nonNullString(o, "id"),
+                kind = kind,
+                index = if (o.has("index") && !o.isNull("index")) o.optInt("index", 0) else 0,
+                text = if (o.has("text") && !o.isNull("text")) o.optString("text") else "",
+                source = nonNullString(o, "source") ?: QUEUE_SOURCE_UNKNOWN,
+                sourceTag = tag,
+                locked = o.optBoolean("locked", false),
+            )
+        }
+        out
+    }
+    val versionKnown = obj.has("version") && !obj.isNull("version")
+    return QueueSnapshot(
+        steering = strings("steering"),
+        followUp = strings("followUp"),
+        items = items,
+        version = if (versionKnown) obj.optInt("version", 0) else 0,
+        versionKnown = versionKnown,
+        known = obj.optBoolean("known", true),
+    )
 }
 
 data class ExportResult(val path: String, val size: Long)
@@ -595,6 +652,8 @@ class HubHttpException(
     message: String,
     val errorCode: String? = null,
     val hint: String? = null,
+    /** 错误响应里的可选 `error.data`（queue-reorder-r1：409 `queue_conflict` 带 `current` 权威快照）。 */
+    val data: JSONObject? = null,
 ) : IOException(message)
 
 /**
@@ -697,7 +756,9 @@ private fun httpError(code: Int, raw: String): HubHttpException {
     val name = err?.optString("code")?.takeIf { it.isNotBlank() }
     // `hint` = 「你得在电脑上执行这个」（§2.3 的 update 403）；原样带出去，UI 直接显示。
     val hint = err?.optString("hint")?.takeIf { it.isNotBlank() }
-    return HubHttpException(code, msg, name, hint)
+    // `data` = 可选结构化错误附加数据（queue-reorder-r1：409 queue_conflict 的 current 快照）。
+    val data = err?.optJSONObject("data")
+    return HubHttpException(code, msg, name, hint, data)
 }
 
 class HubApi(@Volatile var cfg: HubConfig) {
@@ -1529,15 +1590,27 @@ class HubApi(@Volatile var cfg: HubConfig) {
         return queueSnapshotOf(execute(req(ProtocolPaths.path("session-queue-update", "id" to id), "POST", body)))
     }
 
-    /** 三个 queue 路由共用同一个响应形状 `{steering:[], followUp:[]}`。 */
-    private fun queueSnapshotOf(obj: JSONObject): QueueSnapshot {
-        fun strings(key: String): List<String> {
-            val arr = obj.optJSONArray(key) ?: return emptyList()
-            val out = ArrayList<String>(arr.length())
-            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { out += it }
-            return out
-        }
-        return QueueSnapshot(steering = strings("steering"), followUp = strings("followUp"))
+    /**
+     * 读当前队列快照（queue-reorder-r1 Stage 3）：`GET /v1/sessions/:id/queue`，只读、不触发 clear/不 spawn。
+     * 用于 409 `queue_conflict` 无 `error.data.current` 时的回退刷新（旧服务端 404 由调用方吞掉等下一帧）。
+     */
+    fun queueGet(id: String): QueueSnapshot =
+        queueSnapshotOf(execute(req(ProtocolPaths.path("session-queue-get", "id" to id))))
+
+    /**
+     * 改序/切 kind（queue-reorder-r1 Stage 3）：`POST /v1/sessions/:id/queue/move`。
+     * 请求体由纯函数 [queueMoveRequestBody] 生成，切 kind 时省略 `to.index`（服务端按保持原相对位置钳制）。
+     */
+    fun queueMove(id: String, body: QueueMoveRequest): QueueSnapshot {
+        val to = JSONObject().put("kind", body.toKind)
+        if (!body.omitIndex && body.toIndex != null) to.put("index", body.toIndex)
+        val payload = JSONObject()
+            .put("id", body.itemId)
+            .put("from", JSONObject().put("kind", body.fromKind).put("index", body.fromIndex))
+            .put("to", to)
+        body.expectedVersion?.let { payload.put("expectedVersion", it) }
+        body.opId?.takeIf { it.isNotBlank() }?.let { payload.put("opId", it) }
+        return queueSnapshotOf(execute(req(ProtocolPaths.path("session-queue-move", "id" to id), "POST", payload)))
     }
 
     /**
@@ -2912,6 +2985,14 @@ class Prefs(context: Context) {
     var localeMode: String
         get() = Strings.normalizeLocaleMode(p.getString("localeMode", LOCALE_MODE_FOLLOW) ?: LOCALE_MODE_FOLLOW)
         set(v) = p.edit().putString("localeMode", Strings.normalizeLocaleMode(v)).apply()
+
+    /**
+     * queue-reorder-r1 Stage 3：首次改序/切 kind 的丢失面确认警告已勾「不再提示」
+     * （对齐 web localStorage `pihub.queueReorderWarned`）。
+     */
+    var queueReorderWarned: Boolean
+        get() = p.getBoolean("queueReorderWarned", false)
+        set(v) = p.edit().putBoolean("queueReorderWarned", v).apply()
 
     /**
      * 上次已经看过「本版更新内容」的 versionName（§2.7 P1-6）：与当前版本不等时弹**一次**

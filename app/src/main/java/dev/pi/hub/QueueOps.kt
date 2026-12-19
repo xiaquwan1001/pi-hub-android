@@ -104,21 +104,26 @@ data class QueuedAttachmentEntry(
     val hubPath: String? = null,
 )
 
-/** 一条排队项的附件登记：`text` = 队列项原文（含 `[附件]` 尾注，按它 FIFO 匹配队列行）。 */
+/**
+ * 一条排队项的附件登记：`text` = 队列项原文（含 `[附件]` 尾注）；[id] = 服务端队列项 id
+ * （queue-reorder-r1 Stage 3：新帧有 items 时按 id 优先对账，旧服务端/尚未绑定时为 null ⇒ 退回文本 FIFO）。
+ */
 data class QueuedAttachmentRecord(
     val text: String,
     val attachments: List<QueuedAttachmentEntry>,
+    val id: String? = null,
 )
 
-/** 登记一条排队消息的附件（没有附件不占位；不改入参）。 */
+/** 登记一条排队消息的附件（没有附件不占位；不改入参）。[itemId] 为服务端队列项 id（可缺省）。 */
 fun recordQueuedAttachments(
     map: Map<String, List<QueuedAttachmentRecord>>,
     sessionId: String,
     text: String,
     attachments: List<QueuedAttachmentEntry>,
+    itemId: String? = null,
 ): Map<String, List<QueuedAttachmentRecord>> {
     if (sessionId.isBlank() || attachments.isEmpty()) return map
-    val record = QueuedAttachmentRecord(text, attachments.toList())
+    val record = QueuedAttachmentRecord(text, attachments.toList(), itemId)
     return map + (sessionId to (map[sessionId].orEmpty() + record))
 }
 
@@ -238,4 +243,339 @@ fun restoredQueuedAttachments(plan: DequeuePlan): List<QueuedAttachmentEntry> {
         out += QueuedAttachmentEntry(name = name, hubPath = path)
     }
     return out
+}
+
+/* ---------- queue-reorder-r1 Stage 3：改序/切 kind/来源/快照合并（纯函数，对齐 web model-queue.js） ---------- */
+
+/** 队列项来源三值（契约 `items[].source` 冻结枚举；不产出 plugin）。 */
+const val QUEUE_SOURCE_USER = "user"
+const val QUEUE_SOURCE_SYSTEM = "system"
+const val QUEUE_SOURCE_UNKNOWN = "unknown"
+
+/** `items[].sourceTag`：`【pi:<source>[:<kind>]】` 的解析结果（仅 system 有）。 */
+data class QueueSourceTag(val source: String, val kind: String? = null)
+
+/**
+ * 队列统一行（新服务端 `items[]` 或旧帧 `steering/followUp` 合成）：
+ * [index] 永远是**该 kind 内下标**（契约冻结口径），[legacy]=true 表示来自旧服务端无 items 帧
+ * （UI 按它隐藏排序/切 kind 控件、不弹丢失面警告）。
+ */
+data class QueueItem(
+    val id: String? = null,
+    val kind: String,
+    val index: Int,
+    val text: String,
+    val source: String = QUEUE_SOURCE_UNKNOWN,
+    val sourceTag: QueueSourceTag? = null,
+    val locked: Boolean = false,
+    val legacy: Boolean = false,
+)
+
+/** 切 kind 的目标 kind + 下标（`min(fromIndex, targetLen)`，两端与服务端同一公式）。 */
+data class QueueKindTarget(val kind: String, val index: Int)
+
+/** 改序/切 kind 计划（`omitIndex=true` 表示请求省略 `to.index`，由服务端按钳制规则算）。 */
+data class QueueMovePlan(
+    val id: String,
+    val fromKind: String,
+    val fromIndex: Int,
+    val toKind: String,
+    val toIndex: Int,
+    val omitIndex: Boolean,
+    val noop: Boolean,
+    val next: List<QueueItem>,
+)
+
+/** `/queue/move` 请求体（纯值；Api.kt 序列化成 JSON，切 kind 时不写 `to.index`）。 */
+data class QueueMoveRequest(
+    val itemId: String,
+    val fromKind: String,
+    val fromIndex: Int,
+    val toKind: String,
+    val toIndex: Int?,
+    val omitIndex: Boolean,
+    val expectedVersion: Int?,
+    val opId: String?,
+)
+
+/** 权威快照合并结果：[stale]=true 表示丢弃该帧（更旧 version / in-flight 期间同或旧 version）。 */
+data class QueueSnapshotMerge(val snapshot: QueueSnapshot, val stale: Boolean)
+
+/// 行数据按 steering 在前、followUp 在后重排，并把 index 归一成该 kind 内下标（契约冻结口径）。
+private fun normalizeQueueItems(rows: List<QueueItem>): List<QueueItem> {
+    val steering = rows.filter { it.kind == QUEUE_KIND_STEERING }.mapIndexed { i, item -> item.copy(index = i) }
+    val followUp = rows.filter { it.kind == QUEUE_KIND_FOLLOW_UP }.mapIndexed { i, item -> item.copy(index = i) }
+    return steering + followUp
+}
+
+/**
+ * `queue` 帧/回包 → 统一行数据。新服务端带 `items`（顺序 `[steering..., followUp...]`，index 归一成
+ * kind 内下标）；旧服务端没有 `items`（null）或 items 为空 ⇒ 从 `steering/followUp` 合成无 id 行并标
+ * `legacy:true`（UI 隐藏排序/切 kind 控件、不弹警告，走旧行为）。
+ */
+fun queueItemsOf(steering: List<String>, followUp: List<String>, items: List<QueueItem>?): List<QueueItem> {
+    if (items != null && items.isNotEmpty()) {
+        val rows = ArrayList<QueueItem>(items.size)
+        for (item in items) {
+            val kind = item.kind
+            if (kind != QUEUE_KIND_STEERING && kind != QUEUE_KIND_FOLLOW_UP) continue
+            val source = when (item.source) {
+                QUEUE_SOURCE_SYSTEM, QUEUE_SOURCE_USER, QUEUE_SOURCE_UNKNOWN -> item.source
+                else -> QUEUE_SOURCE_UNKNOWN
+            }
+            val tag = item.sourceTag?.let { QueueSourceTag(it.source, it.kind?.takeIf { k -> k.isNotBlank() }) }
+            rows += item.copy(
+                id = item.id?.takeIf { it.isNotBlank() },
+                index = if (item.index >= 0) item.index else 0,
+                source = source,
+                sourceTag = tag,
+                locked = item.locked,
+                legacy = false,
+            )
+        }
+        if (rows.isNotEmpty()) return normalizeQueueItems(rows)
+    }
+    return queuedMessages(steering, followUp).map { row ->
+        QueueItem(
+            id = null,
+            kind = row.kind,
+            index = row.index,
+            text = row.text,
+            source = QUEUE_SOURCE_UNKNOWN,
+            sourceTag = null,
+            locked = false,
+            legacy = true,
+        )
+    }
+}
+
+/** 是否支持新控件（排序/切 kind/丢失面警告）：帧带 items 且每行都有 id；旧服务端帧一律 false。 */
+fun queueSupportsReorder(items: List<QueueItem>?): Boolean =
+    items != null && items.isNotEmpty() && items.all { !it.legacy && !it.id.isNullOrBlank() }
+
+/** 把源项挪到目标 kind 的目标下标（splice 语义：先摘源项再按目标下标插入），再归一各 kind 的 index。 */
+private fun moveQueueRows(rows: List<QueueItem>, fromPos: Int, item: QueueItem, toKind: String, toIndex: Int): List<QueueItem> {
+    val rest = rows.toMutableList().also { it.removeAt(fromPos) }
+    val target = rest.filter { it.kind == toKind }
+    val others = rest.filter { it.kind != toKind }
+    val inserted = target.take(toIndex) + item.copy(kind = toKind) + target.drop(toIndex)
+    return normalizeQueueItems(others + inserted)
+}
+
+/**
+ * 同 kind 改序 / 跨 kind 显式落点的计划（对齐 web `movePlan`）：找不到项/坏参数返回 null。
+ * 同 kind 必须给整数 `toIndex`；`to.index === 删除前长度` 规范化为末尾（`len-1`）；等价目标判 `noop`。
+ * 跨 kind 省略 `toIndex` 按 §4.3 钳制 `min(fromIndex, targetLen)`；显式下标越界返回 null。
+ */
+fun movePlan(rows: List<QueueItem>, id: String, toKind: String, toIndex: Int?): QueueMovePlan? {
+    if (toKind != QUEUE_KIND_STEERING && toKind != QUEUE_KIND_FOLLOW_UP) return null
+    val fromPos = rows.indexOfFirst { !it.id.isNullOrEmpty() && it.id == id }
+    if (fromPos < 0) return null
+    val item = rows[fromPos]
+    val targetLen = rows.count { it.kind == toKind }
+    if (toKind == item.kind) {
+        if (toIndex == null) return null
+        val lastIndex = maxOf(0, targetLen - 1)
+        val normalized = if (toIndex == targetLen) lastIndex else toIndex
+        if (normalized < 0 || normalized > lastIndex) return null
+        val next = moveQueueRows(rows, fromPos, item, toKind, normalized)
+        return QueueMovePlan(
+            id = id,
+            fromKind = item.kind,
+            fromIndex = item.index,
+            toKind = toKind,
+            toIndex = normalized,
+            omitIndex = false,
+            noop = normalized == item.index,
+            next = next,
+        )
+    }
+    val index = toIndex ?: minOf(item.index, targetLen)
+    if (index < 0 || index > targetLen) return null
+    return QueueMovePlan(
+        id = id,
+        fromKind = item.kind,
+        fromIndex = item.index,
+        toKind = toKind,
+        toIndex = index,
+        omitIndex = false,
+        noop = false,
+        next = moveQueueRows(rows, fromPos, item, toKind, index),
+    )
+}
+
+/** 切 kind 的目标位置（两端/服务端同一公式）：`min(fromIndex, 目标组当前长度)`，保持原相对位置。 */
+fun toggleKindTarget(item: QueueItem, snapshot: List<QueueItem>): QueueKindTarget {
+    val kind = if (item.kind == QUEUE_KIND_STEERING) QUEUE_KIND_FOLLOW_UP else QUEUE_KIND_STEERING
+    val targetLen = snapshot.count { it.kind == kind }
+    val fromIndex = if (item.index >= 0) item.index else 0
+    return QueueKindTarget(kind, minOf(fromIndex, targetLen))
+}
+
+/** 切 kind 计划：请求省略 `to.index`（`omitIndex: true`，服务端按同一公式钳制）；本地乐观预演用 [QueueMovePlan.next]。 */
+fun toggleKindPlan(rows: List<QueueItem>, id: String): QueueMovePlan? {
+    val fromPos = rows.indexOfFirst { !it.id.isNullOrEmpty() && it.id == id }
+    if (fromPos < 0) return null
+    val item = rows[fromPos]
+    val to = toggleKindTarget(item, rows)
+    return QueueMovePlan(
+        id = id,
+        fromKind = item.kind,
+        fromIndex = item.index,
+        toKind = to.kind,
+        toIndex = to.index,
+        omitIndex = true,
+        noop = false,
+        next = moveQueueRows(rows, fromPos, item, to.kind, to.index),
+    )
+}
+
+/** 来源徽标文案（system → 带 tag；unknown → 外部；user 无徽标；旧帧 legacy 不显示）。 */
+fun sourceBadgeOf(item: QueueItem): String? {
+    if (item.legacy) return null
+    if (item.source == QUEUE_SOURCE_SYSTEM) {
+        val tag = item.sourceTag?.source?.takeIf { it.isNotBlank() }?.let { source ->
+            val kind = item.sourceTag.kind?.takeIf { it.isNotBlank() }
+            if (kind != null) "$source:$kind" else source
+        }
+        return if (tag.isNullOrBlank()) Strings.t("queue.sourceSystemPlain")
+        else Strings.t("queue.sourceSystem", "tag" to tag)
+    }
+    if (item.source == QUEUE_SOURCE_UNKNOWN) return Strings.t("queue.sourceUnknown")
+    return null
+}
+
+/** 上移/下移按钮是否可用：首项不可上移、末项不可下移、locked 扩展位与 in-flight 单飞禁用。 */
+fun queueMoveEnabled(item: QueueItem, delta: Int, kindCount: Int, inFlight: Boolean): Boolean {
+    if (item.locked || inFlight) return false
+    return if (delta < 0) item.index > 0 else item.index < kindCount - 1
+}
+
+/** kind 切换 chip 是否可用：locked 扩展位与 in-flight 单飞禁用（本轮服务端 locked 恒 false，不锁系统项）。 */
+fun queueKindToggleEnabled(item: QueueItem, inFlight: Boolean): Boolean = !item.locked && !inFlight
+
+/** kind 文案（插队/排队）。 */
+fun queueKindLabel(kind: String): String =
+    if (kind == QUEUE_KIND_STEERING) Strings.t("queue.kindSteering") else Strings.t("queue.kindQueue")
+
+/** kind 切换 chip 文案：`排队→插队` / `插队→排队`。 */
+fun queueKindToggleLabel(item: QueueItem): String {
+    val target = if (item.kind == QUEUE_KIND_STEERING) QUEUE_KIND_FOLLOW_UP else QUEUE_KIND_STEERING
+    return Strings.t("queue.kindSwitchLabel", "from" to queueKindLabel(item.kind), "to" to queueKindLabel(target))
+}
+
+/** kind 切换 chip 的无障碍文案。 */
+fun queueKindToggleDescription(item: QueueItem): String {
+    val target = if (item.kind == QUEUE_KIND_STEERING) QUEUE_KIND_FOLLOW_UP else QUEUE_KIND_STEERING
+    return Strings.t("queue.kindSwitchDesc", "kind" to queueKindLabel(target), "text" to queueDisplayText(item.text))
+}
+
+/** 把行数组套回队列快照（乐观更新用；保留 version 等既有字段）。 */
+fun queueWithRows(prev: QueueSnapshot, rows: List<QueueItem>): QueueSnapshot {
+    val normalized = normalizeQueueItems(rows)
+    return QueueSnapshot(
+        steering = normalized.filter { it.kind == QUEUE_KIND_STEERING }.map { it.text },
+        followUp = normalized.filter { it.kind == QUEUE_KIND_FOLLOW_UP }.map { it.text },
+        items = normalized,
+        version = prev.version,
+        versionKnown = prev.versionKnown,
+        known = prev.known,
+    )
+}
+
+/**
+ * 权威队列快照合并（version 单调，对齐 web `applyQueueSnapshot`）：
+ *  - 帧带更旧 version → 丢弃（stale=true，保持当前快照）；
+ *  - [inFlight]（本端有乐观操作在飞）且帧 version 不高于当前 → 丢弃（中间/旧帧不闪回）；
+ *  - 旧服务端帧（无 items）保留 `items = null`（UI 隐藏新控件、走旧文本差口径）。
+ */
+fun applyQueueSnapshot(prev: QueueSnapshot?, frame: QueueSnapshot, inFlight: Boolean = false): QueueSnapshotMerge {
+    val prevVersion = prev?.version?.takeIf { prev.versionKnown }
+    val frameVersion = frame.version.takeIf { frame.versionKnown }
+    if (prev != null && prevVersion != null && frameVersion != null) {
+        if (frameVersion < prevVersion) return QueueSnapshotMerge(prev, true)
+        if (inFlight && frameVersion <= prevVersion) return QueueSnapshotMerge(prev, true)
+    }
+    val hasItems = frame.items != null
+    val rows = queueItemsOf(frame.steering, frame.followUp, frame.items)
+    val version = frameVersion ?: prevVersion ?: 0
+    val next = QueueSnapshot(
+        steering = frame.steering,
+        followUp = frame.followUp,
+        items = if (hasItems) rows else null,
+        version = version,
+        versionKnown = frameVersion != null || prevVersion != null,
+        known = frame.known,
+    )
+    return QueueSnapshotMerge(next, false)
+}
+
+/**
+ * 附件登记按队列项 id 对账/重排（对齐 web `reconcileQueuedAttachments`）：id 优先（改序/切 kind 后附件
+ * 跟着项走），但 id 命中还须文本一致（hub 重启/影子重建后 id 会复用，只认 id 会把附件串到别项）；
+ * 文本不符或无 id 的记录按文本 FIFO 认领当前行并回写 id；未被任何当前行认领的记录丢弃。
+ */
+fun reconcileQueuedAttachments(records: List<QueuedAttachmentRecord>, nextRows: List<QueueItem>): List<QueuedAttachmentRecord> {
+    if (records.isEmpty() || nextRows.isEmpty()) return emptyList()
+    val idToRow = HashMap<String, Int>()
+    nextRows.forEachIndexed { i, row ->
+        val rid = row.id
+        if (!rid.isNullOrEmpty()) idToRow.putIfAbsent(rid, i)
+    }
+    val taken = HashMap<Int, QueuedAttachmentRecord>()
+    val claimed = HashSet<Int>()
+    records.forEachIndexed { ri, record ->
+        val rid = record.id
+        if (rid.isNullOrEmpty()) return@forEachIndexed
+        val rowIndex = idToRow[rid] ?: return@forEachIndexed
+        if (!taken.containsKey(rowIndex) && nextRows[rowIndex].text == record.text) {
+            taken[rowIndex] = record
+            claimed += ri
+        }
+    }
+    records.forEachIndexed { ri, record ->
+        if (ri in claimed) return@forEachIndexed
+        val found = nextRows.indices.firstOrNull { i -> !taken.containsKey(i) && nextRows[i].text == record.text } ?: return@forEachIndexed
+        taken[found] = record
+    }
+    val out = ArrayList<QueuedAttachmentRecord>(taken.size)
+    nextRows.forEachIndexed { i, row ->
+        val record = taken[i] ?: return@forEachIndexed
+        val rid = row.id
+        out += if (!rid.isNullOrEmpty()) record.copy(id = rid) else record
+    }
+    return out
+}
+
+/** 按当前会话把附件登记按 id 重排/回收（空表删键，不改入参）。 */
+fun reconcileQueuedAttachmentsInMap(
+    map: Map<String, List<QueuedAttachmentRecord>>,
+    sessionId: String,
+    nextRows: List<QueueItem>,
+): Map<String, List<QueuedAttachmentRecord>> {
+    val before = map[sessionId].orEmpty()
+    val next = reconcileQueuedAttachments(before, nextRows)
+    return if (next.isNotEmpty()) map + (sessionId to next) else map - sessionId
+}
+
+/** `/queue/move` 请求体构造：同 kind 带 `to.index`；切 kind 省略 `to.index`；`expectedVersion`/`opId` 可选。 */
+fun queueMoveRequestBody(plan: QueueMovePlan, expectedVersion: Int?, opId: String?): QueueMoveRequest =
+    QueueMoveRequest(
+        itemId = plan.id,
+        fromKind = plan.fromKind,
+        fromIndex = plan.fromIndex,
+        toKind = plan.toKind,
+        toIndex = if (plan.omitIndex) null else plan.toIndex,
+        omitIndex = plan.omitIndex,
+        expectedVersion = expectedVersion,
+        opId = opId?.takeIf { it.isNotBlank() },
+    )
+
+/**
+ * 拖动计划：同组内走 [movePlan]；跨组分支第一阶段不接线（Stage 4 放开）——返回 null，不产生 move 请求。
+ */
+fun dragPlan(rows: List<QueueItem>, id: String, toKind: String, toIndex: Int?): QueueMovePlan? {
+    val item = rows.firstOrNull { !it.id.isNullOrEmpty() && it.id == id } ?: return null
+    if (toKind != item.kind) return null // 第一阶段不接线（Stage 4 放开）：跨组拖动不产生 move 请求
+    return movePlan(rows, id, toKind, toIndex)
 }

@@ -287,6 +287,17 @@ data class UiState(
      */
     val queueSteering: List<String> = emptyList(),
     val queueFollowUp: List<String> = emptyList(),
+    /**
+     * queue-reorder-r1 Stage 3：`queue` 帧 / 队列回包里的只增字段 `items`（null = 旧服务端没有 ⇒
+     * 隐藏排序/切 kind 控件、不弹丢失面警告，走旧行为）。`index` 是该 kind 内下标。
+     */
+    val queueItems: List<QueueItem>? = null,
+    /** 队列版本（只增字段 `version`；旧帧缺省 0 且不参与合并）。 */
+    val queueVersion: Int = 0,
+    /** 改序/切 kind 单飞在途（UI 禁用按钮与撤回/编辑，对齐 web P2-2）。 */
+    val queueMoveBusy: Boolean = false,
+    /** 首次改序/切 kind 的丢失面确认挂起（非 null ⇒ 弹确认对话框；确认/取消后清空）。 */
+    val queueReorderConfirm: QueueMovePlan? = null,
     val speakingKey: Long? = null,
     val showSettings: Boolean = false,
     /** 设置首页的六类里被点开的那一类（null = 首页本身）；取值见 Settings.kt 的 SETTINGS_SECTION_*。 */
@@ -688,6 +699,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var queuedAttachments: Map<String, List<QueuedAttachmentRecord>> = emptyMap()
 
     /**
+     * queue-reorder-r1 Stage 3：改序/切 kind 的单飞 + 操作 token（对齐 web `queueMoveInFlight`/`queueOpToken`）：
+     * 同一会话同一时刻只允许一个 in-flight 队列操作；切会话 / 「撤回并编辑（全部）」/ 停止清队列作废 token，
+     * 迟到的 move 回包不再把旧队列应用回来（web 复核 P2-2 同口径）。
+     */
+    @Volatile
+    private var queueMoveInFlight = false
+    @Volatile
+    private var queueOpToken = 0
+    private var queueOpSeq = 0
+
+    /**
      * 当前生效的 SSE 订阅（每次 [startSse] 重建，[stopSse] 置 null）。
      * 帧时间戳/增量缓冲/正在读的 Call 都归属于它（A2-P0-1：旧连接不能串到新会话）。
      */
@@ -1018,6 +1040,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.pendingModel = ""
         // api 必须丢掉：它缓存了旧主机的地址与凭据（ensureApi 只按 HubConfig 相等复用）。
         api = null
+        invalidateQueueOps()
         stopSse()
         // 切主机：全局事件流也跟着断（旧主机的 live 帧不能落到新主机的抽屉）；新主机由 connect() 重起。
         stopGlobalSse()
@@ -1048,6 +1071,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 currentTitle = "",
                 messages = emptyList(),
                 peekNote = "",
+                // 队列也是会话级（queue-reorder-r1）：切主机清空旧主机队列与挂起的改序确认。
+                queueSteering = emptyList(),
+                queueFollowUp = emptyList(),
+                queueItems = null,
+                queueVersion = 0,
+                queueMoveBusy = false,
+                queueReorderConfirm = null,
                 // 子代理清单/面板/只读页都属于上一台主机：切主机就整批作废（不把 A 的子代理画到 B 上）。
                 subagentRuns = emptyList(),
                 subagentBadge = "",
@@ -2891,6 +2921,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.activeCwd = cwd
             rememberRecentCwd(cwd)
         }
+        invalidateQueueOps()
         stopSse()
         stopLeaseLoop()
         // peek-mode-r1：「发送即接管」的标记属于上一个会话，打开新会话时清零
@@ -2941,6 +2972,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 排队消息是**会话级**的：换了会话先清空，等新会话的 queue 事件再填（T4）。
                 queueSteering = emptyList(),
                 queueFollowUp = emptyList(),
+                queueItems = null,
+                queueVersion = 0,
+                queueMoveBusy = false,
+                queueReorderConfirm = null,
             ).rekeyAttachments()
         }
         markSessionRead(session.id)
@@ -3653,6 +3688,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         stopSpeaking()
         val cwd = (workspace ?: _state.value.activeCwd).ifBlank { prefs.cwd }
         prefs.activeCwd = cwd
+        invalidateQueueOps()
         stopSse()
         stopLeaseLoop()
         stopSubagentPoll()
@@ -3669,6 +3705,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 currentId = null, currentTitle = "", messages = emptyList(),
                 peekNote = "",
+                // 队列属于上一个会话（queue-reorder-r1）：回新会话窗口清空并作废挂起的改序回调。
+                queueSteering = emptyList(),
+                queueFollowUp = emptyList(),
+                queueItems = null,
+                queueVersion = 0,
+                queueMoveBusy = false,
+                queueReorderConfirm = null,
                 subagentRuns = emptyList(),
                 subagentBadge = "",
                 subagentCaps = emptyList(),
@@ -4750,24 +4793,201 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /* ---------- queue-reorder-r1 Stage 3：改序 / 切 kind（乐观 + 单飞 + 409/500 回滚） ---------- */
+
+    /** 当前 UiState → 队列快照（items 存在时 version 视为已知：新服务端 items/version 同帧到达）。 */
+    private fun currentQueueSnapshot(st: UiState = _state.value): QueueSnapshot =
+        QueueSnapshot(
+            steering = st.queueSteering,
+            followUp = st.queueFollowUp,
+            items = st.queueItems,
+            version = st.queueVersion,
+            versionKnown = st.queueItems != null,
+            known = true,
+        )
+
+    private fun queueRowsOf(snapshot: QueueSnapshot): List<QueueItem> =
+        queueItemsOf(snapshot.steering, snapshot.followUp, snapshot.items)
+
+    private fun nextQueueOpId(): String {
+        queueOpSeq += 1
+        return "android-${System.currentTimeMillis().toString(36)}-$queueOpSeq"
+    }
+
+    /** 作废改序/切 kind 的操作 token（切会话 / 清队列 / 切主机都调；迟到回包据此丢弃）。 */
+    private fun invalidateQueueOps() {
+        queueOpToken += 1
+        queueMoveInFlight = false
+    }
+
+    private fun applyQueueSnapshotToState(sid: String, snapshot: QueueSnapshot, reconcileAttachments: Boolean) {
+        val rows = queueRowsOf(snapshot)
+        if (reconcileAttachments) queuedAttachments = reconcileQueuedAttachmentsInMap(queuedAttachments, sid, rows)
+        _state.update {
+            if (it.currentId != sid) it else it.copy(
+                queueSteering = snapshot.steering,
+                queueFollowUp = snapshot.followUp,
+                queueItems = snapshot.items,
+                queueVersion = snapshot.version,
+            )
+        }
+    }
+
+    /**
+     * 改序/切 kind（对齐 web `runQueueMove`）：
+     *  - 旧服务端（无 items）直接返回（新控件不展示也不弹警告）；in-flight 单飞忽略；
+     *  - `toIndex == null` 表示切 kind（请求省略 `to.index`，本地乐观用 `toggleKindTarget` 同一钳制公式）；
+     *  - 首次改序/切 kind 先弹丢失面确认（`queueReorderConfirm`，可记「不再提示」）；确认后乐观重排 →
+     *    `POST /queue/move` + `expectedVersion`/`opId` → 200 收敛；409 `queue_conflict` 优先用
+     *    `error.data.current` 回滚/刷新，无 data 回退 `GET /queue`；500/网络错回滚 + 提示。
+     */
+    fun queueMove(id: String, toKind: String, toIndex: Int?) {
+        val sid = _state.value.currentId ?: return
+        if (queueMoveInFlight) return
+        val st = _state.value
+        if (!queueSupportsReorder(st.queueItems)) return
+        val rows = queueRowsOf(currentQueueSnapshot(st))
+        val item = rows.firstOrNull { it.id == id } ?: return
+        val plan = if (toIndex == null) {
+            if (toKind == item.kind) return
+            toggleKindPlan(rows, id)
+        } else {
+            movePlan(rows, id, toKind, toIndex)
+        }
+        if (plan == null || plan.noop) return
+        if (!prefs.queueReorderWarned) {
+            _state.update { it.copy(queueReorderConfirm = plan) }
+            return
+        }
+        runQueueMove(sid, plan)
+    }
+
+    /** 丢失面确认对话框：确认后按勾选记住「不再提示」（prefs），再发 move；取消则什么都不做。 */
+    fun confirmQueueReorder(dontAsk: Boolean) {
+        val plan = _state.value.queueReorderConfirm ?: return
+        val sid = _state.value.currentId
+        _state.update { it.copy(queueReorderConfirm = null) }
+        if (sid == null) return
+        if (dontAsk) prefs.queueReorderWarned = true
+        // 弹窗期间队列可能已被其它客户端/消费改变：按当前行重新算一次计划（id 不在了就放弃，不拿旧快照乐观覆盖）。
+        val rows = queueRowsOf(currentQueueSnapshot())
+        val fresh = if (plan.omitIndex) toggleKindPlan(rows, plan.id) else movePlan(rows, plan.id, plan.toKind, plan.toIndex)
+        if (fresh == null || fresh.noop) return
+        runQueueMove(sid, fresh)
+    }
+
+    fun cancelQueueReorder() {
+        _state.update { it.copy(queueReorderConfirm = null) }
+    }
+
+    private fun runQueueMove(sid: String, plan: QueueMovePlan) {
+        viewModelScope.launch {
+            if (_state.value.currentId != sid) return@launch
+            if (queueMoveInFlight) return@launch
+            val st = _state.value
+            if (!queueSupportsReorder(st.queueItems)) return@launch
+            val prev = currentQueueSnapshot(st)
+            val token = ++queueOpToken
+            queueMoveInFlight = true
+            val optimistic = queueWithRows(prev, plan.next)
+            queuedAttachments = reconcileQueuedAttachmentsInMap(queuedAttachments, sid, plan.next)
+            _state.update {
+                if (it.currentId != sid) it else it.copy(
+                    queueSteering = optimistic.steering,
+                    queueFollowUp = optimistic.followUp,
+                    queueItems = optimistic.items,
+                    queueVersion = optimistic.version,
+                    queueMoveBusy = true,
+                )
+            }
+            val body = queueMoveRequestBody(plan, prev.version.takeIf { prev.versionKnown }, nextQueueOpId())
+            try {
+                val result = withContext(Dispatchers.IO) { runCatching { ensureApi().queueMove(sid, body) } }
+                // 切会话 / 清队列 / 切主机后回包迟到：丢弃（不把旧队列应用回来）。
+                if (token != queueOpToken || _state.value.currentId != sid) return@launch
+                val q = result.getOrNull()
+                if (q != null) {
+                    val merged = applyQueueSnapshot(currentQueueSnapshot(), q, inFlight = false)
+                    if (!merged.stale) applyQueueSnapshotToState(sid, merged.snapshot, reconcileAttachments = true)
+                } else {
+                    val err = result.exceptionOrNull()
+                    // 先回滚到操作前（附件登记按 id 回到操作前顺序）。
+                    applyQueueSnapshotToState(sid, prev, reconcileAttachments = true)
+                    val http = err as? HubHttpException
+                    when (http?.errorCode) {
+                        ProtocolConst.ERROR_QUEUE_CONFLICT -> {
+                            val current = http.data?.optJSONObject("current")?.let { queueSnapshotOf(it) }
+                            if (current != null) {
+                                val merged = applyQueueSnapshot(currentQueueSnapshot(), current, inFlight = false)
+                                if (!merged.stale) applyQueueSnapshotToState(sid, merged.snapshot, reconcileAttachments = true)
+                            } else {
+                                val refreshed = withContext(Dispatchers.IO) {
+                                    runCatching { ensureApi().queueGet(sid) }.getOrNull()
+                                }
+                                if (token == queueOpToken && _state.value.currentId == sid &&
+                                    refreshed != null && refreshed.items != null
+                                ) {
+                                    val merged = applyQueueSnapshot(currentQueueSnapshot(), refreshed, inFlight = false)
+                                    if (!merged.stale) applyQueueSnapshotToState(sid, merged.snapshot, reconcileAttachments = true)
+                                }
+                            }
+                            _state.update { it.copy(uiNotice = Strings.t("queue.conflictRefreshed")) }
+                        }
+                        ProtocolConst.ERROR_QUEUE_ENTRY_NOT_MOVABLE ->
+                            _state.update { it.copy(uiNotice = Strings.t("queue.notMovable")) }
+                        else -> _state.update {
+                            it.copy(
+                                uiNotice = Strings.t(
+                                    "queue.moveFailed",
+                                    "message" to (err?.message ?: Strings.t("error.client.unknown")),
+                                ),
+                            )
+                        }
+                    }
+                }
+            } finally {
+                if (token == queueOpToken) {
+                    queueMoveInFlight = false
+                    _state.update { if (it.currentId != sid) it else it.copy(queueMoveBusy = false) }
+                }
+            }
+        }
+    }
+
     /**
      * 撤回一条排队消息（T4）：服务端返回重投后的新队列，直接覆盖本地。
      * 失败只给 INFO 横幅（队列没变，用户还能再点一次）。
      */
     fun queueRemove(kind: String, index: Int) {
         val id = _state.value.currentId ?: return
-        val prevSteering = _state.value.queueSteering
-        val prevFollowUp = _state.value.queueFollowUp
+        if (queueMoveInFlight) return
+        val prevState = _state.value
+        val prevSteering = prevState.queueSteering
+        val prevFollowUp = prevState.queueFollowUp
+        val prev = currentQueueSnapshot(prevState)
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().queueRemove(id, kind, index) }
             }
+            if (_state.value.currentId != id) return@launch
             result.onSuccess { q ->
-                val removed = removedQueueTexts(prevSteering, prevFollowUp, q.steering, q.followUp)
+                val merged = applyQueueSnapshot(prev, q, inFlight = false)
+                val next = if (merged.stale) prev else merged.snapshot
+                val removed = removedQueueTexts(prevSteering, prevFollowUp, next.steering, next.followUp)
                 val fallback = queuedMessages(prevSteering, prevFollowUp)
                     .firstOrNull { it.kind == kind && it.index == index }?.text
                 queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed.ifEmpty { listOfNotNull(fallback) })
-                _state.update { it.copy(queueSteering = q.steering, queueFollowUp = q.followUp) }
+                if (q.items != null) {
+                    queuedAttachments = reconcileQueuedAttachmentsInMap(queuedAttachments, id, queueRowsOf(next))
+                }
+                _state.update {
+                    it.copy(
+                        queueSteering = next.steering,
+                        queueFollowUp = next.followUp,
+                        queueItems = next.items,
+                        queueVersion = next.version,
+                    )
+                }
             }.onFailure { e ->
                 _state.update { it.copy(uiNotice = Strings.t("vm.queueRecallFailed", "detail" to (e.message ?: Strings.t("error.client.unknown")))) }
             }
@@ -4781,23 +5001,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun queueEdit(kind: String, index: Int, text: String) {
         val id = _state.value.currentId ?: return
+        if (queueMoveInFlight) return
+        val prevState = _state.value
+        val prevSteering = prevState.queueSteering
+        val prevFollowUp = prevState.queueFollowUp
+        val prev = currentQueueSnapshot(prevState)
         viewModelScope.launch {
             val records = queuedAttachmentSnapshot(queuedAttachments, id)
-            val prevSteering = _state.value.queueSteering
-            val prevFollowUp = _state.value.queueFollowUp
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().queueRemove(id, kind, index) }
             }
+            if (_state.value.currentId != id) return@launch
             result.onSuccess { q ->
+                val merged = applyQueueSnapshot(prev, q, inFlight = false)
+                val next = if (merged.stale) prev else merged.snapshot
                 val draft = draftOf(draftKey())
                 val plan = dequeuePlan(listOf(text), emptyList(), draft, records)
-                val removed = removedQueueTexts(prevSteering, prevFollowUp, q.steering, q.followUp)
+                val removed = removedQueueTexts(prevSteering, prevFollowUp, next.steering, next.followUp)
                 queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed.ifEmpty { listOf(text) })
+                if (q.items != null) {
+                    queuedAttachments = reconcileQueuedAttachmentsInMap(queuedAttachments, id, queueRowsOf(next))
+                }
                 restorePendingAttachments(restoredPendingAttachments(plan))
                 _state.update {
                     it.copy(
-                        queueSteering = q.steering,
-                        queueFollowUp = q.followUp,
+                        queueSteering = next.steering,
+                        queueFollowUp = next.followUp,
+                        queueItems = next.items,
+                        queueVersion = next.version,
                         draftRestore = plan.text,
                         uiNotice = Strings.t("vm.queueRecalled", "n" to plan.count),
                     )
@@ -4816,11 +5047,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun queueEditAll() {
         val id = _state.value.currentId ?: return
+        // web 复核 P2-2 同口径：整队取回先作废在途改序 token（迟到的 move 回包不得把旧队列应用回来）。
+        invalidateQueueOps()
+        _state.update { it.copy(queueMoveBusy = false, queueReorderConfirm = null) }
         viewModelScope.launch {
             val records = queuedAttachmentSnapshot(queuedAttachments, id)
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().clearQueue(id) }
             }
+            if (_state.value.currentId != id) return@launch
             result.onSuccess { q ->
                 val draft = draftOf(draftKey())
                 val plan = dequeuePlan(q.steering, q.followUp, draft, records)
@@ -4834,6 +5069,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         queueSteering = emptyList(),
                         queueFollowUp = emptyList(),
+                        queueItems = q.items,
+                        queueVersion = q.version,
                         draftRestore = plan.text,
                         uiNotice = Strings.t("vm.queueRecalled", "n" to plan.count),
                     )
@@ -4847,6 +5084,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 停止：先清队列拿回未发送的 steer/followUp 塞回输入框，再 abort；clear 失败就直接 abort。 */
     fun abort() {
         val id = _state.value.currentId ?: return
+        invalidateQueueOps()
+        _state.update { it.copy(queueMoveBusy = false, queueReorderConfirm = null) }
         viewModelScope.launch {
             val records = queuedAttachmentSnapshot(queuedAttachments, id)
             val snapshot = withContext(Dispatchers.IO) {
@@ -4868,6 +5107,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         draftRestore = plan.text,
                         queueSteering = emptyList(),
                         queueFollowUp = emptyList(),
+                        queueItems = snapshot?.items,
+                        queueVersion = snapshot?.version ?: it.queueVersion,
                     )
                 }
             }
@@ -5826,22 +6067,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ProtocolConst.EVENT_TURN_END -> if (appResumed) markSessionRead(id)
 
             // ui-r17 T4：排队消息（服务端 pi-session 透传 pi 的 queue_update）。面板据此列「撤回/编辑」。
+            // queue-reorder-r1 Stage 3：新帧带 items/version → version 合并 + 附件按 id 对账重排；
+            // 旧服务端帧（无 items）保留原文本差口径并置 items=null（UI 隐藏新控件）。
             ProtocolConst.EVENT_QUEUE -> {
-                fun texts(key: String): List<String> {
-                    val arr = e.optJSONArray(key) ?: return emptyList()
-                    val out = ArrayList<String>(arr.length())
-                    for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { out += it }
-                    return out
-                }
-                val nextSteering = texts("steering")
-                val nextFollowUp = texts("followUp")
-                // 队列帧消失的项（已落地/被撤回）：按同文本 FIFO 消费附件登记（对齐 web applyQueueFrame）。
-                val removed = removedQueueTexts(
-                    _state.value.queueSteering, _state.value.queueFollowUp, nextSteering, nextFollowUp,
-                )
-                if (removed.isNotEmpty()) queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed)
-                _state.update {
-                    it.copy(queueSteering = nextSteering, queueFollowUp = nextFollowUp)
+                val frame = queueSnapshotOf(e)
+                val prevState = _state.value
+                val prev = currentQueueSnapshot(prevState)
+                val merged = applyQueueSnapshot(prev, frame, inFlight = queueMoveInFlight)
+                if (!merged.stale) {
+                    val next = merged.snapshot
+                    if (frame.items != null) {
+                        queuedAttachments = reconcileQueuedAttachmentsInMap(queuedAttachments, id, queueRowsOf(next))
+                    } else {
+                        // 队列帧消失的项（已落地/被撤回）：按同文本 FIFO 消费附件登记（对齐 web applyQueueFrame）。
+                        val removed = removedQueueTexts(
+                            prevState.queueSteering, prevState.queueFollowUp, next.steering, next.followUp,
+                        )
+                        if (removed.isNotEmpty()) queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed)
+                    }
+                    _state.update {
+                        it.copy(
+                            queueSteering = next.steering,
+                            queueFollowUp = next.followUp,
+                            queueItems = next.items,
+                            queueVersion = next.version,
+                        )
+                    }
                 }
             }
 

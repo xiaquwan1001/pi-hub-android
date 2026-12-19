@@ -66,4 +66,8 @@ object ProtocolConst {
     const val ERROR_INVALID_MAX_LIVE = "invalid_max_live"
     const val ERROR_INVALID_SETTINGS = "invalid_settings"
     const val ERROR_SESSION_NOT_FOUND = "session_not_found"
+    // queue-reorder-r1 Stage 3：队列改序/切 kind 的错误码（值 ∈ 生成集合）。
+    const val ERROR_INVALID_QUEUE_MOVE = "invalid_queue_move"
+    const val ERROR_QUEUE_CONFLICT = "queue_conflict"
+    const val ERROR_QUEUE_ENTRY_NOT_MOVABLE = "queue_entry_not_movable"
 }
