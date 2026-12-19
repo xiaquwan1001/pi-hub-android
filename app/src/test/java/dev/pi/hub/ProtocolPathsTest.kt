@@ -94,7 +94,8 @@ class ProtocolPathsTest {
     fun `ENDPOINT_PATHS 覆盖契约全部端点 id 且模板可拼装`() {
         // 契约 endpoints[].id 全量（82 条，按契约顺序；契约增删端点时生成物与这里同步更新；
         // dispatch-r13 新增 global-events；78→79；automation-boundaries-r1 新增 usage；79→80；
-        // queue-reorder-r1 新增 session-queue-get / session-queue-move；80→82）。
+        // queue-reorder-r1 新增 session-queue-get / session-queue-move；80→82；
+        // session-ops-panel-r1 Phase 1 新增 admin-diagnostics；82→83（drawer-toolbar-parity-r1 实测补齐）。
         val contractIds = listOf(
             "health",
             "web-login",
@@ -178,6 +179,7 @@ class ProtocolPathsTest {
             "admin-restart-state",
             "admin-update",
             "admin-update-state",
+            "admin-diagnostics",
         )
         val generated = ProtocolGenerated.ENDPOINT_PATHS
         assertEquals("ENDPOINT_PATHS 的契约端点 id 集合应与契约一致", contractIds.toSet(), generated.keys)

@@ -4331,7 +4331,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.readAt = next
             _state.update { it.copy(readAt = next) }
         }
-        _state.update { it.copy(uiNotice = Strings.t("drawer.markAllRead.done")) }
+        // drawer-toolbar-parity-r1：结果提示改由抽屉工具栏的短暂悬浮气泡（drawer.markAllRead.done，
+        // 对齐 web toast）展示，不再写 uiNotice 常驻横幅（那是服务端提示通道，且会长期占一行）。
     }
 
     /** 定期清理会话未读的档位（0 = 关闭）；从关闭切到开启时从此刻起算，不立刻清空现有未读。 */

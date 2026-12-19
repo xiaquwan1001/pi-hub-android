@@ -273,7 +273,12 @@ for n in 'ctx ' '"推理 ' 'modelChipLabel(' 'Text("插件"'; do
   grep -qF "$n" "$INPUTBAR_DUMP" && missing="$missing 仍有常驻「$n」"
 done
 grep -qF 'ComposerPanel(' "$INPUTBAR_DUMP" || missing="$missing InputBar 没挂 ＋ 面板"
-grep -qF '{ panelExpanded = !panelExpanded }' "$INPUTBAR_DUMP" || missing="$missing InputBar 没接面板开合（＋ 浮标的开合回调）"
+# composer-panel-toggle-r1 改写（意图不变，编号不变）：开合键「只开」= clickable(enabled = !panelExpanded)
+# { panelExpanded = true }（Popup(focusable=false) 下点 × 的 DOWN 先 outside-dismiss，UP 再跑 click；
+# 旧 toggle 会把刚写下的 false 翻回 true ⇒ 收回后迅速又展开）。
+grep -qF 'clickable(enabled = !panelExpanded) { panelExpanded = true }' "$INPUTBAR_DUMP" || missing="$missing InputBar 没接面板开合（＋ 浮标/徽标的只开回调）"
+# 反向断言（阴控）：出现 toggle 语义必红。
+grep -qF 'panelExpanded = !panelExpanded' "$INPUTBAR_DUMP" && missing="$missing ＋ 键/徽标又写回 toggle（点 × 收回后会被同一手势翻回展开）"
 if [ -z "$missing" ]; then
   pass "3 反向断言：常驻 chip 行已删（ctx/推理/模型/插件 均不在 InputBar），由 ＋ 面板接管"
 else
@@ -1330,8 +1335,9 @@ for t in '"composer.panel.image" to "图片"' '"composer.panel.file" to "文件"
 done
 grep -qF 'composerPanelItems().forEach' "$UI_MAIN" || missing="$missing UI 没按纯函数顺序渲染面板（死函数）"
 grep -qF 'private fun ComposerPanel(' "$UI_MAIN" || missing="$missing 缺 ComposerPanel 实现"
-# ui-r16 R5 改写：＋ 从动作列格子变成输入框上方的面板开关，开合仍是同一个 panelExpanded。
-grep -qF '{ panelExpanded = !panelExpanded }' "$INPUTBAR_DUMP" || missing="$missing ＋ 不是面板开合开关"
+# ui-r16 R5 改写：＋ 从动作列格子变成输入框上方的面板开关；composer-panel-toggle-r1 改写（意图不变）：
+# 开合键只开（enabled = !panelExpanded），toggle 会被 Popup outside-dismiss 的 DOWN 翻回展开。
+grep -qF 'clickable(enabled = !panelExpanded) { panelExpanded = true }' "$INPUTBAR_DUMP" || missing="$missing ＋ 不是面板开合开关"
 grep -qF 'contentDescription = Strings.t("ui.extensionPanel")' "$UI_MAIN" || missing="$missing 面板没挂无障碍文案"
 [ -f "$COMPOSER_PANEL_T" ] || missing="$missing 缺 ComposerPanelTest.kt"
 grep -qF 'composerPanelItems()' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言六项顺序"
@@ -2079,7 +2085,7 @@ elif [ "$PLUS_SIZE" -gt 36 ]; then
 fi
 grep -qF 'CircleShape' <<< "$PLUS_FLOAT" || missing="$missing ＋ 不是圆形（CircleShape）"
 grep -qF '.border(1.dp' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没有边框（贴内容时看不出边界）"
-grep -qF 'clickable { panelExpanded = !panelExpanded }' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没接同一个 panelExpanded 开合"
+grep -qF 'clickable(enabled = !panelExpanded) { panelExpanded = true }' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没接同一个 panelExpanded 开合（只开语义）"
 # 面板必须悬浮（Popup），且不能是 Column 里的常驻块
 grep -qF 'Popup(' <<< "$PLUS_FLOAT" || missing="$missing 面板没走 Popup 悬浮层（展开会推高输入栏）"
 grep -qF 'PopupProperties(focusable = false)' <<< "$PLUS_FLOAT" || missing="$missing Popup 未设 focusable=false（会抢键盘焦点）"
@@ -3848,8 +3854,9 @@ else
     missing="$missing 排序键 onClick = onCycleWorkspaceSort 被改"
   grep -qF 'Icons.Outlined.SwapVert' <<< "$SORT94" ||
     missing="$missing 排序键图标 SwapVert 被改"
-  grep -qF 'onClick = onRefreshDrawer' <<< "$SORT94" ||
-    missing="$missing 刷新键缺 onClick = onRefreshDrawer"
+  # drawer-toolbar-parity-r1：刷新键 onClick 改为「弹气泡 + onRefreshDrawer()」（意图不变：仍直连刷新）。
+  grep -qF 'onRefreshDrawer()' <<< "$SORT94" ||
+    missing="$missing 刷新键缺 onRefreshDrawer() 调用"
   grep -qF 'enabled = !st.sessionsLoading' <<< "$SORT94" ||
     missing="$missing 刷新键缺 enabled = !st.sessionsLoading（loading 期间禁用）"
   grep -qF 'Modifier.size(32.dp)' <<< "$SORT94" ||
@@ -4081,7 +4088,7 @@ if [ -z "$QUEUE_BADGE99" ]; then
 else
   grep -qF 'queueBadgeText(queued.size)' <<< "$QUEUE_BADGE99" || missing="$missing 徽标块没消费 queueBadgeText(queued.size)"
   grep -qF 'contentDescription = Strings.t("ui.queueReminder")' <<< "$QUEUE_BADGE99" || missing="$missing 徽标块缺 contentDescription = 排队消息提醒"
-  grep -qF 'panelExpanded = !panelExpanded' <<< "$QUEUE_BADGE99" || missing="$missing 徽标 chip 没接 panelExpanded 开合（点了不打开面板）"
+  grep -qF 'clickable(enabled = !panelExpanded) { panelExpanded = true }' <<< "$QUEUE_BADGE99" || missing="$missing 徽标 chip 没接 panelExpanded 开合（点了不打开面板）"
   grep -qF 'heightIn(min = 24.dp)' <<< "$QUEUE_BADGE99" || missing="$missing 徽标 chip 不是有自身尺寸的小胶囊"
   grep -qF 'Alignment.TopEnd' <<< "$QUEUE_BADGE99" && missing="$missing 徽标仍用 align(Alignment.TopEnd) 叠画（会压住 ＋/停止/发送键）"
   grep -qF '.align(' <<< "$QUEUE_BADGE99" && missing="$missing 徽标块仍用 .align( 绝对叠画（必须参与 Row 布局）"
@@ -6043,6 +6050,70 @@ if [ -z "$missing" ]; then
   pass "#125 queue-reorder-r1 Stage 3（Android）：QueueOps 纯函数（移动/切 kind 钳制 min(fromIndex,targetLen)/来源徽标/附件 id 对账+文本守卫/快照 version 合并/跨组拖动 stub/请求体省略 to.index）+ Api queueMove/queueGet/items/version/error.data + ViewModel 乐观+单飞 token+409 current/GET 回退+丢失面确认 prefs + Ui 分组/切换 chip/来源徽标/↑↓ ≥40dp/locked/旧帧降级/确认对话框 + i18n 键两表 + QueueOpsTest $n_qr125 条（含阴控）"
 else
   fail "#125 queue-reorder-r1 Stage 3 缺:$missing"
+fi
+
+# ---------- #126 drawer-toolbar-parity-r1：抽屉工作区工具栏三键统一仅图标 + 短暂悬浮气泡 ----------
+#   口径（PLAN drawer-toolbar-parity-r1；用户 2026-12-19 截图反馈）：排序键去掉常驻 sortMode.label，
+#   排序/一键已读/刷新三键均仅图标（保留 contentDescription/semantics）；点击或切档弹与 web 同款
+#   短暂悬浮气泡（DRAWER_HINT_MS = 1500L 自动消失；排序=当前档位 workspaceSortLabel，一键已读=
+#   drawer.markAllRead.done，刷新=正在刷新…/已刷新，失败留给错误横幅不冒充成功）；复用 HintBubble，
+#   不复用 uiNotice 常驻横幅。
+#   阴性控制（实测见 .pi/plans/drawer-toolbar-parity-r1/evidence/）：a) 把 Text(sortMode.label) 塞回
+#   ⇒ 本条第 1 项红；b) 删 HintBubble/drawerHint 计时 ⇒ 气泡项红；c) markAllSessionsRead 写回 uiNotice
+#   ⇒ 反向项红；d) 三个 contentDescription 任一改坏 ⇒ 红。
+missing=""
+UI126="$UI_MAIN"
+WS126="$REPO/app/src/main/java/dev/pi/hub/WorkspaceSort.kt"
+VM126="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+SORT126=$(awk 'index($0,"// 排序三档"){b=1} b{print} b && index($0,"Icons.Outlined.Refresh"){exit}' "$UI126")
+[ -n "$SORT126" ] || missing="$missing 抽不到抽屉工具栏区域（// 排序三档 → Icons.Outlined.Refresh）"
+grep -qF 'Text(sortMode.label' <<< "$SORT126" && missing="$missing 排序键仍渲染常驻文字 Text(sortMode.label)"
+grep -qF 'contentDescription = Strings.t("drawer.markAllRead")' <<< "$SORT126" || missing="$missing 一键已读缺 contentDescription"
+grep -qF 'contentDescription = workspaceSortLabel(sortMode)' <<< "$SORT126" || missing="$missing 排序键缺 contentDescription=workspaceSortLabel(sortMode)"
+grep -qF 'contentDescription = Strings.t("drawer.refresh")' <<< "$SORT126" || missing="$missing 刷新键缺 contentDescription"
+grep -qF 'onClick = onCycleWorkspaceSort' <<< "$SORT126" || missing="$missing 排序键 onClick 被改"
+grep -qF 'onRefreshDrawer()' <<< "$SORT126" || missing="$missing 刷新键没接 onRefreshDrawer()"
+grep -qF 'enabled = !st.sessionsLoading' <<< "$SORT126" || missing="$missing 刷新键 loading 禁用被删"
+grep -qF 'CircularProgressIndicator' <<< "$SORT126" || missing="$missing 刷新键 loading 转圈被删"
+grep -qF 'showDrawerHint(Strings.t("drawer.markAllRead.done"))' <<< "$SORT126" || missing="$missing 一键已读没走短暂气泡（drawer.markAllRead.done）"
+grep -qF 'showDrawerHint(drawerRefreshStartHint())' <<< "$SORT126" || missing="$missing 刷新点击没弹「正在刷新…」气泡"
+grep -qF 'private fun HintBubble(text: String, modifier: Modifier = Modifier)' "$UI126" || missing="$missing 缺可复用 HintBubble"
+grep -qF 'Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { HintBubble(text) }' "$UI126" || missing="$missing 模式键气泡未复用 HintBubble"
+grep -qF 'const val DRAWER_HINT_MS = 1500L' "$WS126" || missing="$missing WorkspaceSort.kt 缺 DRAWER_HINT_MS = 1500L"
+grep -qF 'delay(DRAWER_HINT_MS)' "$UI126" || missing="$missing 气泡没按 DRAWER_HINT_MS 自动消失"
+grep -qF 'showDrawerHint(workspaceSortLabel(sortMode))' "$UI126" || missing="$missing 排序切档没弹当前档位气泡"
+grep -qF 'drawerRefreshDoneHint(st.serverOk)' "$UI126" || missing="$missing 刷新结果没走 drawerRefreshDoneHint"
+grep -qF 'drawerHint?.let { text ->' "$UI126" || missing="$missing 抽屉缺气泡悬浮叠层"
+grep -qF 'Alignment.BottomCenter' "$UI126" || missing="$missing 气泡未底部居中"
+grep -qF 'fun drawerRefreshStartHint(): String = Strings.t("drawer.refresh.doing")' "$WS126" || missing="$missing 缺 drawerRefreshStartHint()"
+grep -qF 'fun drawerRefreshDoneHint(serverOk: Boolean): String? =' "$WS126" || missing="$missing 缺 drawerRefreshDoneHint()"
+grep -qF 'if (serverOk) Strings.t("drawer.refresh.done") else null' "$WS126" || missing="$missing drawerRefreshDoneHint 失败分支需返回 null"
+# 反向：一键已读不再写 uiNotice 常驻横幅（常驻行只属服务端/错误提示通道）
+grep -qF 'uiNotice = Strings.t("drawer.markAllRead.done")' "$VM126" && missing="$missing markAllSessionsRead 仍写 uiNotice 常驻横幅（应由气泡提示）"
+# i18n 两表齐全
+for k126 in drawer.refresh.doing drawer.refresh.done; do
+  grep -qF "\"$k126\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k126"
+  grep -qF "\"$k126\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 $k126"
+done
+grep -qF '"drawer.refresh.doing" to "正在刷新…"' "$STRINGS_ZH_KT" || missing="$missing zh-CN 正在刷新… 文案不符"
+grep -qF '"drawer.refresh.done" to "已刷新"' "$STRINGS_ZH_KT" || missing="$missing zh-CN 已刷新 文案不符"
+grep -qF '"drawer.refresh.doing" to "Refreshing…"' "$STRINGS_EN_KT" || missing="$missing EN Refreshing… 文案不符"
+grep -qF '"drawer.refresh.done" to "Refreshed"' "$STRINGS_EN_KT" || missing="$missing EN Refreshed 文案不符"
+# 单测在册（时长/刷新文案/失败不冒充成功/排序档位/一键已读）
+HINT_TEST126="$HUB_TESTS/DrawerToolbarHintTest.kt"
+if [ -f "$HINT_TEST126" ]; then
+  n_hint126=$(grep -c '@Test' "$HINT_TEST126")
+  [ "${n_hint126:-0}" -ge 5 ] || missing="$missing DrawerToolbarHintTest @Test=$n_hint126<5"
+  for t126 in 'hintDurationMatchesWebToast' 'refreshStartHintUsesI18nKey' 'refreshDoneHintOnlyOnSuccess' 'sortHintMatchesCurrentLabel' 'markAllReadHintUsesExistingDoneKey'; do
+    grep -qF "$t126" "$HINT_TEST126" || missing="$missing DrawerToolbarHintTest 缺 $t126"
+  done
+else
+  missing="$missing 缺 DrawerToolbarHintTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#126 drawer-toolbar-parity-r1：抽屉工作区工具栏三键仅图标（排序不再常驻 sortMode.label，contentDescription 全保留）+ 点击/切档短暂气泡（DRAWER_HINT_MS=1500L：排序=当前档位/一键已读=已全部标为已读/刷新=正在刷新…→已刷新，失败留给错误横幅）+ 复用 HintBubble + 一键已读不再写 uiNotice 常驻横幅 + i18n 双表 + DrawerToolbarHintTest $n_hint126 条"
+else
+  fail "#126 drawer-toolbar-parity-r1 缺:$missing"
 fi
 
 rm -f "$UI_ALL"

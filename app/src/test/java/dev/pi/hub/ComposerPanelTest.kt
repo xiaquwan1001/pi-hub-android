@@ -1,5 +1,6 @@
 package dev.pi.hub
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -134,5 +135,87 @@ class ComposerPanelTest {
     fun `气泡停留时间是几秒量级`() {
         assertTrue("气泡太短看不清", MODE_HINT_MS >= 2000L)
         assertTrue("气泡太久挡输入", MODE_HINT_MS <= 5000L)
+    }
+
+    // ---------- composer-panel-toggle-r1：「＋」面板「只开」开合语义（点 × 收回后不再被同一手势翻回展开） ----------
+
+    private fun repoFile(rel: String): File {
+        var dir: File? = File("").absoluteFile
+        repeat(8) {
+            val d = dir ?: return@repeat
+            for (candidate in listOf(rel, rel.removePrefix("app/"))) {
+                val f = File(d, candidate)
+                if (f.isFile) return f
+            }
+            dir = d.parentFile
+        }
+        error("找不到 $rel（工作目录=${File("").absolutePath}）")
+    }
+
+    @Test
+    fun `点 × 收回后同一手势的 ＋ 点击仍是收起（dismiss 后 anchorTap 不翻回展开）`() {
+        // 根因（DIAGNOSIS.md §1）：Popup(focusable=false) 下点 × 的手势 DOWN 先 outside-dismiss
+        // （expanded=false），UP 再轮到宿主窗口的 clickable。旧 toggle（!expanded）在这里会翻回 true。
+        val t = ComposerPanelToggle().onAnchorTap(anchorEnabledAtDown = true) // 点 ＋：展开
+        assertTrue("收起态点 ＋ 应展开", t.expanded)
+        // 展开态按下 × 的那一刻键已 disabled（enabled = !expanded ⇒ false）
+        t.onDismiss() // DOWN：Popup ACTION_OUTSIDE ⇒ onDismissRequest
+        t.onAnchorTap(anchorEnabledAtDown = false) // UP：同一个手势，click 不构成「开」
+        assertFalse("dismiss 后同一手势的 anchorTap 不得重新展开（用户反馈的收回后迅速展开）", t.expanded)
+    }
+
+    @Test
+    fun `开 → 收起 → 再开：收起后点 ＋ 与徽标能重新展开`() {
+        val t = ComposerPanelToggle()
+        assertFalse("初始应是收起态", t.expanded)
+        t.onAnchorTap(anchorEnabledAtDown = true)
+        assertTrue(t.expanded)
+        t.onDismiss() // 点面板内任一项 / 点面板外 / 点 ×
+        assertFalse(t.expanded)
+        t.onAnchorTap(anchorEnabledAtDown = true) // 收起态键恢复 enabled，点它只开
+        assertTrue("收起态点 ＋ 应能再展开", t.expanded)
+    }
+
+    @Test
+    fun `dismiss 幂等：连续与重复收起都保持收起`() {
+        val t = ComposerPanelToggle(expanded = true)
+        repeat(3) { t.onDismiss() }
+        assertFalse(t.expanded)
+        t.onAnchorTap(anchorEnabledAtDown = false)
+        assertFalse("收起幂等后仍不得被无效点击（键 disable）重新打开", t.expanded)
+        assertFalse("UI 初始态取 panelAfterDismiss() = 收起", panelAfterDismiss())
+    }
+
+    @Test
+    fun `两入口（＋ 键与排队徽标）同结果：同一状态机、同一只开语义`() {
+        // UI 侧两处入口都接 clickable(enabled = !panelExpanded) { panelExpanded = true }，
+        // 这里把「入口」当作同一个 onAnchorTap 的两个调用点跑同一张表。
+        for (entry in listOf("＋ 键", "排队徽标")) {
+            val t = ComposerPanelToggle()
+            t.onAnchorTap(anchorEnabledAtDown = true)
+            assertTrue("$entry 在收起态应能展开", t.expanded)
+            t.onDismiss()
+            t.onAnchorTap(anchorEnabledAtDown = false)
+            assertFalse("$entry 展开态点那一下（×/chip）只能是收起", t.expanded)
+        }
+    }
+
+    @Test
+    fun `源码锚点：InputBar 两处入口都是只开语义，无 toggle、Popup 仍 focusable=false`() {
+        val ui = repoFile("app/src/main/java/dev/pi/hub/Ui.kt").readText()
+        val inputBar = ui.substring(ui.indexOf("private fun InputBar("), ui.indexOf("internal fun generatingLabel("))
+        assertFalse(
+            "InputBar 不得再出现 panelExpanded = !panelExpanded（toggle 会导致点 × 收回后又被翻回展开）",
+            inputBar.contains("panelExpanded = !panelExpanded"),
+        )
+        val openOnly = "clickable(enabled = !panelExpanded) { panelExpanded = true }"
+        assertEquals(
+            "＋ 键与排队徽标两处入口都要走只开语义",
+            2,
+            Regex(Regex.escape(openOnly)).findAll(inputBar).count(),
+        )
+        assertTrue("Popup outside-dismiss 仍要收起", inputBar.contains("onDismissRequest = { panelExpanded = false }"))
+        assertTrue("PopupProperties(focusable = false) 不改（键盘焦点口径）", inputBar.contains("PopupProperties(focusable = false)"))
+        assertTrue("初始态取自状态机 panelAfterDismiss()", inputBar.contains("mutableStateOf(panelAfterDismiss())"))
     }
 }

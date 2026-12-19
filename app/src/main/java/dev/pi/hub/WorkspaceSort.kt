@@ -108,3 +108,17 @@ fun orderWorkspacePaths(
     if (unclassified) out += UNCLASSIFIED_WORKSPACE
     return out
 }
+
+/**
+ * 抽屉工作区标题行三个图标键（排序/一键已读/刷新）的短暂悬浮气泡时长：
+ * 对齐 web `pi-hub-web/sessions.js#cycleWorkspaceSortMode` 的 `toast(workspaceSortLabel(next), 1500)`。
+ * 只控制本地气泡显隐，不是服务端提示通道（不走 `uiNotice` 常驻横幅）。
+ */
+const val DRAWER_HINT_MS = 1500L
+
+/** 刷新键点击瞬间的「正在刷新…」气泡文案（loading spinner 与禁用照旧保留）。 */
+fun drawerRefreshStartHint(): String = Strings.t("drawer.refresh.doing")
+
+/** 刷新 loading 落回后的结果气泡：只在成功时给「已刷新」；失败返回 null，留给既有错误横幅，不冒充成功。 */
+fun drawerRefreshDoneHint(serverOk: Boolean): String? =
+    if (serverOk) Strings.t("drawer.refresh.done") else null

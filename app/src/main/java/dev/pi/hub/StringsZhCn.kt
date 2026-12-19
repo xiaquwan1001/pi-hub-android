@@ -49,6 +49,8 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "drawer.workspaces" to "工作区",
     "drawer.searchResults" to "搜索结果",
     "drawer.refresh" to "刷新会话列表",
+    "drawer.refresh.doing" to "正在刷新…",
+    "drawer.refresh.done" to "已刷新",
     "drawer.emptyNoSessions" to "还没有会话",
     "drawer.emptyNoMatch" to "没有匹配的会话或工作区",
     "drawer.markAllRead" to "全部标为已读",

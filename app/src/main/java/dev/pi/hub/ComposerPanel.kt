@@ -11,6 +11,41 @@ package dev.pi.hub
 /** 模式键切换后气泡的停留时长（用户口径「几秒」；InputBar 用它定时收起气泡）。 */
 const val MODE_HINT_MS = 3000L
 
+// ---------- composer-panel-toggle-r1：「＋」面板「只开」开合语义（纯 Kotlin，离线单测 ComposerPanelTest） ----------
+
+/**
+ * 「＋」面板开合状态机。
+ *
+ * 口径（用户 2026-12-19 真机反馈「点 × 收回后又迅速展开」，根因见
+ * `.pi/plans/composer-panel-toggle-r1/DIAGNOSIS.md`）：
+ *  - 开合入口（输入栏 ＋ 键与排队徽标，两者同走 [onAnchorTap]）**只开**：Ui.kt 里 `enabled = !expanded`，
+ *    仅收起态写 `expanded = true`；展开态（图标已是 ×）点击不会跑自己的 onClick，那一下由 Popup 的
+ *    outside-dismiss 收起。
+ *  - 收起只走 [onDismiss]（Popup `onDismissRequest = { panelExpanded = false }` 与面板内 7 个项回调）。
+ *
+ * 为什么不能是 toggle：`PopupProperties(focusable = false)` 的窗口带 `FLAG_NOT_FOCUSABLE` ⇒ 隐含
+ * `FLAG_NOT_TOUCH_MODAL`，点 × 的同一手势同时送两个窗口：DOWN 先给弹层 `ACTION_OUTSIDE` → [onDismiss]
+ * （false），UP 再给宿主窗口的 clickable；toggle 会把刚写下的 false 翻回 true ⇒「收回后迅速又展开」。
+ *
+ * [onAnchorTap] 的 [anchorEnabledAtDown] 是按下瞬间键是否可用（= !expanded 的快照）：展开态按下时它是
+ * false，所以即使 DOWN 期间 Popup 已 dismiss 回 false，这次手势也不会被当成一次「开」。
+ */
+internal class ComposerPanelToggle(expanded: Boolean = false) {
+    var expanded: Boolean = expanded
+        private set
+
+    /** 收起（Popup outside-dismiss / 面板内 7 个项回调）：无条件、幂等。 */
+    fun onDismiss(): ComposerPanelToggle = apply { expanded = false }
+
+    /** 「＋」键 / 排队徽标的一次点击：只开（按下时键不可用 ⇒ 不开）。 */
+    fun onAnchorTap(anchorEnabledAtDown: Boolean): ComposerPanelToggle = apply {
+        if (anchorEnabledAtDown) expanded = true
+    }
+}
+
+/** 面板初始 / 收起后的状态（收起）：Ui.kt 的 `remember { mutableStateOf(panelAfterDismiss()) }` 用它。 */
+internal fun panelAfterDismiss(): Boolean = false
+
 /**
  * 「＋」面板的八项，顺序即展示顺序：图片 / 文件 / 用量 / 排队 / 推理强度 / 模型 / 子代理 / 插件。
  *

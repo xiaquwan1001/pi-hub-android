@@ -4319,8 +4319,14 @@ private fun InputBar(
         queueItemsOf(queueSteering, queueFollowUp, queueItems)
     }
     val queueCanReorder = remember(queueItems) { queueSupportsReorder(queueItems) }
-    // ＋ 面板由 InputBar 本地管：点 ＋ 开/合，选一项后收起（点输入框不自动收）。
-    var panelExpanded by remember { mutableStateOf(false) }
+    // ＋ 面板由 InputBar 本地管：开合入口（＋ 键 / 排队徽标）只开（enabled = !panelExpanded），
+    // 收起只走 Popup outside-dismiss（点 ×、点面板外）与面板内 7 个回调（选中即收起；点输入框不自动收）。
+    // 为什么不能是 toggle：Popup(focusable=false) 的窗口带 FLAG_NOT_FOCUSABLE ⇒ 隐含 FLAG_NOT_TOUCH_MODAL，
+    // 点 × 的那一下同一手势同时送两个窗口：DOWN 先给弹层 ACTION_OUTSIDE（onDismissRequest ⇒
+    // panelExpanded = false），UP 再给宿主窗口的 clickable，toggle 就把刚写下的 false 翻回 true
+    // ⇒「收回后迅速又展开」。口径与回归单测见 ComposerPanel.kt（ComposerPanelToggle）/ ComposerPanelTest；
+    // 初始态取自状态机的 panelAfterDismiss()。
+    var panelExpanded by remember { mutableStateOf(panelAfterDismiss()) }
     // 模式键气泡：切换后 [MODE_HINT_MS] 自动消失；null = 不显示。不复用服务端提示横幅（语义不同）。
     var modeHintSteer by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(modeHintSteer) {
@@ -4488,7 +4494,8 @@ private fun InputBar(
                     // 排队徽标（android-queue-badge-r1）：行内占位小胶囊，夹在文本域与 ＋ 键之间。
                     // 旧形状叠在 32dp ＋ 键右上角（9sp「排队 N」宽过 32dp 会向右溢出），压住右侧动作列
                     // （执行中停止 / 发送）与展开中的关闭键 ⇒ 改成参与 Row 布局的独立 chip：
-                    // 有排队才出现（无排队零占位），点击开/合 ＋ 面板看列表/撤回/编辑。
+                    // 有排队才出现（无排队零占位），点击展开 ＋ 面板看列表/撤回/编辑；收起走同一套 Popup
+                    // outside-dismiss（composer-panel-toggle-r1：徽标与 ＋ 键同走「只开」语义）。
                     queueBadgeText(queued.size)?.let { badge ->
                         Box(
                             Modifier
@@ -4497,7 +4504,7 @@ private fun InputBar(
                                 .clip(RoundedCornerShape(50))
                                 .background(c.warn.copy(alpha = 0.14f))
                                 .border(1.dp, c.warn, RoundedCornerShape(50))
-                                .clickable { panelExpanded = !panelExpanded }
+                                .clickable(enabled = !panelExpanded) { panelExpanded = true }
                                 .semantics { contentDescription = Strings.t("ui.queueReminder") },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -4512,6 +4519,8 @@ private fun InputBar(
                     }
                     // 「＋」入口（ui-r18 T1）：输入框行内右侧 32dp 圆键（不额外占行），面板 Popup 悬浮其上。
                     // 排队徽标不再叠在它上面（见前一个 chip：行内占位，不遮键）。
+                    // 开合键只开（enabled = !panelExpanded）：展开态图标是 ×，点那一下由 Popup outside-dismiss 收起；
+                    // 若写回 toggle，DOWN 的 dismiss 先置 false、UP 的 click 再翻回 true（composer-panel-toggle-r1）。
                     Box(Modifier.padding(end = 4.dp), contentAlignment = Alignment.Center) {
                         Box(
                             Modifier
@@ -4519,7 +4528,7 @@ private fun InputBar(
                                 .clip(CircleShape)
                                 .background(if (panelExpanded) c.primary.copy(alpha = 0.12f) else Color.Transparent)
                                 .border(1.dp, if (panelExpanded) c.primary else c.outline, CircleShape)
-                                .clickable { panelExpanded = !panelExpanded }
+                                .clickable(enabled = !panelExpanded) { panelExpanded = true }
                                 .semantics { contentDescription = Strings.t("ui.extensionPanel") },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -5065,22 +5074,30 @@ private fun ComposerPanelReasoningRow(
 }
 
 /**
+ * 短暂悬浮气泡（本例从 C-1 模式键气泡抽成通用小件）：调用方只传文案，自动收起由调用方
+ * 按 [MODE_HINT_MS] / [DRAWER_HINT_MS] 计时；不复用 [NoticeBanner]/uiNotice —— 那是服务端/错误
+ * 常驻提示通道，语义不同（drawer-toolbar-parity-r1）。
+ */
+@Composable
+private fun HintBubble(text: String, modifier: Modifier = Modifier) {
+    val c = LocalPiColors.current
+    Surface(modifier = modifier, shape = RoundedCornerShape(14.dp), color = c.onBackground) {
+        Text(
+            text,
+            fontSize = 12.sp,
+            color = c.surface,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+        )
+    }
+}
+
+/**
  * 模式键切换后的气泡（C-1）：文案来自 [sendModeHint]，停留 [MODE_HINT_MS] 后由 InputBar 的 LaunchedEffect 收起。
  * 不复用 uiNotice 横幅——那是服务端提示通道，语义不同。
  */
 @Composable
 private fun ModeHintBubble(text: String) {
-    val c = LocalPiColors.current
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-        Surface(shape = RoundedCornerShape(14.dp), color = c.onBackground) {
-            Text(
-                text,
-                fontSize = 12.sp,
-                color = c.surface,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            )
-        }
-    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { HintBubble(text) }
 }
 
 /* ------------------------------- Drawer ------------------------------- */
@@ -5147,6 +5164,45 @@ private fun DrawerContent(
 ) {
     val c = LocalPiColors.current
     val sortMode = st.workspaceSortMode
+    // 抽屉工作区工具栏气泡（drawer-toolbar-parity-r1）：三个按钮均仅图标，点击/切档后短暂悬浮气泡
+    // （1.5 s 对齐 web toast(workspaceSortLabel(next), 1500)；不复用 uiNotice 常驻横幅）。
+    var drawerHint by remember { mutableStateOf<String?>(null) }
+    var drawerHintSeq by remember { mutableStateOf(0) }
+    val showDrawerHint: (String) -> Unit = { text ->
+        drawerHint = text
+        drawerHintSeq += 1
+    }
+    LaunchedEffect(drawerHintSeq) {
+        if (drawerHintSeq == 0) return@LaunchedEffect
+        delay(DRAWER_HINT_MS)
+        drawerHint = null
+    }
+    // 排序键仍直连 onCycleWorkspaceSort：模式回流变化即弹当前档位文案（workspaceSortLabel）。
+    var lastSortMode by remember { mutableStateOf(sortMode) }
+    LaunchedEffect(sortMode) {
+        if (sortMode != lastSortMode) {
+            lastSortMode = sortMode
+            showDrawerHint(workspaceSortLabel(sortMode))
+        }
+    }
+    // 刷新键：点击立即「正在刷新…」，loading 起→落且成功时「已刷新」；失败留给既有错误横幅（不冒充成功）。
+    var refreshHintArmed by remember { mutableStateOf(false) }
+    var refreshSawLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(st.sessionsLoading) {
+        if (!refreshHintArmed) return@LaunchedEffect
+        if (st.sessionsLoading) {
+            refreshSawLoading = true
+        } else if (refreshSawLoading) {
+            refreshHintArmed = false
+            refreshSawLoading = false
+            drawerRefreshDoneHint(st.serverOk)?.let(showDrawerHint)
+        }
+    }
+    LaunchedEffect(refreshHintArmed) {
+        if (!refreshHintArmed) return@LaunchedEffect
+        delay(10_000L)
+        if (refreshHintArmed && !refreshSawLoading) refreshHintArmed = false
+    }
     val groups = remember(
         st.sessions, st.workspaces, st.serverWorkspaces, searchQuery, st.home, st.sessionOrder,
         st.activeCwd, st.recentCwds, st.workspaceSortMode, st.workspaceGroups, activeGroupTab,
@@ -5331,6 +5387,9 @@ private fun DrawerContent(
     // 在这里硬加了 48dp 底边距 —— 真机上是「底栏悬空」，还白吃 48dp 列表高度（用户反馈）。
     // 正确的做法只有一条：`navigationBarsPadding()` 预留一次手势条高度（insets 由系统给），
     // 不再叠第二层固定 padding。会话列表仍是 weight(1f)，footer 高度就是行本身。
+    // drawer-toolbar-parity-r1：外层 Box 只为给工具栏短暂气泡做底部居中悬浮叠层（不改变原有
+    // Column 的 bottomNavInset/footer 贴底口径，也不占列表布局）。
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().bottomNavInset()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
@@ -5423,10 +5482,15 @@ private fun DrawerContent(
             )
             Spacer(Modifier.weight(1f))
             // 排序三档（ui-r18 T3）：只在非搜索态出现（搜索按相关度，不写回模式）。
+            // drawer-toolbar-parity-r1：三个键统一仅图标（排序键不再常驻 sortMode.label），点击/切档
+            // 以同款短暂悬浮气泡说明作用/当前档位；不可见文案仍走 contentDescription。
             if (searchQuery.isBlank()) {
                 // 一键已读（顶部会话工作区管理）：把全部会话标为已读（只动本地 readAt）。
                 IconButton(
-                    onClick = onMarkAllRead,
+                    onClick = {
+                        onMarkAllRead()
+                        showDrawerHint(Strings.t("drawer.markAllRead.done"))
+                    },
                     modifier = Modifier.size(32.dp).semantics { contentDescription = Strings.t("drawer.markAllRead") },
                 ) {
                     Icon(
@@ -5436,8 +5500,6 @@ private fun DrawerContent(
                         modifier = Modifier.size(17.dp),
                     )
                 }
-                Text(sortMode.label, fontSize = 11.sp, color = c.secondary)
-                Spacer(Modifier.width(4.dp))
                 IconButton(
                     onClick = onCycleWorkspaceSort,
                     modifier = Modifier.size(32.dp).semantics { contentDescription = workspaceSortLabel(sortMode) },
@@ -5452,7 +5514,12 @@ private fun DrawerContent(
                 // 刷新会话列表（android-jump-refresh-r1 F4）：不改排序键语义，只触发一次抽屉刷新；
                 // loading 时转圈并禁用，避免连点并发刷。
                 IconButton(
-                    onClick = onRefreshDrawer,
+                    onClick = {
+                        showDrawerHint(drawerRefreshStartHint())
+                        refreshHintArmed = true
+                        refreshSawLoading = false
+                        onRefreshDrawer()
+                    },
                     enabled = !st.sessionsLoading,
                     modifier = Modifier.size(32.dp).semantics { contentDescription = Strings.t("drawer.refresh") },
                 ) {
@@ -5690,6 +5757,12 @@ private fun DrawerContent(
                 onCancel = onCancelSelection,
             )
         }
+    }
+    drawerHint?.let { text ->
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp)) {
+            HintBubble(text)
+        }
+    }
     }
     if (showServerStatus) {
         val statusText = when {

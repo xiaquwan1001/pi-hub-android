@@ -49,6 +49,8 @@ internal val EN: Map<String, String> = mapOf(
     "drawer.workspaces" to "Workspaces",
     "drawer.searchResults" to "Search results",
     "drawer.refresh" to "Refresh sessions",
+    "drawer.refresh.doing" to "Refreshing…",
+    "drawer.refresh.done" to "Refreshed",
     "drawer.emptyNoSessions" to "No sessions yet",
     "drawer.emptyNoMatch" to "No matching sessions or workspaces",
     "drawer.markAllRead" to "Mark all as read",
