@@ -985,6 +985,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     var deleteTarget by remember { mutableStateOf<SessionItem?>(null) }
     // 工作区菜单「删除工作区」的二次确认目标（mobile-r14 #4）：删的是会话，不是磁盘目录。
     var workspaceDeleteTarget by remember { mutableStateOf<Workspace?>(null) }
+    // workspace-groups-r1（X19）：分组切换 tab（内存态，不持久化）+ 「移动到分组」弹层目标 + 管理弹层开关。
+    var activeGroupTab by rememberSaveable { mutableStateOf(ALL_GROUP_TAB) }
+    var moveGroupTarget by remember { mutableStateOf<Workspace?>(null) }
+    var showGroupManage by remember { mutableStateOf(false) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
     // 会话头部面包屑（PLAN r6-compat §3）：`祖先 › 父 › 当前`，最多 3 段，更早的祖先折叠成 `…`。
     // 当前会话行不在已载入列表里（刚建/刚 handoff 过来的那一瞬间）就不画。
@@ -1036,6 +1040,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     onRecordAnchor = { drawerAnchor = it },
                     searchQuery = searchQuery,
                     searchVisible = searchVisible,
+                    activeGroupTab = activeGroupTab,
+                    onSelectGroupTab = { activeGroupTab = it },
+                    onOpenGroupManage = { showGroupManage = true },
                     onSearchChange = { searchQuery = it },
                     onToggleSearch = { searchVisible = !searchVisible; if (!searchVisible) searchQuery = "" },
                     onNewChat = { path ->
@@ -1376,6 +1383,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     clipboard.setText(AnnotatedString(target.item.path))
                     Toast.makeText(context, Strings.t("ui.pathCopied"), Toast.LENGTH_SHORT).show()
                 },
+                // workspace-groups-r1 G5：把工作区移动到自定义分组（未分类空 path 不可用）。
+                SheetAction(t("drawer.groupMoveTo"), enabled = target.item.path.isNotBlank()) {
+                    moveGroupTarget = target.item
+                },
                 // pin-reorder-r1 P-2：固定工作区排在「最近」档之前，置顶区内按 pins 顺序（可拖拽重排）。
                 SheetAction(
                     if (canonicalWorkspacePath(target.item.path, st.home) in st.pinnedWorkspaces) t("ui.unpin")
@@ -1451,6 +1462,24 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         )
     }
 
+    // workspace-groups-r1：移动到分组弹层 + 分组管理弹层。
+    moveGroupTarget?.let { ws ->
+        MoveGroupDialog(
+            st = st,
+            targetPath = ws.path,
+            onPick = { groupId ->
+                vm.assignWorkspaceToGroup(ws.path, groupId)
+                val label = if (groupId.isBlank()) Strings.t("drawer.groupUngrouped")
+                else st.workspaceGroups.firstOrNull { it.id == groupId }?.name ?: groupId
+                Toast.makeText(context, Strings.t("ui.groupMoved") + " · " + label, Toast.LENGTH_SHORT).show()
+                moveGroupTarget = null
+            },
+            onDismiss = { moveGroupTarget = null },
+        )
+    }
+    if (showGroupManage) {
+        GroupManageDialog(st = st, vm = vm, onDismiss = { showGroupManage = false })
+    }
     if (showModelSheet) {
         ModelSheet(
             models = st.models,
@@ -4882,6 +4911,10 @@ private fun DrawerContent(
     onRecordAnchor: (DrawerAnchor) -> Unit,
     searchQuery: String,
     searchVisible: Boolean,
+    /** 工作区自定义分组当前 tab（workspace-groups-r1 X19，内存态）。 */
+    activeGroupTab: String,
+    onSelectGroupTab: (String) -> Unit,
+    onOpenGroupManage: () -> Unit,
     onSearchChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
     onNewChat: (String?) -> Unit,
@@ -4917,13 +4950,19 @@ private fun DrawerContent(
     val sortMode = st.workspaceSortMode
     val groups = remember(
         st.sessions, st.workspaces, st.serverWorkspaces, searchQuery, st.home, st.sessionOrder,
-        st.activeCwd, st.recentCwds, st.workspaceSortMode,
+        st.activeCwd, st.recentCwds, st.workspaceSortMode, st.workspaceGroups, activeGroupTab,
     ) {
-        buildWorkspaceGroups(
+        val all = buildWorkspaceGroups(
             st.sessions, st.workspaces, st.serverWorkspaces, searchQuery, st.home, st.sessionOrder,
             st.activeCwd, st.recentCwds, st.workspaceSortMode,
         )
+        // workspace-groups-r1 G2/G3/G4：非搜索态先按分组 tab 过滤，再排序/固定置顶；搜索态跨全部分组。
+        if (searchQuery.isNotBlank()) all else {
+            val tab = resolveGroupTab(st.workspaceGroups, activeGroupTab)
+            all.filter { workspaceInGroupTab(st.workspaceGroups, tab, it.workspace.path) }
+        }
     }
+    val searching = searchQuery.isNotBlank()
     // ui-r16 R2：每个工作区只给**最新那一条**已完成会话绿点（不追溯）。整张列表算一次，按 id 交给行。
     val newestSessionIds = remember(st.sessions, st.home) {
         newestIdsByWorkspace(st.sessions, st.home)
@@ -4974,7 +5013,6 @@ private fun DrawerContent(
     var expandedTiers by rememberSaveable { mutableStateOf(listOf<String>()) }
     // 契约 A：「已标记不活跃」折叠段默认收起（本屏态，不写 prefs）；搜索非空时强制展开。
     var inactiveExpanded by rememberSaveable { mutableStateOf(false) }
-    val searching = searchQuery.isNotBlank()
     // 分档基准时刻：列表/顺序变化时重取一次就够（PLAN §1.6：nowMs 现取，档位边界跨过才会移动）。
     val nowMs = remember(st.sessions, st.sessionOrder) { System.currentTimeMillis() }
     // 新会话 `new` 徐标 30 s 到期：没有时钟就不会重组，所以只要还有一个未过期的 id 就跑 1 s 节拍器。
@@ -5162,6 +5200,14 @@ private fun DrawerContent(
                             }
                         }
                     },
+                )
+            }
+            if (searchQuery.isBlank()) {
+                WorkspaceGroupTabsRow(
+                    st = st,
+                    activeTab = activeGroupTab,
+                    onSelect = onSelectGroupTab,
+                    onManage = onOpenGroupManage,
                 )
             }
         }
@@ -5960,6 +6006,222 @@ private fun buildWorkspaceGroups(
         groups += WorkspaceGroup(Workspace("", Strings.t("ui.uncategorized"), false), rest, groupRanks.getValue(UNCLASSIFIED_WORKSPACE))
     }
     return groups
+}
+
+/** 工作区自定义分组切换条（workspace-groups-r1 G1/G3/G8）：全部 / 自定义组 / 未分组 + 管理分组。 */
+@Composable
+private fun WorkspaceGroupTabsRow(
+    st: UiState,
+    activeTab: String,
+    onSelect: (String) -> Unit,
+    onManage: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    val workspacePaths = remember(st.workspaces, st.serverWorkspaces, st.sessions, st.home) {
+        (st.workspaces.map { it.path } + st.serverWorkspaces.map { it.path } + st.sessions.map { it.cwd })
+            .map { canonicalWorkspacePath(it, st.home) }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+    val tabs = remember(st.workspaceGroups, workspacePaths) { workspaceGroupTabs(st.workspaceGroups, workspacePaths) }
+    val current = resolveGroupTab(st.workspaceGroups, activeTab)
+    val activeHere = activeWorkspaceGroupTab(st.workspaceGroups, canonicalWorkspacePath(st.activeCwd, st.home))
+    val pillShape = RoundedCornerShape(999.dp)
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tabs.forEach { id ->
+            val label = when (id) {
+                ALL_GROUP_TAB -> t("drawer.groupAll")
+                UNGROUPED_GROUP_TAB -> t("drawer.groupUngrouped")
+                else -> st.workspaceGroups.firstOrNull { it.id == id }?.name ?: id
+            }
+            val selected = id == current
+            Row(
+                Modifier
+                    .heightIn(min = 40.dp)
+                    .clip(pillShape)
+                    .border(1.dp, if (selected) c.primary else c.outline, pillShape)
+                    .clickable { onSelect(id) }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    label,
+                    fontSize = 12.sp,
+                    color = if (selected) c.primary else c.secondary,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+                if (id != ALL_GROUP_TAB && id == activeHere) {
+                    Spacer(Modifier.width(4.dp))
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(c.primary))
+                }
+            }
+        }
+        Row(
+            Modifier
+                .heightIn(min = 40.dp)
+                .clip(pillShape)
+                .clickable { onManage() }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(t("drawer.groupManage"), fontSize = 12.sp, color = c.secondary)
+        }
+    }
+}
+
+/** 工作区「移动到分组」弹层（workspace-groups-r1 G5）：未分组 + 各自定义分组，点选即移动。 */
+@Composable
+private fun MoveGroupDialog(
+    st: UiState,
+    targetPath: String,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    val canonical = canonicalWorkspacePath(targetPath, st.home)
+    val current = groupOfWorkspace(st.workspaceGroups, canonical)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("drawer.groupMoveTo")) },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(t("drawer.groupMoveHint"), fontSize = 12.sp, color = c.secondary)
+                val entries = listOf("" to t("drawer.groupUngrouped")) +
+                    st.workspaceGroups.map { it.id to it.name }
+                entries.forEach { (id, label) ->
+                    val selected = id == current
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onPick(id) }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            label + if (selected) " · " + t("drawer.groupCurrent") else "",
+                            fontSize = 13.sp,
+                            color = if (selected) c.primary else c.onBackground,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(t("common.cancel"), color = c.primary) }
+        },
+    )
+}
+
+/** 分组管理弹层（workspace-groups-r1 G6/G7）：改名/上移下移/删除（二次确认）/新建。 */
+@Composable
+private fun GroupManageDialog(st: UiState, vm: AppViewModel, onDismiss: () -> Unit) {
+    val c = LocalPiColors.current
+    var editingId by remember { mutableStateOf<String?>(null) }
+    var editingName by remember { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<WorkspaceGroupEntry?>(null) }
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("drawer.groupManage")) },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (st.workspaceGroups.isEmpty()) {
+                    Text(t("drawer.groupEmpty"), fontSize = 12.sp, color = c.secondary)
+                }
+                st.workspaceGroups.forEachIndexed { index, group ->
+                    if (editingId == group.id) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = editingName,
+                                onValueChange = { editingName = it },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 13.sp),
+                            )
+                            TextButton(onClick = { vm.renameGroup(group.id, editingName); editingId = null }) {
+                                Text(t("common.save"), color = c.primary)
+                            }
+                            TextButton(onClick = { editingId = null }) {
+                                Text(t("common.cancel"), color = c.secondary)
+                            }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                group.name,
+                                modifier = Modifier.weight(1f),
+                                fontSize = 13.sp,
+                                color = c.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            TextButton(onClick = { editingId = group.id; editingName = group.name }) {
+                                Text(t("drawer.groupRename"), color = c.primary, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { vm.reorderGroup(group.id, -1) }, enabled = index > 0) {
+                                Text(t("drawer.groupMoveUp"), color = c.secondary, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { vm.reorderGroup(group.id, 1) }, enabled = index < st.workspaceGroups.lastIndex) {
+                                Text(t("drawer.groupMoveDown"), color = c.secondary, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { pendingDelete = group }) {
+                                Text(t("drawer.groupDelete"), color = c.danger, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text(t("drawer.groupNamePlaceholder"), fontSize = 12.sp, color = c.secondary) },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 13.sp),
+                    )
+                    TextButton(onClick = {
+                        if (newName.isNotBlank()) {
+                            vm.newWorkspaceGroup(newName)
+                            newName = ""
+                        }
+                    }) { Text(t("drawer.groupCreate"), color = c.primary, fontSize = 12.sp) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(t("common.close"), color = c.primary) }
+        },
+    )
+    pendingDelete?.let { group ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(t("drawer.groupDelete")) },
+            text = { Text(t("ui.groupDeleteConfirm", "name" to group.name)) },
+            confirmButton = {
+                TextButton(onClick = { vm.removeGroup(group.id); pendingDelete = null }) {
+                    Text(t("common.delete"), color = c.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(t("common.cancel")) }
+            },
+        )
+    }
 }
 
 @Composable

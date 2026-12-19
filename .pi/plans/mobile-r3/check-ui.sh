@@ -5814,6 +5814,69 @@ else
   fail "#122 web-pin-menu-r1 U2 安卓菜单分流缺:$missing"
 fi
 
+# ---------- #123 workspace-groups-r1（X19）：工作区自定义分组 + 分组切换条 + 移动/管理弹层 ----------
+#   口径：WorkspaceGroups.kt 纯函数（与 web workspace-groups.js 同形，JSON 手写解析不依赖 org.json）；
+#   prefs `workspaceGroups` 对齐 web `pihub.workspaceGroups`；DrawerContent 分组 tab 条（搜索态隐藏/跨全部组）+
+#   非搜索态先按 tab 过滤再排序与 pinnedFirst + WorkspaceTarget「移动到分组」+ 分组管理弹层（改名/上移下移/
+#   删除二次确认/新建）。阴性控制：WorkspaceGroupsTest 含坏实现对照（只追加不剥旧组必与判据冲突）+ 源码变异
+#   （删过滤/删 tab/删二次确认）必红。
+WG_KT="$REPO/app/src/main/java/dev/pi/hub/WorkspaceGroups.kt"
+WG_TEST="$HUB_TESTS/WorkspaceGroupsTest.kt"
+missing=""
+if [ -f "$WG_KT" ]; then
+  for fn123 in 'const val ALL_GROUP_TAB = "__all__"' 'const val UNGROUPED_GROUP_TAB = "__ungrouped__"' \
+               'data class WorkspaceGroupEntry(' 'fun normalizeWorkspaceGroups(' 'fun parseWorkspaceGroups(' \
+               'fun serializeWorkspaceGroups(' 'fun groupOfWorkspace(' 'fun workspaceInGroupTab(' \
+               'fun moveWorkspaceToGroup(' 'fun createWorkspaceGroup(' 'fun renameWorkspaceGroup(' \
+               'fun deleteWorkspaceGroup(' 'fun moveWorkspaceGroup(' 'fun workspaceGroupTabs(' \
+               'fun activeWorkspaceGroupTab(' 'fun resolveGroupTab('; do
+    grep -qF "$fn123" "$WG_KT" || missing="$missing WorkspaceGroups.kt 缺 $fn123"
+  done
+  for ext123 in 'import android' 'import androidx' 'org.json'; do
+    grep -qF "$ext123" "$WG_KT" && missing="$missing WorkspaceGroups.kt 引入了非纯 JVM 依赖（$ext123）"
+  done
+else
+  missing="$missing 缺 WorkspaceGroups.kt"
+fi
+grep -qF 'var workspaceGroups: List<WorkspaceGroupEntry>' "$API" || missing="$missing Api.kt 缺 workspaceGroups prefs"
+VM_MAIN="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+grep -qF 'val workspaceGroups: List<WorkspaceGroupEntry> = emptyList()' "$VM_MAIN" || missing="$missing UiState 缺 workspaceGroups"
+grep -qF 'fun saveWorkspaceGroups(groups: List<WorkspaceGroupEntry>)' "$UI_MAIN" && missing="$missing saveWorkspaceGroups 应在 ViewModel 不在 Ui.kt"
+grep -qF 'fun saveWorkspaceGroups(groups: List<WorkspaceGroupEntry>)' "$VM_MAIN" || missing="$missing ViewModel 缺 saveWorkspaceGroups"
+grep -qF 'fun assignWorkspaceToGroup(path: String, groupId: String)' "$VM_MAIN" || missing="$missing ViewModel 缺 assignWorkspaceToGroup"
+grep -qF 'val tab = resolveGroupTab(st.workspaceGroups, activeGroupTab)' "$UI_MAIN" || missing="$missing DrawerContent 未按分组 tab 过滤"
+grep -qF 'all.filter { workspaceInGroupTab(st.workspaceGroups, tab, it.workspace.path) }' "$UI_MAIN" || missing="$missing 过滤未走 workspaceInGroupTab 纯函数"
+grep -qF 'if (searchQuery.isBlank()) {' "$UI_MAIN" || missing="$missing 搜索态未隐藏分组 tab"
+grep -qF 'private fun WorkspaceGroupTabsRow(' "$UI_MAIN" || missing="$missing 缺分组切换条 WorkspaceGroupTabsRow"
+grep -qF 'private fun MoveGroupDialog(' "$UI_MAIN" || missing="$missing 缺移动到分组弹层 MoveGroupDialog"
+grep -qF 'private fun GroupManageDialog(' "$UI_MAIN" || missing="$missing 缺分组管理弹层 GroupManageDialog"
+grep -qF 't("drawer.groupMoveTo"), enabled = target.item.path.isNotBlank()' "$UI_MAIN" || missing="$missing 工作区菜单缺「移动到分组」"
+grep -qF 't("ui.groupDeleteConfirm", "name" to group.name)' "$UI_MAIN" || missing="$missing 删除分组缺二次确认"
+grep -qF 'heightIn(min = 40.dp)' "$UI_MAIN" || missing="$missing 分组 chip 触控高度不足 40dp"
+for key123 in drawer.groupAll drawer.groupUngrouped drawer.groupManage drawer.groupMoveTo drawer.groupMoveHint \
+           drawer.groupRename drawer.groupMoveUp drawer.groupMoveDown drawer.groupDelete drawer.groupEmpty \
+           drawer.groupNamePlaceholder drawer.groupCreate ui.groupDeleteConfirm; do
+  grep -qF "\"$key123\" to" "$STRINGS_ZH_KT" || missing="$missing StringsZhCn 缺 $key123"
+  grep -qF "\"$key123\" to" "$STRINGS_EN_KT" || missing="$missing StringsEn 缺 $key123"
+done
+if [ -f "$WG_TEST" ]; then
+  n_wg123=$(grep -c '@Test' "$WG_TEST")
+  [ "${n_wg123:-0}" -ge 13 ] || missing="$missing WorkspaceGroupsTest @Test=$n_wg123<13"
+  for t123 in '坏值回空表' '跨组路径保首次' '往返一致' 'moveWorkspaceToGroup 剥离旧组且幂等' \
+              'createWorkspaceGroup 追加且空名忽略' 'renameWorkspaceGroup 与 deleteWorkspaceGroup' \
+              'workspaceInGroupTab 全部 未分组 自定义组' 'workspaceGroupTabs 顺序与未分组出现条件' \
+              'activeWorkspaceGroupTab 与 resolveGroupTab' '阴性控制 坏实现必被上述判据抓红'; do
+    grep -qF "$t123" "$WG_TEST" || missing="$missing WorkspaceGroupsTest 缺「$t123」用例"
+  done
+else
+  missing="$missing 缺单测 WorkspaceGroupsTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#123 workspace-groups-r1 X19：工作区自定义分组（WorkspaceGroups.kt 纯函数 15 条 + prefs/save 单入口 + tab 过滤前置于排序/固定 + 搜索态隐藏跨组 + 移动/管理弹层/删除二次确认 + ≥40dp + i18n 键齐全 + WorkspaceGroupsTest $n_wg123 条含阴控）"
+else
+  fail "#123 workspace-groups-r1 X19 缺:$missing"
+fi
+
 rm -f "$UI_ALL"
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1

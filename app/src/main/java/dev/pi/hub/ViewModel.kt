@@ -157,6 +157,8 @@ data class UiState(
     val pinnedSessions: List<String> = emptyList(),
     /** 固定工作区 canonical path（有序：顺序 = 置顶区的展示顺序）。 */
     val pinnedWorkspaces: List<String> = emptyList(),
+    /** 工作区自定义分组（workspace-groups-r1，X19）：本地偏好，对齐 web `pihub.workspaceGroups`。 */
+    val workspaceGroups: List<WorkspaceGroupEntry> = emptyList(),
     /**
      * 抽屉工作区排序档（ui-r18 T3）：最近活跃 / 客户端交互 / 工作区体积。
      * 持久化在 prefs `drawerSortMode`；解析回落口径见 [workspaceSortModeOf]。
@@ -511,6 +513,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             collapsedWorkspaces = prefs.collapsedWorkspaces,
             pinnedSessions = prefs.pinnedSessions,
             pinnedWorkspaces = prefs.pinnedWorkspaces,
+            workspaceGroups = prefs.workspaceGroups,
             workspaceSortMode = workspaceSortModeOf(prefs.drawerSortMode),
             fontScale = prefs.fontScale,
             fontScaleManual = prefs.fontScaleManual,
@@ -6483,6 +6486,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val next = nextWorkspaceSortMode(_state.value.workspaceSortMode)
         prefs.drawerSortMode = next.id
         _state.update { it.copy(workspaceSortMode = next) }
+    }
+
+    // ---------- 工作区自定义分组（workspace-groups-r1，X19）：唯一写入口 = saveWorkspaceGroups ----------
+
+    /** 写回分组（归一化 → prefs → state）：所有分组动作都走这一处。 */
+    fun saveWorkspaceGroups(groups: List<WorkspaceGroupEntry>) {
+        val next = normalizeWorkspaceGroups(groups)
+        prefs.workspaceGroups = next
+        _state.update { it.copy(workspaceGroups = next) }
+    }
+
+    fun newWorkspaceGroup(name: String) {
+        saveWorkspaceGroups(createWorkspaceGroup(_state.value.workspaceGroups, name))
+    }
+
+    fun renameGroup(id: String, name: String) {
+        saveWorkspaceGroups(renameWorkspaceGroup(_state.value.workspaceGroups, id, name))
+    }
+
+    fun removeGroup(id: String) {
+        saveWorkspaceGroups(deleteWorkspaceGroup(_state.value.workspaceGroups, id))
+    }
+
+    fun reorderGroup(id: String, delta: Int) {
+        saveWorkspaceGroups(moveWorkspaceGroup(_state.value.workspaceGroups, id, delta))
+    }
+
+    /** 把工作区移到指定分组（`groupId` 空 = 移出到未分组）；路径先 canonical 化与 pinnedWorkspaces 同口径。 */
+    fun assignWorkspaceToGroup(path: String, groupId: String) {
+        val canonical = canonicalWorkspacePath(path, _state.value.home)
+        if (canonical.isBlank()) return
+        saveWorkspaceGroups(moveWorkspaceToGroup(_state.value.workspaceGroups, canonical, groupId))
     }
 
     /**

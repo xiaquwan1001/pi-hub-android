@@ -2800,6 +2800,11 @@ class Prefs(context: Context) {
         get() = parsePinned(p.getString("pinnedWorkspaces", "") ?: "")
         set(v) = p.edit().putString("pinnedWorkspaces", serializePinned(v)).apply()
 
+    /** 工作区自定义分组（workspace-groups-r1，X19）：本地偏好 JSON，与 web `pihub.workspaceGroups` 同口径。 */
+    var workspaceGroups: List<WorkspaceGroupEntry>
+        get() = parseWorkspaceGroups(p.getString("workspaceGroups", "") ?: "")
+        set(v) = p.edit().putString("workspaceGroups", serializeWorkspaceGroups(v)).apply()
+
     /** 侧边栏折叠的工作区路径。 */
     var collapsedWorkspaces: Set<String>
         get() = p.getStringSet("collapsedWorkspaces", emptySet())?.toSet() ?: emptySet()
