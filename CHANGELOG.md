@@ -5,6 +5,15 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.57.1 — 2026-12-19（versionCode 88）
+
+**抽屉工作区工具栏统一（仅图标 + 短暂气泡）与「＋」功能键面板点 × 立即重开修复**
+
+- **抽屉工具栏对齐（drawer-toolbar-parity-r1）**：工作区标题行三键统一仅图标（排序键去掉常驻文字「最近活跃」，保留无障碍 contentDescription）；点击/切换弹约 1.5s 短暂悬浮气泡（排序=当前档位、一键已读=「已全部标为已读」、刷新=「正在刷新…」→「已刷新」，失败留既有错误横幅）；一键已读不再写常驻 `uiNotice`。对齐 web 端 `toast` 口径；`INTERACTION-SPEC` X7/X21 已登记，A12 入口基线实测 256/250/15 不变。
+- **功能键面板收起修复（composer-panel-toggle-r1）**：根因是 `Popup(focusable=false)` 的 outside-dismiss 在 DOWN 先把 `panelExpanded` 置 false、同一手势 UP 又触发按钮 toggle 写回 true；改为两处 `clickable(enabled = !panelExpanded) { panelExpanded = true }`（只开），收起统一走 Popup dismiss；新增纯函数 `ComposerPanelToggle` 与 5 条回归/阴控单测，`check-ui.sh` 同步正向原子改写+反向断言。
+- **单测/门（实跑）**：`DrawerToolbarHintTest` 5 条、`ComposerPanelTest` 15 条；`bash .pi/plans/drawer-toolbar-parity-r1/gate.sh --lane a`（pass=8/0/0）、`bash .pi/plans/composer-panel-toggle-r1/gate.sh --lane a`（pass=7/0/0）；`:app:testDebugUnitTest` 全量通过；`check-ui.sh` fails=0；`check-i18n --android` 双向相等；`check-behavior-intents` PASS。
+- **说明**：`ProtocolPathsTest.kt` 同步契约端点清单 `admin-diagnostics`（修复预存漂移，仅测试清单）。
+
 ## v0.57.0 — 2026-12-19（versionCode 87）
 
 **重启控制台（活跃会话全量明细 + 逐会话勾选重建 + 自定义继续提示）**

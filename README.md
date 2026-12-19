@@ -93,7 +93,7 @@
 每次 CI 的 `app-debug-apk` artifact 也能从 Actions 页面下载（debug 签名，仅供自用；与 release 签名不同，不能直接覆盖）。
 
 版本与 tag、`versionName` 三者一一对应，**以 [`CHANGELOG.md`](CHANGELOG.md) 与 Releases 页为准**
-（本 README 校订时为 **v0.57.0**，versionCode 87）；发版时先改 `app/build.gradle.kts` 的 `versionName/versionCode`，再打同名 tag。
+（本 README 校订时为 **v0.57.1**，versionCode 88）；发版时先改 `app/build.gradle.kts` 的 `versionName/versionCode`，再打同名 tag。
 
 ## 从源码构建
 
