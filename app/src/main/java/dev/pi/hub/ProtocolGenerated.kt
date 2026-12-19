@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 0ac62f7466292b40a8f14de996a4b3f83df8c084aa04be221d4130fc9d6878d5）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 f32d49028ca2a91b599ec577803ece2a5af668fe1d87da105ca90cb5becfd787）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -83,7 +83,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（122 条）。 */
+    /** 契约 errors[].code（125 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -128,6 +128,7 @@ object ProtocolGenerated {
         "invalid_public_key",
         "invalid_queue_index",
         "invalid_queue_kind",
+        "invalid_queue_move",
         "invalid_queue_text",
         "invalid_root",
         "invalid_session",
@@ -157,6 +158,8 @@ object ProtocolGenerated {
         "pi_stdin_closed",
         "primary_token_required",
         "prompt_rejected",
+        "queue_conflict",
+        "queue_entry_not_movable",
         "queue_rewrite_failed",
         "rate_limited",
         "read_only_session",
@@ -209,7 +212,7 @@ object ProtocolGenerated {
         "invalid_resume_selection"
     )
 
-    /** 契约 endpoints[].id → path 模板（80 条，按契约顺序；`:name` 占位符）。 */
+    /** 契约 endpoints[].id → path 模板（82 条，按契约顺序；`:name` 占位符）。 */
     val ENDPOINT_PATHS: Map<String, String> = mapOf(
         "health" to "/v1/health",
         "web-login" to "/v1/web/login",
@@ -280,6 +283,8 @@ object ProtocolGenerated {
         "session-follow-up-mode" to "/v1/sessions/:id/follow-up-mode",
         "session-ui-answer" to "/v1/sessions/:id/ui/:uiId",
         "session-queue-clear" to "/v1/sessions/:id/queue/clear",
+        "session-queue-get" to "/v1/sessions/:id/queue",
+        "session-queue-move" to "/v1/sessions/:id/queue/move",
         "session-queue-remove" to "/v1/sessions/:id/queue/remove",
         "session-queue-update" to "/v1/sessions/:id/queue/update",
         "session-retry-abort" to "/v1/sessions/:id/retry/abort",
@@ -399,7 +404,20 @@ object ProtocolGenerated {
         "queue" to listOf(
             ProtoField(name = "type", type = "string", required = true, nullable = false),
             ProtoField(name = "steering", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
-            ProtoField(name = "followUp", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false))
+            ProtoField(name = "followUp", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
+            ProtoField(name = "items", type = "array", required = false, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "id", type = "string", required = true, nullable = false),
+                        ProtoField(name = "kind", type = "string", required = true, nullable = false),
+                        ProtoField(name = "index", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "text", type = "string", required = true, nullable = false),
+                        ProtoField(name = "source", type = "string", required = true, nullable = false),
+                        ProtoField(name = "sourceTag", type = "object", required = true, nullable = true, fields = listOf(
+                                ProtoField(name = "source", type = "string", required = true, nullable = false),
+                                ProtoField(name = "kind", type = "string", required = true, nullable = true)
+                            )),
+                        ProtoField(name = "locked", type = "boolean", required = true, nullable = false)
+                    ))),
+            ProtoField(name = "version", type = "integer", required = false, nullable = false)
         ),
         "ready" to listOf(
             ProtoField(name = "type", type = "string", required = true, nullable = false),

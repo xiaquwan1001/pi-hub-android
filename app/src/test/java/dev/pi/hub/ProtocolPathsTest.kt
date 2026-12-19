@@ -92,8 +92,9 @@ class ProtocolPathsTest {
 
     @Test
     fun `ENDPOINT_PATHS 覆盖契约全部端点 id 且模板可拼装`() {
-        // 契约 endpoints[].id 全量（80 条，按契约顺序；契约增删端点时生成物与这里同步更新；
-        // dispatch-r13 新增 global-events；78→79；automation-boundaries-r1 新增 usage；79→80）。
+        // 契约 endpoints[].id 全量（82 条，按契约顺序；契约增删端点时生成物与这里同步更新；
+        // dispatch-r13 新增 global-events；78→79；automation-boundaries-r1 新增 usage；79→80；
+        // queue-reorder-r1 新增 session-queue-get / session-queue-move；80→82）。
         val contractIds = listOf(
             "health",
             "web-login",
@@ -164,6 +165,8 @@ class ProtocolPathsTest {
             "session-follow-up-mode",
             "session-ui-answer",
             "session-queue-clear",
+            "session-queue-get",
+            "session-queue-move",
             "session-queue-remove",
             "session-queue-update",
             "session-retry-abort",
@@ -183,6 +186,8 @@ class ProtocolPathsTest {
         assertEquals("/v1/sessions/:id/history", generated["session-history"])
         assertEquals("/v1/sessions/:id/ui/:uiId", generated["session-ui-answer"])
         assertEquals("/v1/admin/update/:id", generated["admin-update-state"])
+        assertEquals("/v1/sessions/:id/queue", generated["session-queue-get"])
+        assertEquals("/v1/sessions/:id/queue/move", generated["session-queue-move"])
 
         val placeholder = Regex(":([A-Za-z][A-Za-z0-9_]*)")
         for ((id, template) in generated) {

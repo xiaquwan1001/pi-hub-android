@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "0ac62f7466292b40a8f14de996a4b3f83df8c084aa04be221d4130fc9d6878d5",
+  "sha256": "f32d49028ca2a91b599ec577803ece2a5af668fe1d87da105ca90cb5becfd787",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -1059,6 +1059,14 @@
       }
     },
     {
+      "path": "errors/invalid_queue_move.json",
+      "http": 400,
+      "body": {
+        "error": "queue move requires id or from{kind,index}",
+        "code": "invalid_queue_move"
+      }
+    },
+    {
       "path": "errors/invalid_queue_text.json",
       "http": 400,
       "body": {
@@ -1320,6 +1328,35 @@
       "body": {
         "error": "prompt 被拒（会话已关闭或正忙）",
         "code": "prompt_rejected"
+      }
+    },
+    {
+      "path": "errors/queue_conflict.json",
+      "http": 409,
+      "body": {
+        "error": "queue version conflict: expected 7, current 8",
+        "code": "queue_conflict",
+        "data": {
+          "current": {
+            "steering": [
+              "先别改测试"
+            ],
+            "followUp": [
+              "跑一遍门"
+            ],
+            "items": [],
+            "version": 8,
+            "known": true
+          }
+        }
+      }
+    },
+    {
+      "path": "errors/queue_entry_not_movable.json",
+      "http": 409,
+      "body": {
+        "error": "queue item is locked and cannot be moved",
+        "code": "queue_entry_not_movable"
       }
     },
     {
@@ -1802,8 +1839,32 @@
           "先别改测试"
         ],
         "followUp": [
-          "跑一遍门"
-        ]
+          "【pi:auto:timer】到点跑一遍门"
+        ],
+        "items": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "先别改测试",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false
+          },
+          {
+            "id": "q2",
+            "kind": "followUp",
+            "index": 0,
+            "text": "【pi:auto:timer】到点跑一遍门",
+            "source": "system",
+            "sourceTag": {
+              "source": "auto",
+              "kind": "timer"
+            },
+            "locked": false
+          }
+        ],
+        "version": 3
       }
     },
     {
