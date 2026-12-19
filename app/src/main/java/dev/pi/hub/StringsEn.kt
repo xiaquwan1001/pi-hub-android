@@ -376,6 +376,7 @@ internal val EN: Map<String, String> = mapOf(
     "queue.label" to "Queue",
     "queue.labelCount" to "{n} queued",
     "queue.empty" to "Nothing queued",
+    "queue.sheetTitle" to "Queued messages",
     // queue-reorder-r1 Stage 3：改序/切 kind/来源徽标/丢失面警告（与 web state.queue* 同口径）
     "queue.groupSteering" to "Steer ({n})",
     "queue.groupQueue" to "Queue ({n})",

@@ -2,7 +2,9 @@ package dev.pi.hub
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,6 +49,19 @@ class QueueOpsTest {
     @Test
     fun `空态文案`() {
         assertEquals("排队中无消息", queueEmptyHint())
+    }
+
+    @Test
+    fun `底部弹出面板标题走 i18n（0 条与有排队同一标题）`() {
+        // 正控：queue.sheetTitle 在 zh-CN/en 两表有值，标题函数跟着 locale 走。
+        assertEquals("排队中消息", ZH_CN.getValue("queue.sheetTitle"))
+        assertEquals("Queued messages", EN.getValue("queue.sheetTitle"))
+        assertEquals("0 条也显示面板标题（空列表由 queueEmptyHint 说明）", "排队中消息", queueSheetTitle(0))
+        assertEquals("排队 2 条标题仍是「排队中消息」", "排队中消息", queueSheetTitle(2))
+        assertEquals("en 标题", "Queued messages", Strings.tAt(LOCALE_MODE_EN, "queue.sheetTitle"))
+        // 阴性控制：标题不得退化成空态文案；负数是坏入参必须被拒（不静默吞掉）。
+        assertNotEquals("标题不能是空态文案", queueEmptyHint(), queueSheetTitle(1))
+        assertThrows(IllegalArgumentException::class.java) { queueSheetTitle(-1) }
     }
 
     @Test

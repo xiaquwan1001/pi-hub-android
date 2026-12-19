@@ -8,7 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * r13 C-1/C-2：＋ 面板八项顺序（含 subagent-panel-entry-r1 新增的「子代理」）+ 模式键气泡文案 + 气泡时长。
+ * r13 C-1/C-2：＋ 面板七项顺序（含 subagent-panel-entry-r1 新增的「子代理」；android-queue-sheet-r1
+ * 把「排队」移出面板，改独立底部弹出面板）+ 模式键气泡文案 + 气泡时长。
  *
  * 口径来自用户 2026-12-11 17:25 真机反馈：低频功能（附件图片/文件、推理强度、模型、插件）收进「＋」面板，
  * 模式键只留 icon、单击后用几秒气泡解释；上下文 chip 不迁移（已由回合结束统计代替）。
@@ -16,22 +17,34 @@ import org.junit.Test
 class ComposerPanelTest {
 
     @Test
-    fun `面板八项且顺序固定`() {
+    fun `面板七项且顺序固定`() {
         // ui-r17 T2：用户要求「功能按钮里面添加一个查看计费和上下文的」⇒ 面板多一项「用量」，
         // 复用回合末的 UsageDialog，只加入口；偏高频排在附件之后。
-        // ui-r17 T4：再添「排队」（查看/撤回/编辑排队中消息），与「用量」同批入表。
         // subagent-panel-entry-r1：子代理是插件能力 ⇒ 紧挨「插件」排在末尾两项（用户 2026-12-13 17:58
         // 截图：详情顶栏的徽标把标题/AI 工作状态挤掉了，入口搬进这里）。
+        // android-queue-sheet-r1：用户 2026-12-19 真机反馈排队项夹在功能菜单里 ⇒ 「排队」移出面板（8→7），
+        // 改由输入栏「排队 N」徽标打开独立底部弹出面板（ComposerPanelQueue 复用）。
         // i18n-r1：面板项是稳定 id（when 分支/顺序用），显示文案在 Strings 表（zh-CN 逐字见下断言）。
         assertEquals(
-            listOf("image", "file", "usage", "queue", "reasoning", "model", "subagent", "plugins"),
+            listOf("image", "file", "usage", "reasoning", "model", "subagent", "plugins"),
             composerPanelItems(),
         )
-        assertEquals(8, composerPanelItems().size)
+        assertEquals(7, composerPanelItems().size)
         assertEquals(
-            listOf("图片", "文件", "用量", "排队", "推理强度", "模型", "子代理", "插件"),
+            listOf("图片", "文件", "用量", "推理强度", "模型", "子代理", "插件"),
             composerPanelItems().map { ZH_CN.getValue(composerPanelLabelKey(it)) },
         )
+    }
+
+    @Test
+    fun `排队不再夹在功能面板（android-queue-sheet-r1）`() {
+        // 正控：七项里没有 queue、标签面也没有「排队」。
+        val items = composerPanelItems()
+        assertFalse("queue 不得回到 ＋ 功能面板", items.contains("queue"))
+        assertTrue("面板标签不得再出现「排队」", items.none { ZH_CN.getValue(composerPanelLabelKey(it)).contains("排队") })
+        // 阴控：把 queue 塞回列表必须被上面的判据抓到（坏实现形状对照）。
+        val bad = listOf("image", "file", "usage", "queue", "reasoning", "model", "subagent", "plugins")
+        assertTrue("坏实现（带 queue 的 8 项）必被正控判据抓红", bad.contains("queue") && bad != items)
     }
 
     @Test
@@ -165,7 +178,9 @@ class ComposerPanelTest {
     }
 
     @Test
-    fun `开 → 收起 → 再开：收起后点 ＋ 与徽标能重新展开`() {
+    fun `开 → 收起 → 再开：收起后点 ＋ 仍能重新展开（徽标已改开独立底部面板）`() {
+        // android-queue-sheet-r1（REVIEW P2-2）：排队徽标不再走 panelExpanded 状态机（改开独立
+        // ModalBottomSheet，见 Ui.kt 徽标 clickable 与本类「源码锚点」用例）；这里只验 ＋ 键。
         val t = ComposerPanelToggle()
         assertFalse("初始应是收起态", t.expanded)
         t.onAnchorTap(anchorEnabledAtDown = true)
@@ -187,10 +202,10 @@ class ComposerPanelTest {
     }
 
     @Test
-    fun `两入口（＋ 键与排队徽标）同结果：同一状态机、同一只开语义`() {
-        // UI 侧两处入口都接 clickable(enabled = !panelExpanded) { panelExpanded = true }，
-        // 这里把「入口」当作同一个 onAnchorTap 的两个调用点跑同一张表。
-        for (entry in listOf("＋ 键", "排队徽标")) {
+    fun `＋ 键入口：收起态开、展开态那一下只收起（徽标已改开独立底部面板）`() {
+        // UI 侧 ＋ 键接 clickable(enabled = !panelExpanded) { panelExpanded = true }；
+        // 排队徽标点击打开独立底部面板（queueSheetOpen = true），不再走本状态机。
+        for (entry in listOf("＋ 键")) {
             val t = ComposerPanelToggle()
             t.onAnchorTap(anchorEnabledAtDown = true)
             assertTrue("$entry 在收起态应能展开", t.expanded)
@@ -201,7 +216,7 @@ class ComposerPanelTest {
     }
 
     @Test
-    fun `源码锚点：InputBar 两处入口都是只开语义，无 toggle、Popup 仍 focusable=false`() {
+    fun `源码锚点：＋ 键只开语义仍在，排队徽标改开独立底部面板`() {
         val ui = repoFile("app/src/main/java/dev/pi/hub/Ui.kt").readText()
         val inputBar = ui.substring(ui.indexOf("private fun InputBar("), ui.indexOf("internal fun generatingLabel("))
         assertFalse(
@@ -210,12 +225,69 @@ class ComposerPanelTest {
         )
         val openOnly = "clickable(enabled = !panelExpanded) { panelExpanded = true }"
         assertEquals(
-            "＋ 键与排队徽标两处入口都要走只开语义",
-            2,
+            "＋ 键仍走只开语义（排队徽标已改开独立底部面板，不再复用 panelExpanded）",
+            1,
             Regex(Regex.escape(openOnly)).findAll(inputBar).count(),
         )
+        val badgeStart = inputBar.indexOf("排队徽标（android-queue-badge-r1）")
+        val plusStart = inputBar.indexOf("「＋」入口（ui-r18 T1）")
+        assertTrue("找得到排队徽标块与 ＋ 入口块", badgeStart >= 0 && plusStart > badgeStart)
+        val badge = inputBar.substring(badgeStart, plusStart)
+        assertTrue("排队徽标点击打开独立底部面板（queueSheetOpen = true）", badge.contains("queueSheetOpen = true"))
+        assertFalse("排队徽标点击不得再写 panelExpanded = true", badge.contains("panelExpanded = true"))
+        assertTrue("底部面板用 ModalBottomSheet 从底部弹出", inputBar.contains("ModalBottomSheet("))
+        assertTrue("底部面板复用 ComposerPanelQueue", inputBar.contains("ComposerPanelQueue("))
+        assertTrue("底部面板可收起（onDismissRequest）", inputBar.contains("onDismissRequest = { queueSheetOpen = false }"))
         assertTrue("Popup outside-dismiss 仍要收起", inputBar.contains("onDismissRequest = { panelExpanded = false }"))
-        assertTrue("PopupProperties(focusable = false) 不改（键盘焦点口径）", inputBar.contains("PopupProperties(focusable = false)"))
+        assertTrue("弹层 focusable=true 独占外部触摸（点 × 收回不再透传宿主重开）", inputBar.contains("PopupProperties(focusable = true)"))
+        assertFalse("不得回退 focusable=false（同手势 DOWN dismiss / UP 戳中宿主又弹开）", inputBar.contains("PopupProperties(focusable = false)"))
         assertTrue("初始态取自状态机 panelAfterDismiss()", inputBar.contains("mutableStateOf(panelAfterDismiss())"))
+    }
+
+    @Test
+    fun `回归：点 × 收回后不弹开（focusable=true 独占外部触摸 + 只开语义不变）`() {
+        // 用户 2026-12-19 真机复报：按住 × 时 Popup outside-dismiss 收起，松手 UP 又命中宿主把
+        // panelExpanded 置回 true ⇒ 面板又弹开。修复 = 弹层 focusable=true 独占外部触摸（不再把同一
+        // 次点击透传宿主）；同时 ＋ 键仍只开、无 toggle。
+        val ui = repoFile("app/src/main/java/dev/pi/hub/Ui.kt").readText()
+        val inputBar = ui.substring(ui.indexOf("private fun InputBar("), ui.indexOf("internal fun generatingLabel("))
+        assertTrue("主修复在源码里：PopupProperties(focusable = true)", inputBar.contains("PopupProperties(focusable = true)"))
+        assertFalse("反向断言：不得残留 focusable = false", inputBar.contains("PopupProperties(focusable = false)"))
+        assertFalse("反向断言：不得写回 panelExpanded = !panelExpanded", inputBar.contains("panelExpanded = !panelExpanded"))
+        // 状态机正控：点 ＋ 展开 → 点 ×（DOWN outside-dismiss，UP 按下瞬间键已 disabled）不重开。
+        val t = ComposerPanelToggle()
+        t.onAnchorTap(anchorEnabledAtDown = true)
+        assertTrue("收起态点 ＋ 展开", t.expanded)
+        t.onDismiss()
+        t.onAnchorTap(anchorEnabledAtDown = false)
+        assertFalse("同一次手势的 UP 不得把面板重新弹开", t.expanded)
+        // 状态机阴控：坏实现（展开态按下仍当 enabled）会重开 ⇒ 本阴性对照抓红。
+        val bad = ComposerPanelToggle(expanded = true)
+        bad.onDismiss()
+        bad.onAnchorTap(anchorEnabledAtDown = true)
+        assertTrue("坏实现（没有按下瞬间快照）确实会重开 ⇒ 判据能抓红", bad.expanded)
+    }
+
+    @Test
+    fun `回归：底部面板编辑与全部编辑先收起 sheet 再回填（REVIEW P1）`() {
+        // 用户交互缺口（REVIEW-impl P1）：ModalBottomSheet 底部弹出带 scrim 盖住输入栏，
+        // 点「编辑」/「撤回并编辑（全部）」后文本回填到输入框却看不见 ⇒ 两个把文本搬去输入框的
+        // 回调必须先 queueSheetOpen = false 再调原回调；「撤回」/↑↓/切 kind 保持 sheet 开着。
+        val ui = repoFile("app/src/main/java/dev/pi/hub/Ui.kt").readText()
+        val sheet = ui.substring(ui.indexOf("if (queueSheetOpen) {"), ui.indexOf("pendingViewer?.let"))
+        // 正控：闭包先收起 sheet，再回填。
+        assertTrue(
+            "「编辑」须先收起 sheet 再调 onQueueEdit（否则回填文本被 sheet+scrim 挡住）",
+            sheet.contains("onQueueEdit = { kind, index, text -> queueSheetOpen = false; onQueueEdit(kind, index, text) }"),
+        )
+        assertTrue(
+            "「撤回并编辑（全部）」须先收起 sheet 再调 onQueueEditAll",
+            sheet.contains("onQueueEditAll = { queueSheetOpen = false; onQueueEditAll() }"),
+        )
+        // 反控：不得回退成直接透传（旧坏形状）。
+        assertFalse("不得回退成直接透传 onQueueEdit", sheet.contains("onQueueEdit = onQueueEdit,"))
+        assertFalse("不得回退成直接透传 onQueueEditAll", sheet.contains("onQueueEditAll = onQueueEditAll,"))
+        // 「撤回」保持 sheet 开着（不包收起）。
+        assertTrue("「撤回」保持 sheet 开着（直接透传 onQueueRemove）", sheet.contains("onQueueRemove = onQueueRemove,"))
     }
 }

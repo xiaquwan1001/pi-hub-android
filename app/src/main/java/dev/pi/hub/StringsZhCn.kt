@@ -376,6 +376,7 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "queue.label" to "排队",
     "queue.labelCount" to "排队 {n}",
     "queue.empty" to "排队中无消息",
+    "queue.sheetTitle" to "排队中消息",
     // queue-reorder-r1 Stage 3：改序/切 kind/来源徽标/丢失面警告（与 web state.queue* 同口径）
     "queue.groupSteering" to "插队（{n}）",
     "queue.groupQueue" to "排队（{n}）",

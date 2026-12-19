@@ -46,6 +46,15 @@ fun queueActionsEnabled(count: Int): Boolean = count > 0
 fun queueEmptyHint(): String = Strings.t("queue.empty")
 
 /**
+ * 排队独立底部弹出面板的标题（android-queue-sheet-r1）：固定「排队中消息」/「Queued messages」，
+ * 0 条也显示标题（空列表由 [queueEmptyHint] 说明）；负数条数是调用方错误，直接拒绝。
+ */
+fun queueSheetTitle(count: Int): String {
+    require(count >= 0) { "queueSheetTitle: count must be >= 0" }
+    return Strings.t("queue.sheetTitle")
+}
+
+/**
  * 本地撤回后的列表（服务端返回前先画）：下标越界时原样返回（不许崩）。
  * 服务端成功后会用返回的新队列覆盖，所以这里只是即时反馈。
  */

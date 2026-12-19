@@ -113,6 +113,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
@@ -128,6 +129,7 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -4242,6 +4244,7 @@ private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) ->
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InputBar(
     value: String,
@@ -4319,14 +4322,18 @@ private fun InputBar(
         queueItemsOf(queueSteering, queueFollowUp, queueItems)
     }
     val queueCanReorder = remember(queueItems) { queueSupportsReorder(queueItems) }
-    // ＋ 面板由 InputBar 本地管：开合入口（＋ 键 / 排队徽标）只开（enabled = !panelExpanded），
+    // ＋ 面板由 InputBar 本地管：开合入口（＋ 键）只开（enabled = !panelExpanded），
     // 收起只走 Popup outside-dismiss（点 ×、点面板外）与面板内 7 个回调（选中即收起；点输入框不自动收）。
-    // 为什么不能是 toggle：Popup(focusable=false) 的窗口带 FLAG_NOT_FOCUSABLE ⇒ 隐含 FLAG_NOT_TOUCH_MODAL，
-    // 点 × 的那一下同一手势同时送两个窗口：DOWN 先给弹层 ACTION_OUTSIDE（onDismissRequest ⇒
-    // panelExpanded = false），UP 再给宿主窗口的 clickable，toggle 就把刚写下的 false 翻回 true
-    // ⇒「收回后迅速又展开」。口径与回归单测见 ComposerPanel.kt（ComposerPanelToggle）/ ComposerPanelTest；
-    // 初始态取自状态机的 panelAfterDismiss()。
+    // 「点 × 收回后又弹开」根因（用户 2026-12-19 真机报告）：Popup(focusable=false) 带 FLAG_NOT_FOCUSABLE
+    // ⇒ 隐含 FLAG_NOT_TOUCH_MODAL，同一次点击的 DOWN 给弹层 ACTION_OUTSIDE（onDismissRequest ⇒
+    // panelExpanded = false）后，UP 又透传宿主窗口戳中新启用的 ＋ 键（panelExpanded = true）⇒ 又弹开。
+    // 修复：PopupProperties(focusable = true) 让弹层独占外部触摸，同一次点击不再透传宿主；
+    // 仍禁止 toggle 写回（取反赋值）。口径与回归单测见 ComposerPanel.kt
+    //（ComposerPanelToggle）/ ComposerPanelTest；初始态取自状态机的 panelAfterDismiss()。
     var panelExpanded by remember { mutableStateOf(panelAfterDismiss()) }
+    // android-queue-sheet-r1：排队独立底部弹出面板，与 ＋ 面板互斥（徽标开 sheet 先收 ＋；开 ＋ 收 sheet）。
+    var queueSheetOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(panelExpanded) { if (panelExpanded) queueSheetOpen = false }
     // 模式键气泡：切换后 [MODE_HINT_MS] 自动消失；null = 不显示。不复用服务端提示横幅（语义不同）。
     var modeHintSteer by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(modeHintSteer) {
@@ -4416,14 +4423,6 @@ private fun InputBar(
                     panelExpanded = false
                     onOpenSubagents()
                 },
-                queued = queued,
-                queueRows = queueRows,
-                queueSupportsReorder = queueCanReorder,
-                queueMoveBusy = queueMoveBusy,
-                onQueueRemove = onQueueRemove,
-                onQueueEdit = onQueueEdit,
-                onQueueEditAll = onQueueEditAll,
-                onQueueMove = onQueueMove,
                 modifier = panelModifier,
             )
         }
@@ -4494,8 +4493,8 @@ private fun InputBar(
                     // 排队徽标（android-queue-badge-r1）：行内占位小胶囊，夹在文本域与 ＋ 键之间。
                     // 旧形状叠在 32dp ＋ 键右上角（9sp「排队 N」宽过 32dp 会向右溢出），压住右侧动作列
                     // （执行中停止 / 发送）与展开中的关闭键 ⇒ 改成参与 Row 布局的独立 chip：
-                    // 有排队才出现（无排队零占位），点击展开 ＋ 面板看列表/撤回/编辑；收起走同一套 Popup
-                    // outside-dismiss（composer-panel-toggle-r1：徽标与 ＋ 键同走「只开」语义）。
+                    // 有排队才出现（无排队零占位）。android-queue-sheet-r1：点击打开独立的底部弹出面板
+                    // （ModalBottomSheet 预览/编辑/撤回），不再等价于展开 ＋ 功能面板；与 panelExpanded 互斥。
                     queueBadgeText(queued.size)?.let { badge ->
                         Box(
                             Modifier
@@ -4504,7 +4503,10 @@ private fun InputBar(
                                 .clip(RoundedCornerShape(50))
                                 .background(c.warn.copy(alpha = 0.14f))
                                 .border(1.dp, c.warn, RoundedCornerShape(50))
-                                .clickable(enabled = !panelExpanded) { panelExpanded = true }
+                                .clickable {
+                                    panelExpanded = false
+                                    queueSheetOpen = true
+                                }
                                 .semantics { contentDescription = Strings.t("ui.queueReminder") },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -4518,9 +4520,9 @@ private fun InputBar(
                         }
                     }
                     // 「＋」入口（ui-r18 T1）：输入框行内右侧 32dp 圆键（不额外占行），面板 Popup 悬浮其上。
-                    // 排队徽标不再叠在它上面（见前一个 chip：行内占位，不遮键）。
-                    // 开合键只开（enabled = !panelExpanded）：展开态图标是 ×，点那一下由 Popup outside-dismiss 收起；
-                    // 若写回 toggle，DOWN 的 dismiss 先置 false、UP 的 click 再翻回 true（composer-panel-toggle-r1）。
+                    // 徽标不再叠在它上面（见前一个 chip：行内占位，不遮键）。
+                    // 开合键只开（enabled = !panelExpanded）：展开态图标是 ×，点那一下由 Popup outside-dismiss 收起
+                    //（弹层 focusable=true 独占外部触摸，同手势不再透传宿主）；禁止写回 toggle（composer-panel-toggle-r1）。
                     Box(Modifier.padding(end = 4.dp), contentAlignment = Alignment.Center) {
                         Box(
                             Modifier
@@ -4547,7 +4549,7 @@ private fun InputBar(
                                 alignment = Alignment.BottomEnd,
                                 offset = IntOffset(0, -abovePx),
                                 onDismissRequest = { panelExpanded = false },
-                                properties = PopupProperties(focusable = false),
+                                properties = PopupProperties(focusable = true),
                             ) {
                                 Box(
                                     Modifier
@@ -4566,6 +4568,45 @@ private fun InputBar(
                         onSend = onSend,
                         onStop = onStop,
                     )
+                }
+            }
+        }
+        // android-queue-sheet-r1：排队独立底部弹出面板（从底部往上弹出）：标题 + 关闭 + 复用 ComposerPanelQueue
+        //（分组/来源/↑↓/切 kind/编辑/撤回/全部编辑全接线；空队列 queueEmptyHint()；限高可滚动）。
+        if (queueSheetOpen) {
+            val sheetState = rememberModalBottomSheetState()
+            ModalBottomSheet(
+                onDismissRequest = { queueSheetOpen = false },
+                sheetState = sheetState,
+                containerColor = c.surface,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(queueSheetTitle(queued.size), fontSize = 16.sp, color = c.onBackground, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { queueSheetOpen = false }) {
+                            Icon(Icons.Outlined.Close, contentDescription = Strings.t("common.close"), tint = c.secondary)
+                        }
+                    }
+                    HorizontalDivider(color = c.outline)
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(top = 8.dp),
+                    ) {
+                        ComposerPanelQueue(
+                            queued = queued,
+                            rows = queueRows,
+                            supportsReorder = queueCanReorder,
+                            busy = queueMoveBusy,
+                            onQueueRemove = onQueueRemove,
+                            // REVIEW P1：编辑/全部编辑会把文本回填到输入框，ModalBottomSheet 从底部弹出带 scrim
+                            // 正好盖住输入栏 ⇒ 先把 sheet 收起再回填（撤回/↑↓/切 kind 保持 sheet 开着）。
+                            onQueueEdit = { kind, index, text -> queueSheetOpen = false; onQueueEdit(kind, index, text) },
+                            onQueueEditAll = { queueSheetOpen = false; onQueueEditAll() },
+                            onQueueMove = onQueueMove,
+                        )
+                    }
                 }
             }
         }
@@ -4701,10 +4742,11 @@ internal fun sendModeDesc(steer: Boolean): String =
 private val COMPOSER_PANEL_ROW = 40.dp
 
 /**
- * 输入框上方展开的「＋」面板：顺序逐字来自 [composerPanelItems]，点一项执行原动作后收起（由调用方收）。
+ * 输入框上方展开的「＋」面板：顺序逐字来自 [composerPanelItems]（7 项），点一项执行原动作后收起（由调用方收）。
  *
  * 附件两项走系统选择器；推理强度是面板内单行 chips（[thinkingLevels] + [reasoningLabel]，与旧 chip 同表）；
  * 模型 / 子代理 / 插件沿用既有弹层入口（C-2：低频功能不再常驻）。
+ * 排队列表不再内联在这里（android-queue-sheet-r1：独立底部弹出面板复用 [ComposerPanelQueue]）。
  */
 @Composable
 private fun ComposerPanel(
@@ -4719,14 +4761,6 @@ private fun ComposerPanel(
     onOpenUsage: () -> Unit,
     subagentBadge: String,
     onOpenSubagents: () -> Unit,
-    queued: List<QueuedMessage>,
-    queueRows: List<QueueItem>,
-    queueSupportsReorder: Boolean,
-    queueMoveBusy: Boolean,
-    onQueueRemove: (String, Int) -> Unit,
-    onQueueEdit: (String, Int, String) -> Unit,
-    onQueueEditAll: () -> Unit,
-    onQueueMove: (String, String, Int?) -> Unit,
     /** 外层（ui-r18：Popup 悬浮层）给的限宽/滚动修饰符；面板不再自己撑满整屏宽。 */
     modifier: Modifier = Modifier,
 ) {
@@ -4734,8 +4768,6 @@ private fun ComposerPanel(
     // i18n-r1：面板文案随 locale 重组（读 LocalStrings 建立重组依赖）。
     val locale = LocalStrings.current
     fun panelLabel(id: String): String = Strings.tAt(locale, composerPanelLabelKey(id))
-    // 「排队」内联展开态（点标题行展开/收起；无消息时行仍可见，点开显示空态文案）。
-    var queueExpanded by remember { mutableStateOf(false) }
     Column(
         modifier
             .clip(RoundedCornerShape(18.dp))
@@ -4755,28 +4787,6 @@ private fun ComposerPanel(
                     label = panelLabel(item),
                     onClick = onOpenUsage,
                 )
-                // ui-r17 T4：排队中消息（查看 / 撤回 / 编辑）。展开后逐条列出，动作就地给。
-                "queue" -> {
-                    ComposerPanelRow(
-                        icon = Icons.Outlined.Schedule,
-                        label = panelLabel(item),
-                        trailing = if (queued.isEmpty()) Strings.tAt(locale, "composer.panel.queueEmpty")
-                        else Strings.tAt(locale, "composer.panel.queueCount", "n" to queued.size),
-                        onClick = { queueExpanded = !queueExpanded },
-                    )
-                    if (queueExpanded) {
-                        ComposerPanelQueue(
-                            queued = queued,
-                            rows = queueRows,
-                            supportsReorder = queueSupportsReorder,
-                            busy = queueMoveBusy,
-                            onQueueRemove = onQueueRemove,
-                            onQueueEdit = onQueueEdit,
-                            onQueueEditAll = onQueueEditAll,
-                            onQueueMove = onQueueMove,
-                        )
-                    }
-                }
                 "model" -> ComposerPanelRow(
                     icon = Icons.Outlined.Memory,
                     label = panelLabel(item),
@@ -4799,7 +4809,8 @@ private fun ComposerPanel(
 }
 
 /**
- * 「排队」展开区（ui-r17 T4 + queue-reorder-r1 Stage 3）：每条排队文本 +「撤回」「编辑」两个动作；
+ * 排队面板内容（ui-r17 T4 + queue-reorder-r1 Stage 3 + android-queue-sheet-r1 底部弹出面板复用）：
+ * 每条排队文本 +「撤回」「编辑」两个动作；
  * 新服务端帧（带 `items`）额外给 分组头 / kind 切换 chip（保持原相对位置）/ 来源徽标 / ↑ / ↓：
  * 首项不可上移、末项不可下移、`locked` 扩展位与 in-flight 单飞禁用；旧服务端帧（无 items）不渲染新控件。
  *

@@ -274,8 +274,8 @@ for n in 'ctx ' '"推理 ' 'modelChipLabel(' 'Text("插件"'; do
 done
 grep -qF 'ComposerPanel(' "$INPUTBAR_DUMP" || missing="$missing InputBar 没挂 ＋ 面板"
 # composer-panel-toggle-r1 改写（意图不变，编号不变）：开合键「只开」= clickable(enabled = !panelExpanded)
-# { panelExpanded = true }（Popup(focusable=false) 下点 × 的 DOWN 先 outside-dismiss，UP 再跑 click；
-# 旧 toggle 会把刚写下的 false 翻回 true ⇒ 收回后迅速又展开）。
+# { panelExpanded = true }；android-queue-sheet-r1 真机复报修复：Popup 改 focusable = true 独占外部触摸
+#（旧 focusable=false 下点 × 的 DOWN 先 outside-dismiss，UP 透传宿主又触发 click；旧 toggle 会翻回 true）。
 grep -qF 'clickable(enabled = !panelExpanded) { panelExpanded = true }' "$INPUTBAR_DUMP" || missing="$missing InputBar 没接面板开合（＋ 浮标/徽标的只开回调）"
 # 反向断言（阴控）：出现 toggle 语义必红。
 grep -qF 'panelExpanded = !panelExpanded' "$INPUTBAR_DUMP" && missing="$missing ＋ 键/徽标又写回 toggle（点 × 收回后会被同一手势翻回展开）"
@@ -491,10 +491,15 @@ else
 fi
 
 # 15) 全仓没有「长按 → 全屏/模态菜单」的路径，消息长按必须落在共享菜单上
+#     android-queue-sheet-r1 改写（意图不变，编号不变）：排队独立底部面板是「点击排队徽标」打开的
+#     ModalBottomSheet（非长按路径，见 #70）；断言收紧为 ModalBottomSheet( 至多一处且其邻域不得出现
+#     onLongClick；长按直进选择模式 / 不带触点菜单仍禁。
 bad=""
 grep -qF 'onLongClick = { vm.startSessionSelection' "$UI" && bad="$bad 会话长按直进选择模式"
 grep -qF 'onLongClick = { onSessionMenu(' "$UI" && bad="$bad 会话长按未带触点"
-grep -q 'ModalBottomSheet' "$UI" && bad="$bad ModalBottomSheet"
+n_modal_sheet15=$(grep -cF 'ModalBottomSheet(' "$UI")
+[ "${n_modal_sheet15:-0}" -le 1 ] || bad="$bad ModalBottomSheet( 多处($n_modal_sheet15)"
+grep -B3 -A3 -F 'ModalBottomSheet(' "$UI" | grep -qF 'onLongClick' && bad="$bad ModalBottomSheet 在长按路径"
 n_msg_long=$(grep -cF 'onLongClick = { menuOpen = true }' "$UI")
 if [ -z "$bad" ] && [ "${n_msg_long:-0}" -ge 2 ]; then
   pass "15 无长按直进全屏/模态（消息气泡长按开菜单 $n_msg_long 处）"
@@ -1321,15 +1326,22 @@ else
   fail "#49 固定 UI 缺:$missing"
 fi
 
-# ---------- #50 composer-panel-r1 C-2：＋ 面板八项存在且被 UI 真消费 ----------
+# ---------- #50 composer-panel-r1 C-2：＋ 面板七项存在且被 UI 真消费 ----------
 #     ui-r17 T2（用户口径：「功能按钮里面添加一个查看计费和上下文的」）**追加锚点**（意图不变，编号不变）：
 #     面板多一项「用量」（排在附件之后），复用已存在的 UsageDialog（showUsage），只加入口不新造弹窗。
+#     android-queue-sheet-r1 改写（意图不变，编号不变）：用户 2026-12-19 真机反馈排队项夹在功能菜单里
+#     ⇒「排队」移出「＋」功能面板（8→7 项），改由输入栏「排队 N」徽标打开独立底部弹出面板（#70 钉住）。
+#     反向断言：composerPanelItems / ComposerPanel.kt 一旦回潮 queue 即红。
 COMPOSER_PANEL_T="$REPO/app/src/test/java/dev/pi/hub/ComposerPanelTest.kt"
 missing=""
 [ -f "$COMPOSER_PANEL" ] || missing="$missing 缺 ComposerPanel.kt"
 grep -qF 'fun composerPanelItems(): List<String>' "$COMPOSER_PANEL" || missing="$missing 缺 composerPanelItems()"
-grep -qF 'listOf("image", "file", "usage", "queue", "reasoning", "model", "subagent", "plugins")' "$COMPOSER_PANEL" || missing="$missing 八项/顺序不符（image·file·usage·queue·reasoning·model·subagent·plugins）"
-# i18n-r1：id 稳定、文案在 Strings 表（zh-CN 逐字钉成今天的八项）
+grep -qF 'listOf("image", "file", "usage", "reasoning", "model", "subagent", "plugins")' "$COMPOSER_PANEL" || missing="$missing 七项/顺序不符（image·file·usage·reasoning·model·subagent·plugins）"
+# 反向断言（android-queue-sheet-r1）：queue 不得回到 ＋ 功能面板（已移独立底部弹出面板）
+QUEUE_ITEM50='"queue"'
+COMPOSER_ITEMS50=$(awk '/^fun composerPanelItems\(/{b=1} b{print} b && /^$/{exit}' "$COMPOSER_PANEL")
+grep -qF "$QUEUE_ITEM50" <<< "$COMPOSER_ITEMS50" && missing="$missing composerPanelItems 又含 queue（排队应走独立底部面板）"
+# i18n-r1：id 稳定、文案在 Strings 表（zh-CN 逐字钉成今天的七项；composer.panel.queue 作为兼容键保留）
 for t in '"composer.panel.image" to "图片"' '"composer.panel.file" to "文件"' '"composer.panel.usage" to "用量"' '"composer.panel.queue" to "排队"' '"composer.panel.reasoning" to "推理强度"' '"composer.panel.model" to "模型"' '"composer.panel.subagent" to "子代理"' '"composer.panel.plugins" to "插件"'; do
   grep -qF "$t" "$STRINGS_ZH_KT" || missing="$missing 面板文案:$t"
 done
@@ -1338,6 +1350,9 @@ grep -qF 'private fun ComposerPanel(' "$UI_MAIN" || missing="$missing 缺 Compos
 # ui-r16 R5 改写：＋ 从动作列格子变成输入框上方的面板开关；composer-panel-toggle-r1 改写（意图不变）：
 # 开合键只开（enabled = !panelExpanded），toggle 会被 Popup outside-dismiss 的 DOWN 翻回展开。
 grep -qF 'clickable(enabled = !panelExpanded) { panelExpanded = true }' "$INPUTBAR_DUMP" || missing="$missing ＋ 不是面板开合开关"
+# 「点 × 收回后又弹开」修复：弹层 focusable=true 独占外部触摸（同一次点击不再透传宿主）；反向断言禁回退 false。
+grep -qF 'PopupProperties(focusable = true)' "$INPUTBAR_DUMP" || missing="$missing ＋ 面板弹层未设 focusable=true（点 × 收回会被同手势透传宿主又弹开）"
+grep -qF 'PopupProperties(focusable = false)' "$INPUTBAR_DUMP" && missing="$missing ＋ 面板弹层又回退 focusable=false（点 × 收回后会被同一手势弹开）"
 grep -qF 'contentDescription = Strings.t("ui.extensionPanel")' "$UI_MAIN" || missing="$missing 面板没挂无障碍文案"
 [ -f "$COMPOSER_PANEL_T" ] || missing="$missing 缺 ComposerPanelTest.kt"
 grep -qF 'composerPanelItems()' "$COMPOSER_PANEL_T" 2>/dev/null || missing="$missing 单测未断言六项顺序"
@@ -1348,7 +1363,7 @@ grep -qF 'onOpenUsage = {' "$INPUTBAR_DUMP" || missing="$missing InputBar 没把
 grep -qF 'onOpenUsage = { vm.showUsage() }' "$UI_MAIN" || missing="$missing 调用点没接既有 vm.showUsage()（会变成新造弹窗）"
 grep -qF 'private fun UsageDialog(' "$UI_MAIN" || missing="$missing 复用的 UsageDialog 不见了"
 if [ -z "$missing" ]; then
-  pass "#50 ＋ 面板八项（图片/文件/用量/排队/推理强度/模型/子代理/插件）存在且被 UI 顺序消费（＋用量入口复用 UsageDialog）"
+  pass "#50 ＋ 面板七项（图片/文件/用量/推理强度/模型/子代理/插件）存在且被 UI 顺序消费（＋用量入口复用 UsageDialog；排队已移出功能面板改独立底部面板 #70）+ 只开语义与 Popup focusable=true（点 × 收回不再被同手势弹开）"
 else
   fail "#50 ＋ 面板缺:$missing"
 fi
@@ -2068,7 +2083,7 @@ missing=""
 grep -q 'INPUT_ACTION_PLUS' <<< "$ORDER_BODY" && missing="$missing inputActionOrder 仍含 ＋（底部栏又多一格）"
 grep -q 'INPUT_ACTION_PLUS' <<< "$ACTION_COLUMN_BODY" && missing="$missing InputActionColumn 仍含 ＋"
 # ＋ 块：从 ui-r18 入口注释到它的 contentDescription 收（整条 Modifier 链都在里面）
-PLUS_FLOAT=$(awk '/「＋」入口（ui-r18 T1）/{b=1} b{print} b && /PopupProperties\(focusable = false\)/{exit}' "$INPUTBAR_DUMP")
+PLUS_FLOAT=$(awk '/「＋」入口（ui-r18 T1）/{b=1} b{print} b && /PopupProperties\(focusable = true\)/{exit}' "$INPUTBAR_DUMP")
 [ -n "$PLUS_FLOAT" ] || missing="$missing InputBar 体内找不到 ＋ 入口块"
 # 反形状只查「＋ 键本体」（入场注释 → contentDescription = "扩展面板"）；排队徽标已改行内 chip
 # （android-queue-badge-r1），不再叠在 ＋ 块内，由 #99 钉住禁 align(Alignment.TopEnd) 叠画。
@@ -2088,7 +2103,8 @@ grep -qF '.border(1.dp' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没有边框�
 grep -qF 'clickable(enabled = !panelExpanded) { panelExpanded = true }' <<< "$PLUS_FLOAT" || missing="$missing ＋ 没接同一个 panelExpanded 开合（只开语义）"
 # 面板必须悬浮（Popup），且不能是 Column 里的常驻块
 grep -qF 'Popup(' <<< "$PLUS_FLOAT" || missing="$missing 面板没走 Popup 悬浮层（展开会推高输入栏）"
-grep -qF 'PopupProperties(focusable = false)' <<< "$PLUS_FLOAT" || missing="$missing Popup 未设 focusable=false（会抢键盘焦点）"
+grep -qF 'PopupProperties(focusable = true)' <<< "$PLUS_FLOAT" || missing="$missing Popup 未设 focusable=true（不会独占外部触摸，点 × 收回被同手势弹开）"
+grep -qF 'PopupProperties(focusable = false)' <<< "$PLUS_FLOAT" && missing="$missing Popup 又回退 focusable=false（点 × 收回后会被同一手势弹开）"
 grep -qF 'onDismissRequest = { panelExpanded = false }' <<< "$PLUS_FLOAT" || missing="$missing 点面板外不会收起"
 # ＋ 必须在输入框 Box 之后（同一行内、文本域右侧），而不是之前独立成行
 PLUS_LINE=$(grep -nF '「＋」入口（ui-r18 T1）' "$INPUTBAR_DUMP" | head -1 | cut -d: -f1)
@@ -2106,7 +2122,7 @@ grep -qF 'contentDescription = sendModeDesc(steer)' "$INPUTBAR_DUMP" || missing=
 grep -qF 'verticalAlignment = Alignment.Bottom' "$INPUTBAR_DUMP" || missing="$missing 输入栏不是单行底对齐布局"
 grep -qF 'BasicTextField(' "$INPUTBAR_DUMP" || missing="$missing 输入栏没有文本域"
 if [ -z "$missing" ]; then
-  pass "#64 一行输入栏（左模式键 / 右 ＋·停止·发送）+ ＋ 在行内右侧、面板 Popup 悬浮不占高度"
+  pass "#64 一行输入栏（左模式键 / 右 ＋·停止·发送）+ ＋ 在行内右侧、面板 Popup 悬浮不占高度（focusable=true 独占外部触摸）"
 else
   fail "#64 一行输入栏 / ＋ 入口缺:$missing"
 fi
@@ -2494,7 +2510,7 @@ grep -qF 'invalid_queue_kind' "$QUEUE_OPS_TEST" 2>/dev/null || missing="$missing
 grep -qF 'queue/remove' "$QUEUE_HUB_SIB/src/server.mjs" || missing="$missing server.mjs 没接 /queue/remove"
 grep -qF 'queue/update' "$QUEUE_HUB_SIB/src/server.mjs" || missing="$missing server.mjs 没接 /queue/update"
 grep -qF 'restoreQueue(session' "$QUEUE_HUB_SIB/src/server.mjs" || missing="$missing 服务端失败没走回滚（restoreQueue）"
-# 客户端：事件消费 + UiState 字段 + Api 调用 + 面板项 + 动作回调
+# 客户端：事件消费 + UiState 字段 + Api 调用 + 独立底部弹出面板（android-queue-sheet-r1）+ 动作回调
 grep -qF 'ProtocolConst.EVENT_QUEUE -> {' "$VM" || missing="$missing ViewModel 没消费 queue 事件"
 grep -qF 'val queueSteering: List<String>' "$VM" || missing="$missing UiState 缺 queueSteering"
 grep -qF 'val queueFollowUp: List<String>' "$VM" || missing="$missing UiState 缺 queueFollowUp"
@@ -2505,14 +2521,41 @@ grep -qF '/queue/remove' "$API_KT" || missing="$missing Api 没真打 /queue/rem
 grep -qF '/queue/update' "$API_KT" || missing="$missing Api 没真打 /queue/update"
 grep -qF 'fun queueRemove(kind: String, index: Int)' "$VM" || missing="$missing VM 缺 queueRemove 动作"
 grep -qF 'fun queueEdit(kind: String, index: Int, text: String)' "$VM" || missing="$missing VM 缺 queueEdit（撤回+回填）"
-grep -qF '"queue" -> {' "$UI_MAIN" || missing="$missing 面板没有「排队」分支"
-grep -qF 'ComposerPanelQueue(' "$UI_MAIN" && grep -qF 'rows = queueRows,' "$UI_MAIN" && grep -qF 'onQueueMove = onQueueMove,' "$UI_MAIN" || missing="$missing 面板没把排队列表/动作接上"
+# android-queue-sheet-r1：排队徽标打开独立底部弹出面板（不再等价于展开 ＋ 功能面板）
+grep -qF 'ModalBottomSheet(' "$UI_MAIN" || missing="$missing 缺独立底部弹出面板（ModalBottomSheet）"
+grep -qF 'rememberModalBottomSheetState()' "$UI_MAIN" || missing="$missing 底部面板缺 rememberModalBottomSheetState"
+grep -qF 'onDismissRequest = { queueSheetOpen = false }' "$UI_MAIN" || missing="$missing 底部面板缺 onDismissRequest 收起"
+grep -qF 'queueSheetOpen = true' "$UI_MAIN" || missing="$missing 排队徽标没打开独立底部面板（queueSheetOpen = true）"
+grep -qF 'queueSheetTitle(' "$UI_MAIN" || missing="$missing 底部面板缺标题 queueSheetTitle"
+grep -qF 'queueEmptyHint()' "$UI_MAIN" || missing="$missing 底部面板缺空态 queueEmptyHint()"
+grep -qF 'ComposerPanelQueue(' "$UI_MAIN" && grep -qF 'rows = queueRows,' "$UI_MAIN" && grep -qF 'onQueueMove = onQueueMove,' "$UI_MAIN" || missing="$missing 底部面板没把排队列表/动作接上"
 grep -qF 't("ui.recall")' "$UI_MAIN" || missing="$missing 面板没有「撤回」动作"
 grep -qF 't("ui.edit")' "$UI_MAIN" || missing="$missing 面板没有「编辑」动作"
 grep -qF 'queueBadgeText(queued.size)' "$INPUTBAR_DUMP" || grep -qF 'queueBadgeText(queued.size)' "$UI_MAIN" || missing="$missing 输入栏没有「排队 N」徽标"
+# REVIEW P1（用户交互缺口）：编辑/全部编辑会把文本回填到输入框，sheet 带 scrim 盖住输入栏 ⇒
+# 两个回填回调必须先 queueSheetOpen = false 再调原回调；撤回/↑↓/切 kind 保持 sheet 开着。
+QUEUE_SHEET70=$(awk 'index($0,"if (queueSheetOpen) {"){b=1} b && $0=="        }"{exit} b{print}' "$UI_MAIN")
+[ -n "$QUEUE_SHEET70" ] || missing="$missing 抽不到排队 sheet 块（if (queueSheetOpen) {）"
+if [ -n "$QUEUE_SHEET70" ]; then
+  grep -qF 'onQueueEdit = { kind, index, text -> queueSheetOpen = false; onQueueEdit(kind, index, text) }' <<< "$QUEUE_SHEET70" || missing="$missing sheet 内「编辑」没先收起 sheet 再回填（onQueueEdit 闭包缺 queueSheetOpen = false）"
+  grep -qF 'onQueueEditAll = { queueSheetOpen = false; onQueueEditAll() }' <<< "$QUEUE_SHEET70" || missing="$missing sheet 内「撤回并编辑（全部）」没先收起 sheet 再回填（onQueueEditAll 闭包缺 queueSheetOpen = false）"
+  grep -qF 'onQueueEdit = onQueueEdit,' <<< "$QUEUE_SHEET70" && missing="$missing sheet 内「编辑」回退成直接透传 onQueueEdit（回填文本会被 sheet+scrim 挡住）"
+  grep -qF 'onQueueEditAll = onQueueEditAll,' <<< "$QUEUE_SHEET70" && missing="$missing sheet 内「撤回并编辑（全部）」回退成直接透传 onQueueEditAll"
+  grep -qF 'onQueueRemove = onQueueRemove,' <<< "$QUEUE_SHEET70" || missing="$missing sheet 内「撤回」应保持 sheet 开着（直接透传 onQueueRemove）"
+fi
+# 反向断言：queue 不得回功能面板（内联分支）；排队徽标点击不得再只写 panelExpanded = true
+QUEUE_BRANCH70='"queue" -> {'
+grep -qF "$QUEUE_BRANCH70" "$UI_MAIN" && missing="$missing Ui.kt 功能面板又出现 queue 内联分支（排队应走独立底部面板）"
+grep -qF "$QUEUE_BRANCH70" "$COMPOSER_PANEL" && missing="$missing ComposerPanel.kt 又出现 queue 分支"
+BADGE_TAP70=$(awk '/排队徽标（android-queue-badge-r1）/{b=1} b{print} b && /「＋」入口（ui-r18 T1）/{exit}' "$UI_MAIN")
+[ -n "$BADGE_TAP70" ] || missing="$missing 抽不到排队徽标块（徽标→「＋」入口 之间）"
+if [ -n "$BADGE_TAP70" ]; then
+  grep -qF 'clickable(enabled = !panelExpanded) { panelExpanded = true }' <<< "$BADGE_TAP70" && missing="$missing 排队徽标点击仍等价展开 ＋ 面板（panelExpanded = true）"
+  grep -qF 'queueSheetOpen = true' <<< "$BADGE_TAP70" || missing="$missing 排队徽标点击没打开独立底部面板"
+fi
 [ -f "$QUEUE_TEST" ] || missing="$missing 缺 QueueOpsTest.kt"
 if [ -f "$QUEUE_TEST" ]; then
-  for a in '插队在前排队在后' '空队列摊平为空列表且动作不可用' '本地撤回不越界且不动原表'; do
+  for a in '插队在前排队在后' '空队列摊平为空列表且动作不可用' '本地撤回不越界且不动原表' '底部弹出面板标题'; do
     grep -qF "$a" "$QUEUE_TEST" || missing="$missing QueueOpsTest 缺「$a」"
   done
   n_queue=$(grep -c '@Test' "$QUEUE_TEST")
@@ -2520,7 +2563,7 @@ if [ -f "$QUEUE_TEST" ]; then
 fi
 [ -f "$QUEUE_KT" ] || missing="$missing 缺客户端 QueueOps.kt 纯函数"
 if [ -z "$missing" ]; then
-  pass "#70 排队中消息（服务端 remove/update 纯函数+回滚 + 客户端消费 queue 事件/UiState/Api/面板 $n_queue 条单测）"
+  pass "#70 排队中消息（服务端 remove/update 纯函数+回滚 + 客户端消费 queue 事件/UiState/Api + 排队徽标打开独立底部弹出面板 ModalBottomSheet 复用 ComposerPanelQueue（rows/编辑/撤回/全部编辑/改序/标题/空态）+ 反向断言 queue 不回功能面板 + 编辑/全部编辑先收起 sheet（P1 闭包顺序正/反控）+ QueueOpsTest $n_queue 条单测）"
 else
   fail "#70 排队中消息缺:$missing"
 fi
@@ -4077,8 +4120,9 @@ fi
 #   文本宽过 32dp 向右溢出，与右侧动作列（执行中停止 / 发送竖排）及展开中的关闭键重叠。
 #   口径（PLAN .pi/plans/android-queue-badge-r1 §1）：改动最小形状——参与 Row 布局的行内小胶囊（夹在文本框与
 #   ＋ 键之间，自身有边距不遮不让键），有排队才出现（其基于 queueBadgeText 返回 null 的 let ⇒ 无排队零占位），
-#   点击开/合 ＋ 面板（复用 panelExpanded），contentDescription = "排队消息提醒"；面板内排队列表/撤回/编辑与
-#   输入行/模式键/取消行为不变。旧 TopEnd 叠画形状一旦回归必红。
+#   contentDescription = "排队消息提醒"；旧 TopEnd 叠画形状一旦回归必红。
+#   android-queue-sheet-r1 改写（意图不变，编号不变）：徽标点击不再等价展开 ＋ 面板（panelExpanded），
+#   改开独立底部弹出面板（queueSheetOpen = true，见 #70）；反向断言：徽标块内不得再写 panelExpanded = true。
 #   阴性控制（实测见 .pi/plans/android-queue-badge-r1/LANE.md）：/tmp 副本把徽标改回 align(Alignment.TopEnd) 叠画
 #   ⇒ 本条红（chip 块缺 contentDescription/点击 且 出现 TopEnd + ＋ 块又含 queueBadgeText）。
 missing=""
@@ -4088,7 +4132,8 @@ if [ -z "$QUEUE_BADGE99" ]; then
 else
   grep -qF 'queueBadgeText(queued.size)' <<< "$QUEUE_BADGE99" || missing="$missing 徽标块没消费 queueBadgeText(queued.size)"
   grep -qF 'contentDescription = Strings.t("ui.queueReminder")' <<< "$QUEUE_BADGE99" || missing="$missing 徽标块缺 contentDescription = 排队消息提醒"
-  grep -qF 'clickable(enabled = !panelExpanded) { panelExpanded = true }' <<< "$QUEUE_BADGE99" || missing="$missing 徽标 chip 没接 panelExpanded 开合（点了不打开面板）"
+  grep -qF 'queueSheetOpen = true' <<< "$QUEUE_BADGE99" || missing="$missing 徽标 chip 没打开独立底部面板（queueSheetOpen = true）"
+  grep -qF 'panelExpanded = true' <<< "$QUEUE_BADGE99" && missing="$missing 徽标 chip 仍写 panelExpanded = true（等价展开功能面板，应打开独立底部面板）"
   grep -qF 'heightIn(min = 24.dp)' <<< "$QUEUE_BADGE99" || missing="$missing 徽标 chip 不是有自身尺寸的小胶囊"
   grep -qF 'Alignment.TopEnd' <<< "$QUEUE_BADGE99" && missing="$missing 徽标仍用 align(Alignment.TopEnd) 叠画（会压住 ＋/停止/发送键）"
   grep -qF '.align(' <<< "$QUEUE_BADGE99" && missing="$missing 徽标块仍用 .align( 绝对叠画（必须参与 Row 布局）"
@@ -4109,7 +4154,7 @@ grep -qF 'queueBadgeText(' <<< "$PLUS_FLOAT" && missing="$missing 排队徽标�
 QUEUE_BADGE_WINDOW99=$(awk '/queueBadgeText\(/{if (NR+8>end) end=NR+8} end && NR<=end{print}' "$UI_MAIN")
 grep -qF 'Alignment.TopEnd' <<< "$QUEUE_BADGE_WINDOW99" && missing="$missing queueBadgeText( 附近又出现 Alignment.TopEnd 叠画（禁止的旧形状）"
 if [ -z "$missing" ]; then
-  pass "#99 安卓输入栏「排队 N」改行内占位 chip（文本框与 ＋ 键之间参与 Row 布局、有排队才出现零占位、点击 panelExpanded、contentDescription=排队消息提醒、禁 align(Alignment.TopEnd) 叠画）"
+  pass "#99 安卓输入栏「排队 N」改行内占位 chip（文本框与 ＋ 键之间参与 Row 布局、有排队才出现零占位、点击打开独立底部弹出面板 queueSheetOpen、contentDescription=排队消息提醒、禁 align(Alignment.TopEnd) 叠画）"
 else
   fail "#99 安卓输入栏排队徽标仍叠画/缺锚点:$missing"
 fi
@@ -4442,8 +4487,8 @@ grep -qF 'onQueueEditAll = { vm.queueEditAll() }' "$UI_MAIN" ||
   missing="$missing MainScreen 没接线 onQueueEditAll = { vm.queueEditAll() }"
 grep -qF 'onQueueEditAll: () -> Unit,' "$UI_MAIN" ||
   missing="$missing Ui.kt 缺 onQueueEditAll 参数接线"
-[ "$(grep -cF 'onQueueEditAll: () -> Unit,' "$UI_MAIN")" -ge 3 ] ||
-  missing="$missing onQueueEditAll 没穿过 InputBar/ComposerPanel/ComposerPanelQueue 三层"
+[ "$(grep -cF 'onQueueEditAll: () -> Unit,' "$UI_MAIN")" -ge 2 ] ||
+  missing="$missing onQueueEditAll 没穿过 InputBar/ComposerPanelQueue 两层（android-queue-sheet-r1：ComposerPanel 不再内联排队）"
 grep -qF 'Text(t("ui.recallAllAndEdit")' "$UI_MAIN" ||
   missing="$missing 排队面板缺「撤回并编辑（全部）」按钮"
 grep -qF 'onClick = onQueueEditAll' "$UI_MAIN" ||
