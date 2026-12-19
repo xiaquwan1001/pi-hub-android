@@ -5,6 +5,14 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.57.2 — 2026-12-19（versionCode 89）
+
+**协议锁同步 pi-hub-protocol 1.12.1（无用户可见行为变更；含 v0.57.1 全部修复）**
+
+- `protocol.lock.json` 的 `packageVersion` 1.12.0 → **1.12.1**（契约 sha 不变 a7abd…；契约包 1.12.1 发版同步）。
+- 用户可见变更同 v0.57.1：抽屉工作区工具栏三键仅图标 + 1.5s 短暂气泡；「＋」功能键面板点 × 收起后不再立即重开（只开语义 + 5 条回归/阴控单测）。
+- 说明：v0.57.1 tag CI 因 npm `pi-hub-protocol` 旧版签名不匹配（旧 1.12.0 契约 sha≠锁）失败；本版随契约包 1.12.1 发布后重打绿 tag。
+
 ## v0.57.1 — 2026-12-19（versionCode 88）
 
 **抽屉工作区工具栏统一（仅图标 + 短暂气泡）与「＋」功能键面板点 × 立即重开修复**
