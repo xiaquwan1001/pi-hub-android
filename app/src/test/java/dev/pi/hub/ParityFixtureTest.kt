@@ -14,7 +14,7 @@ import org.junit.Test
  *   `run-landing` → [collapseRunLanding]、`jump-controls` → [jumpControlsVisibility]、
  *   `process-viewport` → [viewportInExpandedProcessMiddle]、`fold-open` → [resolveGroupExpanded]、
  *   `workspace-sort` → [orderWorkspacePaths]、`group-indicator` → [workspaceGroupIndicator]、
- *   `dequeue-plan` → [dequeuePlan]、`attachment-tap` → [attachmentTapAction]；
+ *   `dequeue-plan` → [dequeuePlan]、`attachment-tap` → [attachmentTapAction]、`all-read-at` → [withAllReadAt]；
  *   `jump-direction` 是 web 独有（安卓方向判定内联在 `Ui.kt`，见真源 `sides:["web"]`）⇒ 本端显式 skip；
  *   `selection` / `menu-placement` 的条目按 `sides` 分侧（各自只有本端纯函数能对同一输入求值）；
  *   `selection` 跨端条目的共同交集是「全选当前组」：输入 `rows` 全部属当前组，安卓侧只把 `rows` 的 id
@@ -319,6 +319,17 @@ class ParityFixtureTest {
                 mapOf("x" to placed.x, "y" to placed.y)
             }
             else -> throw IllegalArgumentException("安卓 menu-placement 无 op ${input["op"]}")
+        }
+        // B-9：一键已读（web allReadAt ↔ 安卓 withAllReadAt）：时间戳取 max(now, updatedMs, 旧值)。
+        "all-read-at" -> {
+            val readAt = (input["readAt"] as? Map<*, *>)?.entries?.associate { (k, v) ->
+                (k as String) to (v as Number).toLong()
+            } ?: emptyMap()
+            val sessions = (input["sessions"] as? List<*> ?: emptyList<Any?>()).map { raw ->
+                val m = raw.asObj()
+                m.str("id") to ((m["updatedAtMs"] as? Number)?.toLong() ?: 0L)
+            }
+            withAllReadAt(readAt, sessions, (input["nowMs"] as Number).toLong())
         }
         else -> throw IllegalArgumentException("安卓无域 $domain 的对应纯函数")
     }

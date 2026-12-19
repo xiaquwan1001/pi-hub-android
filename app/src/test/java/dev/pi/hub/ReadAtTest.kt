@@ -73,6 +73,23 @@ class ReadAtTest {
     }
 
     @Test
+    fun `withAllReadAt 旧值不倒退且保留列表之外条目`() {
+        val cur = mapOf("a" to 500L, "old" to 7L)
+        val next = withAllReadAt(cur, listOf("a" to 200L, "b" to 50L), nowMs = 100L)
+        assertEquals(500L, next.getValue("a"))
+        assertEquals(100L, next.getValue("b"))
+        assertEquals(7L, next.getValue("old"))
+        assertEquals(3, next.size)
+    }
+
+    @Test
+    fun `withAllReadAt 空列表不改表、非法 updatedMs 回落 now`() {
+        val cur = mapOf("a" to 10L)
+        assertEquals(cur, withAllReadAt(cur, emptyList(), nowMs = 100L))
+        assertEquals(100L, withAllReadAt(emptyMap(), listOf("a" to 0L), nowMs = 100L).getValue("a"))
+    }
+
+    @Test
     fun `定期清理档位只认 0 1 7 30 坏值回落关闭`() {
         assertEquals(listOf(0, 1, 7, 30), UNREAD_CLEAR_DAY_OPTIONS)
         assertEquals(0, normalizeUnreadClearDays(0))

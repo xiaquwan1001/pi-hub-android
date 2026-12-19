@@ -2,6 +2,125 @@
   "source": ".pi/plans/cross-platform/fixtures/intents",
   "fixtures": [
     {
+      "id": "all-read-at-max-now-updated",
+      "domain": "all-read-at",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "readAt": {
+          "a": 10
+        },
+        "sessions": [
+          {
+            "id": "a",
+            "updatedAtMs": 200
+          },
+          {
+            "id": "b",
+            "updatedAtMs": 50
+          }
+        ],
+        "nowMs": 100
+      },
+      "expected": {
+        "a": 200,
+        "b": 100
+      }
+    },
+    {
+      "id": "all-read-at-empty-list",
+      "domain": "all-read-at",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "readAt": {
+          "a": 10
+        },
+        "sessions": [],
+        "nowMs": 100
+      },
+      "expected": {
+        "a": 10
+      }
+    },
+    {
+      "id": "all-read-at-keeps-newer-existing",
+      "domain": "all-read-at",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "readAt": {
+          "a": 500
+        },
+        "sessions": [
+          {
+            "id": "a",
+            "updatedAtMs": 200
+          },
+          {
+            "id": "old",
+            "updatedAtMs": 50
+          }
+        ],
+        "nowMs": 100
+      },
+      "expected": {
+        "a": 500,
+        "old": 100
+      }
+    },
+    {
+      "id": "all-read-at-invalid-updated-falls-back-now",
+      "domain": "all-read-at",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "readAt": {},
+        "sessions": [
+          {
+            "id": "a"
+          }
+        ],
+        "nowMs": 100
+      },
+      "expected": {
+        "a": 100
+      }
+    },
+    {
+      "id": "all-read-at-skips-blank-id",
+      "domain": "all-read-at",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "readAt": {},
+        "sessions": [
+          {
+            "id": " ",
+            "updatedAtMs": 999
+          },
+          {
+            "id": "a",
+            "updatedAtMs": 20
+          }
+        ],
+        "nowMs": 100
+      },
+      "expected": {
+        "a": 100
+      }
+    },
+    {
       "id": "attachment-tap-image-local-uri",
       "domain": "attachment-tap",
       "sides": [

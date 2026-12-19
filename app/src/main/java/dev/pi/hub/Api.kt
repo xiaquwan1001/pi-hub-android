@@ -2443,7 +2443,7 @@ internal fun decodeReadAt(raw: String): Map<String, Long> {
     return out
 }
 
-/** 一键已读：把所有会话记成已读（时间戳取 max(now, 该会话 updatedMs)），纯函数便于单测。 */
+/** 一键已读：把所有会话记成已读（时间戳取 max(now, 该会话 updatedMs, 旧值)，旧值不倒退），纯函数便于单测。 */
 internal fun withAllReadAt(
     map: Map<String, Long>,
     sessions: List<Pair<String, Long>>,
@@ -2453,7 +2453,8 @@ internal fun withAllReadAt(
     for ((id, updatedMs) in sessions) {
         val key = id.trim()
         if (key.isEmpty()) continue
-        out = withReadAt(out, key, maxOf(nowMs, updatedMs))
+        val prev = out[key] ?: 0L
+        out = withReadAt(out, key, maxOf(nowMs, updatedMs, prev))
     }
     return out
 }
