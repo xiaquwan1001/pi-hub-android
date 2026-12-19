@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 23e66d922f1dd1f14c946193c7c359d1990dcac987a86dddb7cf339e6c0e12f1）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 ab84e110c50c19ddb0a3da4b267fc691d6d8db37a31131681103b4d56c014adc）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -83,7 +83,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（125 条）。 */
+    /** 契约 errors[].code（126 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -209,10 +209,11 @@ object ProtocolGenerated {
         "invalid_session_name",
         "invalid_ui_answer",
         "models_unavailable",
-        "invalid_resume_selection"
+        "invalid_resume_selection",
+        "operator_required"
     )
 
-    /** 契约 endpoints[].id → path 模板（82 条，按契约顺序；`:name` 占位符）。 */
+    /** 契约 endpoints[].id → path 模板（83 条，按契约顺序；`:name` 占位符）。 */
     val ENDPOINT_PATHS: Map<String, String> = mapOf(
         "health" to "/v1/health",
         "web-login" to "/v1/web/login",
@@ -295,7 +296,8 @@ object ProtocolGenerated {
         "admin-restart" to "/v1/admin/restart",
         "admin-restart-state" to "/v1/admin/restart/:id",
         "admin-update" to "/v1/admin/update",
-        "admin-update-state" to "/v1/admin/update/:id"
+        "admin-update-state" to "/v1/admin/update/:id",
+        "admin-diagnostics" to "/v1/admin/diagnostics"
     )
 
     /** 契约 events[].fields（38 条事件字段 schema；required/nullable 显式）。 */
