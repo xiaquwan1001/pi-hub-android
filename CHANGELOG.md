@@ -5,6 +5,14 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.57.4 — 2026-12-20（versionCode 91）
+
+**排队消息撤回/编辑时已发图片随之消失（user-todo-20261220 lane c，N3）**
+
+- **分支 B 口径**：`queueEdit`/`queueEditAll`/`abort` 回填输入区时只恢复文本与文档，跳过图片附件（`restoredQueuedAttachments` 过滤 `isImage`）；同步 `INTERACTION-SPEC X10` 与 `check-ui.sh` 断言。
+- **`sentAttachments` 生命周期收口**：`rememberSentAttachments` 空附件也删旧正文键；撤回/编辑/全部编辑/停止/编辑重发/排队失败清理对应键并落盘（空表同步移除缓存）；避免之后同文本回显/历史/reopen 把已撤回图片重新贴回。
+- **测试/门**：`AttachmentInteractionTest`/`UserEchoMergeTest` 补正控+阴控；`:app:testDebugUnitTest` 1092 tests / 0 fail；`check-ui.sh` 139 PASS / fails=0；`bash .pi/plans/user-todo-20261220/gate.sh --lane c` rc=0（含 cross-spec / behavior-intents）。
+
 ## v0.57.3 — 2026-12-19（versionCode 90）
 
 **排队/插队消息独立底部弹出面板 +「＋」面板点 × 收回后不再重开**
