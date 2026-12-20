@@ -93,7 +93,10 @@ internal fun pendingAttachmentsOf(attachments: List<MessageAttachment>): List<Pe
     }
 }
 
-/** 取回计划里登记/尾注的附件 → 输入区待发件（id 从 [idBase] 起递增，避免与现有附件撞号）。 */
+/**
+ * 取回计划里登记/尾注的附件 → 输入区待发件（id 从 [idBase] 起递增，避免与现有附件撞号）。
+ * N3 分支 B：图片已由 [restoredQueuedAttachments] 过滤，这里只回填文档附件（已发图片不随撤回复现）。
+ */
 internal fun restoredPendingAttachments(
     plan: DequeuePlan,
     idBase: Long = System.currentTimeMillis() % 100000,

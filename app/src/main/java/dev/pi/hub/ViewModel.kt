@@ -4667,7 +4667,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * `uri` 存 `toString()`：要写进缓存 JSON，进程重启后也不持对象。
      */
     private fun rememberSentAttachments(body: String, atts: List<PendingAttachment>): List<MessageAttachment> {
-        if (atts.isEmpty()) return emptyList()
+        if (atts.isEmpty()) {
+            // N3：没有附件也必须删掉同正文键的旧索引（不能早退保留旧图，否则同文本回显/历史会贴回已撤回图片）。
+            sentAttachments = withSentAttachments(sentAttachments, body, emptyList())
+            return emptyList()
+        }
         atts.forEach { persistReadPermission(it.uri) }
         val meta = atts.map {
             MessageAttachment(
@@ -4678,8 +4682,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 hubPath = it.hubPath,
             )
         }
-        sentAttachments = sentAttachments + (attachmentBodyKey(body) to meta)
+        sentAttachments = withSentAttachments(sentAttachments, body, meta)
         return meta
+    }
+
+    /**
+     * N3：清掉这些正文键的已发附件索引（撤回/编辑/全部编辑/停止取回、编辑重发旧正文、排队失败回滚），
+     * 并同步落盘（空表也要写，防止缓存里留着旧图）。
+     */
+    private fun forgetSentAttachments(id: String, texts: List<String>) {
+        val next = forgetSentAttachmentsForTexts(sentAttachments, texts)
+        if (next == sentAttachments) return
+        sentAttachments = next
+        persistSentAttachments(id)
     }
 
     /**
@@ -4718,9 +4733,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 附件索引落盘（跟着会话缓存走；缓存关掉就不写，和正文一个口径）。 */
+    /** 附件索引落盘（跟着会话缓存走；缓存关掉就不写，和正文一个口径）。空表也写：清索引要同步清缓存。 */
     private fun persistSentAttachments(id: String) {
-        if (sentAttachments.isEmpty() || !_state.value.cacheEnabled) return
+        if (id.isBlank() || !_state.value.cacheEnabled) return
         val index = sentAttachments
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { historyCache.patchAttachments(id, index) } }
@@ -4754,6 +4769,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (response == null) {
                     // 发送失败不能把用户刚打的字/附件吞掉：回填到该会话草稿（输入框由 Ui 的 draftRestore 接）。
+                    // N3：排队没成功 ⇒ 回滚刚记的附件索引（否则已撤回/未入队的图片还会被同文本回显贴回）。
+                    forgetSentAttachments(id, listOf(body))
                     _state.update {
                         it.copy(
                             draftRestore = body,
@@ -4780,6 +4797,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 // 只上错误横幅 + 回填文字：往正在流的列表里插 error 气泡会打断当前回合的呈现，
                 // 但用户刚打的字/附件也不能吞（F9 复核补强）。
+                forgetSentAttachments(id, listOf(body))
                 _state.update { it.copy(draftRestore = body, error = e.message ?: Strings.t("vm.sendWhileRunningFailed")) }
                 restorePendingAttachments(atts)
             }
@@ -4990,7 +5008,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val removed = removedQueueTexts(prevSteering, prevFollowUp, next.steering, next.followUp)
                 val fallback = queuedMessages(prevSteering, prevFollowUp)
                     .firstOrNull { it.kind == kind && it.index == index }?.text
-                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed.ifEmpty { listOfNotNull(fallback) })
+                val removedTexts = removed.ifEmpty { listOfNotNull(fallback) }
+                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removedTexts)
+                forgetSentAttachments(id, removedTexts)
                 if (q.items != null) {
                     queuedAttachments = reconcileQueuedAttachmentsInMap(queuedAttachments, id, queueRowsOf(next))
                 }
@@ -5032,7 +5052,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val draft = draftOf(draftKey())
                 val plan = dequeuePlan(listOf(text), emptyList(), draft, records)
                 val removed = removedQueueTexts(prevSteering, prevFollowUp, next.steering, next.followUp)
-                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed.ifEmpty { listOf(text) })
+                val removedTexts = removed.ifEmpty { listOf(text) }
+                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removedTexts)
+                forgetSentAttachments(id, removedTexts)
                 if (q.items != null) {
                     queuedAttachments = reconcileQueuedAttachmentsInMap(queuedAttachments, id, queueRowsOf(next))
                 }
@@ -5060,7 +5082,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 0 条不动队列/输入框，只给一句提示。
      */
     fun queueEditAll() {
-        val id = _state.value.currentId ?: return
+        val prevState = _state.value
+        val id = prevState.currentId ?: return
+        val prevTexts = queuedMessages(prevState.queueSteering, prevState.queueFollowUp).map { it.text }
         // web 复核 P2-2 同口径：整队取回先作废在途改序 token（迟到的 move 回包不得把旧队列应用回来）。
         invalidateQueueOps()
         _state.update { it.copy(queueMoveBusy = false, queueReorderConfirm = null) }
@@ -5073,11 +5097,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             result.onSuccess { q ->
                 val draft = draftOf(draftKey())
                 val plan = dequeuePlan(q.steering, q.followUp, draft, records)
+                val removedTexts = records.map { it.text }.ifEmpty { prevTexts }
                 if (plan.count == 0) {
+                    // N3 根因 3：服务端队列已空 ⇒ 本次登记快照同样作废（不留可被同文本再认领的旧图）。
+                    queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removedTexts)
+                    forgetSentAttachments(id, prevTexts.ifEmpty { removedTexts })
                     _state.update { it.copy(uiNotice = Strings.t("vm.queueNothingToRecall")) }
                     return@onSuccess
                 }
-                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, records.map { it.text })
+                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removedTexts)
+                forgetSentAttachments(id, prevTexts.ifEmpty { removedTexts })
                 restorePendingAttachments(restoredPendingAttachments(plan))
                 _state.update {
                     it.copy(
@@ -5097,7 +5126,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 停止：先清队列拿回未发送的 steer/followUp 塞回输入框，再 abort；clear 失败就直接 abort。 */
     fun abort() {
-        val id = _state.value.currentId ?: return
+        val prevState = _state.value
+        val id = prevState.currentId ?: return
+        val prevTexts = queuedMessages(prevState.queueSteering, prevState.queueFollowUp).map { it.text }
         invalidateQueueOps()
         _state.update { it.copy(queueMoveBusy = false, queueReorderConfirm = null) }
         viewModelScope.launch {
@@ -5113,8 +5144,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 dequeuePlan(snapshot?.steering.orEmpty(), snapshot?.followUp.orEmpty(), draft, records)
             }
+            if (snapshot != null) {
+                // N3：停止取回 = 清队列已成功 ⇒ 登记与已发附件索引都要收口（0 条分支也清掉陈旧快照）。
+                val removedTexts = records.map { it.text }.ifEmpty { prevTexts }
+                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removedTexts)
+                forgetSentAttachments(id, prevTexts.ifEmpty { removedTexts })
+            }
             if (plan.count > 0) {
-                queuedAttachments = dropQueuedAttachments(queuedAttachments, id, records.map { it.text })
                 restorePendingAttachments(restoredPendingAttachments(plan))
                 _state.update {
                     it.copy(
@@ -6488,6 +6524,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (typed.isEmpty()) return
         // 草稿键先记下：回滚失败时 currentId 还是这个会话，文本才能回到用户刚才打字的那个输入框。
         val draftKeyBefore = draftKey()
+        // N3：记下被编辑消息的正文键 —— 编辑重发成功后清掉它的已发附件索引（旧图不随历史/同文本回显复现）。
+        val oldText = _state.value.messages
+            .firstOrNull { it.role == "user" && it.entryId != null && it.entryId == entryId?.trim() }
+            ?.text
         // 编辑器里保留的附件（dispatch-r13 A-ATT）：编辑重发随原文一起带上；失败时回填输入区。
         val editPending = pendingAttachmentsOf(attachments)
         val plan = editResendPlan("user", entryId, _state.value.streaming, rewound = false)
@@ -6561,6 +6601,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 saveCache(id, page.raw, page.hasMore, page.total)
             }
             // /tree 已成功：历史刷新失败也不能吞掉编辑后的文本，照常在当前会话发送。
+            // N3：先清旧正文键的已发附件索引（新正文的索引由 send 重记；同文本重发带新附件也不受影响）。
+            if (oldText != null) forgetSentAttachments(id, listOf(oldText))
             // 编辑保留的附件临时挂到当前草稿键上交给 send 消费，发完把原输入区的附件还原回去。
             val savedPending = _state.value.pendingAttachments()
             _state.update { it.setPendingAttachments(editPending) }

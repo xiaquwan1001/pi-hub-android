@@ -230,6 +230,7 @@ fun dequeuePlan(
 
 /**
  * 取回时真正回填输入区的附件清单（纯值）：登记原件在前，尾注路径补漏。
+ * N3 分支 B（2026-12-20）：已发图片随撤回消失，**图片不回填输入区**（`isImage` 跳过）；只回填文档附件。
  * 去重口径：登记文档按 hub 路径、本地附件按 uri，尾注路径与已登记的 hub 路径/同名文档不重复。
  */
 fun restoredQueuedAttachments(plan: DequeuePlan): List<QueuedAttachmentEntry> {
@@ -237,6 +238,7 @@ fun restoredQueuedAttachments(plan: DequeuePlan): List<QueuedAttachmentEntry> {
     val seenPath = HashSet<String>()
     val seenUri = HashSet<String>()
     for (att in plan.attachments) {
+        if (att.isImage) continue
         val hub = att.hubPath?.takeIf { it.isNotBlank() }
         val uri = att.uri.takeIf { it.isNotBlank() }
         if (hub != null && !seenPath.add(hub)) continue

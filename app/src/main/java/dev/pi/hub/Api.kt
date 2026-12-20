@@ -3290,6 +3290,32 @@ internal fun attachmentBodyKey(text: String): String {
 }
 
 /**
+ * 把一条发送的附件元数据写进「正文键 → 附件」索引（N3，2026-12-20）：
+ * 没有附件也要**删掉旧键**，不能早退保留旧图 —— 否则之后同文本回显/历史/重开 App 会把已撤回的图片贴回来。
+ */
+internal fun withSentAttachments(
+    index: Map<String, List<MessageAttachment>>,
+    body: String,
+    meta: List<MessageAttachment>,
+): Map<String, List<MessageAttachment>> {
+    val key = attachmentBodyKey(body)
+    return if (meta.isEmpty()) index - key else index + (key to meta)
+}
+
+/**
+ * 从「正文键 → 附件」索引删掉这些正文对应的键（N3）：撤回/编辑/全部编辑/停止取回的文字，
+ * 以及编辑重发前的旧正文键。已发图片随撤回消失 —— 之后同文本回显/历史/reopen 不再把旧图贴回。
+ */
+internal fun forgetSentAttachmentsForTexts(
+    index: Map<String, List<MessageAttachment>>,
+    texts: List<String>,
+): Map<String, List<MessageAttachment>> {
+    if (index.isEmpty() || texts.isEmpty()) return index
+    val keys = texts.map { attachmentBodyKey(it) }.toSet()
+    return index - keys
+}
+
+/**
  * 从服务端回显文本里推断文档附件（`[附件] /path` 行）。
  *
  * 本地缓存被清掉/关掉时，路径是唯一还能点开的入口：没有索引就退回这里，名字取路径末段。

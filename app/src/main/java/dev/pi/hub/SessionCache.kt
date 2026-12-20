@@ -120,6 +120,13 @@ internal class SessionCache(context: Context, hostId: String) {
      */
     fun patchAttachments(id: String, attachments: Map<String, List<MessageAttachment>>) {
         val cached = load(id)
+        // N3：索引清空且没有正文缓存（只有附件索引的缓存文件）⇒ 删掉整份缓存，不能因 save 的
+        // 「两者皆空不写」早退而把旧附件索引留在磁盘上（撤回后 reopen 又把旧图贴回）。
+        if (cached == null && attachments.isEmpty()) return
+        if (cached != null && cached.raw.isEmpty() && attachments.isEmpty()) {
+            remove(id)
+            return
+        }
         save(
             id = id,
             raw = cached?.raw ?: emptyList(),

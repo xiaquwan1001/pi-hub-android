@@ -2,6 +2,7 @@ package dev.pi.hub
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -163,6 +164,47 @@ class AttachmentInteractionTest {
         val remove = fnBody(vm, "queueRemove")
         assertTrue(remove.contains("dropQueuedAttachments(queuedAttachments, id"))
         assertTrue(vm.contains("ProtocolConst.EVENT_QUEUE ->") && vm.contains("queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed)"))
+    }
+
+    @Test
+    fun `N3 restoredQueuedAttachments 过滤已发图片（图片不回填输入区，文档仍回填）`() {
+        val imgEntry = QueuedAttachmentEntry(id = 1, uri = "content://x/img", name = "img.jpg", isImage = true)
+        val docEntry = QueuedAttachmentEntry(id = 2, uri = "content://x/a", name = "a.txt", hubPath = "/p/a.txt")
+        val record = QueuedAttachmentRecord("看图\n\n[附件] /p/a.txt", listOf(imgEntry, docEntry))
+        val plan = dequeuePlan(listOf("看图\n\n[附件] /p/a.txt"), emptyList(), "草稿", listOf(record))
+        val restored = restoredQueuedAttachments(plan)
+        assertEquals("看图\n\n草稿", plan.text)
+        assertEquals(listOf("/p/a.txt"), plan.tailPaths)
+        assertTrue("原计划仍带登记原件（含图片）", plan.attachments.any { it.isImage })
+        assertTrue("回填清单不得含图片", restored.none { it.isImage })
+        assertEquals(listOf("/p/a.txt"), restored.map { it.hubPath })
+        // 阴性控制：不过滤时图片会混进回填清单（证明断言钉住的是过滤行为）
+        val unfiltered = plan.attachments.filterNot { it.isImage } + plan.attachments.filter { it.isImage }
+        assertTrue(unfiltered.any { it.isImage })
+        assertEquals(1, restored.size)
+    }
+
+    @Test
+    fun `N3 源码锚点：sentAttachments 生命周期收口 + 取回不回填图片`() {
+        val vm = repoFile("app/src/main/java/dev/pi/hub/ViewModel.kt").readText()
+        val api = repoFile("app/src/main/java/dev/pi/hub/Api.kt").readText()
+        val qo = repoFile("app/src/main/java/dev/pi/hub/QueueOps.kt").readText()
+        val cache = repoFile("app/src/main/java/dev/pi/hub/SessionCache.kt").readText()
+        val remember = fnBody(vm, "rememberSentAttachments")
+        assertTrue("空附件也要删旧键", remember.contains("withSentAttachments(sentAttachments, body, emptyList())"))
+        assertTrue(remember.contains("withSentAttachments(sentAttachments, body, meta)"))
+        assertFalse("不得保留旧早退", remember.contains("if (atts.isEmpty()) return emptyList()"))
+        assertTrue(api.contains("internal fun withSentAttachments("))
+        assertTrue(api.contains("internal fun forgetSentAttachmentsForTexts("))
+        for (name in listOf("queueRemove", "queueEdit", "queueEditAll", "abort", "editAndResend")) {
+            val body = fnBody(vm, name)
+            assertTrue("$name 没清已发附件索引", body.contains("forgetSentAttachments(id"))
+        }
+        assertTrue("enqueuePrompt 失败/超时要回滚索引", fnBody(vm, "enqueuePrompt").contains("forgetSentAttachments(id"))
+        assertFalse("persistSentAttachments 空表也要落盘清缓存", fnBody(vm, "persistSentAttachments").contains("sentAttachments.isEmpty()"))
+        val restored = qo.substring(qo.indexOf("fun restoredQueuedAttachments("), qo.indexOf("/* ---------- queue-reorder-r1 Stage 3"))
+        assertTrue("取回过滤图片", restored.contains("if (att.isImage) continue"))
+        assertTrue("缓存补丁清理空的仅附件缓存", cache.contains("if (cached != null && cached.raw.isEmpty() && attachments.isEmpty())"))
     }
 
     @Test

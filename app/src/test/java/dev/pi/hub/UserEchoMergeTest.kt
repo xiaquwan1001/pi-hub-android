@@ -169,4 +169,49 @@ class UserEchoMergeTest {
         // 没有尾注 ⇒ 没有附件
         assertTrue(attachmentsFromEchoTail("你好").isEmpty())
     }
+
+    // ------------------------- N3（user-todo-20261220）：已发附件索引生命周期 -------------------------
+
+    private fun shotImage(data: String = "IMG"): MessageAttachment =
+        MessageAttachment(name = "shot.png", uri = "content://x/$data", isImage = true, size = 1L)
+
+    @Test
+    fun `N3 空附件也要删旧键（rememberSentAttachments 不再早退保留旧图）`() {
+        val old = mapOf("看图" to listOf(shotImage()))
+        val next = withSentAttachments(old, "看图", emptyList())
+        assertTrue("空附件发送必须删掉同正文键的旧索引", next.isEmpty())
+        val history = listOf(ChatMessage(key = 1L, role = "user", text = "看图"))
+        // 阴性控制：旧形状（早退不改索引）会让同文本历史把旧图贴回来
+        assertTrue("未清键时历史确实会贴回图片", attachUserAttachments(history, old)[0].attachments.any { it.isImage })
+        assertTrue("正确实现后同文本历史不再贴回图片", attachUserAttachments(history, next)[0].attachments.isEmpty())
+    }
+
+    @Test
+    fun `N3 撤回清键后同文本回显与历史不再贴回旧图`() {
+        val body = "这张图"
+        val index = withSentAttachments(emptyMap(), body, listOf(shotImage()))
+        assertTrue(index.containsKey(attachmentBodyKey(body)))
+        // 队列项文本带文档尾注：按正文键匹配同样删掉图片索引
+        val after = forgetSentAttachmentsForTexts(index, listOf("$body\n\n[附件] /p/a.txt"))
+        assertTrue("撤回/编辑后对应正文键索引必须清空", after.isEmpty())
+        val history = listOf(ChatMessage(key = 1L, role = "user", text = "$body\n\n[附件] /p/a.txt"))
+        val attached = attachUserAttachments(history, after)
+        assertTrue("历史只剩文档尾注推出的文档，没有图片", attached[0].attachments.size == 1 && attached[0].attachments.none { it.isImage })
+        val echoed = mergeUserEcho(emptyList(), "$body\n\n[附件] /p/a.txt", newKey = 2L, index = after)
+        assertTrue("同文本回显不再贴回旧图", echoed.single().attachments.none { it.isImage })
+        // 阴性控制：不清索引时同文本历史/回显会把旧图贴回（证明断言钉住的是清键行为）
+        assertTrue("未清键时历史仍贴图", attachUserAttachments(history, index)[0].attachments.any { it.isImage })
+        val badEcho = mergeUserEcho(emptyList(), "$body\n\n[附件] /p/a.txt", newKey = 2L, index = index)
+        assertTrue("未清键时回显仍贴图", badEcho.single().attachments.any { it.isImage })
+    }
+
+    @Test
+    fun `N3 清键只删对应正文键，别条消息索引不动`() {
+        val keep = withSentAttachments(withSentAttachments(emptyMap(), "甲", listOf(shotImage("A"))), "乙", listOf(shotImage("B")))
+        val after = forgetSentAttachmentsForTexts(keep, listOf("甲"))
+        assertEquals(setOf(attachmentBodyKey("乙")), after.keys)
+        assertEquals("content://x/B", after.getValue(attachmentBodyKey("乙")).single().uri)
+        assertEquals("空 texts 不动索引", keep, forgetSentAttachmentsForTexts(keep, emptyList()))
+        assertTrue(forgetSentAttachmentsForTexts(emptyMap(), listOf("甲")).isEmpty())
+    }
 }

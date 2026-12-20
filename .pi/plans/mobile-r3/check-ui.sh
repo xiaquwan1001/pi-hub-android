@@ -222,6 +222,10 @@
 #   工作区时写 uiNotice（shouldNoticeHandoff/observedWorkspaceCwd + handoffNoticeText 走 session.handoff*
 #   键表）+ SessionAddedTest 4 新用例）= 131 条 PASS 行，最大编号 119（阴性控制：旧 false 默认/optString
 #   字面量 "null"/无条件 handoff 提示回潮 ⇒ 反向断言 + 单测必红，实测见 .pi/plans/dispatch-r17/LANE-a-cont.md）。
+# user-todo-20261220 N3 的 #127（撤回/撤回编辑排队消息时已发图片随之消失：sentAttachments 空附件删旧键 + 撤回/编辑/全部编辑/停止/编辑重发/排队失败清正文键 + persist 空表落盘 + SessionCache 仅附件旧缓存清理；restoredQueuedAttachments 过滤 isImage 只回填文档；UserEchoMergeTest 3 条 + AttachmentInteractionTest 2 条 N3 用例）
+#   = 139 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 127
+#   （阴性控制实测见 .pi/plans/user-todo-20261220/evidence/c-*：a) restoredQueuedAttachments 去掉 `if (att.isImage) continue` ⇒ #127 + AttachmentInteractionTest N3 必红；
+#   b) withSentAttachments 空附件保留旧键 ⇒ UserEchoMergeTest N3 必红；c) 撤回路径去掉 forgetSentAttachments ⇒ #127 源码锚点必红）。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -4969,7 +4973,7 @@ else
   missing="$missing 缺单测 AttachmentInteractionTest.kt"
 fi
 if [ -z "$missing" ]; then
-  pass "#108 dispatch-r13 A-ATT：附件输入区/撤回编辑/已发送附件点击交互统一（AttachmentCard 可点可移除 + 去向纯函数 attachmentTapAction；队列附件登记 record/snapshot/FIFO drop/dequeuePlan 带回 + 三条取回路径回填 + enqueuePrompt 按 disposition:queued 登记；已发送附件含历史尾注走查看器/下载面板/明确失效提示；AttachmentInteractionTest 9 条在册）"
+  pass "#108 dispatch-r13 A-ATT：附件输入区/撤回编辑/已发送附件点击交互统一（AttachmentCard 可点可移除 + 去向纯函数 attachmentTapAction；队列附件登记 record/snapshot/FIFO drop/dequeuePlan 带回 + 三条取回路径回填文档附件（N3：图片不回填，随撤回消失）+ enqueuePrompt 按 disposition:queued 登记；已发送附件含历史尾注走查看器/下载面板/明确失效提示；AttachmentInteractionTest 11 条在册）"
 else
   fail "#108 附件交互统一缺:$missing"
 fi
@@ -6159,6 +6163,65 @@ if [ -z "$missing" ]; then
   pass "#126 drawer-toolbar-parity-r1：抽屉工作区工具栏三键仅图标（排序不再常驻 sortMode.label，contentDescription 全保留）+ 点击/切档短暂气泡（DRAWER_HINT_MS=1500L：排序=当前档位/一键已读=已全部标为已读/刷新=正在刷新…→已刷新，失败留给错误横幅）+ 复用 HintBubble + 一键已读不再写 uiNotice 常驻横幅 + i18n 双表 + DrawerToolbarHintTest $n_hint126 条"
 else
   fail "#126 drawer-toolbar-parity-r1 缺:$missing"
+fi
+
+
+# ---------- #127 user-todo-20261220 N3：撤回/撤回编辑排队消息时已发图片随之消失（不残留/不复现） ----------
+#   口径（LANE-c 父裁定分支 B + 根因 1/3；INTERACTION-SPEC X10）：
+#   ① android `sentAttachments` 生命周期收口：`withSentAttachments` 空附件也删旧键（不再早退）；
+#      `forgetSentAttachments` 在 queueRemove/queueEdit/queueEditAll/abort/editAndResend/enqueuePrompt 失败超时清对应正文键；
+#      `persistSentAttachments` 空表也落盘（SessionCache.patchAttachments 删仅附件旧缓存）；
+#   ② 撤回编辑/全部编辑/停止取回**不回填图片**（`restoredQueuedAttachments` 跳过 `isImage`，只回填文档）；
+#   ③ 单测：UserEchoMergeTest/AttachmentInteractionTest N3 正控+阴控在册。
+#   阴性控制（实测见 .pi/plans/user-todo-20261220/evidence/c-*）：a) rememberSentAttachments 恢复空附件早退 ⇒ UserEchoMergeTest N3 必红；
+#   b) restoredQueuedAttachments 去掉 `if (att.isImage) continue` ⇒ AttachmentInteractionTest N3 + 本条必红；
+#   c) 撤回路径去掉 forgetSentAttachments ⇒ 本条 + 源码锚点必红。
+missing=""
+VM127="$VM"
+QO127="$REPO/app/src/main/java/dev/pi/hub/QueueOps.kt"
+API127="$API_KT"
+ATT127="$HUB_TESTS/AttachmentInteractionTest.kt"
+ECHO127="$HUB_TESTS/UserEchoMergeTest.kt"
+CACHE127="$REPO/app/src/main/java/dev/pi/hub/SessionCache.kt"
+REM127=$(vm_fn_body rememberSentAttachments)
+[ -n "$REM127" ] || missing="$missing 抽不到 ViewModel.rememberSentAttachments"
+grep -qF 'withSentAttachments(sentAttachments, body, emptyList())' <<< "$REM127" || missing="$missing rememberSentAttachments 空附件没删旧键"
+grep -qF 'withSentAttachments(sentAttachments, body, meta)' <<< "$REM127" || missing="$missing rememberSentAttachments 没走 withSentAttachments"
+grep -qF 'if (atts.isEmpty()) return emptyList()' <<< "$REM127" && missing="$missing rememberSentAttachments 仍早退（旧图残留）"
+grep -qF 'internal fun withSentAttachments(' "$API127" || missing="$missing Api.kt 缺 withSentAttachments"
+grep -qF 'internal fun forgetSentAttachmentsForTexts(' "$API127" || missing="$missing Api.kt 缺 forgetSentAttachmentsForTexts"
+for fn127 in queueRemove queueEdit queueEditAll abort editAndResend enqueuePrompt; do
+  b127=$(vm_fn_body "$fn127")
+  [ -n "$b127" ] || missing="$missing 抽不到 ViewModel.$fn127"
+  grep -qF 'forgetSentAttachments(id' <<< "$b127" || missing="$missing ViewModel.$fn127 没清已发附件索引"
+done
+PERSIST127=$(vm_fn_body persistSentAttachments)
+grep -qF 'sentAttachments.isEmpty()' <<< "$PERSIST127" && missing="$missing persistSentAttachments 空表不落盘（缓存残留旧图）"
+grep -qF 'if (id.isBlank() || !_state.value.cacheEnabled) return' <<< "$PERSIST127" || missing="$missing persistSentAttachments 守卫没放宽到空表"
+grep -qF 'if (cached != null && cached.raw.isEmpty() && attachments.isEmpty())' "$CACHE127" || missing="$missing SessionCache.patchAttachments 没清理空的仅附件缓存"
+REST127=$(awk '/fun restoredQueuedAttachments\(/{b=1} b{print} b && /^}$/{exit}' "$QO127")
+grep -qF 'if (att.isImage) continue' <<< "$REST127" || missing="$missing restoredQueuedAttachments 没过滤图片（N3 分支 B）"
+if [ -f "$ATT127" ]; then
+  for t127 in 'N3 restoredQueuedAttachments 过滤已发图片（图片不回填输入区，文档仍回填）' \
+               'N3 源码锚点：sentAttachments 生命周期收口 + 取回不回填图片'; do
+    grep -qF "$t127" "$ATT127" || missing="$missing AttachmentInteractionTest 缺「$t127」用例"
+  done
+else
+  missing="$missing 缺 AttachmentInteractionTest.kt"
+fi
+if [ -f "$ECHO127" ]; then
+  for t127 in 'N3 空附件也要删旧键（rememberSentAttachments 不再早退保留旧图）' \
+               'N3 撤回清键后同文本回显与历史不再贴回旧图' \
+               'N3 清键只删对应正文键，别条消息索引不动'; do
+    grep -qF "$t127" "$ECHO127" || missing="$missing UserEchoMergeTest 缺「$t127」用例"
+  done
+else
+  missing="$missing 缺 UserEchoMergeTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#127 user-todo-20261220 N3：撤回/撤回编辑排队消息时已发图片随之消失（sentAttachments 空附件删旧键 + 撤回/编辑/全部编辑/停止/编辑重发/排队失败清正文键 + persist 空表落盘 + SessionCache 仅附件旧缓存清理；restoredQueuedAttachments 过滤 isImage 只回填文档；UserEchoMergeTest 3 条 + AttachmentInteractionTest 2 条 N3 用例在册）"
+else
+  fail "#127 user-todo-20261220 N3 已发图片残留缺:$missing"
 fi
 
 rm -f "$UI_ALL"
