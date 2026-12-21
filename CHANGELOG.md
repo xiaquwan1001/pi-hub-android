@@ -5,6 +5,16 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.59.0 — 2026-12-21（versionCode 95）
+
+**用量统计可滚动弹层规范 + 过程块/系统通知回到此处 + 附件多选意图 B-36 + 单一生成中**
+
+- **长内容弹层可滚动规范（需求 5）**：新增 `DialogScroll.kt#ScrollableDialogBody`（标题固定/正文可滚/按钮区固定），修复 `UsageDialog` 截断并统一接入更新日志等长内容弹层；`docs/UI-CONVENTIONS.md §6` + `check-ui.sh #133` 门禁。
+- **回到此处（需求 6）**：`NotifyTagRow`/`ProcessReasoning`/`ToolRow`/`ToolResultRow` 支持长按「回到此处」，系统通知/`custom_message` 对照 pi 原生 landing（before/at），缺 entryId 诚实提示；40dp + 无障碍；`RewindHereEntryTest` 与 `#134`。
+- **附件多选意图 B-36（需求 2）**：`planAttachmentAdds`/候选/计划迁入纯 `AttachmentIntent.kt`，`ViewModel.addAttachments` 按 accepted 顺序入列、首错 key 本地化；`OpenMultipleDocuments`/`PickMultipleVisualMedia` 保持；`#135`。
+- **生成中文案**：双端统一单态 `ui.generating`（生成中…/Generating…），移除等待首个输出与按 token 分支。
+- **测试/门**：`:app:testDebugUnitTest` 1325 tests / 0 fail；`check-ui.sh` 147 PASS；`check-i18n --android --strict-zero` CJK=0；cross-portable spec/parity/behavior 全绿。
+
 ## v0.58.0 — 2026-12-21（versionCode 94）
 
 **选择文本弹窗修复 + 附件跨端可见（图片缩略图/全屏查看器）+ 协议锁 1.14.0**
