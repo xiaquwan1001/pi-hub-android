@@ -1,47 +1,44 @@
 package dev.pi.hub
 
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.text.Selection
 import android.text.Spannable
 import android.text.SpannableString
 import android.util.TypedValue
 import android.view.ActionMode
+import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 
 /**
  * 文本选择：优先用系统原生的可选 [TextView]（系统选择手柄 + ActionMode + 复制/全选/搜索/翻译等
  * PROCESS_TEXT 意图），再补「分享选中 / 系统处理」两个入口接系统意图；主会话菜单点「选择文本」打开。
+ *
+ * 弹窗是纯原生 [Dialog] + 纵向 [LinearLayout]：标题、可滚动正文（高度封顶）、提示、两行按钮依次占位，
+ * 由 Android 原生测量/裁剪排布。不要改回 Compose `Dialog` + `AndroidView`——嵌套的可选 TextView 会被
+ * ScrollView 以 UNSPECIFIED 高度量成全文高度，且 `AndroidView` 默认不裁剪、作为真实子 View 盖在
+ * Compose 画布之上，正文会压到标题/提示/按钮行（2026-12-21 真机截图）。
  *
  * 纯函数 [selectionSlice] 把selectionStart/End 归一成「选中段，空选区则全文」，单测 `SelectableTextTest`。
  */
@@ -53,6 +50,13 @@ internal fun selectionSlice(text: String, start: Int, end: Int): String {
     val hi = maxOf(s, e)
     return if (hi > lo) text.substring(lo, hi) else text
 }
+
+/** 正文区高度上限：最多 360dp，且不超过窗口高度一半，保证标题/提示/按钮行永远留在屏内。 */
+internal fun selectableBodyMaxHeightPx(windowHeightPx: Int, preferredHeightPx: Int): Int =
+    minOf(preferredHeightPx, (windowHeightPx * 0.5f).toInt()).coerceAtLeast(1)
+
+private fun dpPx(context: Context, value: Int): Int =
+    (value * context.resources.displayMetrics.density).toInt()
 
 private const val MENU_ID_SHARE = 0x5101
 private const val MENU_ID_PROCESS = 0x5102
@@ -144,8 +148,19 @@ private fun selectionActionModeCallback(context: Context, tv: TextView): ActionM
         override fun onDestroyActionMode(mode: ActionMode) {}
     }
 
-private fun createSelectableScrollView(context: Context, text: String, textColor: Int): Pair<ScrollView, TextView> {
-    val tv = TextView(context).apply {
+/**
+ * 正文滚动区：把 ScrollView 的高度硬封在 [maxHeightPx]（AT_MOST）。ScrollView 内部仍以 UNSPECIFIED
+ * 高度量 TextView（天然可滚全文），但自身被裁剪到封顶高度，不会把兄弟节点顶出/盖住。
+ */
+private class BodyMaxHeightScrollView(context: Context, private val maxHeightPx: Int) : ScrollView(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val capped = View.MeasureSpec.makeMeasureSpec(maxHeightPx, View.MeasureSpec.AT_MOST)
+        super.onMeasure(widthMeasureSpec, capped)
+    }
+}
+
+private fun createSelectableTextView(context: Context, text: String, textColor: Int): TextView =
+    TextView(context).apply {
         setText(SpannableString(text), TextView.BufferType.SPANNABLE)
         setTextColor(textColor)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
@@ -158,66 +173,136 @@ private fun createSelectableScrollView(context: Context, text: String, textColor
         setFocusableInTouchMode(true)
         setCustomSelectionActionModeCallback(selectionActionModeCallback(context, this))
     }
-    val scroll = ScrollView(context).apply {
+
+private fun createDialogButton(context: Context, label: String, color: Int, onClick: () -> Unit): TextView =
+    TextView(context).apply {
+        setText(label)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTextColor(color)
+        val padH = dpPx(context, 8)
+        val padV = dpPx(context, 6)
+        setPadding(padH, padV, padH, padV)
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onClick() }
+    }
+
+private fun addDialogButton(row: LinearLayout, button: TextView) {
+    val lp = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+    )
+    lp.marginEnd = dpPx(row.context, 4)
+    row.addView(button, lp)
+}
+
+private fun addSection(root: LinearLayout, child: View) {
+    val lp = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+    )
+    if (root.childCount > 0) lp.topMargin = dpPx(root.context, 8)
+    root.addView(child, lp)
+}
+
+private fun buildSelectableDialog(context: Context, text: String, c: PiColors, onDismiss: () -> Unit): Dialog {
+    val textColor = c.onBackground.toArgb()
+    val secondaryColor = c.secondary.toArgb()
+    val surfaceColor = c.surface.toArgb()
+    val primaryColor = c.primary.toArgb()
+
+    val dialog = Dialog(context)
+    dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+    val dismiss = {
+        dialog.dismiss()
+        onDismiss()
+    }
+    dialog.setOnCancelListener { onDismiss() }
+
+    val pad = dpPx(context, 16)
+    val root = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(pad, pad, pad, pad)
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpPx(context, 16).toFloat()
+            setColor(surfaceColor)
+        }
+        elevation = dpPx(context, 10).toFloat()
+    }
+
+    val titleView = TextView(context).apply {
+        setText(Strings.t("message.selectText"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        setTextColor(textColor)
+    }
+
+    val tv = createSelectableTextView(context, text, textColor)
+    val dm = context.resources.displayMetrics
+    val bodyMaxHeightPx = selectableBodyMaxHeightPx(dm.heightPixels, dpPx(context, 360))
+    val bodyView = BodyMaxHeightScrollView(context, bodyMaxHeightPx).apply {
+        clipChildren = true
         isFillViewport = false
         addView(tv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
-    return scroll to tv
+
+    val hintView = TextView(context).apply {
+        setText(Strings.t("message.selectText.hint"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        setTextColor(secondaryColor)
+    }
+
+    val actionRowView = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        addDialogButton(this, createDialogButton(context, Strings.t("common.selectAll"), primaryColor) {
+            val sp = tv.text as? Spannable
+            if (sp != null) Selection.setSelection(sp, 0, sp.length)
+        })
+        addDialogButton(this, createDialogButton(context, Strings.t("message.copySelection"), primaryColor) {
+            copySelected(context, tv)
+        })
+        addDialogButton(this, createDialogButton(context, Strings.t("message.shareSelection"), primaryColor) {
+            shareSelected(context, tv)
+        })
+    }
+
+    val closeRowView = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.END
+        addDialogButton(this, createDialogButton(context, Strings.t("message.processSelection"), primaryColor) {
+            processSelected(context, tv)
+        })
+        addDialogButton(this, createDialogButton(context, Strings.t("common.close"), secondaryColor) {
+            dismiss()
+        })
+    }
+
+    // 固定占位顺序：标题 / 正文选择区 / 提示 / 操作按钮行 / 系统处理+关闭行；纵向 LinearLayout 顺序布局。
+    addSection(root, titleView)
+    addSection(root, bodyView)
+    addSection(root, hintView)
+    addSection(root, actionRowView)
+    addSection(root, closeRowView)
+    dialog.setContentView(root)
+
+    val width = (dm.widthPixels - dpPx(context, 32)).coerceAtLeast(dpPx(context, 240))
+    dialog.setOnShowListener {
+        dialog.window?.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+    return dialog
 }
 
 @Composable
 internal fun SelectableTextDialog(text: String, onDismiss: () -> Unit) {
     val c = LocalPiColors.current
     val context = LocalContext.current
-    val textColor = c.onBackground.toArgb()
-    val tvRef = remember(text) { arrayOfNulls<TextView>(1) }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = c.surface,
-            shape = RoundedCornerShape(16.dp),
-            shadowElevation = 10.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(Strings.t("message.selectText"), fontSize = 16.sp, color = c.onBackground)
-                AndroidView(
-                    factory = { ctx ->
-                        val (scroll, tv) = createSelectableScrollView(ctx, text, textColor)
-                        tvRef[0] = tv
-                        scroll
-                    },
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                )
-                Text(
-                    Strings.t("message.selectText.hint"),
-                    fontSize = 11.sp,
-                    color = c.secondary,
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = {
-                        val tv = tvRef[0]
-                        val sp = tv?.text as? Spannable
-                        if (sp != null) Selection.setSelection(sp, 0, sp.length)
-                    }) {
-                        Text(Strings.t("common.selectAll"), fontSize = 13.sp)
-                    }
-                    TextButton(onClick = { tvRef[0]?.let { copySelected(context, it) } }) {
-                        Text(Strings.t("message.copySelection"), fontSize = 13.sp)
-                    }
-                    TextButton(onClick = { tvRef[0]?.let { shareSelected(context, it) } }) {
-                        Text(Strings.t("message.shareSelection"), fontSize = 13.sp)
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { tvRef[0]?.let { processSelected(context, it) } }) {
-                        Text(Strings.t("message.processSelection"), fontSize = 13.sp)
-                    }
-                    TextButton(onClick = onDismiss) {
-                        Text(Strings.t("common.close"), fontSize = 13.sp, color = c.secondary)
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-            }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    DisposableEffect(context, text, c) {
+        val dialog = buildSelectableDialog(context, text, c) { currentOnDismiss() }
+        dialog.show()
+        onDispose {
+            dialog.setOnCancelListener(null)
+            dialog.dismiss()
         }
     }
 }
