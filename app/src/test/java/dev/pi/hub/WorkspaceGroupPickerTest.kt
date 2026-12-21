@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * N4（user-todo-20261220-r2 X23）android 侧多选目录选择器：
+ * N4（user-todo-20261220-r2 X49）android 侧多选目录选择器：
  * ① `GroupDirPicker.kt` 纯函数（过滤/排序/加入/移除/跨目录累积，保选择顺序）；
  * ② ViewModel `newWorkspaceGroupWithPaths` 与 Ui `GroupManageDialog` 的源码锚点 + 变异阴控
  *   （删除校验 / 不写 prefs.workspaces / 只取最后一个目录 / 写成 fork ⇒ 谓词必红）。

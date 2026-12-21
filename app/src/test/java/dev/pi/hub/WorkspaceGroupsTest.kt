@@ -135,7 +135,7 @@ class WorkspaceGroupsTest {
         assertEquals(ALL_GROUP_TAB, resolveGroupTab(sample, UNGROUPED_GROUP_TAB))
     }
 
-    // ---------- N4（user-todo-20261220-r2 X23）：带 paths 建组 + 登记本地工作区 ----------
+    // ---------- N4（user-todo-20261220-r2 X49）：带 paths 建组 + 登记本地工作区 ----------
 
     @Test
     fun `createWorkspaceGroupWithPaths 空名忽略且带路径建组`() {

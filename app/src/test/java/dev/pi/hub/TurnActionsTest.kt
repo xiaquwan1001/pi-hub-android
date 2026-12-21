@@ -136,7 +136,7 @@ class TurnActionsTest {
         )
     }
 
-    /* ---------- user-todo-20261220-r2 N5（X24）：共享 5 键 icon 表 ---------- */
+    /* ---------- user-todo-20261220-r2 N5（X50）：共享 5 键 icon 表 ---------- */
 
     private fun validIconTable(rows: List<Pair<String, String>>): Boolean =
         rows == listOf(

@@ -155,7 +155,7 @@ internal fun cleanGroupPaths(rawPaths: List<String?>?): List<String> {
 }
 
 /**
- * N4（user-todo-20261220-r2 X23）：新建分组并直接带所选目录作为分组工作区。
+ * N4（user-todo-20261220-r2 X49）：新建分组并直接带所选目录作为分组工作区。
  * 空名忽略（返回归一的原表）；路径归一 + 去重保选择顺序 + 从旧组剥除（「一个工作区至多属一组」不变量）。
  */
 internal fun createWorkspaceGroupWithPaths(

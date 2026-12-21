@@ -3849,7 +3849,7 @@ private fun ReplyQuickActions(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // N5 / X24：共享 5 键同序（copy → speak → usage → fork → rewind），icon 语义见
+            // N5 / X50：共享 5 键同序（copy → speak → usage → fork → rewind），icon 语义见
             // TurnActions.kt#turnActionIconKeys；android 额外「转发」是端适配（D-N5-1），排在共享键之后。
             QuickKey(Icons.Outlined.ContentCopy, t("common.copy"), onCopy)
             QuickKey(
@@ -5046,7 +5046,13 @@ private fun ComposerPanelQueue(
     }
 }
 
-/** 排队面板的一行（旧帧与新帧共用；新帧加 kind 切换 chip / 来源徽标 / ↑↓，触控 ≥40dp + contentDescription；↑↓ 长按 tooltip 走 moveUpTitle/moveDownTitle）。 */
+/**
+ * 排队面板的一行（旧帧与新帧共用；新帧加 kind 切换 chip / 来源徽标 / ↑↓，触控 ≥40dp + contentDescription；↑↓ 长按 tooltip 走 moveUpTitle/moveDownTitle）。
+ *
+ * 2026-12-21 真机回归（正文空白 + 「撤回」出屏）：旧版把正文与 5 个固定宽控件（切 kind / ↑ / ↓ / 编辑 / 撤回）
+ * 塞进同一个 Row，360dp 手机上按钮吃满行宽 ⇒ 正文 `weight(1f)` 被压成 0 宽画成空白，末位「撤回」溢出屏外。
+ * 现在分两行：第 1 行正文（+ 来源徽标）独占全宽，第 2 行动作控件（右对齐）；文案/回调/无障碍语义不变。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ComposerQueueRow(
@@ -5059,74 +5065,82 @@ private fun ComposerQueueRow(
     onQueueMove: (String, String, Int?) -> Unit,
 ) {
     val c = LocalPiColors.current
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (supportsReorder) {
-            val targetKind = if (msg.kind == QUEUE_KIND_STEERING) QUEUE_KIND_FOLLOW_UP else QUEUE_KIND_STEERING
-            TextButton(
-                onClick = { msg.id?.let { onQueueMove(it, targetKind, null) } },
-                enabled = queueKindToggleEnabled(msg, busy),
-                modifier = Modifier.heightIn(min = 40.dp),
-            ) {
-                Text(
-                    queueKindToggleLabel(msg),
-                    fontSize = 11.sp,
-                    color = if (queueKindToggleEnabled(msg, busy)) c.primary else c.secondary,
-                    modifier = Modifier.semantics { contentDescription = queueKindToggleDescription(msg) },
-                )
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (supportsReorder) {
+                sourceBadgeOf(msg)?.let { badge ->
+                    Text(badge, fontSize = 10.sp, color = c.warn, maxLines = 1)
+                    Spacer(Modifier.width(6.dp))
+                }
             }
-            sourceBadgeOf(msg)?.let { badge ->
-                Text(badge, fontSize = 10.sp, color = c.warn, maxLines = 1)
-            }
+            Text(
+                queueDisplayText(msg.text),
+                fontSize = 13.sp,
+                color = c.onBackground,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
         }
-        Text(
-            queueDisplayText(msg.text),
-            fontSize = 13.sp,
-            color = c.onBackground,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (supportsReorder) {
-            TooltipBox(
-                positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-                tooltip = { PlainTooltip { Text(t("queue.moveUpTitle"), fontSize = 12.sp) } },
-                state = rememberTooltipState(),
-            ) {
-                IconButton(
-                    onClick = { msg.id?.let { onQueueMove(it, msg.kind, msg.index - 1) } },
-                    enabled = queueMoveEnabled(msg, -1, kindCount, busy),
-                    modifier = Modifier.heightIn(min = 40.dp).widthIn(min = 40.dp),
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (supportsReorder) {
+                val targetKind = if (msg.kind == QUEUE_KIND_STEERING) QUEUE_KIND_FOLLOW_UP else QUEUE_KIND_STEERING
+                TextButton(
+                    onClick = { msg.id?.let { onQueueMove(it, targetKind, null) } },
+                    enabled = queueKindToggleEnabled(msg, busy),
+                    modifier = Modifier.heightIn(min = 40.dp),
                 ) {
-                    Icon(
-                        Icons.Outlined.KeyboardArrowUp,
-                        contentDescription = t("queue.moveUpDesc", "text" to queueDisplayText(msg.text)),
-                        tint = if (queueMoveEnabled(msg, -1, kindCount, busy)) c.primary else c.secondary,
+                    Text(
+                        queueKindToggleLabel(msg),
+                        fontSize = 11.sp,
+                        color = if (queueKindToggleEnabled(msg, busy)) c.primary else c.secondary,
+                        modifier = Modifier.semantics { contentDescription = queueKindToggleDescription(msg) },
                     )
                 }
             }
-            TooltipBox(
-                positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-                tooltip = { PlainTooltip { Text(t("queue.moveDownTitle"), fontSize = 12.sp) } },
-                state = rememberTooltipState(),
-            ) {
-                IconButton(
-                    onClick = { msg.id?.let { onQueueMove(it, msg.kind, msg.index + 1) } },
-                    enabled = queueMoveEnabled(msg, 1, kindCount, busy),
-                    modifier = Modifier.heightIn(min = 40.dp).widthIn(min = 40.dp),
+            Spacer(Modifier.weight(1f))
+            if (supportsReorder) {
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                    tooltip = { PlainTooltip { Text(t("queue.moveUpTitle"), fontSize = 12.sp) } },
+                    state = rememberTooltipState(),
                 ) {
-                    Icon(
-                        Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = t("queue.moveDownDesc", "text" to queueDisplayText(msg.text)),
-                        tint = if (queueMoveEnabled(msg, 1, kindCount, busy)) c.primary else c.secondary,
-                    )
+                    IconButton(
+                        onClick = { msg.id?.let { onQueueMove(it, msg.kind, msg.index - 1) } },
+                        enabled = queueMoveEnabled(msg, -1, kindCount, busy),
+                        modifier = Modifier.heightIn(min = 40.dp).widthIn(min = 40.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.KeyboardArrowUp,
+                            contentDescription = t("queue.moveUpDesc", "text" to queueDisplayText(msg.text)),
+                            tint = if (queueMoveEnabled(msg, -1, kindCount, busy)) c.primary else c.secondary,
+                        )
+                    }
+                }
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                    tooltip = { PlainTooltip { Text(t("queue.moveDownTitle"), fontSize = 12.sp) } },
+                    state = rememberTooltipState(),
+                ) {
+                    IconButton(
+                        onClick = { msg.id?.let { onQueueMove(it, msg.kind, msg.index + 1) } },
+                        enabled = queueMoveEnabled(msg, 1, kindCount, busy),
+                        modifier = Modifier.heightIn(min = 40.dp).widthIn(min = 40.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = t("queue.moveDownDesc", "text" to queueDisplayText(msg.text)),
+                            tint = if (queueMoveEnabled(msg, 1, kindCount, busy)) c.primary else c.secondary,
+                        )
+                    }
                 }
             }
-        }
-        TextButton(onClick = { onQueueEdit(msg.kind, msg.index, msg.text) }, enabled = !busy && !msg.locked) {
-            Text(t("ui.edit"), fontSize = 12.sp, color = c.primary)
-        }
-        TextButton(onClick = { onQueueRemove(msg.kind, msg.index) }, enabled = !busy && !msg.locked) {
-            Text(t("ui.recall"), fontSize = 12.sp, color = c.warn)
+            TextButton(onClick = { onQueueEdit(msg.kind, msg.index, msg.text) }, enabled = !busy && !msg.locked) {
+                Text(t("ui.edit"), fontSize = 12.sp, color = c.primary)
+            }
+            TextButton(onClick = { onQueueRemove(msg.kind, msg.index) }, enabled = !busy && !msg.locked) {
+                Text(t("ui.recall"), fontSize = 12.sp, color = c.warn)
+            }
         }
     }
 }
@@ -6622,7 +6636,7 @@ private fun GroupManageDialog(
     var editingName by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<WorkspaceGroupEntry?>(null) }
     var newName by remember { mutableStateOf("") }
-    // N4（X23）：createOnly 新建表单里多选目录的已选表（切换浏览目录不丢已选，保选择顺序）。
+    // N4（X49）：createOnly 新建表单里多选目录的已选表（切换浏览目录不丢已选，保选择顺序）。
     var pickedDirs by remember { mutableStateOf<List<String>>(emptyList()) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -6680,7 +6694,7 @@ private fun GroupManageDialog(
                     }
                 }
                 if (createOnly) {
-                    // N4（user-todo-20261220-r2 X23）：新建分组 = 名称 + 多选目录（直接登记为分组工作区）。
+                    // N4（user-todo-20261220-r2 X49）：新建分组 = 名称 + 多选目录（直接登记为分组工作区）。
                     OutlinedTextField(
                         value = newName,
                         onValueChange = { newName = it },
@@ -6752,7 +6766,7 @@ private fun GroupManageDialog(
 }
 
 /**
- * N4（user-todo-20261220-r2 X23）：分组新建弹层里的多选目录浏览器。
+ * N4（user-todo-20261220-r2 X49）：分组新建弹层里的多选目录浏览器。
  * 复用 `vm.listPathDir` / `st.pathListing`（`/v1/workspace?path=&list=1`）；只列目录、隐藏 `.` 开头、按名排序；
  * 「添加当前目录」把所在目录加入已选；切换目录不丢已选；提交时由 `vm.newWorkspaceGroupWithPaths` 逐条校验。
  */

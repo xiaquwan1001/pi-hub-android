@@ -33,7 +33,7 @@ internal fun turnTails(messages: List<ChatMessage>, streaming: Boolean): Map<Lon
 }
 
 /**
- * 回答末尾快捷行的共享 icon 表（user-todo-20261220-r2 N5 / X24）：`act → icon 语义名`，固定 5 项
+ * 回答末尾快捷行的共享 icon 表（user-todo-20261220-r2 N5 / X50）：`act → icon 语义名`，固定 5 项
  * （copy → content-copy、speak → volume-up、usage → query-stats、fork → call-split、rewind → edit）。
  *
  * 与网页 `pi-hub-web/message-icons.js#TURN_ACTION_ICONS` 同序同值；android 端的 `forward`（share）

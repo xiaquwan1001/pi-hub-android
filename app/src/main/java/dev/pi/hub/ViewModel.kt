@@ -7042,7 +7042,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * N4（user-todo-20261220-r2 X23）：新建分组并直接把所选目录登记为分组工作区。
+     * N4（user-todo-20261220-r2 X49）：新建分组并直接把所选目录登记为分组工作区。
      * 逐条 `checkWorkspace` 校验存在且 isDir（任一无效 ⇒ 写 `drawer.groupBadDir` 提示且不建组、不落盘）；
      * 全部通过后写 `prefs.workspaceGroups`（剥旧组/去重/归一）+ 登记 `prefs.workspaces` + 清
      * `prefs.hiddenWorkspaces` 同路径；`onCreated(newGroupId)` 供 UI 切到新组 tab（D-N4-1）。

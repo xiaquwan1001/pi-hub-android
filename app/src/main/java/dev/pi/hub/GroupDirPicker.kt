@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 /**
- * N4 分组工作区多选目录选择器（PLAN user-todo-20261220-r2 X23）：纯 Kotlin、无 Android/Compose 依赖，
+ * N4 分组工作区多选目录选择器（PLAN user-todo-20261220-r2 X49）：纯 Kotlin、无 Android/Compose 依赖，
  * 与 web `pi-hub-web/group-dir-picker.js` 同口径（离线单测 `WorkspaceGroupPickerTest`）。
  *
  * 选择状态是「路径列表（保持选择顺序）」：切换浏览目录不丢已选（跨目录累积由调用方持有这张表）。

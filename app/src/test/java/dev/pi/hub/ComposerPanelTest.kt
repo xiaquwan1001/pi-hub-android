@@ -327,4 +327,35 @@ class ComposerPanelTest {
         // 「撤回」保持 sheet 开着（不包收起）。
         assertTrue("「撤回」保持 sheet 开着（直接透传 onQueueRemove）", sheet.contains("onQueueRemove = onQueueRemove,"))
     }
+
+    @Test
+    fun `回归：排队行正文独占一行不与动作按钮挤同一 Row（2026-12-21 真机空白）`() {
+        // 根因（Ui.kt#ComposerQueueRow 旧版）：正文与 5 个固定宽控件（切 kind / ↑ / ↓ / 编辑 / 撤回）
+        // 塞进同一个 Row；360dp 手机上按钮吃满行宽 ⇒ 正文 weight(1f) 被压成 0 宽画成空白，
+        // 末位「撤回」溢出屏外。判据：函数体外层是 Column；正文在第一个 Row 且其之前不得出现
+        // TextButton/IconButton；动作（切 kind/编辑/撤回）在其后的 Row。
+        val ui = repoFile("app/src/main/java/dev/pi/hub/Ui.kt").readText()
+        val start = ui.indexOf("private fun ComposerQueueRow(")
+        assertTrue("找得到 ComposerQueueRow 函数", start >= 0)
+        val end = ui.indexOf("/**\n * queue-reorder-r1：首次改序/切 kind 的丢失面确认对话框", start)
+        assertTrue("找得到 ComposerQueueRow 结尾", end > start)
+        val body = ui.substring(start, end)
+        assertTrue("外层改为 Column（正文行 + 动作行）", body.contains("Column(Modifier.fillMaxWidth())"))
+        val textAt = body.indexOf("queueDisplayText(msg.text)")
+        assertTrue("正文仍由 queueDisplayText(msg.text) 渲染", textAt >= 0)
+        val beforeText = body.substring(0, textAt)
+        assertFalse("正文之前不得出现 TextButton（动作按钮不得与正文同一 Row）", beforeText.contains("TextButton("))
+        assertFalse("正文之前不得出现 IconButton（↑↓ 不得与正文同一 Row）", beforeText.contains("IconButton("))
+        val afterText = body.substring(textAt)
+        assertTrue("动作行仍保留切 kind chip", afterText.contains("queueKindToggleLabel(msg)"))
+        assertTrue("动作行仍保留编辑", afterText.contains("t(\"ui.edit\")"))
+        assertTrue("动作行仍保留撤回", afterText.contains("t(\"ui.recall\")"))
+        assertTrue("动作行有 Spacer(Modifier.weight(1f)) 推到右侧", afterText.contains("Spacer(Modifier.weight(1f))"))
+        assertTrue("正文仍占满行剩余宽度（weight(1f)）", body.contains("modifier = Modifier.weight(1f),"))
+        assertTrue("正文仍最多 3 行省略", body.contains("maxLines = 3,"))
+        // 阴控：旧坏形状（同一个 Row 里先 TextButton 再正文）必被上面的判据抓红。
+        val badShape = "Row(Modifier.fillMaxWidth()) { TextButton(...) { }; Text(queueDisplayText(msg.text), modifier = Modifier.weight(1f)) }"
+        val badBefore = badShape.substring(0, badShape.indexOf("queueDisplayText(msg.text)"))
+        assertTrue("坏实现（旧单行形状）确实被正控抓到", badBefore.contains("TextButton("))
+    }
 }

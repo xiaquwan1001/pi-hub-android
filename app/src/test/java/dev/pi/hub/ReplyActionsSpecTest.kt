@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * user-todo-20261220-r2 N5（X24）android 侧规范锁：
+ * user-todo-20261220-r2 N5（X50）android 侧规范锁：
  * ① 编辑/回滚文案不再出现「新分支 / new branch」（同会话 /tree 换叶，旧分支保留）；
  * ② ReplyQuickActions 共享 5 键同序同 icon（TurnActions.kt#turnActionIconKeys）且都有 contentDescription；
  * ③ 用户长按菜单 copy 有文本必出 + 编辑/回滚均接原地编辑（onStartEdit），不得接 fork。

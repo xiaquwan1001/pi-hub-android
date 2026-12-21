@@ -230,6 +230,9 @@
 #   + RewindPickerDialog/RewindConfirmDialog + 会话菜单 openRewindPicker/长按 rewindHere + PLAN §3 35 键双表 +
 #   RewindPointsTest 正控+阴控）= 144 条 PASS 行，最大编号 132（#17 谓词不变：会话内新入口由
 #   rewindPickerSheetAction 追加在 ActionSheet 调用处，不写进 SessionContentSheet 切片块以免动跨端夹具）。
+# 2026-12-21 真机回归修复（android-queue-sheet-r1 同 lane）：排队行正文空白 + 末位「撤回」出屏——
+#   ComposerQueueRow 旧版把正文与 5 个固定宽动作按钮塞进同一个 Row（360dp 上正文 weight(1f) 被压成 0 宽）；
+#   修复 = 分两行（正文独占一行、动作在下一行）。#70 追加逐函数体正控+阴控（条数不变，编号不变）。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -2555,6 +2558,26 @@ if [ -n "$QUEUE_SHEET70" ]; then
   grep -qF 'onQueueEditAll = onQueueEditAll,' <<< "$QUEUE_SHEET70" && missing="$missing sheet 内「撤回并编辑（全部）」回退成直接透传 onQueueEditAll"
   grep -qF 'onQueueRemove = onQueueRemove,' <<< "$QUEUE_SHEET70" || missing="$missing sheet 内「撤回」应保持 sheet 开着（直接透传 onQueueRemove）"
 fi
+# 2026-12-21 真机回归：排队行正文空白 + 末位「撤回」出屏（正文与 5 个固定宽动作按钮挤同一 Row ⇒
+# 正文 weight(1f) 被压成 0 宽、按钮溢出屏外）。修复 = ComposerQueueRow 分两行：正文独占一行，动作在下一行。
+QUEUE_ROW70=$(awk '/^private fun ComposerQueueRow\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
+[ -n "$QUEUE_ROW70" ] || missing="$missing 抽不到 ComposerQueueRow 函数体"
+if [ -n "$QUEUE_ROW70" ]; then
+  grep -qF 'Column(Modifier.fillMaxWidth())' <<< "$QUEUE_ROW70" || missing="$missing ComposerQueueRow 不是纵向两行（正文与动作仍挤同一 Row）"
+  # 正控：正文（queueDisplayText(msg.text)）之前不得出现 TextButton/IconButton（按钮全在正文行之后）
+  QUEUE_BEFORE_TEXT70=$(awk '/queueDisplayText\(msg\.text\)/{exit} {print}' <<< "$QUEUE_ROW70")
+  grep -qF 'TextButton(' <<< "$QUEUE_BEFORE_TEXT70" && missing="$missing 正文之前又出现 TextButton（动作按钮与正文同一 Row 会压扁正文）"
+  grep -qF 'IconButton(' <<< "$QUEUE_BEFORE_TEXT70" && missing="$missing 正文之前又出现 IconButton（↑↓ 与正文同一 Row 会压扁正文）"
+  # 正文之后仍要有切 kind / 编辑 / 撤回 / ↑↓ + Spacer(weight) 推右（交互与无障碍不变）
+  QUEUE_AFTER_TEXT70=$(awk 'f{print} /queueDisplayText\(msg\.text\)/{f=1}' <<< "$QUEUE_ROW70")
+  for q70 in 'queueKindToggleLabel(msg)' 't("ui.edit")' 't("ui.recall")' 'Spacer(Modifier.weight(1f))' 'Icons.Outlined.KeyboardArrowUp' 'Icons.Outlined.KeyboardArrowDown'; do
+    grep -qF "$q70" <<< "$QUEUE_AFTER_TEXT70" || missing="$missing 排队行动作行缺 $q70"
+  done
+  # 阴控：旧单行坏形状（正文前有 TextButton）喂给同一判据必被抓红（自证不是永真）
+  QUEUE_BAD70=$'Row(Modifier.fillMaxWidth()) {\n  TextButton(x) {}\n  Text(queueDisplayText(msg.text))\n}'
+  QUEUE_BAD_BEFORE70=$(awk '/queueDisplayText\(msg\.text\)/{exit} {print}' <<< "$QUEUE_BAD70")
+  grep -qF 'TextButton(' <<< "$QUEUE_BAD_BEFORE70" || missing="$missing 阴控失效：旧单行坏形状未被判据抓到"
+fi
 # 反向断言：queue 不得回功能面板（内联分支）；排队徽标点击不得再只写 panelExpanded = true
 QUEUE_BRANCH70='"queue" -> {'
 grep -qF "$QUEUE_BRANCH70" "$UI_MAIN" && missing="$missing Ui.kt 功能面板又出现 queue 内联分支（排队应走独立底部面板）"
@@ -2575,7 +2598,7 @@ if [ -f "$QUEUE_TEST" ]; then
 fi
 [ -f "$QUEUE_KT" ] || missing="$missing 缺客户端 QueueOps.kt 纯函数"
 if [ -z "$missing" ]; then
-  pass "#70 排队中消息（服务端 remove/update 纯函数+回滚 + 客户端消费 queue 事件/UiState/Api + 排队徽标打开独立底部弹出面板 ModalBottomSheet 复用 ComposerPanelQueue（rows/编辑/撤回/全部编辑/改序/标题/空态）+ 反向断言 queue 不回功能面板 + 编辑/全部编辑先收起 sheet（P1 闭包顺序正/反控）+ QueueOpsTest $n_queue 条单测）"
+  pass "#70 排队中消息（服务端 remove/update 纯函数+回滚 + 客户端消费 queue 事件/UiState/Api + 排队徽标打开独立底部弹出面板 ModalBottomSheet 复用 ComposerPanelQueue（rows/编辑/撤回/全部编辑/改序/标题/空态）+ 反向断言 queue 不回功能面板 + 编辑/全部编辑先收起 sheet（P1 闭包顺序正/反控）+ 排队行正文独占一行（2026-12-21 空白回归正/阴控）+ QueueOpsTest $n_queue 条单测）"
 else
   fail "#70 排队中消息缺:$missing"
 fi
@@ -6266,7 +6289,7 @@ else
 fi
 
 
-# ---------- #130 user-todo-20261220-r2 N4（X23）：新建分组直接多选添加目录为分组工作区 ----------
+# ---------- #130 user-todo-20261220-r2 N4（X49）：新建分组直接多选添加目录为分组工作区 ----------
 #   口径（LANE-n4.md 统一口径 + PLAN §3 冻结键表）：
 #   ① GroupDirPicker.kt 纯函数（仅目录/隐藏点目录/按名排序/跨目录累积/移除，无 Android 依赖）；
 #   ② WorkspaceGroups.kt 新函数 createWorkspaceGroupWithPaths（空名忽略/归一去重/剥旧组）+ newGroupIdSince + localWorkspacesWithAdded；
@@ -6350,12 +6373,12 @@ for t130 in 'createWorkspaceGroupWithPaths 空名忽略且带路径建组' 'crea
   grep -qF "$t130" "$WG_TEST" || missing="$missing WorkspaceGroupsTest 缺「$t130」用例"
 done
 if [ -z "$missing" ]; then
-  pass "#130 user-todo-20261220-r2 N4（X23）：新建分组直接多选添加目录（GroupDirPicker.kt 纯函数 + createWorkspaceGroupWithPaths 剥旧组/登记 prefs.workspaces/清 hidden + ViewModel.checkWorkspace 校验 drawer.groupBadDir + createOnly 弹层多选目录 ≥40dp/Role.Checkbox/移除 aria + D-N4-1 切新组 tab + Strings 12 键双表 + WorkspaceGroupsTest/WorkspaceGroupPickerTest 在册）"
+  pass "#130 user-todo-20261220-r2 N4（X49）：新建分组直接多选添加目录（GroupDirPicker.kt 纯函数 + createWorkspaceGroupWithPaths 剥旧组/登记 prefs.workspaces/清 hidden + ViewModel.checkWorkspace 校验 drawer.groupBadDir + createOnly 弹层多选目录 ≥40dp/Role.Checkbox/移除 aria + D-N4-1 切新组 tab + Strings 12 键双表 + WorkspaceGroupsTest/WorkspaceGroupPickerTest 在册）"
 else
   fail "#130 user-todo-20261220-r2 N4 缺:$missing"
 fi
 
-# ---------- #131 user-todo-20261220-r2 N5（X24）：编辑/回滚文案同会话不分叉 + 用户长按菜单 copy/原地编辑 + ReplyQuickActions 规范 ----------
+# ---------- #131 user-todo-20261220-r2 N5（X50）：编辑/回滚文案同会话不分叉 + 用户长按菜单 copy/原地编辑 + ReplyQuickActions 规范 ----------
 #   口径（LANE-n5.md 统一口径 ①②③ + PLAN §3 冻结文案）：
 #   ① ui.rollbackNote / ui.editAndSendNewBranch（键名不改）zh/en 值按 PLAN §3 冻结，不得再出现「新分支 / new branch」；
 #   ② ReplyQuickActions 共享 5 键同序（copy→speak→usage→fork→rewind）、icon 语义走 TurnActions.kt#turnActionIconKeys、
@@ -6470,7 +6493,7 @@ else
 fi
 [ -f "$HUB_TESTS/StringsTest.kt" ] || missing="$missing 缺 StringsTest.kt"
 if [ -z "$missing" ]; then
-  pass "#131 user-todo-20261220-r2 N5（X24）：编辑/回滚文案改同会话回滚（旧分支保留，无新分支）+ ReplyQuickActions 共享 5 键同序同 icon/contentDescription（forward 端适配排后）+ TurnActions.turnActionIconKeys + 用户长按菜单 copy/原地编辑接线（非 fork）+ ReplyActionsSpecTest/TurnActionsTest/MessageMenuTest/EditResendPlanTest 在册"
+  pass "#131 user-todo-20261220-r2 N5（X50）：编辑/回滚文案改同会话回滚（旧分支保留，无新分支）+ ReplyQuickActions 共享 5 键同序同 icon/contentDescription（forward 端适配排后）+ TurnActions.turnActionIconKeys + 用户长按菜单 copy/原地编辑接线（非 fork）+ ReplyActionsSpecTest/TurnActionsTest/MessageMenuTest/EditResendPlanTest 在册"
 else
   fail "#131 user-todo-20261220-r2 N5 缺:$missing"
 fi

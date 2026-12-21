@@ -79,7 +79,7 @@ class MessageMenuTest {
         assertFalse("editAndSend 仅 user 且 canEditResend", "editAndSend" in messageMenuActions("assistant", hasText = true, canEditResend = true))
     }
 
-    /* ---------- user-todo-20261220-r2 N5（X24）：用户长按菜单 copy + 原地编辑 ---------- */
+    /* ---------- user-todo-20261220-r2 N5（X50）：用户长按菜单 copy + 原地编辑 ---------- */
 
     @Test
     fun `N5 user 菜单有文本必有 copy 且 rewind 与 editAndSend 同义并存`() {
