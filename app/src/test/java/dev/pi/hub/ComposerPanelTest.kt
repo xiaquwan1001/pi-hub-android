@@ -218,7 +218,7 @@ class ComposerPanelTest {
     @Test
     fun `源码锚点：＋ 键只开语义仍在，排队徽标改开独立底部面板`() {
         val ui = repoFile("app/src/main/java/dev/pi/hub/Ui.kt").readText()
-        val inputBar = ui.substring(ui.indexOf("private fun InputBar("), ui.indexOf("internal fun generatingLabel("))
+        val inputBar = ui.substring(ui.indexOf("private fun InputBar("), ui.indexOf("internal const val INPUT_ACTION_STOP"))
         assertFalse(
             "InputBar 不得再出现 panelExpanded = !panelExpanded（toggle 会导致点 × 收回后又被翻回展开）",
             inputBar.contains("panelExpanded = !panelExpanded"),
@@ -250,7 +250,7 @@ class ComposerPanelTest {
         // panelExpanded 置回 true ⇒ 面板又弹开。修复 = 弹层 focusable=true 独占外部触摸（不再把同一
         // 次点击透传宿主）；同时 ＋ 键仍只开、无 toggle。
         val ui = repoFile("app/src/main/java/dev/pi/hub/Ui.kt").readText()
-        val inputBar = ui.substring(ui.indexOf("private fun InputBar("), ui.indexOf("internal fun generatingLabel("))
+        val inputBar = ui.substring(ui.indexOf("private fun InputBar("), ui.indexOf("internal const val INPUT_ACTION_STOP"))
         assertTrue("主修复在源码里：PopupProperties(focusable = true)", inputBar.contains("PopupProperties(focusable = true)"))
         assertFalse("反向断言：不得残留 focusable = false", inputBar.contains("PopupProperties(focusable = false)"))
         assertFalse("反向断言：不得写回 panelExpanded = !panelExpanded", inputBar.contains("panelExpanded = !panelExpanded"))
@@ -266,6 +266,43 @@ class ComposerPanelTest {
         bad.onDismiss()
         bad.onAnchorTap(anchorEnabledAtDown = true)
         assertTrue("坏实现（没有按下瞬间快照）确实会重开 ⇒ 判据能抓红", bad.expanded)
+    }
+
+    @Test
+    fun `dual-client-align-r2 B-11 夹具：composer-panel-items-7 与 label-keys`() {
+        // 夹具真源：pending/composer-panel.json（与 web 项表同序）
+        assertEquals(
+            listOf("image", "file", "usage", "reasoning", "model", "subagent", "plugins"),
+            composerPanelItems(),
+        )
+        assertEquals(
+            listOf(
+                "composer.panel.image",
+                "composer.panel.file",
+                "composer.panel.usage",
+                "composer.panel.reasoning",
+                "composer.panel.model",
+                "composer.panel.subagent",
+                "composer.panel.plugins",
+            ),
+            composerPanelItems().map { composerPanelLabelKey(it) },
+        )
+    }
+
+    @Test
+    fun `dual-client-align-r2 B-11 夹具：send-mode-hint-3000（R-4 仅验纯函数 + 常量）`() {
+        // 夹具真源：pending/send-mode-hint.json（sides:[android]，不强制 web 气泡 UI）
+        assertEquals("已切到「插队」：这句话马上加进这一轮", sendModeHint(steer = true))
+        assertEquals("已切到「排队」：等这一轮说完再发", sendModeHint(steer = false))
+        assertEquals(3000L, MODE_HINT_MS)
+    }
+
+    @Test
+    fun `坏样本 bad-composer-panel-missing-subagent：少一项或缺 id 用文案当 id 必须红`() {
+        val items = composerPanelItems()
+        assertTrue("subagent 必须在项表里", "subagent" in items)
+        assertFalse("不得用文案当 id", items.any { it.contains("子代理") })
+        assertFalse(items == listOf("image", "file", "usage", "reasoning", "model", "plugins"))
     }
 
     @Test

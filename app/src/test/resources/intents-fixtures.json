@@ -2,6 +2,110 @@
   "source": ".pi/plans/cross-platform/fixtures/intents",
   "fixtures": [
     {
+      "id": "abort-plan-with-queue",
+      "domain": "abort-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "steering": [
+          "S1"
+        ],
+        "followUp": [
+          "F1"
+        ],
+        "currentText": "草稿",
+        "clearOk": true
+      },
+      "expected": {
+        "order": [
+          "clear",
+          "dequeue",
+          "abort"
+        ],
+        "degraded": false,
+        "count": 2,
+        "text": "S1\n\nF1\n\n草稿"
+      }
+    },
+    {
+      "id": "abort-plan-no-queue",
+      "domain": "abort-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "steering": [],
+        "followUp": [],
+        "currentText": "草稿",
+        "clearOk": true
+      },
+      "expected": {
+        "order": [
+          "clear",
+          "dequeue",
+          "abort"
+        ],
+        "degraded": false,
+        "count": 0,
+        "text": "草稿"
+      }
+    },
+    {
+      "id": "abort-plan-clear-fails",
+      "domain": "abort-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "steering": [
+          "S1"
+        ],
+        "followUp": [],
+        "currentText": "草稿",
+        "clearOk": false
+      },
+      "expected": {
+        "order": [
+          "clear",
+          "dequeue",
+          "abort"
+        ],
+        "degraded": true,
+        "count": 1,
+        "text": "S1\n\n草稿"
+      }
+    },
+    {
+      "id": "abort-plan-empty-draft",
+      "domain": "abort-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "steering": [
+          "S1"
+        ],
+        "followUp": [],
+        "currentText": "",
+        "clearOk": true
+      },
+      "expected": {
+        "order": [
+          "clear",
+          "dequeue",
+          "abort"
+        ],
+        "degraded": false,
+        "count": 1,
+        "text": "S1"
+      }
+    },
+    {
       "id": "all-read-at-max-now-updated",
       "domain": "all-read-at",
       "sides": [
@@ -121,6 +225,66 @@
       }
     },
     {
+      "id": "attach-quota-4-images",
+      "domain": "attach-quota",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "imageCount": 4,
+        "totalCount": 4,
+        "isImage": true,
+        "size": 1000
+      },
+      "expected": "attach.reject.imageLimit"
+    },
+    {
+      "id": "attach-quota-5-total",
+      "domain": "attach-quota",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "imageCount": 0,
+        "totalCount": 5,
+        "isImage": false,
+        "size": 1000
+      },
+      "expected": "attach.reject.totalLimit"
+    },
+    {
+      "id": "attach-quota-32mb-boundary",
+      "domain": "attach-quota",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "imageCount": 0,
+        "totalCount": 0,
+        "isImage": false,
+        "size": 33554432
+      },
+      "expected": null
+    },
+    {
+      "id": "attach-quota-ok-boundary",
+      "domain": "attach-quota",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "imageCount": 3,
+        "totalCount": 4,
+        "isImage": true,
+        "size": 33554432
+      },
+      "expected": null
+    },
+    {
       "id": "attachment-tap-image-local-uri",
       "domain": "attachment-tap",
       "sides": [
@@ -231,6 +395,132 @@
         "hubPath": "  "
       },
       "expected": "expired"
+    },
+    {
+      "id": "auto-read-pref-on",
+      "domain": "auto-read",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "pref": true
+      },
+      "expected": true
+    },
+    {
+      "id": "auto-read-pref-off",
+      "domain": "auto-read",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "pref": false
+      },
+      "expected": false
+    },
+    {
+      "id": "auto-read-pref-persist",
+      "domain": "auto-read",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "pref": "1"
+      },
+      "expected": true
+    },
+    {
+      "id": "code-block-copy-lang",
+      "domain": "code-block-copy",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "lang": "js",
+        "code": "const a = 1;\nconsole.log(a);"
+      },
+      "expected": "const a = 1;\nconsole.log(a);"
+    },
+    {
+      "id": "code-block-copy-no-lang",
+      "domain": "code-block-copy",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "lang": "",
+        "code": "plain text"
+      },
+      "expected": "plain text"
+    },
+    {
+      "id": "composer-panel-items-7",
+      "domain": "composer-panel",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {},
+      "expected": [
+        "image",
+        "file",
+        "usage",
+        "reasoning",
+        "model",
+        "subagent",
+        "plugins"
+      ]
+    },
+    {
+      "id": "composer-panel-order",
+      "domain": "composer-panel",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {},
+      "expected": [
+        "image",
+        "file",
+        "usage",
+        "reasoning",
+        "model",
+        "subagent",
+        "plugins"
+      ]
+    },
+    {
+      "id": "composer-panel-label-keys",
+      "domain": "composer-panel",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "ids": [
+          "image",
+          "file",
+          "usage",
+          "reasoning",
+          "model",
+          "subagent",
+          "plugins"
+        ]
+      },
+      "expected": [
+        "composer.panel.image",
+        "composer.panel.file",
+        "composer.panel.usage",
+        "composer.panel.reasoning",
+        "composer.panel.model",
+        "composer.panel.subagent",
+        "composer.panel.plugins"
+      ]
     },
     {
       "id": "dequeue-plan-steering-followup-before-draft",
@@ -434,6 +724,506 @@
       }
     },
     {
+      "id": "drafts-cap-40",
+      "domain": "drafts",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "keys",
+        "entries": [
+          [
+            "k0",
+            "v0"
+          ],
+          [
+            "k1",
+            "v1"
+          ],
+          [
+            "k2",
+            "v2"
+          ],
+          [
+            "k3",
+            "v3"
+          ],
+          [
+            "k4",
+            "v4"
+          ],
+          [
+            "k5",
+            "v5"
+          ],
+          [
+            "k6",
+            "v6"
+          ],
+          [
+            "k7",
+            "v7"
+          ],
+          [
+            "k8",
+            "v8"
+          ],
+          [
+            "k9",
+            "v9"
+          ],
+          [
+            "k10",
+            "v10"
+          ],
+          [
+            "k11",
+            "v11"
+          ],
+          [
+            "k12",
+            "v12"
+          ],
+          [
+            "k13",
+            "v13"
+          ],
+          [
+            "k14",
+            "v14"
+          ],
+          [
+            "k15",
+            "v15"
+          ],
+          [
+            "k16",
+            "v16"
+          ],
+          [
+            "k17",
+            "v17"
+          ],
+          [
+            "k18",
+            "v18"
+          ],
+          [
+            "k19",
+            "v19"
+          ],
+          [
+            "k20",
+            "v20"
+          ],
+          [
+            "k21",
+            "v21"
+          ],
+          [
+            "k22",
+            "v22"
+          ],
+          [
+            "k23",
+            "v23"
+          ],
+          [
+            "k24",
+            "v24"
+          ],
+          [
+            "k25",
+            "v25"
+          ],
+          [
+            "k26",
+            "v26"
+          ],
+          [
+            "k27",
+            "v27"
+          ],
+          [
+            "k28",
+            "v28"
+          ],
+          [
+            "k29",
+            "v29"
+          ],
+          [
+            "k30",
+            "v30"
+          ],
+          [
+            "k31",
+            "v31"
+          ],
+          [
+            "k32",
+            "v32"
+          ],
+          [
+            "k33",
+            "v33"
+          ],
+          [
+            "k34",
+            "v34"
+          ],
+          [
+            "k35",
+            "v35"
+          ],
+          [
+            "k36",
+            "v36"
+          ],
+          [
+            "k37",
+            "v37"
+          ],
+          [
+            "k38",
+            "v38"
+          ],
+          [
+            "k39",
+            "v39"
+          ],
+          [
+            "k40",
+            "v40"
+          ]
+        ]
+      },
+      "expected": [
+        "k1",
+        "k2",
+        "k3",
+        "k4",
+        "k5",
+        "k6",
+        "k7",
+        "k8",
+        "k9",
+        "k10",
+        "k11",
+        "k12",
+        "k13",
+        "k14",
+        "k15",
+        "k16",
+        "k17",
+        "k18",
+        "k19",
+        "k20",
+        "k21",
+        "k22",
+        "k23",
+        "k24",
+        "k25",
+        "k26",
+        "k27",
+        "k28",
+        "k29",
+        "k30",
+        "k31",
+        "k32",
+        "k33",
+        "k34",
+        "k35",
+        "k36",
+        "k37",
+        "k38",
+        "k39",
+        "k40"
+      ]
+    },
+    {
+      "id": "drafts-cap-order",
+      "domain": "drafts",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "keys",
+        "entries": [
+          [
+            "a",
+            "1"
+          ],
+          [
+            "b",
+            "  "
+          ],
+          [
+            "c",
+            "3"
+          ],
+          [
+            "d",
+            "4"
+          ]
+        ]
+      },
+      "expected": [
+        "a",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "id": "drafts-encode-escape",
+      "domain": "drafts",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "encoded",
+        "entries": [
+          [
+            "k",
+            "line1\nline2\t\\x"
+          ]
+        ]
+      },
+      "expected": "k\tline1\\nline2\\t\\\\x"
+    },
+    {
+      "id": "drawer-search-open-query",
+      "domain": "drawer-search",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "open": true,
+        "query": "abc"
+      },
+      "expected": {
+        "open": true,
+        "query": "abc",
+        "clearVisible": true
+      }
+    },
+    {
+      "id": "drawer-search-collapse-keeps-query",
+      "domain": "drawer-search",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "open": false,
+        "query": "x"
+      },
+      "expected": {
+        "open": false,
+        "query": "x",
+        "clearVisible": true
+      }
+    },
+    {
+      "id": "drawer-search-clear-hidden-empty",
+      "domain": "drawer-search",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "open": true,
+        "query": ""
+      },
+      "expected": {
+        "open": true,
+        "query": "",
+        "clearVisible": false
+      }
+    },
+    {
+      "id": "file-refs-abs-path",
+      "domain": "file-refs",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "text": "见 /tmp/dir/a.png 和 /tmp/x/b.md。",
+        "cwd": null
+      },
+      "expected": [
+        {
+          "raw": "/tmp/dir/a.png",
+          "path": "/tmp/dir/a.png",
+          "name": "a.png"
+        },
+        {
+          "raw": "/tmp/x/b.md",
+          "path": "/tmp/x/b.md",
+          "name": "b.md"
+        }
+      ]
+    },
+    {
+      "id": "file-refs-tilde-not",
+      "domain": "file-refs",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "text": "~/a.png",
+        "cwd": null
+      },
+      "expected": []
+    },
+    {
+      "id": "file-refs-url-not",
+      "domain": "file-refs",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "text": "http://host/a.png",
+        "cwd": null
+      },
+      "expected": []
+    },
+    {
+      "id": "file-refs-strip-trailing-punct",
+      "domain": "file-refs",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "text": "看 /tmp/a.png, 然后 /tmp/b.md.",
+        "cwd": null
+      },
+      "expected": [
+        {
+          "raw": "/tmp/a.png",
+          "path": "/tmp/a.png",
+          "name": "a.png"
+        },
+        {
+          "raw": "/tmp/b.md",
+          "path": "/tmp/b.md",
+          "name": "b.md"
+        }
+      ]
+    },
+    {
+      "id": "file-refs-dedupe-order",
+      "domain": "file-refs",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "text": "/b/a.png /a/c.png /b/a.png",
+        "cwd": null
+      },
+      "expected": [
+        {
+          "raw": "/b/a.png",
+          "path": "/b/a.png",
+          "name": "a.png"
+        },
+        {
+          "raw": "/a/c.png",
+          "path": "/a/c.png",
+          "name": "c.png"
+        }
+      ]
+    },
+    {
+      "id": "file-refs-ext-whitelist",
+      "domain": "file-refs",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "text": "/tmp/run.exe /tmp/ok.json",
+        "cwd": null
+      },
+      "expected": [
+        {
+          "raw": "/tmp/ok.json",
+          "path": "/tmp/ok.json",
+          "name": "ok.json"
+        }
+      ]
+    },
+    {
+      "id": "first-run-guide-true",
+      "domain": "first-run-guide",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "reach": {
+          "firstRun": true,
+          "port": 6768,
+          "candidates": []
+        }
+      },
+      "expected": {
+        "show": true,
+        "lineCount": 3,
+        "tutorial": true
+      }
+    },
+    {
+      "id": "first-run-guide-false",
+      "domain": "first-run-guide",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "reach": {
+          "firstRun": false,
+          "port": 6768,
+          "candidates": []
+        }
+      },
+      "expected": {
+        "show": false,
+        "lineCount": 0,
+        "tutorial": false
+      }
+    },
+    {
+      "id": "first-run-guide-dismissed",
+      "domain": "first-run-guide",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "reach": {
+          "firstRun": true,
+          "port": 6768,
+          "candidates": [],
+          "dismissed": true
+        }
+      },
+      "expected": {
+        "show": false,
+        "lineCount": 0,
+        "tutorial": false
+      }
+    },
+    {
       "id": "fold-open-auto-active",
       "domain": "fold-open",
       "sides": [
@@ -530,6 +1320,97 @@
         "foldedAll": true
       },
       "expected": false
+    },
+    {
+      "id": "format-context-window-1m",
+      "domain": "format-context-window",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "n": 1000000
+      },
+      "expected": "1M"
+    },
+    {
+      "id": "format-tokens-9999",
+      "domain": "format-tokens",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "n": 9999
+      },
+      "expected": "10.0k"
+    },
+    {
+      "id": "format-tokens-10000",
+      "domain": "format-tokens",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "n": 10000
+      },
+      "expected": "10.0k"
+    },
+    {
+      "id": "format-tokens-1m",
+      "domain": "format-tokens",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "n": 1000000
+      },
+      "expected": "1.00M"
+    },
+    {
+      "id": "generating-label-zero",
+      "domain": "generating-label",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "totalTokens": 0
+      },
+      "expected": {
+        "key": "ui.generatingWaiting"
+      }
+    },
+    {
+      "id": "generating-label-n",
+      "domain": "generating-label",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "totalTokens": 5000
+      },
+      "expected": {
+        "key": "ui.generatingTokens",
+        "tokens": "5.0k"
+      }
+    },
+    {
+      "id": "generating-label-waiting",
+      "domain": "generating-label",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "totalTokens": null
+      },
+      "expected": {
+        "key": "ui.generatingWaiting"
+      }
     },
     {
       "id": "group-indicator-unread",
@@ -820,6 +1701,74 @@
       "expected": "none"
     },
     {
+      "id": "live-slot-empty",
+      "domain": "live-slot",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "count": 0,
+        "cap": 3
+      },
+      "expected": {
+        "text": "0/3",
+        "full": false,
+        "over": false
+      }
+    },
+    {
+      "id": "live-slot-half",
+      "domain": "live-slot",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "count": 1,
+        "cap": 3
+      },
+      "expected": {
+        "text": "1/3",
+        "full": false,
+        "over": false
+      }
+    },
+    {
+      "id": "live-slot-full",
+      "domain": "live-slot",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "count": 3,
+        "cap": 3
+      },
+      "expected": {
+        "text": "3/3",
+        "full": true,
+        "over": false
+      }
+    },
+    {
+      "id": "live-slot-over",
+      "domain": "live-slot",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "count": 4,
+        "cap": 3
+      },
+      "expected": {
+        "text": "4/3",
+        "full": true,
+        "over": true
+      }
+    },
+    {
       "id": "menu-placement-rail-right",
       "domain": "menu-placement",
       "sides": [
@@ -1016,6 +1965,236 @@
       }
     },
     {
+      "id": "message-menu-assistant",
+      "domain": "message-menu",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "role": "assistant",
+        "hasText": true,
+        "hasUsage": false,
+        "canFork": true,
+        "canShare": false,
+        "canEditResend": false,
+        "canSelectTurn": false
+      },
+      "expected": [
+        "copy",
+        "speak",
+        "rewind",
+        "fork"
+      ]
+    },
+    {
+      "id": "message-menu-user",
+      "domain": "message-menu",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "role": "user",
+        "hasText": true,
+        "hasUsage": false,
+        "canFork": false,
+        "canShare": false,
+        "canEditResend": true,
+        "canSelectTurn": false
+      },
+      "expected": [
+        "copy",
+        "rewind",
+        "editAndSend"
+      ]
+    },
+    {
+      "id": "message-menu-order",
+      "domain": "message-menu",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "role": "assistant",
+        "hasText": true,
+        "hasUsage": true,
+        "canFork": true,
+        "canShare": true,
+        "canEditResend": false,
+        "canSelectTurn": true
+      },
+      "expected": [
+        "copy",
+        "speak",
+        "rewind",
+        "fork",
+        "usage",
+        "share",
+        "selectTurn"
+      ]
+    },
+    {
+      "id": "message-menu-share-flag",
+      "domain": "message-menu",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "role": "assistant",
+        "hasText": true,
+        "hasUsage": false,
+        "canFork": false,
+        "canShare": true,
+        "canEditResend": false,
+        "canSelectTurn": false
+      },
+      "expected": [
+        "copy",
+        "speak",
+        "rewind",
+        "share"
+      ]
+    },
+    {
+      "id": "plugins-view-legacy-true",
+      "domain": "plugins-view",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "legacy": true,
+        "host": {
+          "total": 0
+        },
+        "hub": {
+          "extensions": []
+        },
+        "clientIntegrationPoints": []
+      },
+      "expected": {
+        "legacy": true,
+        "warningKey": "settings.plugins.oldServer",
+        "sections": [
+          {
+            "id": "host",
+            "titleKey": "settings.plugins.hostInstalled",
+            "empty": false,
+            "oldServerUnknown": true
+          },
+          {
+            "id": "hub",
+            "titleKey": "settings.plugins.hubLoaded",
+            "empty": true,
+            "oldServerUnknown": false
+          },
+          {
+            "id": "clients",
+            "titleKey": "settings.plugins.clientPoints",
+            "empty": false,
+            "oldServerUnknown": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "plugins-view-legacy-false",
+      "domain": "plugins-view",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "legacy": false,
+        "host": {
+          "total": 2
+        },
+        "hub": {
+          "extensions": [
+            {
+              "name": "a",
+              "ok": true
+            }
+          ]
+        },
+        "clientIntegrationPoints": [
+          {
+            "name": "web",
+            "source": "builtin"
+          }
+        ]
+      },
+      "expected": {
+        "legacy": false,
+        "warningKey": null,
+        "sections": [
+          {
+            "id": "host",
+            "titleKey": "settings.plugins.hostInstalled",
+            "empty": false,
+            "oldServerUnknown": false
+          },
+          {
+            "id": "hub",
+            "titleKey": "settings.plugins.hubLoaded",
+            "empty": false,
+            "oldServerUnknown": false
+          },
+          {
+            "id": "clients",
+            "titleKey": "settings.plugins.clientPoints",
+            "empty": false,
+            "oldServerUnknown": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "plugins-view-empty",
+      "domain": "plugins-view",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "legacy": false,
+        "host": {
+          "total": 0
+        },
+        "hub": {
+          "extensions": []
+        },
+        "clientIntegrationPoints": []
+      },
+      "expected": {
+        "legacy": false,
+        "warningKey": null,
+        "sections": [
+          {
+            "id": "host",
+            "titleKey": "settings.plugins.hostInstalled",
+            "empty": true,
+            "oldServerUnknown": false
+          },
+          {
+            "id": "hub",
+            "titleKey": "settings.plugins.hubLoaded",
+            "empty": true,
+            "oldServerUnknown": false
+          },
+          {
+            "id": "clients",
+            "titleKey": "settings.plugins.clientPoints",
+            "empty": true,
+            "oldServerUnknown": false
+          }
+        ]
+      }
+    },
+    {
       "id": "process-viewport-middle",
       "domain": "process-viewport",
       "sides": [
@@ -1127,6 +2306,45 @@
         "viewportEndOffset": 1000
       },
       "expected": false
+    },
+    {
+      "id": "row-menu-trigger-399",
+      "domain": "row-menu-trigger",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "pressedMs": 399,
+        "thresholdMs": 400
+      },
+      "expected": false
+    },
+    {
+      "id": "row-menu-trigger-400",
+      "domain": "row-menu-trigger",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "pressedMs": 400,
+        "thresholdMs": 400
+      },
+      "expected": true
+    },
+    {
+      "id": "row-menu-same-target",
+      "domain": "row-menu-trigger",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "pressedMs": 450,
+        "thresholdMs": 400
+      },
+      "expected": true
     },
     {
       "id": "run-landing-tie-bottom",
@@ -1486,6 +2704,1010 @@
         ]
       },
       "expected": []
+    },
+    {
+      "id": "send-mode-hint-3000",
+      "domain": "send-mode-hint",
+      "sides": [
+        "android"
+      ],
+      "input": {
+        "steer": true
+      },
+      "expected": {
+        "text": "已切到「插队」：这句话马上加进这一轮",
+        "hintMs": 3000
+      }
+    },
+    {
+      "id": "server-status-ok",
+      "domain": "server-status",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "serverOk": true,
+        "checking": false,
+        "error": null,
+        "token": "abcdefghijkl",
+        "baseUrl": "http://h:1"
+      },
+      "expected": {
+        "status": "green",
+        "token": "abcd…ijkl",
+        "baseUrl": "http://h:1",
+        "error": ""
+      }
+    },
+    {
+      "id": "server-status-checking",
+      "domain": "server-status",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "serverOk": false,
+        "checking": true,
+        "error": null,
+        "token": "",
+        "baseUrl": ""
+      },
+      "expected": {
+        "status": "yellow-checking",
+        "token": "",
+        "baseUrl": "",
+        "error": ""
+      }
+    },
+    {
+      "id": "server-status-error",
+      "domain": "server-status",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "serverOk": false,
+        "checking": false,
+        "error": "boom",
+        "token": "short",
+        "baseUrl": "http://h:1"
+      },
+      "expected": {
+        "status": "red",
+        "token": "…",
+        "baseUrl": "http://h:1",
+        "error": "boom"
+      }
+    },
+    {
+      "id": "server-status-token-masked",
+      "domain": "server-status",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "serverOk": true,
+        "checking": false,
+        "error": null,
+        "token": "secret-token-value",
+        "baseUrl": "http://x"
+      },
+      "expected": {
+        "status": "green",
+        "token": "secr…alue",
+        "baseUrl": "http://x",
+        "error": ""
+      }
+    },
+    {
+      "id": "session-actions-with-session",
+      "domain": "session-actions",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "hasSession": true
+      },
+      "expected": [
+        "fork",
+        "export",
+        "share",
+        "compact",
+        "entries",
+        "usage"
+      ]
+    },
+    {
+      "id": "session-actions-no-session",
+      "domain": "session-actions",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "hasSession": false
+      },
+      "expected": []
+    },
+    {
+      "id": "session-actions-order",
+      "domain": "session-actions",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "hasSession": true
+      },
+      "expected": [
+        "fork",
+        "export",
+        "share",
+        "compact",
+        "entries",
+        "usage"
+      ]
+    },
+    {
+      "id": "settings-sections-order",
+      "domain": "settings-sections",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "ids",
+        "locale": "zh-CN"
+      },
+      "expected": [
+        "connection",
+        "display",
+        "data",
+        "plugins",
+        "about"
+      ]
+    },
+    {
+      "id": "settings-sections-zh",
+      "domain": "settings-sections",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "titles",
+        "locale": "zh-CN"
+      },
+      "expected": [
+        "连接与配对",
+        "显示",
+        "数据与缓存",
+        "插件",
+        "关于与教程"
+      ]
+    },
+    {
+      "id": "settings-sections-en",
+      "domain": "settings-sections",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "titles",
+        "locale": "en"
+      },
+      "expected": [
+        "Connection & pairing",
+        "Display",
+        "Data & cache",
+        "Plugins",
+        "About & tutorial"
+      ]
+    },
+    {
+      "id": "settings-item-registry",
+      "domain": "settings-sections",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "items"
+      },
+      "expected": [
+        {
+          "id": "sendModeDefault",
+          "web": true,
+          "android": true
+        },
+        {
+          "id": "cacheEnabled",
+          "web": true,
+          "android": true
+        },
+        {
+          "id": "cacheRetentionDays",
+          "web": true,
+          "android": true
+        },
+        {
+          "id": "unreadCleanupDays",
+          "web": true,
+          "android": true
+        },
+        {
+          "id": "hiddenWorkspacesRestore",
+          "web": true,
+          "android": true
+        },
+        {
+          "id": "fontFollowSystem",
+          "web": false,
+          "android": true
+        }
+      ]
+    },
+    {
+      "id": "share-turn-assistant",
+      "domain": "share-turn",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "item": {
+          "role": "assistant",
+          "text": "你好"
+        }
+      },
+      "expected": "**pi**: 你好"
+    },
+    {
+      "id": "share-turn-user",
+      "domain": "share-turn",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "item": {
+          "role": "user",
+          "text": "问题"
+        }
+      },
+      "expected": "**你**: 问题"
+    },
+    {
+      "id": "share-turn-empty",
+      "domain": "share-turn",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "item": {
+          "role": "assistant",
+          "text": "   "
+        }
+      },
+      "expected": ""
+    },
+    {
+      "id": "touch-target-quickkey",
+      "domain": "touch-target",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "surface": "quickkey"
+      },
+      "expected": {
+        "minPx": 40,
+        "minDp": 40
+      }
+    },
+    {
+      "id": "touch-target-turn-actions",
+      "domain": "touch-target",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "surface": "turn-actions"
+      },
+      "expected": {
+        "minPx": 40,
+        "minDp": 40
+      }
+    },
+    {
+      "id": "tts-plain-image-alt",
+      "domain": "tts-plain",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "markdown": "看这张 ![截图](/tmp/a.png) 图"
+      },
+      "expected": "看这张  图"
+    },
+    {
+      "id": "tts-plain-strikethrough",
+      "domain": "tts-plain",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "markdown": "~~旧~~新"
+      },
+      "expected": "旧新"
+    },
+    {
+      "id": "tts-plain-ordered-list",
+      "domain": "tts-plain",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "markdown": "1. 第一\n2. 第二"
+      },
+      "expected": "第一\n第二"
+    },
+    {
+      "id": "tts-plain-table",
+      "domain": "tts-plain",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "markdown": "| a | b |\n|---|---|\n| 1 | 2 |"
+      },
+      "expected": "， a ， b ，\n\n， 1 ， 2 ，"
+    },
+    {
+      "id": "tts-plain-blank-lines",
+      "domain": "tts-plain",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "markdown": "甲\n\n\n\n乙"
+      },
+      "expected": "甲\n\n乙"
+    },
+    {
+      "id": "turn-usage-line-full",
+      "domain": "turn-usage-line",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "model": "claude-sonnet",
+        "usage": {
+          "input": 1000,
+          "cacheRead": 4000,
+          "cacheWrite": 0,
+          "output": 100,
+          "totalTokens": 5000,
+          "cost": {
+            "total": 0.022
+          }
+        },
+        "durationMs": 3700,
+        "contextWindow": 200000
+      },
+      "expected": [
+        {
+          "field": "model",
+          "value": "claude-sonnet"
+        },
+        {
+          "field": "duration",
+          "value": "3.7s"
+        },
+        {
+          "field": "cacheHit",
+          "value": "80.0%"
+        },
+        {
+          "field": "context",
+          "value": "5.0k/200k"
+        },
+        {
+          "field": "speed",
+          "value": "27.0 tok/s"
+        },
+        {
+          "field": "cost",
+          "value": "$0.022"
+        }
+      ]
+    },
+    {
+      "id": "turn-usage-line-missing-fields",
+      "domain": "turn-usage-line",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "usage": {
+          "input": 1000,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "output": 0,
+          "totalTokens": 1000,
+          "cost": {
+            "total": 0
+          }
+        },
+        "durationMs": null,
+        "contextWindow": null
+      },
+      "expected": [
+        {
+          "field": "cacheHit",
+          "value": "0.0%"
+        },
+        {
+          "field": "context",
+          "value": "1.0k"
+        }
+      ]
+    },
+    {
+      "id": "update-due-never-checked",
+      "domain": "update-decision",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "now": 1000,
+        "lastCheckedAt": 0,
+        "intervalMs": 86400000,
+        "off": false
+      },
+      "expected": {
+        "due": true
+      }
+    },
+    {
+      "id": "update-not-due",
+      "domain": "update-decision",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "now": 1000,
+        "lastCheckedAt": 500,
+        "intervalMs": 1000,
+        "off": false
+      },
+      "expected": {
+        "due": false
+      }
+    },
+    {
+      "id": "update-due-boundary",
+      "domain": "update-decision",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "now": 2000,
+        "lastCheckedAt": 1000,
+        "intervalMs": 1000,
+        "off": false
+      },
+      "expected": {
+        "due": true
+      }
+    },
+    {
+      "id": "update-off-never",
+      "domain": "update-decision",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "now": 999999,
+        "lastCheckedAt": 0,
+        "intervalMs": 1,
+        "off": true
+      },
+      "expected": {
+        "due": false
+      }
+    },
+    {
+      "id": "usage-stat-rows-full",
+      "domain": "usage-stats",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "stats": {
+          "contextUsage": {
+            "percent": 16,
+            "tokens": 160000,
+            "contextWindow": 1000000
+          },
+          "model": "claude-sonnet",
+          "tokens": {
+            "input": 1000,
+            "cacheRead": 4000,
+            "output": 2000,
+            "total": 7000
+          },
+          "totalMessages": 8,
+          "cost": 1.235,
+          "tokensPerSecond": 100.24,
+          "cacheHitRate": 0.8
+        }
+      },
+      "expected": [
+        {
+          "field": "contextPercent",
+          "value": "16%"
+        },
+        {
+          "field": "contextTokens",
+          "value": "160.0k"
+        },
+        {
+          "field": "contextWindow",
+          "value": "1M"
+        },
+        {
+          "field": "model",
+          "value": "claude-sonnet"
+        },
+        {
+          "field": "tokensInput",
+          "value": "1.0k"
+        },
+        {
+          "field": "tokensCacheRead",
+          "value": "4.0k"
+        },
+        {
+          "field": "tokensOutput",
+          "value": "2.0k"
+        },
+        {
+          "field": "tokensTotal",
+          "value": "7.0k"
+        },
+        {
+          "field": "messages",
+          "value": "8"
+        },
+        {
+          "field": "cost",
+          "value": "$1.235"
+        },
+        {
+          "field": "speed",
+          "value": "100.2 tok/s"
+        },
+        {
+          "field": "cacheHit",
+          "value": "80.0%"
+        }
+      ]
+    },
+    {
+      "id": "usage-stat-rows-no-model",
+      "domain": "usage-stats",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "stats": {
+          "contextUsage": {
+            "percent": 0,
+            "tokens": 0,
+            "contextWindow": 200000
+          },
+          "cost": 0.5
+        }
+      },
+      "expected": [
+        {
+          "field": "contextPercent",
+          "value": "0%"
+        },
+        {
+          "field": "contextTokens",
+          "value": "0"
+        },
+        {
+          "field": "contextWindow",
+          "value": "200k"
+        },
+        {
+          "field": "cost",
+          "value": "$0.500"
+        }
+      ]
+    },
+    {
+      "id": "usage-action-target",
+      "domain": "usage-stats",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "action-target"
+      },
+      "expected": {
+        "open": "usage-dialog",
+        "focus": "current-turn"
+      }
+    },
+    {
+      "id": "user-bubble-collapsed-true",
+      "domain": "user-bubble",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "key": "u1",
+        "collapsed": [
+          "u1"
+        ],
+        "multiselect": false,
+        "longText": true
+      },
+      "expected": true
+    },
+    {
+      "id": "user-bubble-collapsed-multiselect-disabled",
+      "domain": "user-bubble",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "key": "u1",
+        "collapsed": [
+          "u1"
+        ],
+        "multiselect": true,
+        "longText": true
+      },
+      "expected": false
+    },
+    {
+      "id": "workspace-menu-full",
+      "domain": "workspace-menu",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "path": "/s",
+        "count": 2,
+        "pinned": false,
+        "inactive": false,
+        "custom": false,
+        "grouped": false
+      },
+      "expected": [
+        {
+          "id": "export",
+          "slot": "menu"
+        },
+        {
+          "id": "share",
+          "slot": "menu"
+        },
+        {
+          "id": "copy-path",
+          "slot": "menu"
+        },
+        {
+          "id": "move",
+          "slot": "menu"
+        },
+        {
+          "id": "pin",
+          "slot": "menu"
+        },
+        {
+          "id": "mark-inactive",
+          "slot": "menu"
+        },
+        {
+          "id": "hide",
+          "slot": "menu"
+        },
+        {
+          "id": "delete",
+          "slot": "menu"
+        },
+        {
+          "id": "fold",
+          "slot": "header"
+        }
+      ]
+    },
+    {
+      "id": "workspace-menu-pinned",
+      "domain": "workspace-menu",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "path": "/s",
+        "count": 2,
+        "pinned": true,
+        "inactive": true,
+        "custom": true,
+        "grouped": true
+      },
+      "expected": [
+        {
+          "id": "export",
+          "slot": "menu"
+        },
+        {
+          "id": "share",
+          "slot": "menu"
+        },
+        {
+          "id": "copy-path",
+          "slot": "menu"
+        },
+        {
+          "id": "move",
+          "slot": "menu"
+        },
+        {
+          "id": "unpin",
+          "slot": "menu"
+        },
+        {
+          "id": "unmark-inactive",
+          "slot": "menu"
+        },
+        {
+          "id": "remove",
+          "slot": "menu"
+        },
+        {
+          "id": "delete",
+          "slot": "menu"
+        },
+        {
+          "id": "fold",
+          "slot": "header"
+        }
+      ]
+    },
+    {
+      "id": "workspace-menu-grouped",
+      "domain": "workspace-menu",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "path": "",
+        "count": 0,
+        "pinned": false,
+        "inactive": false,
+        "custom": false,
+        "grouped": true
+      },
+      "expected": [
+        {
+          "id": "fold",
+          "slot": "header"
+        }
+      ]
+    },
+    {
+      "id": "workspace-menu-order",
+      "domain": "workspace-menu",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "path": "/s",
+        "count": 1,
+        "pinned": false,
+        "inactive": false,
+        "custom": false,
+        "grouped": false
+      },
+      "expected": [
+        {
+          "id": "export",
+          "slot": "menu"
+        },
+        {
+          "id": "share",
+          "slot": "menu"
+        },
+        {
+          "id": "copy-path",
+          "slot": "menu"
+        },
+        {
+          "id": "move",
+          "slot": "menu"
+        },
+        {
+          "id": "pin",
+          "slot": "menu"
+        },
+        {
+          "id": "mark-inactive",
+          "slot": "menu"
+        },
+        {
+          "id": "hide",
+          "slot": "menu"
+        },
+        {
+          "id": "delete",
+          "slot": "menu"
+        },
+        {
+          "id": "fold",
+          "slot": "header"
+        }
+      ]
+    },
+    {
+      "id": "workspace-merge-server-only",
+      "domain": "workspace-merge",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "server": [
+          {
+            "path": "/s",
+            "sessions": 2
+          }
+        ],
+        "local": [],
+        "activeCwd": "/s"
+      },
+      "expected": {
+        "rows": [
+          {
+            "path": "/s",
+            "name": "s",
+            "sessions": 2
+          }
+        ],
+        "activeCwd": "/s"
+      }
+    },
+    {
+      "id": "workspace-merge-local-added",
+      "domain": "workspace-merge",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "server": [
+          {
+            "path": "/s",
+            "sessions": 2
+          }
+        ],
+        "local": [
+          {
+            "path": "/l"
+          }
+        ],
+        "activeCwd": "/l"
+      },
+      "expected": {
+        "rows": [
+          {
+            "path": "/s",
+            "name": "s",
+            "sessions": 2
+          },
+          {
+            "path": "/l",
+            "name": "l",
+            "sessions": 0
+          }
+        ],
+        "activeCwd": "/l"
+      }
+    },
+    {
+      "id": "workspace-merge-dedupe-path",
+      "domain": "workspace-merge",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "server": [
+          {
+            "path": "/s",
+            "sessions": 2
+          }
+        ],
+        "local": [
+          {
+            "path": "/s"
+          }
+        ],
+        "activeCwd": ""
+      },
+      "expected": {
+        "rows": [
+          {
+            "path": "/s",
+            "name": "s",
+            "sessions": 2
+          }
+        ],
+        "activeCwd": "/s"
+      }
+    },
+    {
+      "id": "workspace-merge-active-cwd",
+      "domain": "workspace-merge",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "server": [
+          {
+            "path": "/a",
+            "sessions": 1
+          }
+        ],
+        "local": [],
+        "activeCwd": ""
+      },
+      "expected": {
+        "rows": [
+          {
+            "path": "/a",
+            "name": "a",
+            "sessions": 1
+          }
+        ],
+        "activeCwd": "/a"
+      }
     },
     {
       "id": "workspace-sort-recent-desc",

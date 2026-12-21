@@ -94,4 +94,53 @@ class AttachmentLimitTest {
         assertTrue(plan.accepted.isEmpty())
         assertEquals("最多一次发送 4 张图片", plan.error)
     }
+
+    /* ---------- dual-client-align-r2 B-31：attachmentQuota（与 web 同名同参同键，夹具 attach-quota-*） ---------- */
+
+    @Test
+    fun `attach-quota-4-images：已收 4 张图再收图拒 imageLimit`() {
+        assertEquals("attach.reject.imageLimit", attachmentQuota(imageCount = 4, totalCount = 4, isImage = true, size = 1000))
+    }
+
+    @Test
+    fun `attach-quota-5-total：总件数达 5 拒 totalLimit`() {
+        assertEquals("attach.reject.totalLimit", attachmentQuota(imageCount = 0, totalCount = 5, isImage = false, size = 1000))
+    }
+
+    @Test
+    fun `attach-quota-32mb-boundary：恰好 32MB 放行（只拒大于）`() {
+        assertNull(attachmentQuota(imageCount = 0, totalCount = 0, isImage = false, size = 32L * 1024 * 1024))
+        assertEquals(
+            "attach.reject.fileTooLarge",
+            attachmentQuota(imageCount = 0, totalCount = 0, isImage = false, size = 32L * 1024 * 1024 + 1),
+        )
+    }
+
+    @Test
+    fun `attach-quota-ok-boundary：剩余配额内且未超大小放行`() {
+        assertNull(attachmentQuota(imageCount = 3, totalCount = 4, isImage = true, size = 32L * 1024 * 1024))
+    }
+
+    @Test
+    fun `坏样本 bad-attach-quota-5-total-allows：第 5 件不拒或 32MB 拒必须红`() {
+        // 阴控：达上限必须返回键（不得 null）；32MB 边界必须放行
+        assertTrue(attachmentQuota(0, 5, false, 1000) != null)
+        assertNull(attachmentQuota(0, 0, false, 32L * 1024 * 1024))
+    }
+
+    @Test
+    fun `attachmentReject 与 attachmentQuota 同判据（单一来源）`() {
+        // 同一组输入：键非 null 时文案也非 null，键为 null 时文案也 null
+        val cases = listOf(
+            Triple(4, 4, true),
+            Triple(0, 5, false),
+            Triple(3, 4, true),
+            Triple(0, 0, false),
+        )
+        cases.forEach { (images, total, isImage) ->
+            val key = attachmentQuota(images, total, isImage, 1000)
+            val text = attachmentReject(images, total, isImage, 1000, "a.pdf")
+            assertEquals("images=$images total=$total isImage=$isImage", key == null, text == null)
+        }
+    }
 }

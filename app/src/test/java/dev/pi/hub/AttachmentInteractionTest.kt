@@ -210,7 +210,7 @@ class AttachmentInteractionTest {
     @Test
     fun `源码锚点：输入区卡片可点可移除，已发送与编辑框共用同一去向判据`() {
         val ui = repoFile("app/src/main/java/dev/pi/hub/Ui.kt").readText()
-        val inputBar = ui.substring(ui.indexOf("private fun InputBar("), ui.indexOf("internal fun generatingLabel("))
+        val inputBar = ui.substring(ui.indexOf("private fun InputBar("), ui.indexOf("internal const val INPUT_ACTION_STOP"))
         assertTrue(inputBar.contains("AttachmentCard("))
         assertTrue(inputBar.contains("onClick = { openPendingAttachment(att) }"))
         assertTrue(inputBar.contains("onRemove = { onRemoveAttachment(att.id) }"))

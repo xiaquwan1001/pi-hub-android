@@ -103,4 +103,60 @@ class FileLinksTest {
         assertTrue(findFileRefs("", null).isEmpty())
         assertTrue(findFileRefs("   \n ", null).isEmpty())
     }
+
+    /* ---------- dual-client-align-r2 B-29：跨端夹具 file-refs-* 逐条对齐（android 侧口径已存，仅钉住） ---------- */
+
+    private fun refsOf(text: String) = findFileRefs(text, null).map { Triple(it.raw, it.path, it.name) }
+
+    @Test
+    fun `file-refs-abs-path：绝对路径与中文句子里的多个引用`() {
+        assertEquals(
+            listOf(
+                Triple("/tmp/dir/a.png", "/tmp/dir/a.png", "a.png"),
+                Triple("/tmp/x/b.md", "/tmp/x/b.md", "b.md"),
+            ),
+            refsOf("见 /tmp/dir/a.png 和 /tmp/x/b.md。"),
+        )
+    }
+
+    @Test
+    fun `file-refs-tilde-not：~ 开头不识别`() {
+        assertTrue(refsOf("~/a.png").isEmpty())
+    }
+
+    @Test
+    fun `file-refs-url-not：URL 不识别（坏样本 bad-file-refs-accepts-http）`() {
+        assertTrue(refsOf("http://host/a.png").isEmpty())
+        assertTrue(refsOf("https://host/a.png").isEmpty())
+    }
+
+    @Test
+    fun `file-refs-strip-trailing-punct：去尾标点（半角逗号与句号）`() {
+        assertEquals(
+            listOf(
+                Triple("/tmp/a.png", "/tmp/a.png", "a.png"),
+                Triple("/tmp/b.md", "/tmp/b.md", "b.md"),
+            ),
+            refsOf("看 /tmp/a.png, 然后 /tmp/b.md."),
+        )
+    }
+
+    @Test
+    fun `file-refs-dedupe-order：去重且保持出现顺序`() {
+        assertEquals(
+            listOf(
+                Triple("/b/a.png", "/b/a.png", "a.png"),
+                Triple("/a/c.png", "/a/c.png", "c.png"),
+            ),
+            refsOf("/b/a.png /a/c.png /b/a.png"),
+        )
+    }
+
+    @Test
+    fun `file-refs-ext-whitelist：扩展名白名单（exe 不认、json 认）`() {
+        assertEquals(
+            listOf(Triple("/tmp/ok.json", "/tmp/ok.json", "ok.json")),
+            refsOf("/tmp/run.exe /tmp/ok.json"),
+        )
+    }
 }

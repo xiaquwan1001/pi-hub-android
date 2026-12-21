@@ -1202,3 +1202,69 @@ tappable/caption` 全 0），`bottomNavInset()` 只会走「48dp 兜底」那一
 - **观测未改**：`全选` 选中 1665（跨组全部已加载会话），与 `Selection.kt` 注释「全选范围 = 当前组」字面不一致——非本轮判据，仅登记。
 - **副作用登记**：`uninstall dev.pi.hub`（装前 0.51.0 debug 包签名不匹配所致）清掉了旧 App 数据；本轮重新配对为 `d3a38b5d`。期间只读打开了 3 个既有会话（`ee2ad60d`、`9474a9db`、`4ac5762d`）；`9474a9db` 的 `liveness` 在 22:00 后由 `active` 变为 `inactive`（可能为 auto-status 自动回收，未追因，未改任何状态）。
 - **未动**：未改生产 hub 配置、未动 systemd（`systemctl --user is-active pi-hub` 全程 `active`，pid 2403915 未受信号）、`adb reverse` 仍保留 `tcp:6768 tcp:6768`（如需清理：`adb -s MDX5T20730009849 reverse --remove-all`）。设备上现装 **v0.54.0 签名包（versionCode 83）**，已配对生产 hub 6768。
+
+---
+
+## dual-client-align-r2 an2 真机取证（2026-12-20 17:08–17:20，ELS-AN00 / MDX5T20730009849）
+
+- 设备：P40 Pro `MDX5T20730009849`（`wm size` 1200×2640、`wm density` 530 ⇒ 1dp=3.3125px、40dp=132.5px；所有 adb 带 `-s`；每步用 `dev-lease run pi-hub-android:an2` 拿按次租约）。无锁屏密码：`KEYCODE_WAKEUP` + 上滑解锁。
+- 装包：工作区本地 `./gradlew :app:assembleDebug --offline` 产出的 debug 包（18,855,367 B，17:00:59；`dumpsys package dev.pi.hub`：`versionName=0.57.4` / `versionCode=91`，`flags=[ DEBUGGABLE …]`，`lastUpdateTime=2026-12-20 17:01:48`）。装前设备已是同 versionCode 91 的 debug 包，APK 构建时间晚于 an2 源文件最后修改（Ui.kt/Markdown.kt 16:59:50），无需 `install -r` 重装（真机 UI 读数与源码文本一致）。
+- 取证方式：`uiautomator dump` XML（`/tmp/pi-hub-ui-r3/an2-*.xml`）+ `screencap` PNG（`/tmp/pi-hub-ui-r3/an2-*.png`）；关键 XML/PNG 已存档到 `.pi/plans/dual-client-align-r2/evidence/an2-device/`。
+- 设备争用登记：取证期间另一 lane 同时在使用设备（Median 浏览器 / 相机曾短暂顶到前台；屏幕也会自动息屏锁定）。对策：每步先查 `dumpsys window` `mCurrentFocus` 再 `KEYCODE_WAKEUP` + 上滑 + `am start dev.pi.hub/.MainActivity`，全部操作在 `dev-lease run` 内完成；未改任何系统设置。
+
+### 逐项读数
+
+| # | 意图 / 改动 | 真机读数（bounds 为屏幕像素） | 结论 |
+|---|---|---|---|
+| 1 | **B-14** 抽屉活跃计数入口（U8=A） | 抽屉工具栏 `text="2/30"`、`content-desc="活跃会话 2/30"`，bounds `[190,996][349,1135]`（高 139px = 41.96dp ≥40dp，可点）；截图 `an2-00-launch.png`、XML `an2-00-launch.xml` | **PASS** |
+| 2 | **B-19** 工作区菜单项表（U10=A） | 点组头 ⋮ 弹 `ActionSheet`，顺序：查看全部会话（17）→ 导出并分享此工作区 → 分享 → 复制工作区路径 → 移动到分组 → 固定工作区 → 标记为不活跃 → 隐藏此工作区 → 删除工作区（含 web 对齐新增的「分享」项）；组头折叠箭头 `content-desc="收起该工作区会话"` 仍留在组头 `[737,1226][786,1286]`（未进菜单，slot=header）。截图 `an2-01-ws-menu.png`、XML `an2-01-ws-menu.xml` | **PASS** |
+| 3 | **B-18 / R-1** 抽屉搜索收起保词 + 清空键可见性 | 展开搜索输入 `plan` → `an2-03-search-typed.xml` 显示输入框 `text="plan"` + 出现 `content-desc="清空搜索" [869,894][949,974]`；点「搜索」收起再展开 → `an2-04-search-reopen.xml` 输入框仍为 `text="plan"`、清空键仍在（收起不再清 `searchQuery`）；空查询时（`an2-00-launch.xml`）无清空键。截图 `an2-03-search-typed.png` / `an2-04-search-reopen.png` | **PASS** |
+| 4 | **B-24** 每轮用量行补字段（U11=A） | 助手回复下方一行：`模型 ustc-dsf · 耗时 1.0s · 缓存命中 99.9% · 本轮上下文 304.4k/1M · 速率 54.4 tok/s · 费用 $0.031`，bounds `[53,1941][1140,2101]`（含模型名/耗时/费用/速率，窗口格式 `1M` 与 web 同口径）。XML `an2-06-session.xml`、截图 `an2-06-session.png` | **PASS** |
+| 5 | **B-34** QuickKey 触控下限 ≥40dp（U7=A） | 回答末尾快捷行 6 键（`复制`/`转发`/`朗读`/`用量统计`/`分叉会话`/`回滚编辑`）每格 bounds 例：`复制 [40,2095][180,2254]`（140×159px = 42.26×48.0dp，另一轮 `an2-44-session-up0.xml` 为 `[40,2009][180,2168]` 同尺寸），宽高均 ≥40dp（40dp=132.5px）；相邻键间距恰为步长 140px 无重叠。XML `an2-06-session.xml` | **PASS** |
+| 6 | **B-10** 会话内动作菜单补 `usage` | 顶栏「会话操作」`[750,188][830,268]` → 弹 6 项：复制为新分支 → 导出会话（HTML）→ 分享 → 压缩上下文 → 压缩前历史 → 用量统计。XML `an2-07-session-menu.xml`、截图 `an2-07-session-menu.png` | **PASS** |
+| 7 | **B-27 / U13=A** 长按菜单补「回滚编辑」 | 长按助手气泡 → 菜单 8 项：复制全文 → 选择文本（端适配）→ 朗读 → 回滚编辑 → 分叉会话 → 用量统计 → 分享此轮 → 选择此轮。XML `an2-08-msg-menu.xml`、截图 `an2-08-msg-menu.png` | **PASS** |
+| 8 | **B-15** 设置分类表 | 设置首页五类顺序：连接与配对 → 显示 → 数据与缓存 → 插件 → 关于与教程（与 `SettingsRegistry.kt#settingsSections` 同序），底部 `Pi Hub v0.57.4 (code 91)`。XML `an2-23-settings.xml`、截图 `an2-23-settings.png` | **PASS** |
+| 9 | **B-16** 插件总览三段 | 点「插件」→ ① `主机已安装（只读）`（`目录 /…/.pi/agent` + 12 个 settings 包）→ 滚动到 ② `本机 hub 已加载`（`hub-tree.js 已加载`、`启动参数：--mode, rpc`、`来源：default`）→ ③ `客户端接入点`（`斜杠命令` / `只读`）。XML `an2-24-plugins-top.xml` / `an2-35-plugins-s2.xml`、截图同名 png | **PASS** |
+| 10 | **B-22** 连接状态详情弹层 | 抽屉 `服务器状态` 弹层字段：地址 `http://127.0.0.1:6768`、Token `无`、最近错误 `无`、当前颜色 `绿色：已连接，且不在检查中`（空 token 由渲染层映射 `ui.none`，不泄明文）。XML `an2-42-server-status.xml`、截图 `an2-42-server-status.png` | **PASS** |
+
+### 未取证 / 观测（如实记录）
+
+- **B-23 首运引导 — SKIP（条件不满足）**：设备已配对生产 hub，`/v1/reach.firstRun=false`，`firstRunGuide` 不弹；未伪造。
+- **B-30 代码块复制键 — 真机点击 SKIP**：`MarkdownText` 只在 assistant 消息渲染（`Ui.kt:3346`）；本轮可达会话的 assistant 文本未含围栏代码块（API 只读扫描最新 40 会话，` ``` ` 只出现在 `toolResult` 自定义消息里，不进 `MarkdownText`）。复制键的真实接线由静态门 `check-ui.sh #128`（rc=0）+ `CodeBlockCopyTest`（5 条）+ 阴控（`block.lang+block.code` 变异必红）覆盖，未在真机点到复制键。
+- **B-11 扩展面板 — 观测（非 an2 改动面）**：点输入栏 `＋`（`content-desc="扩展面板" [889,2468][1048,2499]`）多次未弹出面板（截图 `an2-09e-panel.png`）；该 Popup 是既有 composer-panel 实现，本轮 an2 未改这段代码，登记为观测供后续复核，不判 FAIL。
+- 未单独真机取证的项：B-20 长按 400ms（`rowMenuTrigger` 纯函数 + 单测）、B-21 更新决策、B-26 单轮分享、B-33 用量弹层（android 侧仅核对未改）；仅静态/单测覆盖。
+- **副作用**：只读打开会话 `规划下一轮并派发`（`75845312…`）等；一次误触把顶栏「自动朗读」由关切到开，已在同一脚本内切回 `自动朗读：关` 并 dump 复核；未发消息、未新建/删除会话、未改生产 hub 配置、未动 systemd、未改设备系统设置；`adb reverse tcp:6768 tcp:6768` 仍保留。
+
+---
+
+## user-todo-20261220-r2 N4（X23）真机取证（2026-12-20 18:28–18:30，ELS-AN00 / MDX5T20730009849）
+
+- 设备在位（`MDX5T20730009849`）；工作区本地 `:app:assembleDebug --offline` 产出 debug 包（`versionName=0.57.4` / `versionCode=91`，`install -r` 覆盖安装成功，无卸载/清数据），`am force-stop` + `am start -n dev.pi.hub/.MainActivity` 后进入抽屉。
+- 取证：`uiautomator dump` + `screencap`；截图存 `.pi/plans/user-todo-20261220-r2/evidence/n4-android-*.png`（`r3-n4-create-dialog.png` / `r3-n4-create-dialog-picked.png`）。
+
+| # | 检查点 | 真机读数 | 结论 |
+|---|---|---|---|
+| 1 | `GroupManageDialog(createOnly)` 内嵌多选目录浏览器 | 抽屉 `新建分组` → 弹层依次显示：`分组名称`、`选择分组工作区目录`、`勾选要加入分组的目录，可切换目录继续选`、当前路径 `~`、`上一级` / `主目录` / `添加当前目录`、`选择目录（可多选）`、提交键 `添加所选目录（0）`、`关闭`；截图 `n4-android-r3-n4-create-dialog.png` | **PASS** |
+| 2 | 服务端不可达时降级不崩 | 弹层内列表区显示冻结键 `drawer.groupPickLoadFailed`：`目录读取失败：主机目录联想超时/断网`，弹层仍可操作（不卡死）；截图同上 | **PASS** |
+| 3 | 「添加当前目录」+ 已选区 + 移除无障碍 | 点 `添加当前目录` 后出现 `已选 1 个目录`、已选行 `~`、移除键 `content-desc="移除 /home/xuqianhui"`、提交键变 `添加所选目录（1）`；按钮/勾选行均 ≥40dp 下限（`heightIn(min = 40.dp)`，静态门 #130 覆盖）；截图 `n4-android-r3-n4-create-dialog-picked.png` | **PASS** |
+| 4 | Back 关闭弹层不穿透 | 按 `KEYCODE_BACK` 后弹层关闭、抽屉仍在（无跳过弹层直达后退） | **PASS** |
+
+- 未做/观测：本机 hub 未启动（`127.0.0.1:6768` 拒绝连接），未能真机实测目录列表勾选与提交校验成功路径（列表读取失败的降级路径已实测）；提交校验（`checkWorkspace`）/剥旧组/写 `prefs.workspaces`/切新组 tab 由 `WorkspaceGroupsTest` + `WorkspaceGroupPickerTest`（26 条）+ `check-ui.sh #130` + 11 条阴控覆盖。
+- 副作用：未新建分组/未发消息/未改生产 hub 配置/未动 systemd/未改设备系统设置。
+
+---
+
+## user-todo-20261220-r2 N5（X24）真机取证（2026-12-20 19:01–19:07，ELS-AN00 / MDX5T20730009849）
+
+- 设备在位（`MDX5T20730009849`）；`dev-lease run pi-hub-android:n5-android` 按次取租约；本地 `:app:assembleDebug --offline` 产出新 debug 包（`0.57.4/91`，`install -r` 覆盖安装，无卸载/清数据）；`adb reverse tcp:6768 tcp:6768` 已建立（生产 hub `systemctl --user is-active pi-hub` = active）。
+- 取证：`uiautomator dump` XML + `screencap` PNG，存档 `.pi/plans/user-todo-20261220-r2/evidence/n5-android-r3-0{1..4}-*.{png,xml}`；仅打开既有会话（`规划下一轮并派发` / `继续`），未发送/提交任何编辑。
+
+| # | 检查点 | 真机读数 | 结论 |
+|---|---|---|---|
+| 1 | 回答末尾快捷行共享 5 键同序 + `forward` 端适配排后（N5 / X24） | 会话 `规划下一轮并派发` 尾行 6 键 content-desc 依次：`复制` → `朗读` → `用量统计` → `分叉会话` → `回滚编辑` → `转发`；每格 bounds 宽 140px（42.3dp）× 高 159px（48.0dp）≥40dp；XML `n5-android-r3-01-turn-actions.xml`、截图 `n5-android-r3-01-turn-actions.png` | **PASS** |
+| 2 | 回滚编辑弹窗文案改同会话（旧分支保留，不新建会话） | 点尾行 `回滚编辑` → 弹窗标题 `回滚并编辑这一轮`，正文冻结文案 `改成你编辑后的版本，在同一会话内回滚到这条消息之前重新回答（旧分支保留，不新建会话）。`；XML `n5-android-r3-02-rollback-dialog.xml`、截图 `n5-android-r3-02-rollback-dialog.png` | **PASS** |
+| 3 | 用户气泡长按菜单含复制 + 原地编辑（非 fork） | 会话 `继续` 长按用户气泡 `继续` → ActionSheet 项序：`复制全文` → `选择文本`（端适配）→ `回滚编辑` → `分叉会话` → `分享此轮` → `编辑并发送` → `选择此轮`；XML `n5-android-r3-03-user-menu.xml`、截图 `n5-android-r3-03-user-menu.png` | **PASS** |
+| 4 | 「编辑并发送」打开原地编辑框（MessageEditBox）+ 取消/发送 | 点菜单 `编辑并发送` → 用户气泡原地进入编辑框（`取消` / `发送` 按钮可见，编辑框预填原文；顶行 `ui.editAndSendNewBranch` 文案因气泡位于列表顶部被顶栏裁切，截图未入镜；文案值由 `ReplyActionsSpecTest` + `check-ui.sh #131` 钉住）；XML `n5-android-r3-04-editbox.xml`、截图 `n5-android-r3-04-editbox.png` | **PASS**（文案真机未入镜，见注） |
+
+- 未做/观测：未真机点 `回滚编辑` / `编辑并发送` 的提交（不向生产会话写入，语义 `/tree` 由 `EditResendPlanTest` + `ViewModel.editAndResend` 源码锚点 + `check-ui.sh #131` 覆盖）；`MessageEditBox` 顶行新文案在真机被顶栏裁切未入镜（见 #4 注）；未新建/删除会话、未发消息、未改生产 hub 配置、未动 systemd、未改设备系统设置。
+- 副作用：打开 2 个既有会话（只读浏览）；执行 `adb reverse tcp:6768 tcp:6768`（已保留）。

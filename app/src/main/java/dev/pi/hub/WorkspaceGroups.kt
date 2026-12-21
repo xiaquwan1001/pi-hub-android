@@ -138,12 +138,63 @@ private fun nextGroupId(groups: List<WorkspaceGroupEntry>): String {
     return "g$n"
 }
 
-/** 新建分组（空名忽略；追加到末尾）。 */
-internal fun createWorkspaceGroup(groups: List<WorkspaceGroupEntry>, name: String?): List<WorkspaceGroupEntry> {
+/** 新建分组（空名忽略；追加到末尾）。无 paths 的旧签名保留，委托 [createWorkspaceGroupWithPaths]。 */
+internal fun createWorkspaceGroup(groups: List<WorkspaceGroupEntry>, name: String?): List<WorkspaceGroupEntry> =
+    createWorkspaceGroupWithPaths(groups, name, emptyList())
+
+/** 所选目录归一化 + 去重（保选择顺序），空/坏值丢弃（web `normalizeWorkspacePath` 同口径）。 */
+internal fun cleanGroupPaths(rawPaths: List<String?>?): List<String> {
+    if (rawPaths == null) return emptyList()
+    val out = ArrayList<String>()
+    for (raw in rawPaths) {
+        val path = normalizeCwd(raw)
+        if (path.isEmpty() || out.contains(path)) continue
+        out.add(path)
+    }
+    return out
+}
+
+/**
+ * N4（user-todo-20261220-r2 X23）：新建分组并直接带所选目录作为分组工作区。
+ * 空名忽略（返回归一的原表）；路径归一 + 去重保选择顺序 + 从旧组剥除（「一个工作区至多属一组」不变量）。
+ */
+internal fun createWorkspaceGroupWithPaths(
+    groups: List<WorkspaceGroupEntry>,
+    name: String?,
+    rawPaths: List<String?>?,
+): List<WorkspaceGroupEntry> {
     val base = normalizeWorkspaceGroups(groups)
     val clean = cleanGroupName(name)
     if (clean.isEmpty()) return base
-    return base + WorkspaceGroupEntry(nextGroupId(base), clean, emptyList())
+    val picked = cleanGroupPaths(rawPaths)
+    val pickedSet = picked.toSet()
+    val stripped = base.map { group ->
+        WorkspaceGroupEntry(group.id, group.name, group.paths.filterNot { it in pickedSet })
+    }
+    return stripped + WorkspaceGroupEntry(nextGroupId(stripped), clean, picked)
+}
+
+/** 新建后新增的那一个分组 id（`before` → `after`）；没有新增 → `""`（供 UI 切到新组 tab，D-N4-1）。 */
+internal fun newGroupIdSince(
+    before: List<WorkspaceGroupEntry>,
+    after: List<WorkspaceGroupEntry>,
+): String {
+    val old = normalizeWorkspaceGroups(before).map { it.id }.toSet()
+    return normalizeWorkspaceGroups(after).firstOrNull { it.id !in old }?.id.orEmpty()
+}
+
+/** 登记本地工作区：原列表（归一去重）保序 + 追加 [rawPaths]（归一去重），坏值丢弃。 */
+internal fun localWorkspacesWithAdded(local: List<String?>?, rawPaths: List<String?>?): List<String> {
+    val out = ArrayList<String>()
+    for (list in listOf(local, rawPaths)) {
+        if (list == null) continue
+        for (raw in list) {
+            val path = normalizeCwd(raw)
+            if (path.isEmpty() || out.contains(path)) continue
+            out.add(path)
+        }
+    }
+    return out
 }
 
 /** 重命名分组（空名 / 不存在不改表）。 */

@@ -226,6 +226,10 @@
 #   = 139 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 127
 #   （阴性控制实测见 .pi/plans/user-todo-20261220/evidence/c-*：a) restoredQueuedAttachments 去掉 `if (att.isImage) continue` ⇒ #127 + AttachmentInteractionTest N3 必红；
 #   b) withSentAttachments 空附件保留旧键 ⇒ UserEchoMergeTest N3 必红；c) 撤回路径去掉 forgetSentAttachments ⇒ #127 源码锚点必红）。
+# rewind-any-point-r1（N6）的 #132（android 任意点位回退：RewindPoints.kt 纯函数 + ViewModel rewindToEntry/picker 状态
+#   + RewindPickerDialog/RewindConfirmDialog + 会话菜单 openRewindPicker/长按 rewindHere + PLAN §3 35 键双表 +
+#   RewindPointsTest 正控+阴控）= 144 条 PASS 行，最大编号 132（#17 谓词不变：会话内新入口由
+#   rewindPickerSheetAction 追加在 ActionSheet 调用处，不写进 SessionContentSheet 切片块以免动跨端夹具）。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -484,14 +488,15 @@ n_track=$(grep -cF 'trackPressPoint(' "$UI")          # 1 处定义 + 4 处触�
 n_sheet=$(grep -cF 'ActionSheet(' "$UI")              # 1 处定义 + 4 处调用
 n_sess=$(grep -cF 'onSessionMenu: (SessionItem, IntOffset) -> Unit' "$UI")
 n_ws=$(grep -cF 'onWorkspaceMenu: (Workspace, Int, IntOffset) -> Unit' "$UI")
-n_msg=$(grep -cF 'messageMenuActions(' "$UI")         # 1 处定义 + 2 处调用（用户/助手气泡）
+n_msg=$(grep -cF 'messageMenuActions(' "$UI")         # B-27：L1 定义在 MessageMenu.kt + 2 处调用（用户/助手气泡）
+n_msg_sheet=$(grep -cF 'messageSheetActions(' "$UI")   # 1 处定义 + 2 处调用
 n_tail=$(grep -cF 'onOpenMenu(press.tail())' "$UI")
-n_long=$(grep -cF 'onLongClick = { onLongClick(press.lastPress) }' "$UI")
+n_long=$(grep -cF 'rowMenuTrigger(android.os.SystemClock.uptimeMillis() - press.downAt)' "$UI")  # B-20：WorkspaceHeader + SessionRow 长按阈值判据
 if [ "$n_track" -ge 5 ] && [ "$n_sheet" -ge 5 ] && [ "$n_sess" -eq 2 ] && [ "$n_ws" -ge 1 ] \
-   && [ "$n_msg" -ge 3 ] && [ "$n_tail" -ge 1 ] && [ "$n_long" -ge 1 ]; then
-  pass "14 四处触点齐全（trackPressPoint=$n_track ActionSheet=$n_sheet 会话回调=$n_sess 工作区回调=$n_ws 消息菜单=$n_msg ⋮=$n_tail 会话长按=$n_long）"
+   && [ "$n_msg" -ge 2 ] && [ "$n_msg_sheet" -ge 3 ] && [ "$n_tail" -ge 1 ] && [ "$n_long" -ge 1 ]; then
+  pass "14 四处触点齐全（trackPressPoint=$n_track ActionSheet=$n_sheet 会话回调=$n_sess 工作区回调=$n_ws 消息菜单=$n_msg sheet=$n_msg_sheet ⋮=$n_tail 会话长按(rowMenuTrigger)=$n_long）"
 else
-  fail "14 上下文菜单调用点不全（trackPressPoint=$n_track<5 ActionSheet=$n_sheet<5 会话回调=$n_sess≠2 工作区回调=$n_ws 消息菜单=$n_msg<3 ⋮=$n_tail 会话长按=$n_long）"
+  fail "14 上下文菜单调用点不全（trackPressPoint=$n_track<5 ActionSheet=$n_sheet<5 会话回调=$n_sess≠2 工作区回调=$n_ws 消息菜单=$n_msg<2 sheet=$n_msg_sheet<3 ⋮=$n_tail 会话长按=$n_long）"
 fi
 
 # 15) 全仓没有「长按 → 全屏/模态菜单」的路径，消息长按必须落在共享菜单上
@@ -560,11 +565,11 @@ for gone in 'ui.forkAsBranch' 'ui.exportHtml' 'ui.share' 'ui.compactContext' 'ui
 done
 n_content_actions=$(grep -cF 'SheetAction(' "$SESSC_DUMP")
 content_order=$(grep -oE 'SheetAction\(t\("[a-zA-Z.]+"\)' "$SESSC_DUMP" | sed -E 's/.*\("([^"]+)".*/\1/' | tr '\n' ',' | sed 's/,$//')
-if [ "${n_sess_actions:-0}" -ge 5 ] && [ "${n_content_actions:-0}" -eq 5 ] && [ -z "$missing" ] \
+if [ "${n_sess_actions:-0}" -ge 5 ] && [ "${n_content_actions:-0}" -eq 6 ] && [ -z "$missing" ] \
    && [ "$content_order" = 'ui.forkAsBranch,ui.exportHtml,ui.share,ui.compactContext,ui.preCompactHistory' ]; then
-  pass "17 会话长按菜单 $n_sess_actions 项列表级（重命名/删除/回收槽位/多选/固定）；会话内菜单 $n_content_actions 项内容级（分叉/导出/分享/压缩/压缩前历史）"
+  pass "17 会话长按菜单 $n_sess_actions 项列表级（重命名/删除/回收槽位/多选/固定）；会话内菜单 $n_content_actions 项内容级（B-10：分叉/导出/分享/压缩/压缩前历史 + 用量）"
 else
-  fail "17 会话菜单分流不符（列表 SheetAction=$n_sess_actions 内容 SheetAction=$n_content_actions 顺序=$content_order 缺:$missing）"
+  fail "17 会话菜单分流不符（列表 SheetAction=$n_sess_actions 内容 SheetAction=$n_content_actions 预期 6 顺序=$content_order 缺:$missing）"
 fi
 
 # 18) 工具卡三类字段：耗时 / 失败色 / 参数段，一路从契约透传到渲染
@@ -1221,13 +1226,16 @@ fi
 
 # ---------- #43 r12 U-3：生成中不许画「0 tokens」（usage 全零帧是常态） ----------
 missing=""
-grep -qF 'internal fun generatingLabel(usageTotal: Long?)' "$UI_MAIN" || missing="$missing 缺文案纯函数"
-grep -qF 'generatingLabel(view.usage?.totalTokens)' "$UI_MAIN" || missing="$missing 气泡没走纯函数"
+# dual-client-align-r2 B-25：判据抽到 TurnActions.kt#generatingLabel(GeneratingLabelInput)（A14 禁止 Ui 再定义同名函数）。
+grep -qF 'internal fun generatingLabel(input: GeneratingLabelInput)' "$REPO/app/src/main/java/dev/pi/hub/TurnActions.kt" ||
+  missing="$missing TurnActions.kt 缺 generatingLabel 纯函数"
+grep -qF 'generatingLabel(GeneratingLabelInput(' "$UI_MAIN" || missing="$missing 气泡没走纯函数"
+grep -qF 'fun generatingLabel(' "$UI_MAIN" && missing="$missing Ui.kt 仍有渲染层同名定义（A14）"
 # 反向：旧写法（直接拼 usage.totalTokens）必须消失
 grep -qF '"生成中 · ${formatTokens(view.usage.totalTokens)} tokens"' "$UI_MAIN" && missing="$missing 旧的「0 tokens」直书仍在"
-grep -qF 'generatingLabel(0L)' "$REPO/app/src/test/java/dev/pi/hub/GeneratingLabelTest.kt" || missing="$missing 单测未覆盖零用量"
+grep -qF 'generatingLabel(GeneratingLabelInput(0L))' "$REPO/app/src/test/java/dev/pi/hub/GeneratingLabelTest.kt" || missing="$missing 单测未覆盖零用量"
 if [ -z "$missing" ]; then
-  pass "#43 生成中文案去 0 tokens（纯函数 + 单测）"
+  pass "#43 生成中文案去 0 tokens（纯函数 TurnActions.kt#generatingLabel + 单测；Ui 不再重复定义）"
 else
   fail "#43 生成中文案缺:$missing"
 fi
@@ -4110,11 +4118,11 @@ else
     missing="$missing 搜索框清空 Icon 仍硬编码 contentDescription = 清空"
   grep -qF 'onClick = { onSearchChange("") }' <<< "$SEARCH_CLEAR98" ||
     missing="$missing 清空 IconButton 没绑定 onClick = { onSearchChange(\"\") }"
-  grep -qF 'if (searchQuery.isNotEmpty())' <<< "$SEARCH_CLEAR98" ||
-    missing="$missing 清空按钮可见判据不是 searchQuery.isNotEmpty()"
+  grep -qF 'if (searchState.clearVisible)' <<< "$SEARCH_CLEAR98" ||
+    missing="$missing 清空按钮可见判据不是 DrawerSearch.kt#drawerSearchState 的 clearVisible"
 fi
 if [ -z "$missing" ]; then
-  pass "#98 抽屉搜索框「清空搜索」按钮：UiCopy.clearSearch 存在 + trailing IconButton 用 UiCopy.clearSearch + onClick onSearchChange(\"\") + searchQuery.isNotEmpty() 可见"
+  pass "#98 抽屉搜索框「清空搜索」按钮：UiCopy.clearSearch 存在 + trailing IconButton 用 UiCopy.clearSearch + onClick onSearchChange(\"\") + drawerSearchState.clearVisible 可见"
 else
   fail "#98 抽屉搜索框清空搜索按钮缺:$missing"
 fi
@@ -4396,17 +4404,8 @@ if [ -f "$VM" ]; then
   grep -qF 'val processFoldTick: Int = 0,' "$VM" || missing="$missing UiState 缺 processFoldTick"
   grep -qF 'parseProcessFolded(foldPrefs.getString(PROCESS_FOLDED_KEY, ""))' "$VM" ||
     missing="$missing ViewModel 启动没从 prefs 回放 processFolded（且走 parseProcessFolded 坏值回落）"
-  PF102_VM=$(awk '/fun toggleProcessFold\(\)/{b=1} b{print} b && /^    }$/{exit}' "$VM")
-  if [ -z "$PF102_VM" ]; then
-    missing="$missing ViewModel 抽不到 fun toggleProcessFold()"
-  else
-    grep -qF 'withProcessFolded(st.processFoldedSessions, id, !folded)' <<< "$PF102_VM" ||
-      missing="$missing toggleProcessFold 没按会话 id 翻转偏好（withProcessFolded）"
-    grep -qF 'foldPrefs.edit().putString(PROCESS_FOLDED_KEY, encodeProcessFolded(next))' <<< "$PF102_VM" ||
-      missing="$missing toggleProcessFold 没把偏好落盘到 prefs 键 processFolded"
-    grep -qF 'processFoldTick = it.processFoldTick + 1' <<< "$PF102_VM" ||
-      missing="$missing toggleProcessFold 没递增 processFoldTick（列表不会重算+回锚）"
-  fi
+  # dual-client-align-r2 U5=A：I-4 已冻结 android 不做 ⇒ 孤儿 toggleProcessFold() 必须已清理（不复现）。
+  grep -qF 'fun toggleProcessFold(' "$VM" && missing="$missing ViewModel 仍残留孤儿 toggleProcessFold()（U5=A 应清理）"
 fi
 # 单测矩阵：真值表 5 条 + 3 条源码变异阴控
 if [ -f "$PFT102" ]; then
@@ -4414,14 +4413,14 @@ if [ -f "$PFT102" ]; then
                 '流式新组继承折叠：active=true 的新组在 foldedAll 下仍然关且不自动展开' \
                 '切换后标签与偏好状态' '切换后全部过程组展开态重算' '坏 prefs 值回落为没有收起过' \
                 '阴性控制_删掉 foldedAll 最高优先级必红' '阴性控制_删掉顶栏文案或回锚接线必红' \
-                '阴性控制_切换不落盘或不触发重算必红'; do
+                '孤儿 toggleProcessFold 已清理（U5）不复现'; do
     grep -qF "$t102" "$PFT102" || missing="$missing ProcessFoldTest 缺「$t102」用例"
   done
 else
   missing="$missing 缺单测 ProcessFoldTest.kt"
 fi
 if [ -z "$missing" ]; then
-  pass "#102 安卓 I-4 顶栏固定入口已退役（dispatch-r14：无 ⋯/processFoldLabel/onToggleProcessFold/标记；本轮收起只走 I-5 浮动 pill）+ ProcessFold.kt/foldedAll/回锚内部仍绿 + C6 VersionNoticeDialog verticalScroll+heightIn(max=420dp) 可滚动 + ProcessFoldTest 真值表 5 条/阴控 3 条在册"
+  pass "#102 安卓 I-4 顶栏固定入口已退役（dispatch-r14：无 ⋯/processFoldLabel/onToggleProcessFold/标记；本轮收起只走 I-5 浮动 pill）+ 孤儿 toggleProcessFold 已清理（U5=A）+ ProcessFold.kt/foldedAll/回锚内部仍绿 + C6 VersionNoticeDialog verticalScroll+heightIn(max=420dp) 可滚动 + ProcessFoldTest 真值表 5 条/阴控/清理 在册"
 else
   fail "#102 安卓 I-4 收起全部过程缺:$missing"
 fi
@@ -4904,7 +4903,7 @@ done
 CARD108=$(awk '/^fun AttachmentCard\(/{b=1} b{print} b && /^}$/{exit}' "$ATT108")
 grep -qF 'clickable { onClick() }' <<< "$CARD108" || missing="$missing AttachmentCard 卡片不可点（缺 clickable { onClick() }）"
 grep -qF 'if (onRemove != null)' <<< "$CARD108" || missing="$missing AttachmentCard 缺可移除分支"
-INPUT108=$(awk '/private fun InputBar\(/{b=1} b{print} /^internal fun generatingLabel\(/{exit}' "$UI_MAIN")
+INPUT108=$(awk '/private fun InputBar\(/{b=1} b{print} /^internal const val INPUT_ACTION_STOP/{exit}' "$UI_MAIN")
 if [ -z "$INPUT108" ]; then missing="$missing 抽不到 InputBar 函数体"; else
   grep -qF 'AttachmentCard(' <<< "$INPUT108" || missing="$missing InputBar 附件卡片没走共享 AttachmentCard"
   grep -qF 'onClick = { openPendingAttachment(att) }' <<< "$INPUT108" || missing="$missing 输入区附件卡片不可点（缺 onClick = openPendingAttachment）"
@@ -6222,6 +6221,391 @@ if [ -z "$missing" ]; then
   pass "#127 user-todo-20261220 N3：撤回/撤回编辑排队消息时已发图片随之消失（sentAttachments 空附件删旧键 + 撤回/编辑/全部编辑/停止/编辑重发/排队失败清正文键 + persist 空表落盘 + SessionCache 仅附件旧缓存清理；restoredQueuedAttachments 过滤 isImage 只回填文档；UserEchoMergeTest 3 条 + AttachmentInteractionTest 2 条 N3 用例在册）"
 else
   fail "#127 user-todo-20261220 N3 已发图片残留缺:$missing"
+fi
+
+# ---------- #128 dual-client-align-r2 B-30（U6=A）：Markdown 代码块复制键 ----------
+#   判据：Markdown.kt 的 CodeBlock 有复制键并调用 CodeBlockCopy.kt#codeBlockCopy（复制文本只含代码原文，
+#   不含语言标签/围栏/行号）；提示时长走 CODE_COPY_HINT_MS=1500L；Markdown 属渲染层不得定义同名纯函数（A14）。
+#   阴控：Markdown.kt 出现 fun codeBlockCopy( / 复制不走 codeBlockCopy( / 缺 CODE_COPY_HINT_MS ⇒ 本条必红。
+missing=""
+CODE_COPY_KT="$REPO/app/src/main/java/dev/pi/hub/CodeBlockCopy.kt"
+[ -f "$CODE_COPY_KT" ] || missing="$missing 缺 CodeBlockCopy.kt"
+grep -qF 'internal fun codeBlockCopy(' "$CODE_COPY_KT" || missing="$missing CodeBlockCopy.kt 缺 codeBlockCopy"
+grep -qF 'internal const val CODE_COPY_HINT_MS = 1500L' "$CODE_COPY_KT" || missing="$missing 缺 CODE_COPY_HINT_MS=1500L"
+CODE_BLOCK128=$(awk '/^private fun CodeBlock\(/{b=1} b{print} b && /^}$/{exit}' "$REPO/app/src/main/java/dev/pi/hub/Markdown.kt" 2>/dev/null)
+[ -n "$CODE_BLOCK128" ] || missing="$missing 抽不到 Markdown.kt CodeBlock 函数体"
+grep -qF 'codeBlockCopy(lang = block.lang, code = block.code)' <<< "$CODE_BLOCK128" ||
+  missing="$missing CodeBlock 复制内容没走纯函数 codeBlockCopy"
+grep -qF 'CODE_COPY_HINT_MS' <<< "$CODE_BLOCK128" || missing="$missing CodeBlock 没用 CODE_COPY_HINT_MS（1.5s 提示）"
+grep -qF 'clipboard.setText(' <<< "$CODE_BLOCK128" || missing="$missing CodeBlock 复制没写剪贴板"
+grep -qF 'fun codeBlockCopy(' "$REPO/app/src/main/java/dev/pi/hub/Markdown.kt" &&
+  missing="$missing Markdown.kt 渲染层定义了同名 codeBlockCopy（A14）"
+grep -qF 'block.lang + block.code' <<< "$CODE_BLOCK128" && missing="$missing CodeBlock 复制直接拼了语言标签"
+if [ -z "$missing" ]; then
+  pass "#128 dual-client-align-r2 B-30：Markdown CodeBlock 复制键走 CodeBlockCopy.kt#codeBlockCopy（只复制代码原文）+ CODE_COPY_HINT_MS=1500L + 剪贴板提示；A14 渲染层不重定义"
+else
+  fail "#128 B-30 代码块复制缺:$missing"
+fi
+
+# ---------- #129 dual-client-align-r2 B-34（U7=A）：QuickKey 触控下限 ≥40dp ----------
+#   判据：QuickKey 尺寸走常量 TouchTargets.kt#TOUCH_TARGET_MIN_DP（=40），不得回到 34dp 字面量。
+#   阴控（实测见 .pi/plans/dual-client-align-r2/LANE-an2.md）：把 QuickKey 改回 .size(34.dp) ⇒ 本条必红。
+missing=""
+QUICKKEY129=$(awk '/^private fun QuickKey\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+[ -n "$QUICKKEY129" ] || missing="$missing 抽不到 Ui.kt QuickKey 函数体"
+grep -qF 'TOUCH_TARGET_MIN_DP = 40' "$REPO/app/src/main/java/dev/pi/hub/TouchTargets.kt" || missing="$missing TouchTargets.kt 缺 TOUCH_TARGET_MIN_DP = 40"
+QK_SIZE129=$(grep -m1 'size(' <<< "$QUICKKEY129")
+grep -qF '.size(TOUCH_TARGET_MIN_DP.dp)' <<< "$QK_SIZE129" ||
+  missing="$missing QuickKey 尺寸没走 TOUCH_TARGET_MIN_DP.dp（要求 ≥40dp）"
+grep -Eq 'size\((3[0-9]|[0-2][0-9])\.dp\)' <<< "$QK_SIZE129" &&
+  missing="$missing QuickKey 尺寸回退成小于 40dp 的固定字面量（34dp 必须红）"
+if [ -z "$missing" ]; then
+  pass "#129 dual-client-align-r2 B-34：QuickKey 触控下限 40dp（size(TOUCH_TARGET_MIN_DP.dp)+常量 40；34dp 等小尺寸字面量必红）"
+else
+  fail "#129 B-34 触控下限缺:$missing"
+fi
+
+
+# ---------- #130 user-todo-20261220-r2 N4（X23）：新建分组直接多选添加目录为分组工作区 ----------
+#   口径（LANE-n4.md 统一口径 + PLAN §3 冻结键表）：
+#   ① GroupDirPicker.kt 纯函数（仅目录/隐藏点目录/按名排序/跨目录累积/移除，无 Android 依赖）；
+#   ② WorkspaceGroups.kt 新函数 createWorkspaceGroupWithPaths（空名忽略/归一去重/剥旧组）+ newGroupIdSince + localWorkspacesWithAdded；
+#   ③ ViewModel.newWorkspaceGroupWithPaths：逐条 checkWorkspace（任一无效 ⇒ drawer.groupBadDir 不建组）+ 写 prefs.workspaceGroups
+#      （saveWorkspaceGroups 单入口）+ 登记 prefs.workspaces + 清 prefs.hiddenWorkspaces 同路径，绝不走 .fork(；
+#   ④ Ui.kt GroupManageDialog(createOnly)：内嵌 GroupDirPickerSection（vm.listPathDir/st.pathListing），勾选行 ≥40dp +
+#      Role.Checkbox + 移除按钮 contentDescription，提交走 newWorkspaceGroupWithPaths 且成功后切到新组 tab（D-N4-1）；
+#   ⑤ Strings 双表 12 键（PLAN §3 冻结键表 + cwdPicker.up/home，与 web 同键同值）；单测 WorkspaceGroupsTest + WorkspaceGroupPickerTest 在册。
+#   阴控（实测见 .pi/plans/user-todo-20261220-r2/evidence/n4-android-negative-controls.log）：
+#   a) createWorkspaceGroupWithPaths 忽灭 paths ⇒ WorkspaceGroupsTest 必红；b) 不剥旧组 ⇒ 必红；
+#   c) ViewModel 删 checkWorkspace / 不写 prefs.workspaces / 走 .fork( ⇒ WorkspaceGroupPickerTest 必红；
+#   d) Ui 提交只传最后一个目录 / 删多选区 / 去 Role.Checkbox / 不切新组 tab ⇒ WorkspaceGroupPickerTest 必红；
+#   e) check-ui 静态：把 newWorkspaceGroupWithPaths 改成 newWorkspaceGroup 或删 GroupDirPickerSection ⇒ 本条必红。
+missing=""
+GDP_KT="$REPO/app/src/main/java/dev/pi/hub/GroupDirPicker.kt"
+[ -f "$GDP_KT" ] || missing="$missing 缺 GroupDirPicker.kt"
+if [ -f "$GDP_KT" ]; then
+  for fn130 in 'data class PickerDirEntry(' 'fun pickerSubdirs(' 'fun pickerJoinDir(' 'fun togglePickedDir(' \
+               'fun addPickedDir(' 'fun removePickedDir('; do
+    grep -qF "$fn130" "$GDP_KT" || missing="$missing GroupDirPicker.kt 缺 $fn130"
+  done
+  for ext130 in 'import android' 'import androidx' 'org.json'; do
+    grep -qF "$ext130" "$GDP_KT" && missing="$missing GroupDirPicker.kt 引入了非纯 JVM 依赖（$ext130）"
+  done
+fi
+for fn130 in 'fun createWorkspaceGroupWithPaths(' 'fun newGroupIdSince(' 'fun localWorkspacesWithAdded(' 'fun cleanGroupPaths('; do
+  grep -qF "$fn130" "$WG_KT" || missing="$missing WorkspaceGroups.kt 缺 $fn130"
+done
+grep -qF 'createWorkspaceGroupWithPaths(groups, name, emptyList())' "$WG_KT" || missing="$missing 旧 createWorkspaceGroup 未委托 createWorkspaceGroupWithPaths（旧签名兼容）"
+VM130=$(vm_fn_body newWorkspaceGroupWithPaths)
+[ -n "$VM130" ] || missing="$missing 抽不到 ViewModel.newWorkspaceGroupWithPaths"
+grep -qF 'checkWorkspace(path)' <<< "$VM130" || missing="$missing newWorkspaceGroupWithPaths 没逐条 checkWorkspace 校验"
+grep -qF 'drawer.groupBadDir' <<< "$VM130" || missing="$missing 校验失败没提示 drawer.groupBadDir"
+grep -qF 'saveWorkspaceGroups(next)' <<< "$VM130" || missing="$missing newWorkspaceGroupWithPaths 没走 saveWorkspaceGroups 单入口"
+grep -qF 'prefs.workspaces = savedLocal' <<< "$VM130" || missing="$missing newWorkspaceGroupWithPaths 没登记 prefs.workspaces"
+grep -qF 'localWorkspacesWithAdded(' <<< "$VM130" || missing="$missing newWorkspaceGroupWithPaths 没走 localWorkspacesWithAdded 纯函数"
+grep -qF 'prefs.hiddenWorkspaces' <<< "$VM130" || missing="$missing newWorkspaceGroupWithPaths 没清 prefs.hiddenWorkspaces 同路径"
+grep -qF 'newGroupIdSince(' <<< "$VM130" || missing="$missing newWorkspaceGroupWithPaths 没算新组 id"
+grep -qF '.fork(' <<< "$VM130" && missing="$missing newWorkspaceGroupWithPaths 出现了 .fork(（N4 不新建会话）"
+GM130=$(awk '/^private fun GroupManageDialog\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+[ -n "$GM130" ] || missing="$missing 抽不到 Ui.kt GroupManageDialog 函数体"
+grep -qF 'GroupDirPickerSection(' <<< "$GM130" || missing="$missing GroupManageDialog 缺 GroupDirPickerSection（多选目录选择器）"
+grep -qF 'var pickedDirs by remember' <<< "$GM130" || missing="$missing GroupManageDialog 缺多选状态 pickedDirs"
+grep -qF 'newWorkspaceGroupWithPaths(newName, pickedDirs)' <<< "$GM130" || missing="$missing GroupManageDialog 提交没传全部已选目录"
+grep -qF 'if (createOnly) onDismiss()' <<< "$GM130" || missing="$missing 新建分组成功后没关层"
+grep -qF 'onCreated = { activeGroupTab = it }' "$UI_MAIN" || missing="$missing 新建分组后没切到新组 tab（D-N4-1）"
+GP130=$(awk '/^private fun GroupDirPickerSection\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+[ -n "$GP130" ] || missing="$missing 抽不到 Ui.kt GroupDirPickerSection 函数体"
+grep -qF 'drawer.groupPickConfirm' <<< "$GM130" || missing="$missing GroupManageDialog 提交按钮缺 drawer.groupPickConfirm"
+for id130 in 'pickerSubdirs(' 'togglePickedDir(' 'addPickedDir(' 'removePickedDir(' 'vm.listPathDir(' 'Role.Checkbox' \
+             'heightIn(min = 40.dp)' 't("drawer.groupPickRemove", "path" to path)' 'contentDescription = removeLabel' \
+             'drawer.groupPickEmpty' 'drawer.groupPickLoadFailed' 'drawer.groupAddCurrentDir' 'cwdPicker.up' 'cwdPicker.home'; do
+  grep -qF "$id130" <<< "$GP130" || missing="$missing GroupDirPickerSection 缺 $id130"
+done
+for key130 in drawer.groupPickTitle drawer.groupPickDirs drawer.groupPickConfirm drawer.groupAddCurrentDir \
+              drawer.groupPickPicked drawer.groupPickRemove drawer.groupPickEmpty drawer.groupPickLoadFailed \
+              drawer.groupBadDir drawer.groupPickMultiHint cwdPicker.up cwdPicker.home; do
+  grep -qF "\"$key130\" to" "$STRINGS_ZH_KT" || missing="$missing StringsZhCn 缺 $key130"
+  grep -qF "\"$key130\" to" "$STRINGS_EN_KT" || missing="$missing StringsEn 缺 $key130"
+done
+grep -qF '"drawer.groupPickTitle" to "选择分组工作区目录"' "$STRINGS_ZH_KT" || missing="$missing zh-CN groupPickTitle 文案与 PLAN §3 冻结值不符"
+grep -qF '"drawer.groupPickConfirm" to "添加所选目录（{n}）"' "$STRINGS_ZH_KT" || missing="$missing zh-CN groupPickConfirm 文案与 PLAN §3 冻结值不符"
+grep -qF '"drawer.groupBadDir" to "不是有效目录：{path}"' "$STRINGS_ZH_KT" || missing="$missing zh-CN groupBadDir 文案与 PLAN §3 冻结值不符"
+grep -qF '"drawer.groupPickTitle" to "Choose folders for the group"' "$STRINGS_EN_KT" || missing="$missing EN groupPickTitle 文案与 PLAN §3 冻结值不符"
+grep -qF '"drawer.groupBadDir" to "Not a valid folder: {path}"' "$STRINGS_EN_KT" || missing="$missing EN groupBadDir 文案与 PLAN §3 冻结值不符"
+PICK_TEST="$HUB_TESTS/WorkspaceGroupPickerTest.kt"
+if [ -f "$PICK_TEST" ]; then
+  n_pick130=$(grep -c '@Test' "$PICK_TEST")
+  [ "${n_pick130:-0}" -ge 6 ] || missing="$missing WorkspaceGroupPickerTest @Test=$n_pick130<6"
+  for t130 in 'pickerSubdirs 只留目录 隐藏点目录 按名排序' 'pickerJoinDir 根目录不产生双斜杠' \
+              'togglePickedDir 跨目录累积 保选择顺序 归一后幂等' 'addPickedDir 与 removePickedDir' \
+              'ViewModel newWorkspaceGroupWithPaths 校验目录 写分组与本地工作区 清 hidden' \
+              'Ui GroupManageDialog 内嵌多选目录选择器且 40dp 与无障碍语义' 'Strings 冻结 N4 键表两端齐备'; do
+    grep -qF "$t130" "$PICK_TEST" || missing="$missing WorkspaceGroupPickerTest 缺「$t130」用例"
+  done
+else
+  missing="$missing 缺 WorkspaceGroupPickerTest.kt"
+fi
+for t130 in 'createWorkspaceGroupWithPaths 空名忽略且带路径建组' 'createWorkspaceGroupWithPaths 路径归一去重并从旧组剥除' \
+            'localWorkspacesWithAdded 保序去重' '阴性控制 N4 坏实现必被上述判据抓红'; do
+  grep -qF "$t130" "$WG_TEST" || missing="$missing WorkspaceGroupsTest 缺「$t130」用例"
+done
+if [ -z "$missing" ]; then
+  pass "#130 user-todo-20261220-r2 N4（X23）：新建分组直接多选添加目录（GroupDirPicker.kt 纯函数 + createWorkspaceGroupWithPaths 剥旧组/登记 prefs.workspaces/清 hidden + ViewModel.checkWorkspace 校验 drawer.groupBadDir + createOnly 弹层多选目录 ≥40dp/Role.Checkbox/移除 aria + D-N4-1 切新组 tab + Strings 12 键双表 + WorkspaceGroupsTest/WorkspaceGroupPickerTest 在册）"
+else
+  fail "#130 user-todo-20261220-r2 N4 缺:$missing"
+fi
+
+# ---------- #131 user-todo-20261220-r2 N5（X24）：编辑/回滚文案同会话不分叉 + 用户长按菜单 copy/原地编辑 + ReplyQuickActions 规范 ----------
+#   口径（LANE-n5.md 统一口径 ①②③ + PLAN §3 冻结文案）：
+#   ① ui.rollbackNote / ui.editAndSendNewBranch（键名不改）zh/en 值按 PLAN §3 冻结，不得再出现「新分支 / new branch」；
+#   ② ReplyQuickActions 共享 5 键同序（copy→speak→usage→fork→rewind）、icon 语义走 TurnActions.kt#turnActionIconKeys、
+#      6 键都有 contentDescription，朗读态切 Stop 且 active=speaking；android 额外 forward(share) 是端适配（D-N5-1）；
+#   ③ 用户长按菜单：copy 有文本必出（hasText = msg.text.isNotBlank()），rewind 与 editAndSend 都接原地编辑
+#      （onStartEdit → startEditMessage → MessageEditBox），不得接 onFork；显式分叉仍走 forkFromMessage；
+#   ④ EditResendPlan 锚点：editAndResend 调 /tree 非 fork（EditResendPlanTest 已覆盖，本条复核 test 在册）；
+#   ⑤ 单测在册：ReplyActionsSpecTest（新）/ TurnActionsTest / MessageMenuTest / EditResendPlanTest / StringsTest。
+#   阴控（实测见 .pi/plans/user-todo-20261220-r2/evidence/n5-android-negative-controls.log）：
+#   a) ui.rollbackNote 改回旧「新分支」/ en 改回 starts a new branch ⇒ ReplyActionsSpecTest 必红 + 本条必红；
+#   b) ReplyQuickActions 把 Share 挪回 copy 与 speak 之间 / 删 contentDescription / 朗读不切 Stop ⇒ ReplyActionsSpecTest 必红；
+#   c) 用户菜单 onRewind 或 onEditResend 改接 onFork / 去掉 hasText 判据 ⇒ ReplyActionsSpecTest 必红 + 本条必红；
+#   d) turnActionIconKeys 序错或少一项 ⇒ TurnActionsTest 必红；e) check-ui 静态：把 onRewind = onStartEdit 改 onFork ⇒ 本条必红。
+missing=""
+# ① 文案冻结值
+grep -qF '"ui.rollbackNote" to "改成你编辑后的版本，在同一会话内回滚到这条消息之前重新回答（旧分支保留，不新建会话）。"' "$STRINGS_ZH_KT" ||
+  missing="$missing zh-CN ui.rollbackNote 文案与 PLAN §3 冻结值不符"
+grep -qF '"ui.editAndSendNewBranch" to "编辑并发送 · 同会话回滚（旧分支保留）"' "$STRINGS_ZH_KT" ||
+  missing="$missing zh-CN ui.editAndSendNewBranch 文案与 PLAN §3 冻结值不符"
+grep -qF '"ui.rollbackNote" to "Uses your edited version and rewinds to before this message in the same session to answer again (the old branch is kept; no new session)."' "$STRINGS_EN_KT" ||
+  missing="$missing EN ui.rollbackNote 文案与 PLAN §3 冻结值不符"
+grep -qF '"ui.editAndSendNewBranch" to "Edit and send · rewinds in the same session (old branch kept)"' "$STRINGS_EN_KT" ||
+  missing="$missing EN ui.editAndSendNewBranch 文案与 PLAN §3 冻结值不符"
+# 这两键 zh/en 不得再出现「新分支 / new branch」（只扫这两行，不误伤 ui.forkAsBranch「复制为新分支」）
+grep -E '"ui\.(rollbackNote|editAndSendNewBranch)" to' "$STRINGS_ZH_KT" | grep -qF '新分支' &&
+  missing="$missing zh-CN 编辑/回滚文案仍含「新分支」"
+grep -E '"ui\.(rollbackNote|editAndSendNewBranch)" to' "$STRINGS_EN_KT" | grep -Eqi 'new branch' &&
+  missing="$missing EN 编辑/回滚文案仍含 new branch"
+# 显式分叉文案保留（不得误伤 fork 键）
+grep -qF '"ui.forkAsBranch" to "复制为新分支"' "$STRINGS_ZH_KT" || missing="$missing zh-CN ui.forkAsBranch 显式分叉文案被误改"
+grep -qF '"ui.forkSession" to "分叉会话"' "$STRINGS_ZH_KT" || missing="$missing zh-CN ui.forkSession 被误改"
+# ② ReplyQuickActions 规范
+RQA131=$(awk '/^private fun ReplyQuickActions\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+[ -n "$RQA131" ] || missing="$missing 抽不到 Ui.kt ReplyQuickActions 函数体"
+for desc131 in 'common.copy' 'ui.readAloud' 'ui.stopReading' 'usage.title' 'ui.forkSession' 'ui.rollbackEdit' 'ui.forward'; do
+  grep -qF "\"$desc131\"" <<< "$RQA131" || missing="$missing ReplyQuickActions 缺 contentDescription 键 $desc131"
+done
+for icon131 in 'Icons.Outlined.ContentCopy' 'Icons.Outlined.VolumeUp' 'Icons.Outlined.Stop' 'Icons.Outlined.QueryStats' \
+                'Icons.Outlined.CallSplit' 'Icons.Outlined.Edit' 'Icons.Outlined.Share'; do
+  grep -qF "$icon131" <<< "$RQA131" || missing="$missing ReplyQuickActions 缺 icon $icon131"
+done
+grep -qF 'active = speaking' <<< "$RQA131" || missing="$missing ReplyQuickActions 朗读态缺 active = speaking"
+# 共享 5 键同序：ContentCopy < VolumeUp < QueryStats < CallSplit < Edit；forward(Share) 排在其后（不夹在中间）
+RQA131_POS_COPY=$(awk '/Icons\.Outlined\.ContentCopy/{print NR; exit}' <<< "$RQA131")
+RQA131_POS_VOL=$(awk '/Icons\.Outlined\.VolumeUp/{print NR; exit}' <<< "$RQA131")
+RQA131_POS_USG=$(awk '/Icons\.Outlined\.QueryStats/{print NR; exit}' <<< "$RQA131")
+RQA131_POS_FORK=$(awk '/Icons\.Outlined\.CallSplit/{print NR; exit}' <<< "$RQA131")
+RQA131_POS_EDIT=$(awk '/Icons\.Outlined\.Edit/{print NR; exit}' <<< "$RQA131")
+RQA131_POS_SHARE=$(awk '/Icons\.Outlined\.Share/{print NR; exit}' <<< "$RQA131")
+if [ -z "$RQA131_POS_COPY" ] || [ -z "$RQA131_POS_VOL" ] || [ -z "$RQA131_POS_USG" ] || [ -z "$RQA131_POS_FORK" ] || [ -z "$RQA131_POS_EDIT" ]; then
+  missing="$missing ReplyQuickActions 共享 5 键 icon 顺序无法定位"
+else
+  { [ "$RQA131_POS_COPY" -lt "$RQA131_POS_VOL" ] && [ "$RQA131_POS_VOL" -lt "$RQA131_POS_USG" ] &&
+    [ "$RQA131_POS_USG" -lt "$RQA131_POS_FORK" ] && [ "$RQA131_POS_FORK" -lt "$RQA131_POS_EDIT" ]; } ||
+    missing="$missing ReplyQuickActions 共享 5 键 icon 顺序不符（copy→speak→usage→fork→rewind）"
+fi
+if [ -n "$RQA131_POS_SHARE" ] && [ -n "$RQA131_POS_EDIT" ] && [ "$RQA131_POS_SHARE" -lt "$RQA131_POS_EDIT" ]; then
+  missing="$missing ReplyQuickActions forward(Share) 夹在共享 5 键中间（端适配键应排在共享键之后）"
+fi
+# 共享 icon 表纯函数
+grep -qF 'internal fun turnActionIconKeys()' "$TURN_UI" || missing="$missing TurnActions.kt 缺 turnActionIconKeys"
+grep -qF 'internal const val TURN_ACTION_ICON_KEYS: String =' "$TURN_UI" || missing="$missing TurnActions.kt 缺 TURN_ACTION_ICON_KEYS"
+grep -qF '"copy=content-copy,speak=volume-up,usage=query-stats,fork=call-split,rewind=edit"' "$TURN_UI" ||
+  missing="$missing TurnActions.kt icon 表值与网页 TURN_ACTION_ICONS 不一致"
+# ③ 用户长按菜单：copy 有文本必出 + 编辑/回滚接原地编辑（非 fork）
+USER131_START=$(awk '/role = "user",/{print NR; exit}' "$UI_MAIN")
+[ -n "$USER131_START" ] || missing="$missing Ui.kt 找不到 user 菜单 role = \"user\""
+USER131=$(awk -v s="$USER131_START" 'NR>=s && NR<=s+45' "$UI_MAIN" 2>/dev/null)
+[ -n "$USER131" ] || missing="$missing 抽不到 Ui.kt user 菜单块"
+grep -qF 'hasText = msg.text.isNotBlank(),' <<< "$USER131" || missing="$missing user 菜单 copy 未按文本判据（hasText=msg.text.isNotBlank()）"
+grep -qF 'canEditResend = msg.entryId != null,' <<< "$USER131" || missing="$missing user 菜单 editAndSend 未按 entryId 判据"
+grep -qF 'onRewind = onStartEdit,' <<< "$USER131" || missing="$missing user 菜单 rewind 未接原地编辑 onStartEdit"
+grep -qF 'onEditResend = if (msg.entryId != null) onStartEdit else null,' <<< "$USER131" || missing="$missing user 菜单 editAndSend 未接原地编辑 onStartEdit"
+grep -qF 'onRewind = onFork' <<< "$USER131" && missing="$missing user 菜单 rewind 接了 fork"
+grep -qF 'onEditResend = if (msg.entryId != null) onFork' <<< "$USER131" && missing="$missing user 菜单 editAndSend 接了 fork"
+grep -qF 'onFork = { vm.forkFromMessage(item.msg) }' "$UI_MAIN" || missing="$missing 显式分叉 forkFromMessage 接线不在（onFork）"
+grep -qF 'onStartEdit = { vm.startEditMessage(item.msg) }' "$UI_MAIN" || missing="$missing onStartEdit 未接 vm.startEditMessage"
+grep -qF 'MessageEditBox(' "$UI_MAIN" || missing="$missing Ui.kt 缺 MessageEditBox（原地编辑）"
+# ④ EditResendPlan 锚点（行为已由 EditResendPlanTest 钉住，这里复核纯函数与单测在册）
+grep -qF 'internal fun editRewindCommand(' "$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt" || missing="$missing ViewModel.kt 缺 editRewindCommand"
+ED_131="$REPO/app/src/test/java/dev/pi/hub/EditResendPlanTest.kt"
+if [ -f "$ED_131" ]; then
+  grep -qF '源码锚点：editAndResend 调 command tree 而非 fork，且不切会话' "$ED_131" || missing="$missing EditResendPlanTest 缺 tree/fork 源码锚点用例"
+  grep -qF '源码锚点：显式分叉仍走 fork（forkFromMessage 与 forkSession 不变）' "$ED_131" || missing="$missing EditResendPlanTest 缺显式分叉用例"
+else
+  missing="$missing 缺 EditResendPlanTest.kt"
+fi
+# ⑤ 单测在册
+RAS_131="$HUB_TESTS/ReplyActionsSpecTest.kt"
+if [ -f "$RAS_131" ]; then
+  n_ras131=$(grep -c '@Test' "$RAS_131")
+  [ "${n_ras131:-0}" -ge 7 ] || missing="$missing ReplyActionsSpecTest @Test=$n_ras131<7"
+  for t131 in 'N5 编辑与回滚文案同会话保留旧分支且不含新分支' 'N5 阴控 文案退回旧新分支措辞必红' \
+              'N5 ReplyQuickActions 共享 5 键同序同 icon 且都有 contentDescription' \
+              'N5 阴控 ReplyQuickActions 序错或删 contentDescription 必红' \
+              'N5 用户长按菜单 copy 有文本必出 编辑与回滚均接原地编辑而非 fork' \
+              'N5 阴控 用户菜单 rewind 或 editAndSend 改接 fork 必红'; do
+    grep -qF "$t131" "$RAS_131" || missing="$missing ReplyActionsSpecTest 缺「$t131」用例"
+  done
+else
+  missing="$missing 缺 ReplyActionsSpecTest.kt"
+fi
+if [ -f "$TURN_TEST" ] && grep -qF 'N5 turnActionIconKeys 与网页 TURN_ACTION_ICONS 同序同值' "$TURN_TEST"; then
+  :
+else
+  missing="$missing TurnActionsTest 缺 N5 icon 表用例"
+fi
+if [ -f "$HUB_TESTS/MessageMenuTest.kt" ] && grep -qF 'N5 user 菜单有文本必有 copy 且 rewind 与 editAndSend 同义并存' "$HUB_TESTS/MessageMenuTest.kt"; then
+  :
+else
+  missing="$missing MessageMenuTest 缺 N5 user 菜单用例"
+fi
+[ -f "$HUB_TESTS/StringsTest.kt" ] || missing="$missing 缺 StringsTest.kt"
+if [ -z "$missing" ]; then
+  pass "#131 user-todo-20261220-r2 N5（X24）：编辑/回滚文案改同会话回滚（旧分支保留，无新分支）+ ReplyQuickActions 共享 5 键同序同 icon/contentDescription（forward 端适配排后）+ TurnActions.turnActionIconKeys + 用户长按菜单 copy/原地编辑接线（非 fork）+ ReplyActionsSpecTest/TurnActionsTest/MessageMenuTest/EditResendPlanTest 在册"
+else
+  fail "#131 user-todo-20261220-r2 N5 缺:$missing"
+fi
+
+# ---------- #132 rewind-any-point-r1（N6）：android 端任意点位回退（纯函数 + ViewModel + 选择器 + 入口 + i18n 键表） ----------
+#   口径（.pi/plans/rewind-any-point-r1/PLAN.md §1 S3 + LANE-android-rewind-any.md）：
+#   ① 新纯文件 RewindPoints.kt（无 Android / 无 org.json）：parseRewindEntries / rewindPointsFromEntries /
+#      rewindConfirmPlan / rewindCommandText / RewindPoint / RewindEntry / RewindPickerState；
+#   ② ViewModel.kt：rewindToEntry 走 runNativeCommand + rewindCommandText（同会话 /tree <entryId>）→
+#      historyPage(id, limit = 0) → applyHistory + saveCache；**不** fork / 不 openSession / 不 send；
+#      流式/缺 entry 由 rewindConfirmPlan 拦；picker 状态 openRewindPicker/closeRewindPicker/
+#      toggleRewindIncludeBranches/confirmRewindEntry/startRewindHere/requestRewindConfirm；
+#   ③ Ui.kt：RewindPickerDialog（≥40dp / semantics contentDescription / 旧分支开关 / warning 文案 / 当前 leaf）
+#      + RewindConfirmDialog（confirmBody/confirmWarnBody）+ 安装接线 + 会话菜单 openRewindPicker +
+#      长按菜单 onRewindHere（不改 B-27 项表：跨端夹具冻结，spec lane 改表才动）；
+#   ④ Strings 双表含 PLAN §3 全部 rewind.* 键；RewindPointsTest（正控 + 阴控）在册。
+#
+#   阴控（实测见 evidence/android-negative-controls.log）：
+#   a) 把 rewindToEntry 的命令改成 forkSession/openSession（或 `send(`）⇒ 本条 + 源码锚点必红；
+#   b) RewindPoints.kt 把 user 落点改成 entry.id / 漏 toolResult/system/aborted / warning 恒无 / 旧支过滤失效
+#      ⇒ RewindPointsTest 必红（实测注入失败）；
+#   c) RewindPickerDialog 去掉 ≥40dp 或 semantics contentDescription / 去掉旧分支开关 ⇒ 本条必红。
+missing=""
+RW_PURE="$REPO/app/src/main/java/dev/pi/hub/RewindPoints.kt"
+RW_TEST132="$HUB_TESTS/RewindPointsTest.kt"
+[ -f "$RW_PURE" ] || missing="$missing 缺 RewindPoints.kt"
+for need in 'internal fun parseRewindEntries(' 'internal fun rewindPointsFromEntries(' \
+            'internal fun rewindConfirmPlan(' 'internal fun rewindCommandText(' \
+            'data class RewindPoint(' 'data class RewindEntry(' \
+            'data class RewindPickerState(' 'data class RewindConfirmState('; do
+  grep -qF "$need" "$RW_PURE" 2>/dev/null || missing="$missing RewindPoints.kt 缺 $need"
+done
+# 纯 Kotlin：不得有 Android/org.json 依赖（JVM 单测直接跑）
+grep -qE '^import (android|androidx|org\.json)' "$RW_PURE" && missing="$missing RewindPoints.kt 引了 Android/org.json 依赖（必须纯 Kotlin）"
+grep -qF 'activeRewritePath' "$RW_PURE" && missing="$missing RewindPoints.kt 遗留拼写错误 activeRewritePath"
+# ② ViewModel 源码锚点（逐函数体 awk，不许可全文件 grep）
+RW_TREE=$(awk '/^    fun rewindToEntry\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+[ -n "$RW_TREE" ] || missing="$missing 抽不到 VM.rewindToEntry 函数体"
+grep -qF 'runNativeCommand(id, rewindCommandText(target))' <<< "$RW_TREE" ||
+  missing="$missing rewindToEntry 没走 runNativeCommand + rewindCommandText（同会话 /tree <entryId>）"
+grep -qF 'historyPage(id, limit = 0)' <<< "$RW_TREE" || missing="$missing rewindToEntry 没重载 history（/history?limit=0）"
+grep -qF 'applyHistory(' <<< "$RW_TREE" || missing="$missing rewindToEntry 没 applyHistory"
+grep -qF 'saveCache(' <<< "$RW_TREE" || missing="$missing rewindToEntry 没 saveCache"
+for bad in '.fork(' 'openSession(' 'forkSession(' 'send(' 'editAndResend('; do
+  grep -qF "$bad" <<< "$RW_TREE" && missing="$missing rewindToEntry 出现 $bad（回退只许 /tree，不 fork/不切会话/不自动 send）"
+done
+grep -qF 'rewindConfirmPlan(' <<< "$RW_TREE" || missing="$missing rewindToEntry 没过 rewindConfirmPlan（流式中/缺 entry 拦不住）"
+for fn in 'fun openRewindPicker(' 'fun toggleRewindIncludeBranches(' 'fun closeRewindPicker(' \
+          'fun confirmRewindEntry(' 'fun startRewindHere(' 'fun requestRewindConfirm('; do
+  grep -qF "$fn" "$VM" || missing="$missing ViewModel.kt 缺 $fn"
+done
+grep -qF 'val rewindPicker: RewindPickerState? = null' "$VM" || missing="$missing UiState 缺 rewindPicker"
+grep -qF 'val rewindConfirm: RewindConfirmState? = null' "$VM" || missing="$missing UiState 缺 rewindConfirm"
+grep -qF 'ensureApi().entries(sid)' "$VM" || missing="$missing openRewindPicker 没拉 Api.entries"
+# ③ Ui.kt 选择器 + 安装 + 入口
+RW_DLG=$(awk '/^private fun RewindPickerDialog\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+RW_ROW=$(awk '/^private fun RewindPointRow\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+RW_CFM=$(awk '/^private fun RewindConfirmDialog\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+[ -n "$RW_DLG" ] || missing="$missing 抽不到 Ui.RewindPickerDialog 函数体"
+[ -n "$RW_ROW" ] || missing="$missing 抽不到 Ui.RewindPointRow 函数体"
+[ -n "$RW_CFM" ] || missing="$missing 抽不到 Ui.RewindConfirmDialog 函数体"
+for k in 'rewind.pickerTitle' 'rewind.pickerSubtitle' 'rewind.pickerAria' 'rewind.pickerIncludeBranches' \
+         'rewind.pickerInactive' 'rewind.pickerEmpty'; do
+  grep -qF "\"$k\"" <<< "$RW_DLG" || missing="$missing RewindPickerDialog 缺 $k"
+done
+for k in 'rewind.confirmTitle' 'rewind.confirmBody' 'rewind.confirmWarnBody' 'rewind.confirmOk' 'rewind.confirmCancel'; do
+  grep -qF "\"$k\"" <<< "$RW_CFM" || missing="$missing RewindConfirmDialog 缺 $k"
+done
+grep -qF 'rewindPointsFromEntries(' <<< "$RW_DLG" || missing="$missing RewindPickerDialog 没用纯函数 rewindPointsFromEntries（死函数）"
+grep -qF 'LazyColumn(' <<< "$RW_DLG" || missing="$missing RewindPickerDialog 没有列表"
+grep -qF 'rewind.pickerWarnDangling' <<< "$RW_ROW" || missing="$missing RewindPointRow 缺 dangling warning 文案"
+grep -qF 'rewind.pickerCurrentLeaf' <<< "$RW_ROW" || missing="$missing RewindPointRow 缺当前 leaf 标注"
+grep -qF 'rewind.pickerLandingBefore' <<< "$RW_ROW" || missing="$missing RewindPointRow 缺 before landing 文案"
+grep -qF 'rewind.pickerLandingAt' <<< "$RW_ROW" || missing="$missing RewindPointRow 缺 at landing 文案"
+grep -qF 'TOUCH_TARGET_MIN_DP.dp' <<< "$RW_ROW" || missing="$missing RewindPointRow 触控下限没走 TOUCH_TARGET_MIN_DP（≥40dp）"
+grep -qF 'semantics { contentDescription = desc }' <<< "$RW_ROW" || missing="$missing RewindPointRow 缺无障碍 contentDescription"
+grep -qF 'Role.Button' <<< "$RW_ROW" || missing="$missing RewindPointRow 缺 Role.Button 语义"
+grep -qF 'TOUCH_TARGET_MIN_DP.dp' <<< "$RW_DLG" || missing="$missing RewindPickerDialog 旧分支开关触控下限没走 TOUCH_TARGET_MIN_DP"
+# 安装与入口：选择器挂在 MainScreen（st.rewindPicker?.let）+ 会话菜单 openRewindPicker + 长按 rewindHere
+[ "$(grep -cF 'RewindPickerDialog(' "$UI_MAIN")" -ge 2 ] || missing="$missing Ui.kt 没安装 RewindPickerDialog（只有定义=死代码）"
+[ "$(grep -cF 'RewindConfirmDialog(' "$UI_MAIN")" -ge 2 ] || missing="$missing Ui.kt 没安装 RewindConfirmDialog"
+grep -qF 'st.rewindPicker?.let' "$UI_MAIN" || missing="$missing MainScreen 没监听 st.rewindPicker"
+grep -qF 'st.rewindConfirm?.let' "$UI_MAIN" || missing="$missing MainScreen 没监听 st.rewindConfirm"
+grep -qF 'vm.openRewindPicker(id)' "$UI_MAIN" || missing="$missing 会话内菜单没接 vm.openRewindPicker(id)"
+grep -qF 'SheetAction(t("rewind.menuOpenPicker"))' "$UI_MAIN" || missing="$missing 会话内菜单缺 rewind.menuOpenPicker 项"
+grep -qF 'onPick = { point -> vm.requestRewindConfirm(point.entryId, point.warning) }' "$UI_MAIN" ||
+  missing="$missing RewindPickerDialog 点选没走 vm.requestRewindConfirm(entryId, warning)"
+grep -qF 'onConfirm = { vm.confirmRewindEntry(confirm.entryId) }' "$UI_MAIN" ||
+  missing="$missing RewindConfirmDialog 确认没走 vm.confirmRewindEntry"
+grep -qF 'onRewindHere = onRewindHere,' "$UI_MAIN" || missing="$missing messageSheetActions 没接 onRewindHere（长按直达）"
+grep -qF 'vm.startRewindHere(item.msg)' "$UI_MAIN" || missing="$missing 消息列表没接 vm.startRewindHere(item.msg)"
+grep -qF 't("rewind.menuHere")' "$UI_MAIN" || missing="$missing 长按菜单缺 rewind.menuHere 项"
+# 旧语义保持：现有 rewind（落本轮 user）与编辑/分叉入口不得被本案改掉
+grep -qF 'onRewind = onStartEdit,' "$UI_MAIN" || missing="$missing 用户菜单旧 rewind 接法变了"
+grep -qF 'vm.forkFromMessage(item.msg)' "$UI_MAIN" || missing="$missing 显式分叉 forkFromMessage 接线不见了"
+# B-27 项表未改（跨端夹具冻结；改表须 spec lane 同轮）：项表里不得突然多出 rewindHere
+if grep -qF '"rewindHere"' "$REPO/app/src/main/java/dev/pi/hub/MessageMenu.kt"; then
+  missing="$missing MessageMenu.kt 改了 B-27 项表（跨端夹具冻结；请走 spec lane 同轮）"
+fi
+# ④ Strings 双表：PLAN §3 全部 35 键
+n_rw_keys=0
+for k in rewind.pickerTitle rewind.pickerOpen rewind.pickerAria rewind.pickerSubtitle \
+         rewind.pickerLoading rewind.pickerEmpty rewind.pickerInactive rewind.pickerError \
+         rewind.pickerIncludeBranches rewind.pickerCurrentLeaf rewind.pickerGroupTurn \
+         rewind.pickerKindUser rewind.pickerKindSystem rewind.pickerKindAssistant \
+         rewind.pickerKindInterrupted rewind.pickerKindToolResult rewind.pickerKindToolCall \
+         rewind.pickerKindCustom rewind.pickerLandingBefore rewind.pickerLandingAt \
+         rewind.pickerWarnDangling rewind.pickerWarnUnsafe rewind.confirmTitle rewind.confirmBody \
+         rewind.confirmWarnBody rewind.confirmOk rewind.confirmCancel rewind.confirmBusy \
+         rewind.confirmReadOnly rewind.confirmNoEntry rewind.done rewind.failed \
+         rewind.menuHere rewind.menuOpenPicker rewind.menuEditBefore; do
+  n_rw_keys=$((n_rw_keys + 1))
+  grep -qF "\"$k\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k"
+  grep -qF "\"$k\" to " "$STRINGS_EN_KT" || missing="$missing en 缺键 $k"
+done
+# ⑤ 单测在册
+if [ -f "$RW_TEST132" ]; then
+  n_rw_tests=$(grep -c '@Test' "$RW_TEST132")
+  [ "${n_rw_tests:-0}" -ge 12 ] || missing="$missing RewindPointsTest @Test=$n_rw_tests<12"
+  for t in '活动路径顺序 root 到 leaf 且分类正确' '阴控 user 和 system 的落点用 entry id 是坏的' \
+           '阴控 漏 toolResult system 或 aborted 任何一种都必红' '记账条目与 role system 不列' \
+           '默认只列活动路径 includeOffPath 打开后旧分支按 append 序追加' 'warning：悬空 toolCall 的 assistant' \
+           '阴控 warning 恒无或恒有都必红' '环与未知 leaf 不无限循环不崩' 'rewindConfirmPlan 全部状态' \
+           'PLAN §3 冻结 rewind 键 zh-CN 与 en 双表齐全且占位符一致'; do
+    grep -qF "$t" "$RW_TEST132" || missing="$missing RewindPointsTest 缺「$t」用例"
+  done
+else
+  missing="$missing 缺 RewindPointsTest.kt"
+fi
+[ -f "$HUB_TESTS/MessageMenuTest.kt" ] || missing="$missing 缺 MessageMenuTest.kt"
+[ -f "$HUB_TESTS/EditResendPlanTest.kt" ] || missing="$missing 缺 EditResendPlanTest.kt"
+if [ -z "$missing" ]; then
+  pass "#132 rewind-any-point-r1 N6 android：RewindPoints.kt 纯逻辑（分类/landing/warning/过滤/坏形安全/confirmPlan/command）+ VM rewindToEntry 同会话 /tree（不 fork/不换会话/不自动 send，流式拦）+ RewindPickerDialog/RewindConfirmDialog（≥40dp/semantics/旧支开关/当前 leaf/warning）+ 会话菜单 openRewindPicker 与长按 rewindHere（不改 B-27 表）+ PLAN §3 35 键双表 + RewindPointsTest $n_rw_tests 条（正控+阴控）"
+else
+  fail "#132 rewind-any-point-r1 N6 android 缺:$missing"
 fi
 
 rm -f "$UI_ALL"

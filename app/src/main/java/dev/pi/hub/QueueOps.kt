@@ -256,6 +256,47 @@ fun restoredQueuedAttachments(plan: DequeuePlan): List<QueuedAttachmentEntry> {
     return out
 }
 
+/* ---------- dual-client-align-r2 B-35（R2-28，修 X8 假绿）：停止发送取回计划 ---------- */
+
+/** 停止发送的三个步骤顺序（跨端冻结：先清队列 → 取回入草稿 → 再真 abort）。 */
+internal const val ABORT_STEP_CLEAR = "clear"
+internal const val ABORT_STEP_DEQUEUE = "dequeue"
+internal const val ABORT_STEP_ABORT = "abort"
+
+/**
+ * 停止发送的取回计划（B-35；跨端夹具 `abort-plan-*`）：
+ * [order] 恒为 `clear → dequeue → abort`；[degraded] = `POST /queue/clear` 失败（仍继续 abort，不把 abort 搭进去）；
+ * [count]/[text] 与 B-4 [dequeuePlan] 逐字同源（队列文本在前、当前草稿在后，以 `\n\n` 连接）。
+ */
+internal data class AbortPlan(
+    val order: List<String>,
+    val degraded: Boolean,
+    val count: Int,
+    val text: String,
+    val dequeue: DequeuePlan,
+)
+
+/**
+ * 停止发送的取回计划（与网页 `pi-hub-web/model-queue.js#abortPlan` 同值）：
+ * 取回文本/条数全部复用 [dequeuePlan]（不另写一份拼接）；`clearOk = false` 时只置 `degraded = true`。
+ */
+internal fun abortPlan(
+    steering: List<String>,
+    followUp: List<String>,
+    currentText: String = "",
+    clearOk: Boolean = true,
+    records: List<QueuedAttachmentRecord> = emptyList(),
+): AbortPlan {
+    val plan = dequeuePlan(steering, followUp, currentText, records)
+    return AbortPlan(
+        order = listOf(ABORT_STEP_CLEAR, ABORT_STEP_DEQUEUE, ABORT_STEP_ABORT),
+        degraded = !clearOk,
+        count = plan.count,
+        text = plan.text,
+        dequeue = plan,
+    )
+}
+
 /* ---------- queue-reorder-r1 Stage 3：改序/切 kind/来源/快照合并（纯函数，对齐 web model-queue.js） ---------- */
 
 /** 队列项来源三值（契约 `items[].source` 冻结枚举；不产出 plugin）。 */

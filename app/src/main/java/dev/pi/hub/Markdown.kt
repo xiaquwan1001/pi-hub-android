@@ -1,6 +1,8 @@
 package dev.pi.hub
 
+import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,16 +11,29 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material3.Icon
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,6 +50,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
@@ -465,20 +481,64 @@ private const val TABLE_ROW_PADDING = 10
 
 @Composable
 private fun CodeBlock(block: MdBlock.Code, codeBg: Color, textColor: Color) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    // B-30（U6=A）：复制成功给 1.5s 提示（时长常量在 CodeBlockCopy.kt，与 web 同口径）。
+    var copied by remember(block.code) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(CODE_COPY_HINT_MS)
+            copied = false
+        }
+    }
     Column(
         Modifier
             .fillMaxWidth()
             .background(codeBg, RoundedCornerShape(12.dp))
             .padding(12.dp)
     ) {
-        if (block.lang.isNotBlank()) {
-            Text(
-                block.lang,
-                fontSize = 11.sp,
-                color = Color.Gray,
-                modifier = Modifier.padding(bottom = 6.dp),
-            )
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (block.lang.isNotBlank()) {
+                Text(
+                    block.lang,
+                    fontSize = 11.sp,
+                    color = Color.Gray,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        // 复制内容只走纯函数：只含代码原文（不含语言标签/围栏/行号，B-30 夹具）。
+                        clipboard.setText(AnnotatedString(codeBlockCopy(lang = block.lang, code = block.code)))
+                        Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
+                        copied = true
+                    }
+                    .semantics { contentDescription = Strings.t("common.copy") }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                    contentDescription = null,
+                    tint = if (copied) textColor else Color.Gray,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    if (copied) Strings.t("common.copied") else Strings.t("common.copy"),
+                    fontSize = 11.sp,
+                    color = if (copied) textColor else Color.Gray,
+                )
+            }
         }
+        if (block.lang.isNotBlank()) Spacer(Modifier.size(6.dp))
         Text(
             block.code,
             fontFamily = FontFamily.Monospace,

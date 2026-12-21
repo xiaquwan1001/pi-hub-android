@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 a7abd077697c309c9e73b61283a12319dac46c9058fc66a61da1ecdce558db13）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 fdad41d422487bc47a3edb0bced8829d583b3cd095265dee079e17f411f6436d）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -41,7 +41,7 @@ object ProtocolGenerated {
     const val RECONNECT_BASE_MS: Long = 2000L
     const val RECONNECT_MAX_MS: Long = 10000L
 
-    /** 契约 events[].type（38 条，含 clients 为空的内部事件）。 */
+    /** 契约 events[].type（40 条，含 clients 为空的内部事件）。 */
     val EVENT_TYPES: Set<String> = setOf(
         "agent_end",
         "assistant_message",
@@ -78,12 +78,14 @@ object ProtocolGenerated {
         "tool_start",
         "turn_end",
         "ui_notify",
+        "bridge_request",
+        "bridge_resolved",
         "ui_request",
         "usage",
         "user_message"
     )
 
-    /** 契约 errors[].code（126 条）。 */
+    /** 契约 errors[].code（129 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -210,10 +212,13 @@ object ProtocolGenerated {
         "invalid_ui_answer",
         "models_unavailable",
         "invalid_resume_selection",
-        "operator_required"
+        "operator_required",
+        "unknown_bridge_request",
+        "invalid_bridge_answer",
+        "insecure_bridge_transport"
     )
 
-    /** 契约 endpoints[].id → path 模板（83 条，按契约顺序；`:name` 占位符）。 */
+    /** 契约 endpoints[].id → path 模板（84 条，按契约顺序；`:name` 占位符）。 */
     val ENDPOINT_PATHS: Map<String, String> = mapOf(
         "health" to "/v1/health",
         "web-login" to "/v1/web/login",
@@ -283,6 +288,7 @@ object ProtocolGenerated {
         "session-steering-mode" to "/v1/sessions/:id/steering-mode",
         "session-follow-up-mode" to "/v1/sessions/:id/follow-up-mode",
         "session-ui-answer" to "/v1/sessions/:id/ui/:uiId",
+        "session-bridge-answer" to "/v1/sessions/:id/bridge/:reqId",
         "session-queue-clear" to "/v1/sessions/:id/queue/clear",
         "session-queue-get" to "/v1/sessions/:id/queue",
         "session-queue-move" to "/v1/sessions/:id/queue/move",
@@ -300,7 +306,7 @@ object ProtocolGenerated {
         "admin-diagnostics" to "/v1/admin/diagnostics"
     )
 
-    /** 契约 events[].fields（38 条事件字段 schema；required/nullable 显式）。 */
+    /** 契约 events[].fields（40 条事件字段 schema；required/nullable 显式）。 */
     val EVENT_FIELDS: Map<String, List<ProtoField>> = mapOf(
         "agent_end" to listOf(
             ProtoField(name = "type", type = "string", required = true, nullable = false),
@@ -466,7 +472,9 @@ object ProtocolGenerated {
                         ProtoField(name = "updatedAt", type = "string", required = true, nullable = true),
                         ProtoField(name = "parked", type = "boolean", required = true, nullable = false),
                         ProtoField(name = "liveness", type = "string", required = true, nullable = false),
-                        ProtoField(name = "inactive", type = "boolean", required = true, nullable = false)
+                        ProtoField(name = "inactive", type = "boolean", required = true, nullable = false),
+                        ProtoField(name = "waiting", type = "boolean", required = true, nullable = false),
+                        ProtoField(name = "expectWakeCount", type = "number", required = true, nullable = false)
                     )))
         ),
         "session_live" to listOf(
@@ -483,6 +491,8 @@ object ProtocolGenerated {
             ProtoField(name = "parked", type = "boolean", required = true, nullable = false),
             ProtoField(name = "liveness", type = "string", required = true, nullable = false),
             ProtoField(name = "inactive", type = "boolean", required = true, nullable = false),
+            ProtoField(name = "waiting", type = "boolean", required = true, nullable = false),
+            ProtoField(name = "expectWakeCount", type = "number", required = true, nullable = false),
             ProtoField(name = "reason", type = "string", required = false, nullable = false)
         ),
         "session_added" to listOf(
@@ -665,6 +675,20 @@ object ProtocolGenerated {
             ProtoField(name = "widgetPlacement", type = "string", required = true, nullable = true),
             ProtoField(name = "text", type = "string", required = true, nullable = true)
         ),
+        "bridge_request" to listOf(
+            ProtoField(name = "type", type = "string", required = true, nullable = false),
+            ProtoField(name = "reqId", type = "string", required = true, nullable = false),
+            ProtoField(name = "kind", type = "string", required = true, nullable = false),
+            ProtoField(name = "command", type = "string", required = true, nullable = false),
+            ProtoField(name = "reason", type = "string", required = true, nullable = false),
+            ProtoField(name = "timeout", type = "integer", required = true, nullable = true),
+            ProtoField(name = "toolCallId", type = "string", required = true, nullable = true)
+        ),
+        "bridge_resolved" to listOf(
+            ProtoField(name = "type", type = "string", required = true, nullable = false),
+            ProtoField(name = "reqId", type = "string", required = true, nullable = false),
+            ProtoField(name = "outcome", type = "string", required = true, nullable = false)
+        ),
         "ui_request" to listOf(
             ProtoField(name = "type", type = "string", required = true, nullable = false),
             ProtoField(name = "uiId", type = "string", required = true, nullable = false),
@@ -698,7 +722,7 @@ object ProtocolGenerated {
         )
     )
 
-    /** 契约 endpoints[].request/response.fields（21 条端点字段 schema）。 */
+    /** 契约 endpoints[].request/response.fields（22 条端点字段 schema）。 */
     val ENDPOINT_FIELDS: Map<String, EndpointFields> = mapOf(
         "health" to EndpointFields(
             request = emptyList(),
@@ -712,6 +736,7 @@ object ProtocolGenerated {
                 ProtoField(name = "webAssetsSkew", type = "boolean", required = true, nullable = false),
                 ProtoField(name = "liveSessions", type = "integer", required = true, nullable = false),
                 ProtoField(name = "parkedLive", type = "integer", required = true, nullable = false),
+                ProtoField(name = "waitingLive", type = "number", required = false, nullable = false),
                 ProtoField(name = "liveByLiveness", type = "object", required = true, nullable = false, fields = listOf(
                         ProtoField(name = "active", type = "integer", required = true, nullable = false),
                         ProtoField(name = "parked", type = "integer", required = true, nullable = false),
@@ -827,6 +852,8 @@ object ProtocolGenerated {
                             ProtoField(name = "pid", type = "integer", required = false, nullable = true),
                             ProtoField(name = "parked", type = "boolean", required = false, nullable = false),
                             ProtoField(name = "liveness", type = "string", required = false, nullable = false),
+                            ProtoField(name = "waiting", type = "boolean", required = false, nullable = false),
+                            ProtoField(name = "expectWakeCount", type = "number", required = false, nullable = false),
                             ProtoField(name = "parentId", type = "string", required = false, nullable = false),
                             ProtoField(name = "handedOffTo", type = "string", required = false, nullable = false),
                             ProtoField(name = "lastStatus", type = "string", required = true, nullable = false),
@@ -1135,6 +1162,16 @@ object ProtocolGenerated {
         ),
         "session-compact" to EndpointFields(
             request = emptyList(),
+            response = listOf(
+                ProtoField(name = "ok", type = "boolean", required = true, nullable = false)
+            )
+        ),
+        "session-bridge-answer" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "confirmed", type = "boolean", required = false, nullable = false),
+                ProtoField(name = "password", type = "string", required = false, nullable = false),
+                ProtoField(name = "cancelled", type = "boolean", required = false, nullable = false)
+            ),
             response = listOf(
                 ProtoField(name = "ok", type = "boolean", required = true, nullable = false)
             )

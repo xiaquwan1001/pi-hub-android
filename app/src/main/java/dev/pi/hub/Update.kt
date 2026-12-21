@@ -61,6 +61,32 @@ private fun splitVersion(raw: String): Pair<List<Int>, String?> {
 }
 
 /**
+ * 自动检查更新的决策结果（dual-client-align-r2 B-21 / R-3；跨端夹具 `update-decision-*` 的期望形状 `{due}`）。
+ */
+internal data class UpdateDecision(val due: Boolean)
+
+/**
+ * 现在该不该自动检查更新（与网页 `pi-hub-web/model-update.js#updateDecision` 同值）：
+ *
+ * - `off = true` ⇒ 永不到期（`{due:false}`）；
+ * - 从没查过（`lastCheckedAt <= 0`）或时钟回拨（`now < lastCheckedAt`）⇒ 到期；
+ * - 间隔 ≤ 0 / 非法 ⇒ 到期（不把用户锁在「永不检查」上）；
+ * - 其余 = `now - lastCheckedAt >= intervalMs`（边界相等算到期）。
+ */
+internal fun updateDecision(
+    now: Long,
+    lastCheckedAt: Long,
+    intervalMs: Long,
+    off: Boolean = false,
+): UpdateDecision {
+    if (off) return UpdateDecision(false)
+    if (lastCheckedAt <= 0L) return UpdateDecision(true)
+    if (now < lastCheckedAt) return UpdateDecision(true)
+    if (intervalMs <= 0L) return UpdateDecision(true)
+    return UpdateDecision(now - lastCheckedAt >= intervalMs)
+}
+
+/**
  * 现在该不该自动检查更新。
  *
  * @param lastCheckedMs 上次成功检查的时刻（epoch millis；0 / 负数 = 从没查过）
@@ -82,8 +108,8 @@ fun isUpdateDue(
     if (nowMs < lastCheckedMs) return true
     return when (interval) {
         UpdateInterval.LAUNCH -> launchAtMs == null || lastCheckedMs < launchAtMs
-        UpdateInterval.DAILY -> nowMs - lastCheckedMs >= DAY_MS
-        UpdateInterval.WEEKLY -> nowMs - lastCheckedMs >= 7 * DAY_MS
+        UpdateInterval.DAILY -> updateDecision(nowMs, lastCheckedMs, DAY_MS).due
+        UpdateInterval.WEEKLY -> updateDecision(nowMs, lastCheckedMs, 7 * DAY_MS).due
         // 不可达：函数开头 `if (interval == UpdateInterval.OFF) return false` 已经提前返回。
         // 保留这一支只是为了 `when` 穷尽（删掉编译不过），不是第二条「关闭」路径。
         UpdateInterval.OFF -> false

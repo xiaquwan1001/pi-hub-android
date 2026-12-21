@@ -5,6 +5,17 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.57.5 — 2026-12-21（versionCode 92）
+
+**N6 任意点位回退 + N4 分组多选目录 + N5 动作 icon/长按统一 + 双端对齐 an1/an2；协议锁 1.13.0**
+
+- **N6 回退到任意点位（rewind-any-point-r1 android-rewind-any）**：新增纯 Kotlin `RewindPoints.kt`（分类 user/system/assistant/interrupted/toolResult/customMessage、landing before/at、旧分支、dangling_tool_call warning、过滤/环安全、`rewindConfirmPlan`、`rewindCommandText`）；`ViewModel.rewindToEntry` 同会话 `/tree <entryId>` + 重拉 `/history`（不 fork/不换会话/不自动 send，流式拦）；`RewindPickerDialog`/`RewindConfirmDialog`（当前 leaf/warning/旧分支开关/≥40dp）；入口：会话菜单「回退到任意点位…」+ assistant/工具行长按 sheet「回退到此处」（不改 B-27 表）；Strings 35 键双端同值；`RewindPointsTest` 19 条正/阴控。
+- **N4 新建分组多选目录（n4-android）**：`GroupDirPicker.kt` + `GroupManageDialog(createOnly)` 内嵌多选目录浏览器、「添加当前目录」/已选移除/提交校验（`newWorkspaceGroupWithPaths`）；真机取证 `DEVICE-VERIFY.md` N4 节（降级路径实测，成功提交由单测+#130 覆盖）。
+- **N5 动作 icon 与编辑语义统一（n5-android）**：回滚/编辑文案改为同会话（旧分支保留，不新建会话），`TURN_ACTION_ICON_KEYS` 5 键同序 + `Share` 端适配排后；user 长按/复制/原地编辑与 web 对齐；真机取证 `DEVICE-VERIFY.md` N5 节（4 项 PASS）。
+- **双端对齐 an1/an2（dual-client-align-r2）**：抽屉搜索/首运引导/插件面板/服务器状态/用量行/工作区菜单/消息菜单（`MessageMenu.kt` B-27）/触控目标/草稿等意图对齐，新增 `MessageMenu.kt`、`DrawerSearch.kt`、`Plugins.kt`、`ServerStatus.kt`、`LiveSlot.kt`、`SettingsRegistry.kt`、`TouchTargets.kt`、`WorkspaceMenu.kt` 等纯叶子与对应单测；`intents-fixtures.json` 同步 29 域。
+- **协议锁**：`protocol.lock.json` 与生成物同步 `pi-hub-protocol@1.13.0`（bridge 事件/端点契约已入锁；客户端掩码/确认 UI 消费属 Lane3）。
+- **测试/门**：`:app:testDebugUnitTest --offline` 1292 tests / 0 fail；`check-ui.sh` 144 PASS / 0 FAIL / 0 SKIP（最大 #132）；`check-i18n --android --strict-zero` 1043 键/CJK=0；`--shared` align=0 exempt=4。
+
 ## v0.57.4 — 2026-12-20（versionCode 91）
 
 **排队消息撤回/编辑时已发图片随之消失（user-todo-20261220 lane c，N3）**

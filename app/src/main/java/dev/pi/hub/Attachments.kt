@@ -153,7 +153,10 @@ internal data class AttachmentPlan(val accepted: List<Int>, val error: String?)
 
 /**
  * 单条附件配额判定：返回要显示给用户的错误文案，null = 可以收。
- * 纯函数，ViewModel 与批量入列共用同一份口径。
+ * 纯函数，ViewModel 与批量入列共用同一份口径；判定本身走 [attachmentQuota]（同参/同序，见 AttachmentIntent.kt）。
+ *
+ * 为何判定在 AttachmentIntent.kt 而不在本文件：本文件是 Compose 渲染层（`import androidx.compose`），
+ * A14 禁止渲染层定义与意图表同名的纯函数（`attachmentQuota` 已声明在 INTENT-B B-31）。
  */
 internal fun attachmentReject(
     imageCount: Int,
@@ -161,11 +164,10 @@ internal fun attachmentReject(
     isImage: Boolean,
     size: Long,
     name: String,
-): String? = when {
-    isImage && imageCount >= MAX_IMAGE_ATTACHMENTS -> Strings.t("attach.reject.imageLimit")
-    !isImage && size > MAX_ATTACHMENT_BYTES -> Strings.t("attach.reject.fileTooLarge", "name" to name)
-    totalCount >= MAX_ATTACHMENTS -> Strings.t("attach.reject.totalLimit")
-    else -> null
+): String? = when (val key = attachmentQuota(imageCount, totalCount, isImage, size)) {
+    null -> null
+    "attach.reject.fileTooLarge" -> Strings.t(key, "name" to name)
+    else -> Strings.t(key)
 }
 
 /**

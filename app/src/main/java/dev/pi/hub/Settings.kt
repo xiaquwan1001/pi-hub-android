@@ -593,14 +593,18 @@ private fun SettingsHomePage(vm: AppViewModel, st: UiState) {
     val c = LocalPiColors.current
     val updateHint = updateHomeHint(st.appInfo.result, st.appInfo.versionName, st.appInfo.error, st.appInfo.checking)
     val hintColor = if (updateHint?.startsWith(t("update.newVersionPrefix")) == true) c.primary else c.secondary
+    // B-15（U9 逐项）：分类顺序与标题的唯一真源 = SettingsRegistry.kt#settingsSections(locale)；
+    // SETTINGS_CATEGORIES 只补每类副标题键（与注册表同 id/同 titleKey，逐项注册表由 settingsItemRegistry 对账）。
+    val sections = settingsSections(LocalStrings.current)
     SettingsPage(title = t("settings.title"), onBack = { vm.closeSettings() }) {
-        SETTINGS_CATEGORIES.forEach { cat ->
+        sections.forEach { section ->
+            val cat = SETTINGS_CATEGORIES.firstOrNull { it.id == section.id }
             NavRow(
-                title = t(cat.titleKey),
-                subtitle = t(cat.subtitleKey),
-                trailingText = if (cat.id == SETTINGS_SECTION_ABOUT) updateHint else null,
+                title = section.title,
+                subtitle = if (cat != null) t(cat.subtitleKey) else section.title,
+                trailingText = if (section.id == SETTINGS_SECTION_ABOUT) updateHint else null,
                 trailingColor = hintColor,
-                onClick = { vm.openSettingsSection(cat.id) },
+                onClick = { vm.openSettingsSection(section.id) },
             )
             HorizontalDivider(color = c.outline.copy(alpha = 0.6f))
         }
@@ -1680,93 +1684,97 @@ private fun PluginsSettingsPage(vm: AppViewModel, st: UiState) {
 @Composable
 private fun PluginsBody(info: PluginsInfo) {
     val c = LocalPiColors.current
+    // B-16（U3=A）：legacy / 空段 / 旧服务端未知三个判据只认纯函数 pluginsView（渲染层不自己判，A14）。
+    val view = pluginsView(info)
     // 旧服务端（无 /v1/plugins）必须显式标注，否则用户会误以为「主机上一个插件都没装」
-    if (info.legacy) {
+    if (view.legacy) {
         Text(
-            t("settings.plugins.oldServer"),
+            t(view.warningKey ?: "settings.plugins.oldServer"),
             fontSize = 11.sp,
             color = c.warn,
         )
         Spacer(Modifier.height(SettingsDimens.GapRow))
     }
-
-    /* ---- ① 主机已安装（只读） ---- */
-    PluginSectionTitle(t("settings.plugins.hostInstalled"))
-    val host = info.host
-    if (info.legacy) {
-        Text(t("settings.plugins.unknownOldServer"), fontSize = 12.sp, color = c.secondary)
-    } else if (host.total == 0) {
-        Text(t("settings.plugins.hostEmpty"), fontSize = 12.sp, color = c.secondary)
-    } else {
-        host.agentDir?.let {
-            Text(
-                t("settings.plugins.dirPrefix") + pathDisplayLabel(it, LocalPiHome.current),
-                fontSize = 10.sp,
-                color = c.secondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(SettingsDimens.GapInner))
-        }
-        (host.settingsPackages + host.extensions + host.npmPackages + host.localPackages).forEach { e ->
-            PluginRow(name = e.name, kind = e.kind, detail = e.detail, bad = !e.exists)
-        }
-        if (host.truncated) {
-            Spacer(Modifier.height(SettingsDimens.GapInner))
-            Text(t("settings.plugins.tooLong"), fontSize = 11.sp, color = c.secondary)
-        }
-    }
-    if (host.errors.isNotEmpty()) {
-        Spacer(Modifier.height(6.dp))
-        Text(t("settings.plugins.errorsPrefix", "n" to host.errors.size), fontSize = 11.sp, color = c.danger)
-        host.errors.take(3).forEach {
-            Text(it, fontSize = 11.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-    }
-
-    Spacer(Modifier.height(SettingsDimens.GapSection))
-
-    /* ---- ② 本机 hub 已加载 ---- */
-    PluginSectionTitle(t("settings.plugins.hubLoaded"))
-    val hub = info.hub
-    if (hub.extensions.isEmpty()) {
-        Text(
-            t("settings.plugins.hubEmpty"),
-            fontSize = 12.sp,
-            color = c.secondary,
-        )
-    } else {
-        hub.extensions.forEach { ext ->
-            PluginRow(name = ext.name, kind = if (ext.ok) t("settings.plugins.loaded") else t("settings.plugins.loadFailed"), detail = ext.path, bad = !ext.ok)
-            ext.error?.let {
-                Text("  $it", fontSize = 10.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    view.sections.forEachIndexed { index, section ->
+        when (section.id) {
+            "host" -> {
+                /* ---- ① 主机已安装（只读） ---- */
+                PluginSectionTitle(t("settings.plugins.hostInstalled"))
+                val host = info.host
+                when {
+                    section.oldServerUnknown -> Text(t("settings.plugins.unknownOldServer"), fontSize = 12.sp, color = c.secondary)
+                    section.empty -> Text(t("settings.plugins.hostEmpty"), fontSize = 12.sp, color = c.secondary)
+                    else -> {
+                        host.agentDir?.let {
+                            Text(
+                                t("settings.plugins.dirPrefix") + pathDisplayLabel(it, LocalPiHome.current),
+                                fontSize = 10.sp,
+                                color = c.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(SettingsDimens.GapInner))
+                        }
+                        (host.settingsPackages + host.extensions + host.npmPackages + host.localPackages).forEach { e ->
+                            PluginRow(name = e.name, kind = e.kind, detail = e.detail, bad = !e.exists)
+                        }
+                        if (host.truncated) {
+                            Spacer(Modifier.height(SettingsDimens.GapInner))
+                            Text(t("settings.plugins.tooLong"), fontSize = 11.sp, color = c.secondary)
+                        }
+                    }
+                }
+                if (host.errors.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(t("settings.plugins.errorsPrefix", "n" to host.errors.size), fontSize = 11.sp, color = c.danger)
+                    host.errors.take(3).forEach {
+                        Text(it, fontSize = 11.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            "hub" -> {
+                /* ---- ② 本机 hub 已加载 ---- */
+                PluginSectionTitle(t("settings.plugins.hubLoaded"))
+                val hub = info.hub
+                if (section.empty) {
+                    Text(
+                        t("settings.plugins.hubEmpty"),
+                        fontSize = 12.sp,
+                        color = c.secondary,
+                    )
+                } else {
+                    hub.extensions.forEach { ext ->
+                        PluginRow(name = ext.name, kind = if (ext.ok) t("settings.plugins.loaded") else t("settings.plugins.loadFailed"), detail = ext.path, bad = !ext.ok)
+                        ext.error?.let {
+                            Text("  $it", fontSize = 10.sp, color = c.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                if (hub.extras.isNotEmpty()) {
+                    Spacer(Modifier.height(SettingsDimens.GapInner))
+                    Text(t("settings.plugins.launchArgs") + hub.extras.joinToString(", "), fontSize = 11.sp, color = c.secondary)
+                }
+                if (hub.source.isNotBlank()) {
+                    Text(t("settings.plugins.source", "source" to hub.source), fontSize = 11.sp, color = c.secondary)
+                }
+            }
+            else -> {
+                /* ---- ③ 客户端接入点 ---- */
+                PluginSectionTitle(t("settings.plugins.clientPoints"))
+                when {
+                    section.oldServerUnknown -> Text(t("settings.plugins.unknownOldServer"), fontSize = 12.sp, color = c.secondary)
+                    section.empty -> Text(t("settings.plugins.notDeclared"), fontSize = 12.sp, color = c.secondary)
+                    else -> {
+                        info.clientIntegrationPoints.forEach { p ->
+                            PluginRow(name = p.name, kind = t("settings.plugins.readOnly"), detail = p.source, bad = false)
+                        }
+                        Spacer(Modifier.height(SettingsDimens.GapInner))
+                        Text(t("settings.plugins.clientPointsNote"), fontSize = 10.sp, color = c.secondary)
+                    }
+                }
             }
         }
-    }
-    if (hub.extras.isNotEmpty()) {
-        Spacer(Modifier.height(SettingsDimens.GapInner))
-        Text(t("settings.plugins.launchArgs") + hub.extras.joinToString(", "), fontSize = 11.sp, color = c.secondary)
-    }
-    if (hub.source.isNotBlank()) {
-        Text(t("settings.plugins.source", "source" to hub.source), fontSize = 11.sp, color = c.secondary)
-    }
-
-    Spacer(Modifier.height(SettingsDimens.GapSection))
-
-    /* ---- ③ 客户端接入点 ---- */
-    PluginSectionTitle(t("settings.plugins.clientPoints"))
-    if (info.clientIntegrationPoints.isEmpty()) {
-        Text(
-            if (info.legacy) t("settings.plugins.unknownOldServer") else t("settings.plugins.notDeclared"),
-            fontSize = 12.sp,
-            color = c.secondary,
-        )
-    } else {
-        info.clientIntegrationPoints.forEach { p ->
-            PluginRow(name = p.name, kind = t("settings.plugins.readOnly"), detail = p.source, bad = false)
-        }
-        Spacer(Modifier.height(SettingsDimens.GapInner))
-        Text(t("settings.plugins.clientPointsNote"), fontSize = 10.sp, color = c.secondary)
+        if (index != view.sections.lastIndex) Spacer(Modifier.height(SettingsDimens.GapSection))
     }
 }
 

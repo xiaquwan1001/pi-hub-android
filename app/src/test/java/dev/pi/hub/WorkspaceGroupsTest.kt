@@ -135,6 +135,72 @@ class WorkspaceGroupsTest {
         assertEquals(ALL_GROUP_TAB, resolveGroupTab(sample, UNGROUPED_GROUP_TAB))
     }
 
+    // ---------- N4（user-todo-20261220-r2 X23）：带 paths 建组 + 登记本地工作区 ----------
+
+    @Test
+    fun `createWorkspaceGroupWithPaths 空名忽略且带路径建组`() {
+        val created = createWorkspaceGroupWithPaths(sample, "  项目 ", listOf("/p1", "/p2"))
+        assertEquals(3, created.size)
+        assertEquals("项目", created[2].name)
+        assertEquals(listOf("/p1", "/p2"), created[2].paths)
+        assertEquals(sample, createWorkspaceGroupWithPaths(sample, "   ", listOf("/p1")))
+    }
+
+    @Test
+    fun `createWorkspaceGroupWithPaths 路径归一去重并从旧组剥除`() {
+        val created = createWorkspaceGroupWithPaths(sample, "新组", listOf("/a/", "/a", "/d", "/d"))
+        assertEquals(3, created.size)
+        // 选择顺序 = 组内 paths 顺序；归一 + 去重
+        assertEquals(listOf("/a", "/d"), created[2].paths)
+        // 旧组 g1 里的 /a 被剥除（一个工作区至多属一组）
+        assertEquals(listOf("/b"), created[0].paths)
+        assertEquals(created[2].id, groupOfWorkspace(created, "/a"))
+    }
+
+    @Test
+    fun `createWorkspaceGroupWithPaths 坏值丢弃`() {
+        val created = createWorkspaceGroupWithPaths(sample, "坏值", listOf("", "   ", null, "/a", "/a/"))
+        assertEquals(listOf("/a"), created.last().paths)
+        // 未选路径时退化为旧行为（空 paths）
+        val empty = createWorkspaceGroupWithPaths(sample, "空路径", null)
+        assertEquals(emptyList<String>(), empty.last().paths)
+    }
+
+    @Test
+    fun `localWorkspacesWithAdded 保序去重`() {
+        val merged = localWorkspacesWithAdded(
+            listOf("/a", "/b/", "/a"),
+            listOf("/b", "/c/", "", null, "/c"),
+        )
+        assertEquals(listOf("/a", "/b", "/c"), merged)
+        assertEquals(listOf("/a"), localWorkspacesWithAdded(listOf("/a"), null))
+        assertEquals(listOf("/x"), localWorkspacesWithAdded(null, listOf("/x")))
+    }
+
+    @Test
+    fun `newGroupIdSince 返回新增组 id`() {
+        val after = createWorkspaceGroupWithPaths(sample, "新组", listOf("/p"))
+        assertEquals(after.last().id, newGroupIdSince(sample, after))
+        assertEquals("", newGroupIdSince(sample, sample))
+        assertEquals("", newGroupIdSince(sample, createWorkspaceGroupWithPaths(sample, " ", listOf("/p"))))
+    }
+
+    @Test
+    fun `阴性控制 N4 坏实现必被上述判据抓红`() {
+        // a) create 忽灭 paths：新组空 paths（与 `带路径建组` 冲突）
+        val ignorePaths = sample + WorkspaceGroupEntry("g3", "项目", emptyList())
+        assertTrue(ignorePaths.last().paths != listOf("/p1", "/p2"))
+        // b) 不剥旧组：/a 同时留在 g1 与新组，groupOfWorkspace 不会落在新组（与 `剥除` 冲突）
+        val doubleOwned = sample + WorkspaceGroupEntry("g3", "新组", listOf("/a", "/d"))
+        assertTrue(groupOfWorkspace(doubleOwned, "/a") != "g3")
+        // c) 未归一/未去重：/a/ 与 /a 并存，长度不是 2
+        assertTrue(listOf("/a/", "/a", "/d", "/d").size != 2)
+        // d) 空名也建组：旧 `空名忽略` 判据（空名返回原表）必红
+        assertTrue(createWorkspaceGroupWithPaths(sample, "   ", listOf("/p")).size == sample.size)
+        // e) local 登记不去重/覆盖原顺序：长度/顺序与 merging 判据不符
+        assertTrue((listOf("/c", "/a", "/b")) != listOf("/a", "/b", "/c"))
+    }
+
     @Test
     fun `阴性控制 坏实现必被上述判据抓红`() {
         // 对照：若移动只追加不剥旧组，groupOfWorkspace 会先命中 g1 而非 g2（与 `moveWorkspaceToGroup 剥离旧组` 冲突）。

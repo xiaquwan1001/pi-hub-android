@@ -150,6 +150,20 @@ class TtsEngine(context: Context) {
     }
 }
 
+/**
+ * 自动朗读偏好是否开启（dual-client-align-r2 B-13 / R2-03；U2=A：双端补，规范口径 R-2）。
+ *
+ * 解码持久化形态：`true` / `1` / `"1"` / `"true"` ⇒ 开；其余（`false` / `"0"` / 空 / 坏值）一律关。
+ * 默认关（老用户不被打扰）。与网页 `pi-hub-web/model-speech.js#shouldAutoRead` 同口径
+ * （跨端夹具 `auto-read-pref-*`）。
+ */
+internal fun shouldAutoRead(pref: Any?): Boolean = when (pref) {
+    is Boolean -> pref
+    is Int -> pref == 1
+    is String -> pref.trim().lowercase().let { it == "1" || it == "true" }
+    else -> false
+}
+
 /** markdown → 适合朗读的纯文本（保留代码内容，去掉标记/表格线/链接语法）。 */
 fun ttsPlainText(markdown: String): String {
     var s = markdown

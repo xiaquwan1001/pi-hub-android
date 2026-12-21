@@ -177,4 +177,81 @@ class WorkspaceSortTest {
             assertEquals(DEFAULT_WORKSPACE_SORT, WorkspaceSortMode.INTERACTION.id)
         }
     }
+
+    /**
+     * 14. B-2 补充（SIZE 档平手）：会话数与 lastUsed 同时平手时补 `previousIndex` 兑底
+     *（与 web `compareWorkspaceGroupsBy` 的 `size` 支同口径：平手一律上一版相对位置 → path）。
+     * 夹具代号：`workspace-sort-size-tie-previous-order`（阶段 2 晋升进真源）。
+     */
+    @Test
+    fun sizeTieBreaksByPreviousIndexBeforePath() {
+        // previousOrder = /c → /a → /b，与字典序（/a,/b,/c）相反 ⇒ 旧实现（只比 path）会反过来
+        val items = listOf(
+            item("/a", lastUsedMs = 1000L, sessionCount = 2, previousIndex = 1),
+            item("/b", lastUsedMs = 1000L, sessionCount = 2, previousIndex = 2),
+            item("/c", lastUsedMs = 1000L, sessionCount = 2, previousIndex = 0),
+        )
+        assertEquals(listOf("/c", "/a", "/b"), orderWorkspacePaths(WorkspaceSortMode.SIZE, items))
+        // 阴控：上一版没有的新组（previousIndex = MAX_VALUE）排在最后，不插队
+        val withNew = items + item("/0new", lastUsedMs = 1000L, sessionCount = 2)
+        assertEquals(listOf("/c", "/a", "/b", "/0new"), orderWorkspacePaths(WorkspaceSortMode.SIZE, withNew))
+    }
+
+    /* ---------- dual-client-align-r2 B-17（U9=web 补；android 抽同参纯函数对照）：mergeWorkspaces ---------- */
+
+    private fun merge(
+        server: List<Pair<String, Int>>,
+        local: List<String>,
+        activeCwd: String,
+    ) = mergeWorkspaces(server.map { WorkspaceMergeInput(it.first, it.second) }, local, activeCwd)
+
+    /** 夹具 workspace-merge-server-only。 */
+    @Test
+    fun workspaceMergeServerOnly() {
+        assertEquals(
+            WorkspaceMerge(
+                rows = listOf(MergedWorkspaceRow(path = "/s", name = "s", sessions = 2)),
+                activeCwd = "/s",
+            ),
+            merge(listOf("/s" to 2), emptyList(), "/s"),
+        )
+    }
+
+    /** 夹具 workspace-merge-local-added：本地新增排在服务端行之后，会话数 0。 */
+    @Test
+    fun workspaceMergeLocalAdded() {
+        assertEquals(
+            WorkspaceMerge(
+                rows = listOf(
+                    MergedWorkspaceRow(path = "/s", name = "s", sessions = 2),
+                    MergedWorkspaceRow(path = "/l", name = "l", sessions = 0),
+                ),
+                activeCwd = "/l",
+            ),
+            merge(listOf("/s" to 2), listOf("/l"), "/l"),
+        )
+    }
+
+    /** 夹具 workspace-merge-dedupe-path：同 path 只出一行，且 local 不覆盖服务端会话数。 */
+    @Test
+    fun workspaceMergeDedupesByPathAndKeepsServerCounts() {
+        val out = merge(listOf("/s" to 2), listOf("/s"), "")
+        assertEquals(listOf("/s"), out.rows.map { it.path })
+        assertEquals(2, out.rows.single().sessions)
+        assertEquals("/s", out.activeCwd)
+    }
+
+    /** 夹具 workspace-merge-active-cwd：activeCwd 空 ⇒ 落到首行 path。 */
+    @Test
+    fun workspaceMergeFallsBackToFirstRowAsActiveCwd() {
+        assertEquals("/a", merge(listOf("/a" to 1), emptyList(), "").activeCwd)
+    }
+
+    /** 坏样本 bad-workspace-merge-duplicate-path：同 path 输出两行 / local 覆盖服务端 sessions 必红。 */
+    @Test
+    fun badWorkspaceMergeDuplicatePathMustFail() {
+        val out = merge(listOf("/s" to 2), listOf("/s"), "")
+        assertEquals("同 path 不得出行两次", 1, out.rows.size)
+        assertNotEquals("local 不得覆盖服务端会话数", 0, out.rows.single().sessions)
+    }
 }

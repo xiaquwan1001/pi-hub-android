@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -262,6 +263,9 @@ private const val CHILD_METRIC_ALPHA = 0.72f
 /** 示例路径口径，与 Web `index.html` 的占位符一致（UI-CONVENTIONS §4）。 */
 private const val EXAMPLE_PATH = "/home/me/project"
 
+/** B-28（U4=A）：用户气泡超过这个字数才算「长文本」（可折叠；与 web message-bind.js 同值 120）。 */
+private const val USER_BUBBLE_COLLAPSE_CHARS = 120
+
 /**
  * 所有输入框占位符文案的唯一出处（UI-CONVENTIONS §1/§3）：placeholder lambda 只许引用这里的字符串，
  * 不许在 lambda 里直接写字面量文案。
@@ -373,9 +377,64 @@ fun AppRoot(vm: AppViewModel) {
             }
             // 版本变化的一次性提示（§2.7 P1-6）：`lastSeenVersion` 已落盘 ⇒ 同版本只弹一次
             st.versionNotice?.let { notice -> VersionNoticeDialog(notice) { vm.dismissVersionNotice() } }
+            // B-23（R-6）：首次运行引导（`reach.firstRun = true` 且未关闭才弹；关闭落 prefs 不再弹）
+            val firstRun = firstRunGuide(st.firstRunReach, st.firstRunDismissed)
+            if (firstRun.show) {
+                FirstRunGuideDialog(
+                    tutorial = firstRun.tutorial,
+                    onDismiss = { vm.dismissFirstRunGuide() },
+                    onOpenTutorial = {
+                        vm.dismissFirstRunGuide()
+                        vm.openTutorial()
+                    },
+                )
+            }
         }
         }
     }
+}
+
+/** B-23 首运引导弹窗：文案由 FirstRun.kt#firstRunGuide 判定，这里只画三条步骤 + 教程/知道了。 */
+@Composable
+private fun FirstRunGuideDialog(tutorial: Boolean, onDismiss: () -> Unit, onOpenTutorial: () -> Unit) {
+    val c = LocalPiColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("firstRun.title")) },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(t("firstRun.line1"), fontSize = 13.sp, lineHeight = 19.sp, color = c.onBackground)
+                Text(t("firstRun.line2"), fontSize = 13.sp, lineHeight = 19.sp, color = c.onBackground)
+                Text(t("firstRun.line3"), fontSize = 13.sp, lineHeight = 19.sp, color = c.onBackground)
+            }
+        },
+        confirmButton = {
+            Text(
+                t("firstRun.gotIt"),
+                fontSize = 14.sp,
+                color = c.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onDismiss() }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        },
+        dismissButton = if (tutorial) {
+            {
+                Text(
+                    t("firstRun.tutorial"),
+                    fontSize = 14.sp,
+                    color = c.secondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onOpenTutorial() }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+        } else {
+            null
+        },
+    )
 }
 
 /** 「已更新到 vX，改了什么」（§2.7 P1-6）：前几条来自本机 CHANGELOG，一行一条，不弹网页。 */
@@ -965,6 +1024,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             vm.commitSessionOrder()
         }
     }
+    // B-14（U8=A）：抽屉活跃计数 N/M 的数据源（`/v1/settings` 的 live.count / effective）；连上或切主机后拉一次。
+    LaunchedEffect(st.configured, st.activeHostId) {
+        if (st.configured && st.activeHostId.isNotBlank()) vm.loadActiveSettingsFor(st.activeHostId)
+    }
     // r10 F7：输入草稿按会话隔离（会话 id / 新会话窗口按工作区）。内存权威在 ViewModel，
     // 这里只是当前键的编辑副本；rememberSaveable 让旋转/切后台不丢正在打的那段。
     val drafts by vm.drafts.collectAsStateWithLifecycle()
@@ -1056,7 +1119,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     onOpenGroupManage = { groupManageCreateOnly = false; showGroupManage = true },
                     onCreateGroup = { groupManageCreateOnly = true; showGroupManage = true },
                     onSearchChange = { searchQuery = it },
-                    onToggleSearch = { searchVisible = !searchVisible; if (!searchVisible) searchQuery = "" },
+                    // B-18 / R-1：收起保词（不再清 searchQuery；清空只走清空键/输入置空）。
+                    onToggleSearch = { searchVisible = !searchVisible },
                     onNewChat = { path ->
                         vm.newChat(path)
                         scope.launch { drawerState.close() }
@@ -1337,6 +1401,23 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             onDismiss = { vm.closeSessionEntries() },
         )
     }
+    // rewind-any-point-r1（N6）：「回退到任意点位」选择器（纯回退，不改会话/不自动发）。
+    st.rewindPicker?.let { picker ->
+        RewindPickerDialog(
+            view = picker,
+            onToggleIncludeBranches = { vm.toggleRewindIncludeBranches() },
+            onPick = { point -> vm.requestRewindConfirm(point.entryId, point.warning) },
+            onDismiss = { vm.closeRewindPicker() },
+        )
+    }
+    // 二次确认（长按「回退到此处」/ 选择器点选共用；warning 时拼 `confirmWarnBody`）。
+    st.rewindConfirm?.let { confirm ->
+        RewindConfirmDialog(
+            warn = confirm.warn,
+            onConfirm = { vm.confirmRewindEntry(confirm.entryId) },
+            onDismiss = { vm.cancelRewindConfirm() },
+        )
+    }
     if (showAddWorkspace) {
         AddWorkspaceDialog(
             st = st,
@@ -1382,51 +1463,72 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             onDismiss = { sheetTarget = null },
         )
         is ActionSheetTarget.SessionContentTarget -> SessionContentSheet(vm, target.id, target.anchor) { sheetTarget = null }
-        is ActionSheetTarget.WorkspaceTarget -> ActionSheet(
-            anchor = target.anchor,
-            title = target.item.name,
-            subtitle = target.item.path.takeIf { it.isNotBlank() }?.let { pathDisplayLabel(it, st.home) },
-            actions = listOf(
-                SheetAction(t("ui.viewAllSessions", "n" to target.count), enabled = target.count > 0) {
-                    vm.expandWorkspace(target.item)
-                    scope.launch { drawerState.close() }
-                },
-                SheetAction(t("ui.exportShareWorkspace"), enabled = target.count > 0) {
-                    vm.startWorkspaceExport(target.item.path)
-                },
-                SheetAction(t("ui.copyWorkspacePath"), enabled = target.item.path.isNotBlank()) {
-                    clipboard.setText(AnnotatedString(target.item.path))
-                    Toast.makeText(context, Strings.t("ui.pathCopied"), Toast.LENGTH_SHORT).show()
-                },
-                // workspace-groups-r1 G5：把工作区移动到自定义分组（未分类空 path 不可用）。
-                SheetAction(t("drawer.groupMoveTo"), enabled = target.item.path.isNotBlank()) {
-                    moveGroupTarget = target.item
-                },
-                // pin-reorder-r1 P-2：固定工作区排在「最近」档之前，置顶区内按 pins 顺序（可拖拽重排）。
-                SheetAction(
-                    if (canonicalWorkspacePath(target.item.path, st.home) in st.pinnedWorkspaces) t("ui.unpin")
-                    else t("ui.pinWorkspace"),
-                    enabled = target.item.path.isNotBlank(),
-                    leadingIcon = Icons.Outlined.PushPin,
-                ) { vm.togglePinWorkspace(target.item.path) },
-                // mobile-ux-r1 契约 A：工作区不活跃标记（长按 / ⋮ 同一菜单）。
-                SheetAction(
-                    if (target.item.inactive) t("ui.unmarkInactive") else t("ui.markInactive"),
-                    enabled = target.item.path.isNotBlank(),
-                ) { vm.setWorkspaceInactive(target.item.path, !target.item.inactive) },
-                SheetAction(
-                    if (target.item.custom) t("ui.removeFromSidebar") else t("ui.hideWorkspace"),
-                    enabled = target.item.path.isNotBlank(),
-                ) {
-                    if (target.item.custom) vm.removeWorkspace(target.item.path) else vm.hideWorkspace(target.item.path)
-                },
-                // mobile-r14 #4：整个工作区一次删干净（会话归档 + 入口清除），磁盘目录不动。
-                SheetAction(t("ui.deleteWorkspace"), enabled = target.item.path.isNotBlank()) {
-                    workspaceDeleteTarget = target.item
-                },
-            ),
-            onDismiss = { sheetTarget = null },
-        )
+        is ActionSheetTarget.WorkspaceTarget -> {
+            val canonicalPath = canonicalWorkspacePath(target.item.path, st.home)
+            val menuActions = buildList {
+                // 既有导航项（不在 B-19 动作表内，保留防能力回归）：查看全部会话二级页。
+                add(
+                    SheetAction(t("ui.viewAllSessions", "n" to target.count), enabled = target.count > 0) {
+                        vm.expandWorkspace(target.item)
+                        scope.launch { drawerState.close() }
+                    },
+                )
+                // B-19（U10=A）：动作项集/顺序只认 WorkspaceMenu.kt#workspaceMenuActions；
+                // slot == "header" 的 fold 留在组头折叠箭头（不重复进菜单）。
+                workspaceMenuActions(
+                    path = target.item.path,
+                    pinned = canonicalPath in st.pinnedWorkspaces,
+                    inactive = target.item.inactive,
+                    custom = target.item.custom,
+                    grouped = groupOfWorkspace(st.workspaceGroups, canonicalPath).isNotBlank(),
+                ).filter { it.slot == MENU_SLOT_MENU }.forEach { action ->
+                    when (action.id) {
+                        "export" -> add(SheetAction(t("ui.exportShareWorkspace"), enabled = target.count > 0) {
+                            vm.startWorkspaceExport(target.item.path)
+                        })
+                        "share" -> add(SheetAction(t("ui.share"), enabled = target.count > 0) {
+                            vm.shareWorkspace(target.item.path)
+                        })
+                        "copy-path" -> add(SheetAction(t("ui.copyWorkspacePath"), enabled = target.item.path.isNotBlank()) {
+                            clipboard.setText(AnnotatedString(target.item.path))
+                            Toast.makeText(context, Strings.t("ui.pathCopied"), Toast.LENGTH_SHORT).show()
+                        })
+                        // workspace-groups-r1 G5：把工作区移动到自定义分组（未分类空 path 不可用）。
+                        "move" -> add(SheetAction(t("drawer.groupMoveTo"), enabled = target.item.path.isNotBlank()) {
+                            moveGroupTarget = target.item
+                        })
+                        // pin-reorder-r1 P-2：固定工作区排在「最近」档之前，置顶区内按 pins 顺序（可拖拽重排）。
+                        "pin", "unpin" -> add(SheetAction(
+                            if (action.id == "unpin") t("ui.unpin") else t("ui.pinWorkspace"),
+                            enabled = target.item.path.isNotBlank(),
+                            leadingIcon = Icons.Outlined.PushPin,
+                        ) { vm.togglePinWorkspace(target.item.path) })
+                        // mobile-ux-r1 契约 A：工作区不活跃标记（长按 / ⋮ 同一菜单）。
+                        "mark-inactive", "unmark-inactive" -> add(SheetAction(
+                            if (action.id == "unmark-inactive") t("ui.unmarkInactive") else t("ui.markInactive"),
+                            enabled = target.item.path.isNotBlank(),
+                        ) { vm.setWorkspaceInactive(target.item.path, action.id == "mark-inactive") })
+                        "hide", "remove" -> add(SheetAction(
+                            if (action.id == "remove") t("ui.removeFromSidebar") else t("ui.hideWorkspace"),
+                            enabled = target.item.path.isNotBlank(),
+                        ) {
+                            if (action.id == "remove") vm.removeWorkspace(target.item.path) else vm.hideWorkspace(target.item.path)
+                        })
+                        // mobile-r14 #4：整个工作区一次删干净（会话归档 + 入口清除），磁盘目录不动。
+                        "delete" -> add(SheetAction(t("ui.deleteWorkspace"), enabled = target.item.path.isNotBlank()) {
+                            workspaceDeleteTarget = target.item
+                        })
+                    }
+                }
+            }
+            ActionSheet(
+                anchor = target.anchor,
+                title = target.item.name,
+                subtitle = target.item.path.takeIf { it.isNotBlank() }?.let { pathDisplayLabel(it, st.home) },
+                actions = menuActions,
+                onDismiss = { sheetTarget = null },
+            )
+        }
         null -> {}
     }
 
@@ -1505,6 +1607,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             st = st,
             vm = vm,
             createOnly = groupManageCreateOnly,
+            // N4（D-N4-1）：新建带目录后切到新组 tab，让用户立刻看到该组的工作区。
+            onCreated = { activeGroupTab = it },
             onDismiss = { showGroupManage = false; groupManageCreateOnly = false },
         )
     }
@@ -2777,31 +2881,42 @@ private fun MessageList(
                         else -> ({ vm.startTurnSelection(turnKey) })
                     }
                     when (item) {
-                        is DisplayItem.Single -> MessageItem(
-                            item.msg,
-                            draftFlow = vm.draft,
-                            speaking = st.speakingKey == item.msg.key,
-                            canFork = st.currentId != null && !st.streaming,
-                            selected = turnKey != null && turnKey in st.selectedTurnKeys,
-                            // 点击折叠只在不处于轮次多选时生效（多选时单击留给选中语义，不能被折叠抢走）。
-                            collapsed = collapseKeyOf(item.msg) in st.collapsedUserKeys,
-                            onToggleCollapse = if (st.turnSelection) null else ({
-                                vm.toggleUserCollapse(collapseKeyOf(item.msg))
-                            }),
-                            onSelectTurn = onSelectTurn,
-                            onShareTurn = if (turnKey != null) ({ vm.shareTurn(turnKey) }) else null,
-                            onSpeak = { vm.speakMessage(item.msg) },
-                            onFork = { vm.forkFromMessage(item.msg) },
-                            onUsage = { vm.showUsage() },
-                            tail = tailsByMsg[item.msg.key],
-                            contextWindow = contextWindow,
-                            onEditTurnUser = { text, atts -> vm.editAndResend(tailsByMsg[item.msg.key]?.rollbackEntryId, text, atts) },
-                            editing = st.editingMessageKey == item.msg.key,
-                            onStartEdit = { vm.startEditMessage(item.msg) },
-                            onCancelEdit = { vm.cancelEditMessage() },
-                            onSubmitEdit = { text, atts -> vm.editAndResend(item.msg.entryId, text, atts) },
-                            onOpenFile = { vm.openFileSheet(it) },
-                        )
+                        is DisplayItem.Single -> {
+                            val collapseKey = collapseKeyOf(item.msg)
+                            val longUserText = item.msg.text.trim().length > USER_BUBBLE_COLLAPSE_CHARS
+                            MessageItem(
+                                item.msg,
+                                draftFlow = vm.draft,
+                                speaking = st.speakingKey == item.msg.key,
+                                canFork = st.currentId != null && !st.streaming,
+                                selected = turnKey != null && turnKey in st.selectedTurnKeys,
+                                // B-28（U4=A）：折叠判据只认 pure MessageMenu.kt#userBubbleCollapsed
+                                // （多选态禁用；短文本不折叠）。
+                                collapsed = userBubbleCollapsed(
+                                    collapseKey,
+                                    st.collapsedUserKeys,
+                                    st.turnSelection,
+                                    longUserText,
+                                ),
+                                onToggleCollapse = if (st.turnSelection || !longUserText) null else ({
+                                    vm.toggleUserCollapse(collapseKey)
+                                }),
+                                onSelectTurn = onSelectTurn,
+                                onShareTurn = if (turnKey != null) ({ vm.shareTurn(turnKey) }) else null,
+                                onSpeak = { vm.speakMessage(item.msg) },
+                                onFork = { vm.forkFromMessage(item.msg) },
+                                onUsage = { vm.showUsage() },
+                                tail = tailsByMsg[item.msg.key],
+                                contextWindow = contextWindow,
+                                onEditTurnUser = { text, atts -> vm.editAndResend(tailsByMsg[item.msg.key]?.rollbackEntryId, text, atts) },
+                                editing = st.editingMessageKey == item.msg.key,
+                                onStartEdit = { vm.startEditMessage(item.msg) },
+                                onRewindHere = { vm.startRewindHere(item.msg) },
+                                onCancelEdit = { vm.cancelEditMessage() },
+                                onSubmitEdit = { text, atts -> vm.editAndResend(item.msg.entryId, text, atts) },
+                                onOpenFile = { vm.openFileSheet(it) },
+                            )
+                        }
                         is DisplayItem.Process -> {
                             val override = expandedGroups[item.group.key]
                             val turnCollapsed = collapsedTurns[item.group.turnKey] == true
@@ -3051,10 +3166,12 @@ private fun MessageItem(
     tail: TurnTail? = null,
     /** 本轮上下文窗口（mobile-r14 #7）：用量行 `本轮上下文 10.0k/200.0k` 的分母；0 = 未知。 */
     contextWindow: Long = 0L,
-    /** 「回滚编辑」提交：从该轮 user 消息的 entryId 分叉并重发（文本 + 编辑器里保留的附件）。 */
+    /** 「回滚编辑」提交：按该轮 user 消息的 entryId 同会话回滚（`/tree`）并重发（文本 + 编辑器里保留的附件）。 */
     onEditTurnUser: (String, List<MessageAttachment>) -> Unit = { _, _ -> },
     editing: Boolean = false,
     onStartEdit: () -> Unit = {},
+    /** rewind-any-point-r1（N6）：长按菜单「回退到此处」直达确认（assistant 行用；旧 `rewind` 语义不变）。 */
+    onRewindHere: (() -> Unit)? = null,
     onCancelEdit: () -> Unit = {},
     onSubmitEdit: (String, List<MessageAttachment>) -> Unit = { _, _ -> },
     /** 正文里认出的文件引用被点击（PLAN file-download-r1 §2.3）→ 打开下载面板。 */
@@ -3110,8 +3227,8 @@ private fun MessageItem(
             val docs = msg.attachments.filterNot { it.isImage }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Box {
-                    // 「编辑并发送」（r11 F1）：气泡原地换成多行编辑器，提交 = 在这条 entryId 上
-                    // fork 出新分支并重发（只对带 entryId 的 user 消息开放）。
+                    // 「编辑并发送」（r11 F1 / N5）：气泡原地换成多行编辑器，提交 = 在这条 entryId 上
+                    // 同会话 `/tree <entryId>` 回滚换叶后重发（只对带 entryId 的 user 消息开放，不 fork）。
                     if (editing) {
                         // 回滚/行内编辑与正常输入区共用附件卡片口径（可点预览/下载、可移除）。
                         MessageEditBox(
@@ -3189,18 +3306,26 @@ private fun MessageItem(
                             anchor = press.lastPress,
                             title = null,
                             subtitle = null,
-                            actions = messageMenuActions(
+                            actions = messageSheetActions(
+                                ids = messageMenuActions(
+                                    role = "user",
+                                    hasText = msg.text.isNotBlank(),
+                                    hasUsage = false,
+                                    canFork = canFork,
+                                    canShare = onShareTurn != null,
+                                    // 只有 user 且有 entryId 才给「编辑并发送」；生成中点了只给提示（见 startEditMessage）
+                                    canEditResend = msg.entryId != null,
+                                    canSelectTurn = onSelectTurn != null,
+                                ),
                                 text = msg.text,
                                 speaking = speaking,
-                                canFork = canFork,
-                                hasUsage = false,
                                 onSpeak = onSpeak,
+                                onRewind = onStartEdit,
                                 onFork = onFork,
                                 onUsage = onUsage,
-                                onSelectTurn = onSelectTurn,
                                 onShareTurn = onShareTurn,
-                                // 只有 user 且有 entryId 才给「编辑并发送」；生成中点了只给提示（见 startEditMessage）
                                 onEditResend = if (msg.entryId != null) onStartEdit else null,
+                                onSelectTurn = onSelectTurn,
                                 onSelectText = { selectOpen = true },
                             ),
                             onDismiss = { menuOpen = false },
@@ -3266,16 +3391,26 @@ private fun MessageItem(
                             anchor = press.lastPress,
                             title = null,
                             subtitle = null,
-                            actions = messageMenuActions(
+                            actions = messageSheetActions(
+                                ids = messageMenuActions(
+                                    role = "assistant",
+                                    hasText = msg.text.isNotBlank(),
+                                    hasUsage = msg.usage != null,
+                                    canFork = canFork,
+                                    canShare = onShareTurn != null,
+                                    canEditResend = false,
+                                    canSelectTurn = onSelectTurn != null,
+                                ),
                                 text = msg.text,
                                 speaking = speaking,
-                                canFork = canFork,
-                                hasUsage = msg.usage != null,
                                 onSpeak = onSpeak,
+                                onRewind = ({ if (tail?.rollbackEntryId != null) rollbackOpen = true else onStartEdit() }),
+                                onRewindHere = onRewindHere,
                                 onFork = onFork,
                                 onUsage = onUsage,
-                                onSelectTurn = onSelectTurn,
                                 onShareTurn = onShareTurn,
+                                onEditResend = null,
+                                onSelectTurn = onSelectTurn,
                                 onSelectText = { selectOpen = true },
                             ),
                             onDismiss = { menuOpen = false },
@@ -3289,8 +3424,10 @@ private fun MessageItem(
             // r12 U-3：生成中不再显示「0 tokens」。生成期间 provider 只在最后一个 chunk 给 usage、
             // hub 原样透传 ⇒ 客户端会连续收到 totalTokens=0 的帧；照原样画就成了「生成中 · 0 tokens」（用户截图）。
             if (view.streaming) {
+                val generating = generatingLabel(GeneratingLabelInput(view.usage?.totalTokens))
                 Text(
-                    generatingLabel(view.usage?.totalTokens),
+                    if (generating.tokens != null) Strings.t(generating.key, "tokens" to generating.tokens)
+                    else Strings.t(generating.key),
                     fontSize = 11.sp,
                     color = c.secondary,
                 )
@@ -3302,6 +3439,7 @@ private fun MessageItem(
                     usage = view.usage,
                     durationMs = view.durationMs,
                     contextWindow = contextWindow,
+                    model = view.model ?: view.provider,
                     speaking = speaking,
                     onCopy = { copyTextToClipboard(context, view.text) },
                     onForward = onShareTurn,
@@ -3612,52 +3750,63 @@ private fun ProcessReasoning(
 }
 
 /**
- * 消息气泡长按菜单的项（A1-b：保持 r6 的能力集合）：复制全文 / 朗读 / 用量 / 分叉 /
- * 选择此轮 / 分享此轮 / 编辑并发送（仅 user 且有 entryId，r11 F1）。
- * 渲染交给共享的 `ActionSheet`（同一个锚定触点的 Popup），这里只算项。
+ * 消息气泡长按菜单的 [SheetAction] 列表（B-27 / U13=A）：项集/顺序只认 L1 纯函数
+ * `MessageMenu.kt#messageMenuActions`（copy → speak → rewind → fork → usage → share → editAndSend →
+ * selectTurn）；这里只把 id 映射到文案与回调。「选择文本」是端适配项（不在 L1 项表内，故不参与跨端夹具）。
  */
 @Composable
-private fun messageMenuActions(
+private fun messageSheetActions(
+    ids: List<String>,
     text: String,
     speaking: Boolean,
-    canFork: Boolean,
-    hasUsage: Boolean,
     onSpeak: () -> Unit,
+    onRewind: (() -> Unit)?,
+    /** rewind-any-point-r1（N6）：紧随旧 `rewind` 之后的「回退到此处」（assistant/中断/工具行）。 */
+    onRewindHere: (() -> Unit)? = null,
     onFork: () -> Unit,
     onUsage: () -> Unit,
-    onSelectTurn: (() -> Unit)?,
     onShareTurn: (() -> Unit)?,
-    onEditResend: (() -> Unit)? = null,
-    onSelectText: (() -> Unit)? = null,
+    onEditResend: (() -> Unit)?,
+    onSelectTurn: (() -> Unit)?,
+    onSelectText: (() -> Unit)?,
 ): List<SheetAction> {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val actions = ArrayList<SheetAction>(7)
-    if (text.isNotBlank()) {
-        actions += SheetAction(t("subagent.copyAll")) {
-            clipboard.setText(AnnotatedString(text))
-            Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
+    val out = ArrayList<SheetAction>(ids.size + 1)
+    ids.forEach { id ->
+        when (id) {
+            "copy" -> {
+                out += SheetAction(t("subagent.copyAll")) {
+                    clipboard.setText(AnnotatedString(text))
+                    Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
+                }
+                if (onSelectText != null) out += SheetAction(t("message.selectText")) { onSelectText() }
+            }
+            "speak" -> out += SheetAction(if (speaking) t("ui.stopReading") else t("ui.readAloud")) { onSpeak() }
+            "rewind" -> onRewind?.let { cb -> out += SheetAction(t("ui.rollbackEdit")) { cb() } }
+            "fork" -> out += SheetAction(t("ui.forkSession")) { onFork() }
+            "usage" -> out += SheetAction(t("usage.title")) { onUsage() }
+            "share" -> onShareTurn?.let { cb -> out += SheetAction(t("ui.shareTurn")) { cb() } }
+            "editAndSend" -> onEditResend?.let { cb -> out += SheetAction(t("ui.editAndSend")) { cb() } }
+            "selectTurn" -> onSelectTurn?.let { cb -> out += SheetAction(t("ui.selectTurn")) { cb() } }
         }
-        if (onSelectText != null) {
-            actions += SheetAction(t("message.selectText")) { onSelectText() }
-        }
-        actions += SheetAction(if (speaking) t("ui.stopReading") else t("ui.readAloud")) { onSpeak() }
     }
-    if (onEditResend != null) actions += SheetAction(t("ui.editAndSend")) { onEditResend() }
-    if (hasUsage) actions += SheetAction(t("usage.title")) { onUsage() }
-    if (canFork) actions += SheetAction(t("ui.forkSession")) { onFork() }
-    if (onSelectTurn != null) actions += SheetAction(t("ui.selectTurn")) { onSelectTurn() }
-    if (onShareTurn != null) actions += SheetAction(t("ui.shareTurn")) { onShareTurn() }
-    return actions
+    // rewind-any-point-r1（N6）：「回退到此处」不进 B-27 项表（跨端夹具冻结、spec lane 改表才动），
+    // 作为端内直达项挂在表尾；旧 `rewind`（落本轮 user）语义不变。
+    onRewindHere?.let { cb -> out += SheetAction(t("rewind.menuHere")) { cb() } }
+    return out
 }
 
-/** 整个回答末尾的快捷操作行（mobile-r12 F1）：图标键 + 一行「符号 + 数字」本轮用量。
- * 图标而不是文字：参考 App（DeepSeek）就是这个密度；文案走 contentDescription，无障碍/自动化都能读。 */
+/** 整个回答末尾的快捷操作行（mobile-r12 F1 / N5）：图标键 + 一行「符号 + 数字」本轮用量。
+ * 图标而不是文字：参考 App（DeepSeek）就是这个密度；文案走 contentDescription，无障碍/自动化都能读。
+ * 共享 5 键顺序 = TurnActions.kt#turnActionIconKeys（copy → speak → usage → fork → rewind），
+ * 与网页 message-icons.js#TURN_ACTION_ICONS 同序同值；android 额外「转发」(Share) 是端适配。 */
 @Composable
 private fun ReplyQuickActions(
     usage: UsageInfo?,
     durationMs: Long?,
     contextWindow: Long = 0L,
+    model: String? = null,
     speaking: Boolean,
     onCopy: () -> Unit,
     onForward: (() -> Unit)?,
@@ -3667,11 +3816,32 @@ private fun ReplyQuickActions(
     onRollback: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    val chips = remember(usage, durationMs, contextWindow) { turnUsageChips(usage, durationMs, contextWindow) }
+    // B-24（U11=A）：字段表/格式只认 TurnActions.kt#turnUsageLine（model/duration/cacheHit/context/speed/cost）。
+    val rows = remember(model, usage, durationMs, contextWindow) {
+        turnUsageLine(model = model, usage = usage, durationMs = durationMs, contextWindow = contextWindow)
+    }
+    val modelPrefix = t("turn.model")
+    val durationPrefix = t("turn.duration")
+    val cacheHitPrefix = t("turn.cacheHit")
+    val contextPrefix = t("turn.context")
+    val speedPrefix = t("turn.speed")
+    val costPrefix = t("turn.cost")
+    val usageLine = rows.joinToString(" · ") { row ->
+        val prefix = when (row.field) {
+            "model" -> modelPrefix
+            "duration" -> durationPrefix
+            "cacheHit" -> cacheHitPrefix
+            "context" -> contextPrefix
+            "speed" -> speedPrefix
+            "cost" -> costPrefix
+            else -> row.field + " "
+        }
+        prefix + row.value
+    }
     Column(Modifier.fillMaxWidth()) {
-        if (!chips.isEmpty) {
+        if (usageLine.isNotBlank()) {
             // 服务端没给就不显示这一行（老 hub / 历史会话），不要用 0 占位假装有数。
-            Text(chips.label, fontSize = 11.sp, color = c.secondary)
+            Text(usageLine, fontSize = 11.sp, color = c.secondary)
             Spacer(Modifier.height(2.dp))
         }
         Row(
@@ -3679,8 +3849,9 @@ private fun ReplyQuickActions(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // N5 / X24：共享 5 键同序（copy → speak → usage → fork → rewind），icon 语义见
+            // TurnActions.kt#turnActionIconKeys；android 额外「转发」是端适配（D-N5-1），排在共享键之后。
             QuickKey(Icons.Outlined.ContentCopy, t("common.copy"), onCopy)
-            if (onForward != null) QuickKey(Icons.Outlined.Share, t("ui.forward"), onForward)
             QuickKey(
                 if (speaking) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
                 if (speaking) t("ui.stopReading") else t("ui.readAloud"),
@@ -3690,6 +3861,7 @@ private fun ReplyQuickActions(
             QuickKey(Icons.Outlined.QueryStats, t("usage.title"), onUsage)
             if (onFork != null) QuickKey(Icons.Outlined.CallSplit, t("ui.forkSession"), onFork)
             QuickKey(Icons.Outlined.Edit, t("ui.rollbackEdit"), onRollback)
+            if (onForward != null) QuickKey(Icons.Outlined.Share, t("ui.forward"), onForward)
         }
     }
 }
@@ -3705,7 +3877,8 @@ private fun QuickKey(
     val c = LocalPiColors.current
     Box(
         Modifier
-            .size(34.dp)
+            // B-34（U7=A）：触控下限 40dp（纯常量 TouchTargets.kt#TOUCH_TARGET_MIN_DP=40）。
+            .size(TOUCH_TARGET_MIN_DP.dp)
             .clip(RoundedCornerShape(10.dp))
             .semantics { contentDescription = label }
             .clickable(onClick = onClick),
@@ -3726,7 +3899,7 @@ private fun copyTextToClipboard(context: android.content.Context, text: String) 
 
 /**
  * 「回滚编辑」对话框（mobile-r12 F1 + dispatch-r13 A-ATT）：预填该轮 user 原文与附件卡片；
- * 附件卡片与输入区共用 [AttachmentCard]（可点预览/下载、可移除），提交 = 从那条 entryId 分叉并重发。
+ * 附件卡片与输入区共用 [AttachmentCard]（可点预览/下载、可移除），提交 = 按那条 entryId 同会话回滚后重发。
  */
 @Composable
 private fun RollbackEditDialog(
@@ -3791,7 +3964,7 @@ private fun RollbackEditDialog(
 }
 
 /**
- * 「编辑并发送」的内联编辑器（r11 F1）：预填原文、多行，发送 = 在这条 entryId 上 fork 新分支后重发。
+ * 「编辑并发送」的内联编辑器（r11 F1 / N5）：预填原文、多行，发送 = 在这条 entryId 上同会话回滚（`/tree`）后重发。
  * 同一时刻只允许一条消息处于编辑态（`UiState.editingMessageKey`）；修改只存本地，不上传到当前会话。
  */
 @Composable
@@ -4621,17 +4794,6 @@ private fun InputBar(
     }
 }
 
-/**
- * 气泡下方「生成中」那一行的文案（纯函数，单测 [GeneratingLabelTest]）。
- *
- * r12 U-3：生成期间 provider 只在最后一个 chunk 给 usage（hub 原样透传）⇒ 客户端连续收到
- * `totalTokens = 0` 的帧。旧写法直接把这个 0 画到屏幕上（「生成中 · 0 tokens」），看着像卡死。
- * 0/未知一律画「等待首个输出」，>0 才画真实计数。
- */
-internal fun generatingLabel(usageTotal: Long?): String =
-    if (usageTotal != null && usageTotal > 0) Strings.t("ui.generatingTokens", "tokens" to formatTokens(usageTotal))
-    else Strings.t("ui.generatingWaiting")
-
 /* ------------------------ 输入栏右侧动作列（r12 U-1 / r13 C-2） ------------------------ */
 
 /** 动作列里的格子，顺序由 [inputActionOrder] 决定（单测 [InputActionOrderTest] 钉住）。
@@ -5175,6 +5337,13 @@ private fun DrawerContent(
 ) {
     val c = LocalPiColors.current
     val sortMode = st.workspaceSortMode
+    // B-18（R-1）：搜索状态只认 DrawerSearch.kt#drawerSearchState（收起保词、清空键只看 query 非空）。
+    val searchState = remember(searchVisible, searchQuery) { drawerSearchState(open = searchVisible, query = searchQuery) }
+    // B-14（U8=A）：抽屉工具栏活跃计数 N/M（纯函数 LiveSlot.kt#liveSlotView；cap=0 不除零/不判满）。
+    val liveSettings = st.activeSettings.takeIf { it.hostId == st.activeHostId }?.settings
+    val liveCount = liveSettings?.liveCount ?: st.sessions.count { effectiveLiveness(it) == LIVENESS_ACTIVE }
+    val liveCap = liveSettings?.effectiveValue ?: liveSettings?.liveCap ?: 0
+    val liveSlot = remember(liveCount, liveCap) { liveSlotView(liveCount, liveCap) }
     // 抽屉工作区工具栏气泡（drawer-toolbar-parity-r1）：三个按钮均仅图标，点击/切档后短暂悬浮气泡
     // （1.5 s 对齐 web toast(workspaceSortLabel(next), 1500)；不复用 uiNotice 常驻横幅）。
     var drawerHint by remember { mutableStateOf<String?>(null) }
@@ -5453,7 +5622,7 @@ private fun DrawerContent(
                 DrawerAction(t("drawer.newWorkspace"), Icons.Outlined.CreateNewFolder) { onAddWorkspace() }
             }
             DrawerAction(t("drawer.search"), Icons.Outlined.Search) { onToggleSearch() }
-            if (searchVisible) {
+            if (searchState.open) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
@@ -5463,7 +5632,7 @@ private fun DrawerContent(
                     shape = RoundedCornerShape(12.dp),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
                     trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
+                        if (searchState.clearVisible) {
                             IconButton(onClick = { onSearchChange("") }) {
                                 Icon(Icons.Outlined.Close, contentDescription = UiCopy.clearSearch, tint = c.secondary)
                             }
@@ -5490,6 +5659,17 @@ private fun DrawerContent(
                 if (searchQuery.isBlank()) t("drawer.workspaces") else t("drawer.searchResults"),
                 fontSize = 11.sp,
                 color = c.secondary,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                liveSlot.text,
+                fontSize = 11.sp,
+                color = if (liveSlot.full) c.warn else c.secondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { onSettings() }
+                    .semantics { contentDescription = Strings.t("drawer.liveSlot", "slot" to liveSlot.text) }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
             Spacer(Modifier.weight(1f))
             // 排序三档（ui-r18 T3）：只在非搜索态出现（搜索按相关度，不写回模式）。
@@ -5776,26 +5956,35 @@ private fun DrawerContent(
     }
     }
     if (showServerStatus) {
-        val statusText = when {
-            st.serverOk && !st.checking -> t("ui.statusGreen")
-            st.checking -> t("ui.statusYellowChecking")
-            !st.serverOk && st.error == null -> t("ui.statusYellowNoError")
-            else -> t("ui.statusRed")
+        // B-22（R-6）：字段集合与掩码口径只认 ServerStatus.kt#serverStatusView（明文 token 不外泄）。
+        val view = serverStatusView(
+            serverOk = st.serverOk,
+            checking = st.checking,
+            error = st.error,
+            token = st.token,
+            baseUrl = st.baseUrl,
+        )
+        // 旧 4 态里的「未连上且无错」在纯函数并入 red；渲染层保留黄色（重连窗口）着色。
+        val statusText = when (view.status) {
+            SERVER_STATUS_GREEN -> t("ui.statusGreen")
+            SERVER_STATUS_CHECKING -> t("ui.statusYellowChecking")
+            else -> if (st.error == null) t("ui.statusYellowNoError") else t("ui.statusRed")
         }
-        val maskedToken = when {
-            st.token.isBlank() -> t("ui.none")
-            st.token.length <= 8 -> "…"
-            else -> st.token.take(4) + "…" + st.token.takeLast(4)
+        val statusDot = when {
+            view.status == SERVER_STATUS_GREEN -> c.success
+            view.status == SERVER_STATUS_CHECKING -> c.warn
+            st.error == null -> c.warn
+            else -> c.danger
         }
         AlertDialog(
             onDismissRequest = { showServerStatus = false },
             title = { Text(t("ui.serverStatus")) },
             text = {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(statusColor))
-                    StatRow(t("ui.address"), st.baseUrl.ifBlank { t("ui.unset") })
-                    StatRow("Token", maskedToken)
-                    StatRow(t("ui.lastError"), st.error ?: t("ui.none"))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(statusDot))
+                    StatRow(t("ui.address"), view.baseUrl.ifBlank { t("ui.unset") })
+                    StatRow("Token", view.token.ifBlank { t("ui.none") })
+                    StatRow(t("ui.lastError"), view.error.ifBlank { t("ui.none") })
                     StatRow(t("ui.currentColor"), statusText)
                 }
             },
@@ -5990,7 +6179,10 @@ private fun WorkspaceHeader(
         workspaceGroupIndicator(sessions, readAt, newestSessionIds)
     }
     // A1-a：长按用触点坐标，⋮ 用组件右下角，两者弹同一个上下文菜单。
-    val onMenu: () -> Unit = { onOpenMenu(press.lastPress) }
+    // B-20：长按阈值只认纯函数 WorkspaceMenu.kt#rowMenuTrigger（400ms）；与 ⋮ 同一目标。
+    val onMenu: () -> Unit = {
+        if (rowMenuTrigger(android.os.SystemClock.uptimeMillis() - press.downAt)) onOpenMenu(press.lastPress)
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -6422,6 +6614,7 @@ private fun GroupManageDialog(
     st: UiState,
     vm: AppViewModel,
     createOnly: Boolean = false,
+    onCreated: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val c = LocalPiColors.current
@@ -6429,12 +6622,16 @@ private fun GroupManageDialog(
     var editingName by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<WorkspaceGroupEntry?>(null) }
     var newName by remember { mutableStateOf("") }
+    // N4（X23）：createOnly 新建表单里多选目录的已选表（切换浏览目录不丢已选，保选择顺序）。
+    var pickedDirs by remember { mutableStateOf<List<String>>(emptyList()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (createOnly) t("drawer.groupCreate") else t("drawer.groupManage")) },
         text = {
             Column(
-                Modifier.fillMaxWidth().let { if (createOnly) it else it.heightIn(max = 360.dp).verticalScroll(rememberScrollState()) },
+                Modifier.fillMaxWidth()
+                    .heightIn(max = if (createOnly) 460.dp else 360.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (!createOnly && st.workspaceGroups.isEmpty()) {
@@ -6482,22 +6679,54 @@ private fun GroupManageDialog(
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (createOnly) {
+                    // N4（user-todo-20261220-r2 X23）：新建分组 = 名称 + 多选目录（直接登记为分组工作区）。
                     OutlinedTextField(
                         value = newName,
                         onValueChange = { newName = it },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text(t("drawer.groupNamePlaceholder"), fontSize = 12.sp, color = c.secondary) },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 13.sp),
                     )
-                    TextButton(onClick = {
-                        if (newName.isNotBlank()) {
-                            vm.newWorkspaceGroup(newName)
-                            newName = ""
-                            if (createOnly) onDismiss()
-                        }
-                    }) { Text(t("drawer.groupCreate"), color = c.primary, fontSize = 12.sp) }
+                    GroupDirPickerSection(
+                        st = st,
+                        vm = vm,
+                        selected = pickedDirs,
+                        onSelectedChange = { pickedDirs = it },
+                        error = st.error,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(
+                            onClick = {
+                                vm.newWorkspaceGroupWithPaths(newName, pickedDirs) { id ->
+                                    newName = ""
+                                    pickedDirs = emptyList()
+                                    onCreated(id)
+                                    if (createOnly) onDismiss()
+                                }
+                            },
+                            enabled = newName.isNotBlank(),
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) { Text(t("drawer.groupPickConfirm", "n" to pickedDirs.size), color = c.primary, fontSize = 13.sp) }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = newName,
+                            onValueChange = { newName = it },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text(t("drawer.groupNamePlaceholder"), fontSize = 12.sp, color = c.secondary) },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 13.sp),
+                        )
+                        TextButton(onClick = {
+                            if (newName.isNotBlank()) {
+                                vm.newWorkspaceGroup(newName)
+                                newName = ""
+                            }
+                        }) { Text(t("drawer.groupCreate"), color = c.primary, fontSize = 12.sp) }
+                    }
                 }
             }
         },
@@ -6519,6 +6748,140 @@ private fun GroupManageDialog(
                 TextButton(onClick = { pendingDelete = null }) { Text(t("common.cancel")) }
             },
         )
+    }
+}
+
+/**
+ * N4（user-todo-20261220-r2 X23）：分组新建弹层里的多选目录浏览器。
+ * 复用 `vm.listPathDir` / `st.pathListing`（`/v1/workspace?path=&list=1`）；只列目录、隐藏 `.` 开头、按名排序；
+ * 「添加当前目录」把所在目录加入已选；切换目录不丢已选；提交时由 `vm.newWorkspaceGroupWithPaths` 逐条校验。
+ */
+@Composable
+private fun GroupDirPickerSection(
+    st: UiState,
+    vm: AppViewModel,
+    selected: List<String>,
+    onSelectedChange: (List<String>) -> Unit,
+    error: String?,
+) {
+    val c = LocalPiColors.current
+    val home = st.home
+    val listing = st.pathListing
+    LaunchedEffect(Unit) { vm.listPathDir("") }
+    val currentDir = listing.dir.ifBlank { home ?: "" }
+    val subdirs = remember(listing.entries) {
+        pickerSubdirs(listing.entries.map { PickerDirEntry(it.name, it.isDir) })
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(t("drawer.groupPickTitle"), fontSize = 13.sp, color = c.onBackground, fontWeight = FontWeight.SemiBold)
+        Text(t("drawer.groupPickMultiHint"), fontSize = 11.sp, color = c.secondary)
+        Text(
+            shortenPath(currentDir, home),
+            fontSize = 12.sp,
+            color = c.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                onClick = { pathParent(currentDir).takeIf { it.isNotEmpty() }?.let { vm.listPathDir(it) } },
+                enabled = pathParent(currentDir).isNotEmpty(),
+                modifier = Modifier.heightIn(min = 40.dp),
+            ) { Text(t("cwdPicker.up"), fontSize = 12.sp, color = c.primary) }
+            TextButton(
+                onClick = { vm.listPathDir("~") },
+                modifier = Modifier.heightIn(min = 40.dp),
+            ) { Text(t("cwdPicker.home"), fontSize = 12.sp, color = c.primary) }
+            TextButton(
+                onClick = { onSelectedChange(addPickedDir(selected, currentDir)) },
+                enabled = currentDir.isNotBlank(),
+                modifier = Modifier.heightIn(min = 40.dp),
+            ) { Text(t("drawer.groupAddCurrentDir"), fontSize = 12.sp, color = c.primary) }
+        }
+        Text(t("drawer.groupPickDirs"), fontSize = 11.sp, color = c.secondary)
+        when {
+            listing.loading -> Text(t("ui.listingHostDir"), fontSize = 12.sp, color = c.secondary)
+            listing.error != null -> Text(
+                t("drawer.groupPickLoadFailed", "message" to listing.error),
+                fontSize = 12.sp,
+                color = c.danger,
+            )
+            listing.unsupported -> Text(t("ui.listingHostDisabled"), fontSize = 12.sp, color = c.secondary)
+            subdirs.isEmpty() -> Text(t("drawer.groupPickEmpty"), fontSize = 12.sp, color = c.secondary)
+            else -> Column(
+                Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                subdirs.forEach { entry ->
+                    val childPath = pickerJoinDir(currentDir, entry.name)
+                    val checked = selected.any { normalizeCwd(it) == normalizeCwd(childPath) }
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = 40.dp)
+                            .toggleable(
+                                value = checked,
+                                role = Role.Checkbox,
+                                onValueChange = { onSelectedChange(togglePickedDir(selected, childPath)) },
+                            )
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = checked, onCheckedChange = null)
+                        Text(
+                            entry.name,
+                            fontSize = 13.sp,
+                            color = c.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { vm.listPathDir(childPath) },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .semantics { contentDescription = entry.name },
+                        ) {
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+        if (selected.isNotEmpty()) {
+            Text(t("drawer.groupPickPicked", "n" to selected.size), fontSize = 11.sp, color = c.secondary)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                selected.forEach { path ->
+                    val removeLabel = t("drawer.groupPickRemove", "path" to path)
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 40.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            shortenPath(path, home),
+                            fontSize = 12.sp,
+                            color = c.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { onSelectedChange(removePickedDir(selected, path)) },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .semantics { contentDescription = removeLabel },
+                        ) {
+                            Icon(Icons.Outlined.Close, contentDescription = null, tint = c.secondary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+        if (error != null) Text(error, fontSize = 12.sp, color = c.danger)
     }
 }
 
@@ -6693,6 +7056,186 @@ private fun SessionEntriesDialog(
             }
         }
     }
+}
+
+/**
+ * rewind-any-point-r1（N6）：「回退到任意点位」选择器。
+ *
+ * 可回退点来自 `RewindPickerState.points`（纯函数 `rewindPointsFromEntries`）：默认只列活动路径，
+ * 勾选「显示旧分支点位」追加其他分支（`onActivePath=false`）；当前 leaf 标「当前所在位置」，
+ * dangling toolCall 标警示文案。点选只回调 `onPick(point)`（VM 走纯判据 + 二次确认），弹层本身不发请求。
+ * 触控下限 40dp（`TOUCH_TARGET_MIN_DP`），无障碍文案走 `rewind.pickerAria`；只读不改会话/不发消息。
+ */
+@Composable
+private fun RewindPickerDialog(
+    view: RewindPickerState,
+    onToggleIncludeBranches: () -> Unit,
+    onPick: (RewindPoint) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    val aria = t("rewind.pickerAria")
+    val points = remember(view.entries, view.leafId, view.includeOffPath) {
+        rewindPointsFromEntries(view.entries, view.leafId, view.includeOffPath)
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = c.surface,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).semantics { contentDescription = aria },
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            t("rewind.pickerTitle"),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.onBackground,
+                        )
+                        Text(t("rewind.pickerSubtitle"), fontSize = 11.sp, color = c.secondary)
+                    }
+                    TextButton(onClick = onDismiss) { Text(t("common.close"), color = c.primary) }
+                }
+                val branchLabel = t("rewind.pickerIncludeBranches")
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
+                        .toggleable(
+                            value = view.includeOffPath,
+                            role = Role.Checkbox,
+                            onValueChange = { onToggleIncludeBranches() },
+                        )
+                        .semantics { contentDescription = branchLabel },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = view.includeOffPath, onCheckedChange = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(branchLabel, fontSize = 13.sp, color = c.onBackground)
+                }
+                when {
+                    view.error != null -> Text(
+                        view.error,
+                        fontSize = 13.sp,
+                        color = c.danger,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                    view.loading -> Box(
+                        Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator(Modifier.size(22.dp), color = c.primary, strokeWidth = 2.dp) }
+                    view.inactive -> Text(
+                        t("rewind.pickerInactive"),
+                        fontSize = 13.sp,
+                        color = c.secondary,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                    points.isEmpty() -> Text(
+                        t("rewind.pickerEmpty"),
+                        fontSize = 13.sp,
+                        color = c.secondary,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                    // 不给 key：会话内点位列表只读、不重排不删项（与 SessionEntriesDialog 同口径；
+                    // entryId 不属于 .pi/plans/ui-r2/check-lazy-keys.sh 的命名空间白名单）。
+                    else -> LazyColumn(Modifier.weight(1f, fill = false)) {
+                        items(points) { point ->
+                            RewindPointRow(point = point, leafId = view.leafId, onClick = { onPick(point) })
+                            HorizontalDivider(color = c.outline)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 选择器里的一行可回退点：kind 文案 + landing 动作 + 预览 + 当前 leaf 徽标 + warning。 */
+@Composable
+private fun RewindPointRow(point: RewindPoint, leafId: String?, onClick: () -> Unit) {
+    val c = LocalPiColors.current
+    val label = t(point.labelKey, "name" to (point.toolName ?: ""))
+    val landing = if (point.landing == REWIND_LANDING_BEFORE) {
+        t("rewind.pickerLandingBefore")
+    } else {
+        t("rewind.pickerLandingAt")
+    }
+    val current = point.entryId == leafId
+    val currentLabel = t("rewind.pickerCurrentLeaf")
+    val warnText = when (point.warning) {
+        null -> null
+        REWIND_WARN_DANGLING_TOOL_CALL -> t("rewind.pickerWarnDangling")
+        else -> t("rewind.pickerWarnUnsafe")
+    }
+    val desc = buildString {
+        append(label).append(" · ").append(landing)
+        if (current) append(" · ").append(currentLabel)
+        if (warnText != null) append(" · ").append(warnText)
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = desc }
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = c.onBackground,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (current) {
+                Text(currentLabel, fontSize = 10.sp, color = c.primary)
+            }
+        }
+        Text(landing, fontSize = 11.sp, color = c.primary)
+        if (point.preview.isNotBlank()) {
+            Text(
+                point.preview,
+                fontSize = 12.sp,
+                color = c.secondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (warnText != null) {
+            Text("⚠ " + warnText, fontSize = 11.sp, color = c.danger)
+        }
+    }
+}
+
+/**
+ * 回退二次确认（D-N6-8）：标题 `rewind.confirmTitle`，正文 `confirmBody`（有 dangling toolCall
+ * 警告时 `confirmWarnBody` 拼 `pickerWarnDangling`）；确认/取消只回调 VM，不在这里发请求。
+ */
+@Composable
+private fun RewindConfirmDialog(warn: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val c = LocalPiColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("rewind.confirmTitle")) },
+        text = {
+            Text(
+                if (warn) t("rewind.confirmWarnBody", "warning" to t("rewind.pickerWarnDangling"))
+                else t("rewind.confirmBody"),
+                fontSize = 13.sp,
+                color = c.secondary,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(t("rewind.confirmOk"), color = c.primary) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(t("rewind.confirmCancel"), color = c.secondary) }
+        },
+    )
 }
 
 /** 会话长按菜单「重命名」的输入框（r9 P0-1）：空白名不允许提交。 */
@@ -6949,9 +7492,11 @@ private fun SessionRow(
                 }
             )
             // A1-a：长按弹锚定触点的上下文菜单（同一行也走 trackPressPoint 记按下点）。
-            // 长按阈值 = Compose combinedClickable 默认 400ms（INTERACTION-SPEC X1 长按阈值 400ms）。
+            // B-20：长按阈值只认纯函数 rowMenuTrigger（400ms，与点 ⋮ 同一目标）。
             .trackPressPoint(press)
-            .combinedClickable(onClick = onClick, onLongClick = { onLongClick(press.lastPress) })
+            .combinedClickable(onClick = onClick, onLongClick = {
+                if (rowMenuTrigger(android.os.SystemClock.uptimeMillis() - press.downAt)) onLongClick(press.lastPress)
+            })
             // 密度：竖 padding 9→6dp，抽屉首屏可见会话数 ≥10（§3.1#2）。
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -7638,6 +8183,8 @@ private data class SheetAction(
 private class PressPointTracker {
     var origin: IntOffset = IntOffset.Zero
     var size: IntSize = IntSize.Zero
+    /** 按下时刻（uptimeMillis）：B-20 长按阈值判据 rowMenuTrigger 的输入。 */
+    var downAt: Long = 0L
 
     /** 最近一次按下的位置（窗口坐标）：长按菜单锚在它上面。 */
     var lastPress: IntOffset = IntOffset.Zero
@@ -7657,6 +8204,7 @@ private fun Modifier.trackPressPoint(tracker: PressPointTracker): Modifier = thi
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val down = event.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                tracker.downAt = android.os.SystemClock.uptimeMillis()
                 tracker.lastPress =
                     tracker.origin + IntOffset(down.position.x.roundToInt(), down.position.y.roundToInt())
             }
@@ -7774,6 +8322,15 @@ private fun ActionSheet(
 }
 
 /**
+ * rewind-any-point-r1（N6）：会话内菜单末尾的「回退到任意点位…」项。
+ * 定义放在 [SessionContentSheet] 之前：B-10 冻结项表（`sessionActionIds` 与既有 6 项顺序）不动，
+ * 跨端夹具 `SessionMenuTest` 的会话内菜单源码切片也只认既有项。
+ */
+@Composable
+private fun rewindPickerMenuAction(vm: AppViewModel, id: String): SheetAction =
+    SheetAction(t("rewind.menuOpenPicker")) { vm.openRewindPicker(id) }
+
+/**
  * 会话内内容级操作（web-pin-menu-r1 U2）：对齐 web 顶栏 ⋯（分叉/导出分享/压缩前历史）+ 会话条（压缩）。
  * 由 ChatTopBar 的会话菜单键打开（锚在触点）；只作用于当前会话 [id]，不再对非当前会话 spawn pi。
  */
@@ -7783,14 +8340,24 @@ private fun SessionContentSheet(vm: AppViewModel, id: String, anchor: IntOffset,
         anchor = anchor,
         title = null,
         subtitle = null,
-        // 顺序与 web 会话内入口一致：复制为新分支 / 导出 HTML / 分享 / 压缩上下文 / 压缩前历史。
-        actions = listOf(
-            SheetAction(t("ui.forkAsBranch")) { vm.forkSession(id) },
-            SheetAction(t("ui.exportHtml")) { vm.exportSession(id, share = false) },
-            SheetAction(t("ui.share")) { vm.shareSession(id) },
-            SheetAction(t("ui.compactContext")) { vm.compactSession(id) },
-            SheetAction(t("ui.preCompactHistory")) { vm.openSessionEntries(id) },
-        ),
+        // B-10（U1=B）：项集/顺序只认 SessionActions.kt#sessionActionIds（有会话才给 6 项）；
+        // rewind-any-point-r1（N6）在其后追加「回退到任意点位…」。
+        actions = sessionContentActions(vm, id) + rewindPickerMenuAction(vm, id),
         onDismiss = onDismiss,
     )
+}
+
+/** B-10 会话动作 id → SheetAction（fork/export/share/compact/entries/usage；usage 复用既有用量弹窗）。 */
+@Composable
+private fun sessionContentActions(vm: AppViewModel, id: String): List<SheetAction> {
+    val ids = sessionActionIds(id.isNotBlank())
+    val all = listOf(
+        "fork" to SheetAction(t("ui.forkAsBranch")) { vm.forkSession(id) },
+        "export" to SheetAction(t("ui.exportHtml")) { vm.exportSession(id, share = false) },
+        "share" to SheetAction(t("ui.share")) { vm.shareSession(id) },
+        "compact" to SheetAction(t("ui.compactContext")) { vm.compactSession(id) },
+        "entries" to SheetAction(t("ui.preCompactHistory")) { vm.openSessionEntries(id) },
+        "usage" to SheetAction(label = t("usage.title")) { vm.showUsage() },
+    )
+    return ids.mapNotNull { actionId -> all.firstOrNull { it.first == actionId }?.second }
 }

@@ -213,27 +213,17 @@ class ProcessFoldTest {
 
     // ---------- ⑧ 阴性控制 3：ViewModel 不落盘/不递增 tick 必红（源码变异） ----------
 
-    private fun foldAllStateWiringPresent(vmSource: String): Boolean {
-        val toggle = blockOf(vmSource, "fun toggleProcessFold()")
-        return toggle.contains("withProcessFolded(") &&
-            toggle.contains("foldPrefs.edit().putString(PROCESS_FOLDED_KEY, encodeProcessFolded(next))") &&
-            toggle.contains("processFoldTick = it.processFoldTick + 1")
-    }
+    private fun orphanProcessFoldAbsent(vmSource: String): Boolean =
+        !vmSource.contains("fun toggleProcessFold(")
 
     @Test
-    fun `阴性控制_切换不落盘或不触发重算必红`() {
+    fun `孤儿 toggleProcessFold 已清理（U5）不复现`() {
+        // dual-client-align-r2 U5=A：I-4 已冻结 android 不做，孤儿 ViewModel.toggleProcessFold 必须删除；
+        // 阴控：把函数塞回源码 ⇒ 谓词必红（防回潮）。
         val source = mainSource("ViewModel.kt")
-        assertTrue("ViewModel 的 toggleProcessFold 应落盘并递增 tick", foldAllStateWiringPresent(source))
-        val mutatedPersist = source.replace(
-            "foldPrefs.edit().putString(PROCESS_FOLDED_KEY, encodeProcessFolded(next)).apply()",
-            "Unit",
-        )
-        assertFalse("不落盘时谓词应失败", foldAllStateWiringPresent(mutatedPersist))
-        val mutatedTick = source.replace(
-            "processFoldTick = it.processFoldTick + 1",
-            "processFoldTick = it.processFoldTick",
-        )
-        assertFalse("不递增 tick 时谓词应失败", foldAllStateWiringPresent(mutatedTick))
+        assertTrue("ViewModel 不应再有孤儿 toggleProcessFold()", orphanProcessFoldAbsent(source))
+        val mutated = source + "\n    fun toggleProcessFold() { }\n"
+        assertFalse("塞回孤儿函数时谓词应失败", orphanProcessFoldAbsent(mutated))
     }
 
     // ---------- ⑩ 阴性控制 4：自动展开退回轮级闩锁或丢掉用户优先必红（dispatch-r14 A-PROCESS U3） ----------

@@ -70,7 +70,8 @@ data class WorkspaceSortInput(
  * - 「未分类」组（[path] 为空串）**固定最后**，不参与三档比较；
  * - `RECENT`：`lastUsedMs` 降序 → 上一版相对位置 → path；
  * - `INTERACTION`：`interactionIndex` 升序（null 最后）→ 上一版相对位置 → path；
- * - `SIZE`：`sessionCount` 降序 → `lastUsedMs` 降序 → path。
+ * - `SIZE`：`sessionCount` 降序 → `lastUsedMs` 降序 → 上一版相对位置 → path
+ *   （B-2 补充：平手补 `previousIndex` 兑底，与 web `compareWorkspaceGroupsBy` 同行）。
  *
  * 固定（pinned）工作区不在这里处理：调用方 `pinnedFirst` 先把它按 pins 顺序提到最前。
  */
@@ -98,6 +99,7 @@ fun orderWorkspacePaths(
         WorkspaceSortMode.SIZE ->
             compareByDescending<WorkspaceSortInput> { it.sessionCount }
                 .thenByDescending { it.lastUsedMs }
+                .thenBy { it.previousIndex }
                 .thenBy { it.path }
 
         // INTERACTION 已在上方提前返回（这里只为穷尽 when）。
@@ -108,6 +110,46 @@ fun orderWorkspacePaths(
     if (unclassified) out += UNCLASSIFIED_WORKSPACE
     return out
 }
+
+/**
+ * 本地工作区合并（dual-client-align-r2 B-17 / R2-07；U9=web 补，android 抽同参纯函数对照，仅单测）。
+ *
+ * 与网页 `pi-hub-web/workspaces.js#mergeWorkspaces` 同值（跨端夹具 `workspace-merge-*`）：
+ * 服务端工作区在前、本地新增在后；**按 path 去重**（本地已存在的 path 不重复出行、也**不**覆盖服务端会话数）；
+ * active cwd 空则落到首行 path。
+ */
+internal data class WorkspaceMergeInput(val path: String, val sessions: Int = 0)
+
+/** 合并后的一行：[sessions] 只信服务端（本地行的会话数一律 0，不编数字）。 */
+internal data class MergedWorkspaceRow(val path: String, val name: String, val sessions: Int)
+
+/** 合并结果：[rows] 是去重后的工作区行，[activeCwd] 是落的活跃 cwd。 */
+internal data class WorkspaceMerge(val rows: List<MergedWorkspaceRow>, val activeCwd: String)
+
+internal fun mergeWorkspaces(
+    server: List<WorkspaceMergeInput>,
+    local: List<String>,
+    activeCwd: String = "",
+): WorkspaceMerge {
+    val rows = ArrayList<MergedWorkspaceRow>()
+    val seen = HashSet<String>()
+    for (row in server) {
+        val path = row.path.trim()
+        if (path.isEmpty() || !seen.add(path)) continue
+        rows += MergedWorkspaceRow(path, workspaceNameOf(path), row.sessions)
+    }
+    for (raw in local) {
+        val path = raw.trim()
+        if (path.isEmpty() || !seen.add(path)) continue
+        rows += MergedWorkspaceRow(path, workspaceNameOf(path), 0)
+    }
+    val active = activeCwd.trim().ifEmpty { rows.firstOrNull()?.path.orEmpty() }
+    return WorkspaceMerge(rows = rows, activeCwd = active)
+}
+
+/** 工作区显示名 = 路径末段（尾斜杠先去掉；`/` 这种只剩空串时回退原 path）。 */
+private fun workspaceNameOf(path: String): String =
+    path.trimEnd('/').substringAfterLast('/').ifEmpty { path }
 
 /**
  * 抽屉工作区标题行三个图标键（排序/一键已读/刷新）的短暂悬浮气泡时长：

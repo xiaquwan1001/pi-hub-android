@@ -220,6 +220,13 @@ data class UiState(
      * **没有**轮询/定时器，也不碰主聊天的窗口、刻度与滚动位置。
      */
     val sessionEntries: SessionEntriesView? = null,
+    /**
+     * 「回退到任意点位」选择器（rewind-any-point-r1 N6）：非 null = 弹层开着。
+     * 打开时拉一次 `GET /v1/sessions/:id/entries`，可回退点由 `RewindPoints.kt#rewindPointsFromEntries` 现算。
+     */
+    val rewindPicker: RewindPickerState? = null,
+    /** 回退二次确认弹层（长按「回退到此处」/ 选择器点选共用）：非 null 就弹确认。 */
+    val rewindConfirm: RewindConfirmState? = null,
     /** 会话历史本地缓存开关 + 保留天数（0 = 不自动清理）。 */
     val cacheEnabled: Boolean = true,
     val cacheRetentionDays: Int = 7,
@@ -339,6 +346,10 @@ data class UiState(
     val reachNextStep: String? = null,
     /** 服务端实际监听在哪（`/v1/reach.listen`）；null = 旧服务端 / 还没拉过。 */
     val reachListen: ListenState? = null,
+    /** B-23 首运引导：最近一次 `/v1/reach` 结果（`firstRun` 决定要不要弹；null = 还没拉到）。 */
+    val firstRunReach: ReachInfo? = null,
+    /** B-23 首运引导是否已被用户关闭（prefs 落盘；关闭后不再弹）。 */
+    val firstRunDismissed: Boolean = false,
     /**
      * 推荐地址**自动填进**「添加地址」输入框（§2.7）：只填不落盘、不自动切换，用户可改可清。
      */
@@ -507,6 +518,9 @@ data class ActiveSettingsState(
     val liveError: String? = null,
 )
 
+/** B-23 首运引导已关闭标记（与 [Prefs] 同一份 `pi-hub` 文件）：置 true 后不再弹（R-6）。 */
+private const val FIRST_RUN_DISMISSED_KEY = "firstRunDismissed"
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
     /** I-4 会话级折叠偏好的落盘（与 [Prefs] 同一份 `pi-hub` 文件，键 [PROCESS_FOLDED_KEY]）。 */
@@ -553,6 +567,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             unreadClearDays = prefs.unreadClearDays,
             readAt = prefs.readAt,
             processFoldedSessions = parseProcessFolded(foldPrefs.getString(PROCESS_FOLDED_KEY, "")),
+            firstRunDismissed = foldPrefs.getBoolean(FIRST_RUN_DISMISSED_KEY, false),
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -776,6 +791,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // 404 ⇒ supported=false，反向校验不裁；断网/5xx ⇒ 抛，整块按 onFailure 降级。
                     val ws = runCatching { a.workspaces() }
                         .getOrElse { WorkspacesPage(emptyList(), supported = false) }
+                    val reach = runCatching { a.reach() }.getOrNull()
                     ConnectData(
                         sessions = page.items,
                         sessionsTotal = page.total,
@@ -788,6 +804,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         // 旧服务端 404 已在 HubApi.workspaces() 里退化成空表（supported=false），失败也只静默降级。
                         serverWorkspaces = ws.workspaces,
                         serverWorkspacesSupported = ws.supported,
+                        reach = reach,
                     )
                 }
             }
@@ -812,6 +829,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ),
                         activeCwd = prefs.activeCwd,
                         baseUrl = prefs.baseUrl, token = prefs.token, cwd = prefs.cwd,
+                        firstRunReach = data.reach ?: it.firstRunReach,
                         appInfo = it.appInfo.copy(serverVersion = data.serverVersion),
                     ).rekeyAttachments()
                 }
@@ -1346,6 +1364,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         reachError = null,
                         reachNextStep = info.nextStep,
                         reachListen = info.listen,
+                        firstRunReach = info,
                         // 只把「推荐且不是当前地址」的填进输入框：推荐=当前时填了也没意义（用户在用它）。
                         addressPrefill = suggestions.firstOrNull { s -> s.recommended && !s.current }?.url ?: "",
                     )
@@ -1370,7 +1389,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.reachLoading) return
         viewModelScope.launch {
             val info = withContext(Dispatchers.IO) { runCatching { ensureApi().reach() }.getOrNull() } ?: return@launch
-            _state.update { it.copy(reachListen = info.listen, reachNextStep = info.nextStep ?: it.reachNextStep) }
+            _state.update {
+                it.copy(
+                    reachListen = info.listen,
+                    reachNextStep = info.nextStep ?: it.reachNextStep,
+                    firstRunReach = info,
+                )
+            }
         }
     }
 
@@ -2007,6 +2032,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 关掉版本变化的一次性提示（§2.7 P1-6）。 */
     fun dismissVersionNotice() {
         _state.update { it.copy(versionNotice = null) }
+    }
+
+    /** B-23 首运引导「知道了/关闭」：落盘后不再弹（与 web localStorage 的 dismissed 同语义）。 */
+    fun dismissFirstRunGuide() {
+        foldPrefs.edit().putBoolean(FIRST_RUN_DISMISSED_KEY, true).apply()
+        _state.update { it.copy(firstRunDismissed = true) }
     }
 
     /* ------------------------ 关于 / 更新检查（C6） ------------------------ */
@@ -2968,6 +2999,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 collapsedUserKeys = emptySet(),
                 expandedWorkspace = null,
                 editingMessageKey = null,
+                rewindPicker = null,
+                rewindConfirm = null,
                 // 附件按草稿键换（R6）：A 挂着的附件不会出现在 B 的输入区。
                 // 排队消息是**会话级**的：换了会话先清空，等新会话的 queue 事件再填（T4）。
                 queueSteering = emptyList(),
@@ -3613,6 +3646,196 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else -> Strings.t("vm.fetchRawFailed", "detail" to (err.message ?: Strings.t("error.client.unknown")))
     }
 
+    /* --------------------------- 回退到任意点位（rewind-any-point-r1 N6） --------------------------- */
+
+    /**
+     * 打开「回退到任意点位」选择器：拉一次 `GET /v1/sessions/:id/entries`（全量、不传 limit），
+     * 把原始条目传成 [RewindEntry]（纯解析 `parseRewindEntries`，坏行跳过），可回退点由
+     * `RewindPoints.kt#rewindPointsFromEntries` 现算（默认只列活动路径）。
+     * 不改主聊天 messages / 刻度 / SSE，也不自动发送任何消息。
+     */
+    fun openRewindPicker(id: String? = null) {
+        val sid = id?.trim()?.takeIf { it.isNotEmpty() } ?: _state.value.currentId ?: return
+        _state.update { it.copy(rewindPicker = RewindPickerState(sessionId = sid, loading = true)) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { ensureApi().entries(sid) } }
+            _state.update { st ->
+                // 选择器关了/换了会话：迟到回包整份丢弃。
+                val view = st.rewindPicker?.takeIf { it.sessionId == sid } ?: return@update st
+                result.fold(
+                    onSuccess = { page ->
+                        st.copy(
+                            rewindPicker = view.copy(
+                                entries = parseRewindEntries(page.entries.map { it.raw }),
+                                leafId = page.leafId,
+                                loading = false,
+                                error = null,
+                            )
+                        )
+                    },
+                    onFailure = { err ->
+                        val detail = (err as? HubHttpException)?.hint ?: err.message
+                        st.copy(
+                            rewindPicker = view.copy(
+                                loading = false,
+                                error = Strings.t(
+                                    "rewind.pickerError",
+                                    "message" to (detail ?: Strings.t("error.client.unknown")),
+                                ),
+                            )
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    /** 「显示旧分支点位」开关：只切开关重算（不重新拉网络）。 */
+    fun toggleRewindIncludeBranches() {
+        _state.update { st ->
+            val view = st.rewindPicker ?: return@update st
+            st.copy(rewindPicker = view.copy(includeOffPath = !view.includeOffPath))
+        }
+    }
+
+    fun closeRewindPicker() {
+        _state.update { it.copy(rewindPicker = null) }
+    }
+
+    fun cancelRewindConfirm() {
+        _state.update { it.copy(rewindConfirm = null) }
+    }
+
+    /**
+     * 请求二次确认（长按「回退到此处」/ 选择器点选共用）：先过纯判据 [rewindConfirmPlan]，
+     * blocked/disabled 只给提示不弹层；可确认就落 `UiState.rewindConfirm` 交给 `RewindConfirmDialog`。
+     */
+    fun requestRewindConfirm(entryId: String?, warning: String? = null) {
+        val target = entryId?.trim().orEmpty()
+        val plan = rewindConfirmPlan(
+            streaming = _state.value.streaming,
+            readOnly = false,
+            hasEntry = target.isNotEmpty(),
+            warning = warning,
+        )
+        if (plan.action != RewindConfirmAction.CONFIRM) {
+            val key = plan.messageKey ?: "rewind.confirmNoEntry"
+            _state.update {
+                it.copy(warnBanner = Strings.t(key), warnLevel = BannerLevel.WARN, rewindConfirm = null)
+            }
+            return
+        }
+        _state.update {
+            it.copy(rewindConfirm = RewindConfirmState(entryId = target, warn = plan.warn), warnBanner = null)
+        }
+    }
+
+    /** 长按 assistant 工具栏的「回退到此处」直达入口（无 entryId 的老会话 ⇒ `rewind.confirmNoEntry`）。 */
+    fun startRewindHere(msg: ChatMessage) {
+        requestRewindConfirm(msg.entryId)
+    }
+
+    /** 确认弹层的「回退」：关确认层并执行 [rewindToEntry]。 */
+    fun confirmRewindEntry(entryId: String?) {
+        _state.update { it.copy(rewindConfirm = null) }
+        rewindToEntry(entryId)
+    }
+
+    /**
+     * 回退到任意点位（rewind-any-point-r1 N6）：走既有内置 `/tree <entryId>`（[rewindCommandText]）
+     * 在**同一会话**原地换叶 → 重载 `/history` → [applyHistory] + [saveCache]。
+     *
+     * 口径：不 fork、不 `openSession`、不自动 send（纯回退）；失败不吞（`rewind.failed` + hint/message，
+     * 不谎报换叶失败）；流式中被 [rewindConfirmPlan] 拦下（`rewind.confirmBusy`）。
+     */
+    fun rewindToEntry(entryId: String?) {
+        val target = entryId?.trim().orEmpty()
+        val plan = rewindConfirmPlan(
+            streaming = _state.value.streaming,
+            readOnly = false,
+            hasEntry = target.isNotEmpty(),
+        )
+        if (plan.action != RewindConfirmAction.CONFIRM) {
+            val key = plan.messageKey ?: "rewind.confirmNoEntry"
+            _state.update { it.copy(warnBanner = Strings.t(key), warnLevel = BannerLevel.WARN) }
+            return
+        }
+        val id = _state.value.currentId
+        if (id == null) {
+            _state.update {
+                it.copy(warnBanner = Strings.t("rewind.confirmNoEntry"), warnLevel = BannerLevel.WARN)
+            }
+            return
+        }
+        val epoch = hostEpoch
+        _state.update {
+            it.copy(
+                editingMessageKey = null,
+                statusText = Strings.t("vm.rewinding"),
+                warnBanner = null,
+                error = null,
+            )
+        }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    withTimeoutOrNull(REWIND_TIMEOUT_MS) {
+                        ensureApi().runNativeCommand(id, rewindCommandText(target))
+                    }
+                }
+            }
+            val result = res.getOrNull()
+            if (result == null) {
+                val err = res.exceptionOrNull()
+                val reason = when {
+                    err is HubHttpException && err.errorCode == "attached_read_only" ->
+                        Strings.t("rewind.confirmReadOnly")
+                    err is HubHttpException -> err.hint ?: err.message
+                    !err?.message.isNullOrBlank() -> err.message!!
+                    else -> Strings.t("error.client.unknown")
+                }
+                _state.update {
+                    it.copy(statusText = null, error = Strings.t("rewind.failed", "message" to reason))
+                }
+                return@launch
+            }
+            // 等回包期间切了主机/会话：不能把结果落到别的会话上。
+            if (epoch != hostEpoch || _state.value.currentId != id) return@launch
+            val refreshed = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().historyPage(id, limit = 0) }
+            }
+            if (epoch != hostEpoch || _state.value.currentId != id) return@launch
+            refreshed.onSuccess { page ->
+                applyHistory(page.raw, hasMore = page.hasMore, fromCache = false)
+                saveCache(id, page.raw, page.hasMore, page.total)
+                _state.update {
+                    it.copy(
+                        statusText = null,
+                        rewindPicker = null,
+                        rewindConfirm = null,
+                        uiNotice = Strings.t("rewind.done"),
+                    )
+                }
+            }.onFailure { err ->
+                // /tree 已成功（换叶已生效）：刷新失败只提示，不谎报「回退失败」。
+                val detail = (err as? HubHttpException)?.hint ?: err.message
+                _state.update {
+                    it.copy(
+                        statusText = null,
+                        rewindPicker = null,
+                        rewindConfirm = null,
+                        uiNotice = Strings.t("rewind.done"),
+                        warnBanner = Strings.t(
+                            "vm.refreshFailedCache",
+                            "detail" to (detail ?: Strings.t("error.client.unknown")),
+                        ),
+                        warnLevel = BannerLevel.WARN,
+                    )
+                }
+            }
+        }
+    }
+
     /* --------------------------- 会话本地缓存 --------------------------- */
 
     /** 写缓存（开关关掉就什么都不做）；IO 上写，写完刷新用量。附件索引一并写。 */
@@ -4192,20 +4415,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.autoRead = value
         _state.update { it.copy(autoRead = value) }
         if (!value) stopSpeaking()
-    }
-
-    /**
-     * 「收起全部过程 / 展开全部过程」（意图 I-4，protocol-ui-unify-r1 C-U1）：按**会话 id** 记偏好，
-     * 落 prefs 键 [PROCESS_FOLDED_KEY]（坏值由 [parseProcessFolded] 回落），并递增
-     * [UiState.processFoldTick] 让 `MessageList` 做一次性重算 + 回锚。
-     */
-    fun toggleProcessFold() {
-        val st = _state.value
-        val id = st.currentId ?: return
-        val folded = processFoldedFor(st.processFoldedSessions, id)
-        val next = withProcessFolded(st.processFoldedSessions, id, !folded)
-        foldPrefs.edit().putString(PROCESS_FOLDED_KEY, encodeProcessFolded(next)).apply()
-        _state.update { it.copy(processFoldedSessions = next, processFoldTick = it.processFoldTick + 1) }
     }
 
     /** 点 user 气泡折叠 / 展开（键 = `entryId ?: 消息 key`，见 [collapseKeyOf]）。 */
@@ -6832,6 +7041,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         saveWorkspaceGroups(createWorkspaceGroup(_state.value.workspaceGroups, name))
     }
 
+    /**
+     * N4（user-todo-20261220-r2 X23）：新建分组并直接把所选目录登记为分组工作区。
+     * 逐条 `checkWorkspace` 校验存在且 isDir（任一无效 ⇒ 写 `drawer.groupBadDir` 提示且不建组、不落盘）；
+     * 全部通过后写 `prefs.workspaceGroups`（剥旧组/去重/归一）+ 登记 `prefs.workspaces` + 清
+     * `prefs.hiddenWorkspaces` 同路径；`onCreated(newGroupId)` 供 UI 切到新组 tab（D-N4-1）。
+     * 不切当前会话/草稿（统一口径 §3）。
+     */
+    fun newWorkspaceGroupWithPaths(name: String, rawPaths: List<String>, onCreated: (String) -> Unit = {}) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            val home = _state.value.home
+            val picked = cleanGroupPaths(rawPaths.map { canonicalWorkspacePath(it, home) })
+            for (path in picked) {
+                val obj = withContext(Dispatchers.IO) {
+                    runCatching { ensureApi().checkWorkspace(path) }.getOrNull()
+                }
+                if (obj == null || !obj.optBoolean("exists") || !obj.optBoolean("isDir")) {
+                    _state.update { it.copy(error = Strings.t("drawer.groupBadDir", "path" to path)) }
+                    return@launch
+                }
+            }
+            val before = _state.value.workspaceGroups
+            val next = createWorkspaceGroupWithPaths(before, name, picked)
+            val newId = newGroupIdSince(before, next)
+            saveWorkspaceGroups(next)
+            val savedLocal = localWorkspacesWithAdded(prefs.workspaces, picked)
+            prefs.workspaces = savedLocal
+            val hidden = prefs.hiddenWorkspaces.map(::normalizeCwd).filterNot { it in picked }.distinct().sorted()
+            prefs.hiddenWorkspaces = hidden.toSet()
+            _state.update {
+                it.copy(
+                    workspaces = mergeWorkspaces(it.sessions, savedLocal, it.serverWorkspaces, it.home),
+                    hiddenWorkspaces = hidden,
+                    error = null,
+                )
+            }
+            if (newId.isNotEmpty()) onCreated(newId)
+        }
+    }
+
     fun renameGroup(id: String, name: String) {
         saveWorkspaceGroups(renameWorkspaceGroup(_state.value.workspaceGroups, id, name))
     }
@@ -7101,6 +7350,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             selectAllSessions(ids)
+        }
+    }
+
+    /** 工作区菜单「分享」（B-19 action-id `share`）：选中该工作区全部会话并直接出分享预览。 */
+    fun shareWorkspace(path: String) {
+        viewModelScope.launch {
+            if (!_state.value.sessionsFull) fetchAllSessions()
+            val ids = _state.value.sessions.filter { (it.cwd ?: "") == path }.map { it.id }
+            if (ids.isEmpty()) {
+                warn(Strings.t("vm.workspaceNoSessions"))
+                return@launch
+            }
+            selectAllSessions(ids)
+            shareSelectedSessions()
         }
     }
 
@@ -7403,6 +7666,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val PATH_LISTING_DEBOUNCE_MS = 250L
         /** 「编辑并发送」的回滚本地兜底：超时就把文本放回草稿，不把编辑器永远挂着。 */
         const val EDIT_REWIND_TIMEOUT_MS = 30_000L
+        /** 「回退到任意点位」`/tree` 的本地兜底：超时给明确失败提示，不把状态栏永远挂着。 */
+        const val REWIND_TIMEOUT_MS = 30_000L
     }
 }
 
@@ -7473,6 +7738,8 @@ private data class ConnectData(
     val serverWorkspaces: List<ServerWorkspace> = emptyList(),
     /** 本机 `/v1/workspaces` 是否真回了 200（反向校验的可信证据面守卫，见 [reverseWorkspaceCheck]）。 */
     val serverWorkspacesSupported: Boolean = false,
+    /** B-23 首运引导：`/v1/reach`（失败/旧服务端为 null，不阻断连接）。 */
+    val reach: ReachInfo? = null,
 )
 
 fun workspaceName(path: String): String {

@@ -455,4 +455,57 @@ class QueueOpsTest {
         assertTrue("to.index=删除前长度 规范化为末尾后等价当前（noop）", plan.noop)
         assertEquals("规范化为 len-1", 1, plan.toIndex)
     }
+
+    /* ---------- dual-client-align-r2 B-35（R2-28，修 X8 假绿）：abortPlan（夹具 abort-plan-*） ---------- */
+
+    @Test
+    fun `abort-plan-with-queue：顺序恒为 clear→dequeue→abort，文本与 B-4 同口径`() {
+        val plan = abortPlan(steering = listOf("S1"), followUp = listOf("F1"), currentText = "草稿", clearOk = true)
+        assertEquals(listOf("clear", "dequeue", "abort"), plan.order)
+        assertFalse(plan.degraded)
+        assertEquals(2, plan.count)
+        assertEquals("S1\n\nF1\n\n草稿", plan.text)
+    }
+
+    @Test
+    fun `abort-plan-no-queue：无队列时草稿原样返回`() {
+        val plan = abortPlan(steering = emptyList(), followUp = emptyList(), currentText = "草稿", clearOk = true)
+        assertEquals(0, plan.count)
+        assertEquals("草稿", plan.text)
+        assertFalse(plan.degraded)
+    }
+
+    @Test
+    fun `abort-plan-clear-fails：clear 失败降级但仍取回并继续 abort`() {
+        val plan = abortPlan(steering = listOf("S1"), followUp = emptyList(), currentText = "草稿", clearOk = false)
+        assertTrue("clear 失败必须标 degraded", plan.degraded)
+        assertEquals(listOf("clear", "dequeue", "abort"), plan.order)
+        assertEquals(1, plan.count)
+        assertEquals("S1\n\n草稿", plan.text)
+    }
+
+    @Test
+    fun `abort-plan-empty-draft：空草稿不添尾换行`() {
+        val plan = abortPlan(steering = listOf("S1"), followUp = emptyList(), currentText = "", clearOk = true)
+        assertEquals(1, plan.count)
+        assertEquals("S1", plan.text)
+        assertFalse(plan.text.endsWith("\n"))
+    }
+
+    @Test
+    fun `坏样本 bad-abort-plan-skips-dequeue：不复用 dequeuePlan 或顺序错必红`() {
+        // 阴控：文本/条数必须等于 B-4 dequeuePlan 的结果（另写一份拼接必然跑偏）
+        val cases = listOf(
+            Triple(listOf("S1"), listOf("F1"), "草稿"),
+            Triple(emptyList<String>(), emptyList(), "草稿"),
+            Triple(listOf("S1"), emptyList(), ""),
+        )
+        cases.forEach { (steering, followUp, draft) ->
+            val base = dequeuePlan(steering, followUp, draft)
+            val plan = abortPlan(steering, followUp, draft, clearOk = true)
+            assertEquals(base.text, plan.text)
+            assertEquals(base.count, plan.count)
+            assertEquals(listOf(ABORT_STEP_CLEAR, ABORT_STEP_DEQUEUE, ABORT_STEP_ABORT), plan.order)
+        }
+    }
 }

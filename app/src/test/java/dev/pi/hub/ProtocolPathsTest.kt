@@ -165,6 +165,7 @@ class ProtocolPathsTest {
             "session-steering-mode",
             "session-follow-up-mode",
             "session-ui-answer",
+            "session-bridge-answer",
             "session-queue-clear",
             "session-queue-get",
             "session-queue-move",

@@ -130,4 +130,52 @@ class UpdateTest {
         assertFalse(isUpdateDue(0L, UpdateInterval.OFF, NOW))
         assertFalse(isUpdateDue(NOW - 30 * DAY, UpdateInterval.OFF, NOW))
     }
+
+    /* ---------- dual-client-align-r2 B-21（R-3）：updateDecision（跨端夹具 update-decision-*） ---------- */
+
+    @Test
+    fun alignUpdateDecisionNeverCheckedIsDue() {
+        // update-due-never-checked：lastCheckedAt=0（从没查过）⇒ 到期
+        assertEquals(UpdateDecision(due = true), updateDecision(now = 1000, lastCheckedAt = 0, intervalMs = DAY, off = false))
+    }
+
+    @Test
+    fun alignUpdateDecisionNotDueBeforeInterval() {
+        // update-not-due：只过了 500ms（间隔 1000ms）⇒ 不到期
+        assertEquals(UpdateDecision(due = false), updateDecision(now = 1000, lastCheckedAt = 500, intervalMs = 1000, off = false))
+    }
+
+    @Test
+    fun alignUpdateDecisionDueAtBoundary() {
+        // update-due-boundary：恰好间隔 1000ms ⇒ 到期（边界相等算到期）
+        assertEquals(UpdateDecision(due = true), updateDecision(now = 2000, lastCheckedAt = 1000, intervalMs = 1000, off = false))
+    }
+
+    @Test
+    fun alignUpdateDecisionOffIsNeverDue() {
+        // update-off-never：off=true 时永不到期（即使从没查过 + 间隔 1ms）
+        assertEquals(UpdateDecision(due = false), updateDecision(now = 999_999, lastCheckedAt = 0, intervalMs = 1, off = true))
+    }
+
+    @Test
+    fun badUpdateDecisionIgnoringOffMustFail() {
+        // 坏样本 bad-update-decision-ignores-off：忽略 off 仍 due 必红
+        assertFalse(updateDecision(now = 999_999, lastCheckedAt = 0, intervalMs = 1, off = true).due)
+        // 坏样本：从没查过判 not due 也必红
+        assertTrue(updateDecision(now = 10, lastCheckedAt = 0, intervalMs = DAY, off = false).due)
+        // 时钟回拨（now < lastCheckedAt）⇒ 到期（否则调系统时间就能让检查停摆）
+        assertTrue(updateDecision(now = 5, lastCheckedAt = 100, intervalMs = DAY, off = false).due)
+    }
+
+    @Test
+    fun updateDecisionAgreesWithIsUpdateDue() {
+        // 单一来源：DAILY/WEEKLY 档的 isUpdateDue 结果必须与 updateDecision 一致
+        listOf(0L, NOW - 30 * DAY, NOW - DAY, NOW - 1).forEach { last ->
+            assertEquals(
+                "last=$last",
+                updateDecision(now = NOW, lastCheckedAt = last, intervalMs = DAY, off = false).due,
+                isUpdateDue(last, UpdateInterval.DAILY, NOW),
+            )
+        }
+    }
 }

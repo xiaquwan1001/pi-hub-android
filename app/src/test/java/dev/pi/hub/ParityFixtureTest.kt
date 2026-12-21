@@ -146,6 +146,14 @@ class ParityFixtureTest {
 
     private fun Map<String, Any?>.int(key: String): Int = (this[key] as Number).toInt()
 
+    private fun Map<String, Any?>.long(key: String): Long = (this[key] as Number).toLong()
+
+    private fun Map<String, Any?>.longOrNull(key: String): Long? = (this[key] as? Number)?.toLong()
+
+    private fun Map<String, Any?>.doubleOrNull(key: String): Double? = (this[key] as? Number)?.toDouble()
+
+    private fun Map<String, Any?>.intOrNull(key: String): Int? = (this[key] as? Number)?.toInt()
+
     private fun Map<String, Any?>.bool(key: String): Boolean = this[key] as Boolean
 
     private fun Map<String, Any?>.str(key: String): String = this[key] as String
@@ -330,6 +338,224 @@ class ParityFixtureTest {
                 m.str("id") to ((m["updatedAtMs"] as? Number)?.toLong() ?: 0L)
             }
             withAllReadAt(readAt, sessions, (input["nowMs"] as Number).toLong())
+        }
+        // ---------- dual-client-align-r2 B-10..B-35（阶段 2 晋升的共享夹具）----------
+        "session-actions" -> sessionActionIds(input.bool("hasSession"))
+        "composer-panel" -> {
+            val ids = input["ids"] as? List<*>
+            if (ids != null) ids.map { composerPanelLabelKey(it as String) } else composerPanelItems()
+        }
+        "send-mode-hint" -> mapOf(
+            "text" to sendModeHint(input.bool("steer")),
+            "hintMs" to MODE_HINT_MS,
+        )
+        "tts-plain" -> ttsPlainText(input.str("markdown"))
+        "auto-read" -> shouldAutoRead(input["pref"])
+        "live-slot" -> {
+            val view = liveSlotView(input.int("count"), input.int("cap"))
+            mapOf("text" to view.text, "full" to view.full, "over" to view.over)
+        }
+        "settings-sections" -> when (input["op"] as? String) {
+            "items" -> settingsItemRegistry().map { mapOf("id" to it.id, "web" to it.web, "android" to it.android) }
+            "titles" -> settingsSections(input.str("locale")).map { it.title }
+            else -> settingsSections(input["locale"] as? String ?: "zh-CN").map { it.id }
+        }
+        "plugins-view" -> {
+            val host = input.obj("host")
+            val hub = input.obj("hub")
+            val hostEntries = (host["total"] as? Number)?.toInt() ?: 0
+            val exts = (hub["extensions"] as? List<*>)?.mapIndexed { i, raw ->
+                val m = raw.asObj()
+                HubExtension(path = "/ext/${m["name"] ?: "e$i"}", ok = m["ok"] as? Boolean ?: true, error = null)
+            } ?: emptyList()
+            val clients = (input["clientIntegrationPoints"] as? List<*>)?.mapIndexed { i, raw ->
+                val m = raw.asObj()
+                ClientIntegrationPoint(id = m["name"] as? String ?: "c$i", name = m["name"] as? String ?: "c$i", source = m["source"] as? String ?: "builtin")
+            } ?: emptyList()
+            val info = PluginsInfo(
+                host = HostPlugins(settingsPackages = List(hostEntries) { HostPluginEntry(name = "p$it", kind = "settings") }),
+                hub = ExtensionsInfo(extensions = exts, extras = emptyList(), source = "builtin"),
+                clientIntegrationPoints = clients,
+                legacy = input["legacy"] as? Boolean ?: false,
+            )
+            val view = pluginsView(info)
+            mapOf(
+                "legacy" to view.legacy,
+                "warningKey" to view.warningKey,
+                "sections" to view.sections.map {
+                    mapOf("id" to it.id, "titleKey" to it.titleKey, "empty" to it.empty, "oldServerUnknown" to it.oldServerUnknown)
+                },
+            )
+        }
+        "workspace-merge" -> {
+            val server = (input["server"] as? List<*> ?: emptyList<Any?>()).map { raw ->
+                val m = raw.asObj()
+                WorkspaceMergeInput(path = m.str("path"), sessions = m.intOrNull("sessions") ?: 0)
+            }
+            val local = (input["local"] as? List<*> ?: emptyList<Any?>()).map { raw -> raw.asObj().str("path") }
+            val merged = mergeWorkspaces(server, local, input["activeCwd"] as? String ?: "")
+            mapOf(
+                "rows" to merged.rows.map { mapOf("path" to it.path, "name" to it.name, "sessions" to it.sessions) },
+                "activeCwd" to merged.activeCwd,
+            )
+        }
+        "drawer-search" -> {
+            val s = drawerSearchState(input.bool("open"), input["query"] as? String ?: "")
+            mapOf("open" to s.open, "query" to s.query, "clearVisible" to s.clearVisible)
+        }
+        "workspace-menu" -> workspaceMenuActions(
+            path = input.str("path"),
+            pinned = input["pinned"] as? Boolean ?: false,
+            inactive = input["inactive"] as? Boolean ?: false,
+            custom = input["custom"] as? Boolean ?: false,
+            grouped = input["grouped"] as? Boolean ?: false,
+        ).map { mapOf("id" to it.id, "slot" to it.slot) }
+        "row-menu-trigger" -> rowMenuTrigger(input.long("pressedMs"), input.long("thresholdMs"))
+        "update-decision" -> mapOf(
+            "due" to updateDecision(
+                now = input.long("now"),
+                lastCheckedAt = input.long("lastCheckedAt"),
+                intervalMs = input.long("intervalMs"),
+                off = input["off"] as? Boolean ?: false,
+            ).due,
+        )
+        "server-status" -> {
+            val v = serverStatusView(
+                serverOk = input["serverOk"] as? Boolean ?: false,
+                checking = input["checking"] as? Boolean ?: false,
+                error = input["error"] as? String,
+                token = input["token"] as? String,
+                baseUrl = input["baseUrl"] as? String,
+            )
+            mapOf("status" to v.status, "token" to v.token, "baseUrl" to v.baseUrl, "error" to v.error)
+        }
+        "first-run-guide" -> {
+            val reach = input.obj("reach")
+            val guide = firstRunGuide(
+                ReachInfo(
+                    port = reach.intOrNull("port"),
+                    firstRun = reach["firstRun"] as? Boolean ?: false,
+                    candidates = emptyList(),
+                ),
+                dismissed = reach["dismissed"] as? Boolean ?: false,
+            )
+            mapOf("show" to guide.show, "lineCount" to guide.lineCount, "tutorial" to guide.tutorial)
+        }
+        "turn-usage-line" -> {
+            val usageMap = input["usage"] as? Map<*, *>
+            val usage = usageMap?.let {
+                val costObj = it["cost"] as? Map<*, *>
+                val costUsd = (costObj?.get("total") as? Number)?.toDouble() ?: (it["cost"] as? Number)?.toDouble() ?: 0.0
+                UsageInfo(
+                    input = (it["input"] as? Number)?.toLong() ?: 0L,
+                    output = (it["output"] as? Number)?.toLong() ?: 0L,
+                    cacheRead = (it["cacheRead"] as? Number)?.toLong() ?: 0L,
+                    cacheWrite = (it["cacheWrite"] as? Number)?.toLong() ?: 0L,
+                    totalTokens = (it["totalTokens"] as? Number)?.toLong() ?: 0L,
+                    costUsd = costUsd,
+                )
+            }
+            turnUsageLine(
+                model = input["model"] as? String,
+                usage = usage,
+                durationMs = input.longOrNull("durationMs"),
+                contextWindow = input.longOrNull("contextWindow"),
+            ).map { mapOf("field" to it.field, "value" to it.value) }
+        }
+        "format-tokens" -> formatTokens(input.long("n"))
+        "format-context-window" -> formatContextWindow(input.long("n"))
+        "generating-label" -> {
+            val label = generatingLabel(GeneratingLabelInput(input.longOrNull("totalTokens")))
+            if (label.tokens != null) mapOf("key" to label.key, "tokens" to label.tokens) else mapOf("key" to label.key)
+        }
+        "share-turn" -> {
+            val item = input.obj("item")
+            shareTurnMarkdown(item.str("role"), item["text"] as? String ?: "")
+        }
+        "message-menu" -> messageMenuActions(
+            role = input.str("role"),
+            hasText = input["hasText"] as? Boolean ?: false,
+            hasUsage = input["hasUsage"] as? Boolean ?: false,
+            canFork = input["canFork"] as? Boolean ?: false,
+            canShare = input["canShare"] as? Boolean ?: false,
+            canEditResend = input["canEditResend"] as? Boolean ?: false,
+            canSelectTurn = input["canSelectTurn"] as? Boolean ?: false,
+        )
+        "user-bubble" -> userBubbleCollapsed(
+            key = input.str("key"),
+            collapsed = input.strList("collapsed").toSet(),
+            multiselect = input["multiselect"] as? Boolean ?: false,
+            longText = input["longText"] as? Boolean ?: true,
+        )
+        "file-refs" -> findFileRefs(input.str("text"), input["cwd"] as? String).map {
+            mapOf("raw" to it.raw, "path" to it.path, "name" to it.name)
+        }
+        "code-block-copy" -> codeBlockCopy(input["lang"] as? String ?: "", input["code"] as? String ?: "")
+        "attach-quota" -> attachmentQuota(
+            imageCount = input.int("imageCount"),
+            totalCount = input.int("totalCount"),
+            isImage = input.bool("isImage"),
+            size = input.long("size"),
+        )
+        "drafts" -> {
+            val entries = input["entries"] as List<*>
+            val map = LinkedHashMap<String, String>()
+            for (raw in entries) {
+                val pair = raw as List<*>
+                map[pair[0] as String] = pair[1] as String
+            }
+            if (input["op"] == "encoded") encodeDrafts(map) else decodeDrafts(encodeDrafts(map)).keys.toList()
+        }
+        "usage-stats" -> {
+            if (input["op"] == "action-target") {
+                val target = usageActionTarget()
+                mapOf("open" to target.open, "focus" to target.focus)
+            } else {
+                val stats = input.obj("stats")
+                val ctx = (stats["contextUsage"] as? Map<*, *>)?.let {
+                    UsageContextInput(
+                        percent = (it["percent"] as? Number)?.toDouble(),
+                        tokens = (it["tokens"] as? Number)?.toLong(),
+                        contextWindow = (it["contextWindow"] as? Number)?.toLong(),
+                    )
+                }
+                val tok = stats["tokens"] as? Map<*, *>
+                val tokens = if (tok == null) UsageTokenCounts() else UsageTokenCounts(
+                    input = (tok["input"] as? Number)?.toLong(),
+                    cacheRead = (tok["cacheRead"] as? Number)?.toLong(),
+                    output = (tok["output"] as? Number)?.toLong(),
+                    total = (tok["total"] as? Number)?.toLong(),
+                )
+                usageStatRows(
+                    UsageStatInput(
+                        contextUsage = ctx,
+                        model = stats["model"] as? String,
+                        tokens = tokens,
+                        totalMessages = stats.intOrNull("totalMessages"),
+                        cost = stats.doubleOrNull("cost"),
+                        tokensPerSecond = stats.doubleOrNull("tokensPerSecond"),
+                        cacheHitRate = stats.doubleOrNull("cacheHitRate"),
+                    ),
+                ).map { mapOf("field" to it.field, "value" to it.value) }
+            }
+        }
+        "touch-target" -> {
+            val v = touchTargetMin(input["surface"] as? String)
+            mapOf("minPx" to v.minPx, "minDp" to v.minDp)
+        }
+        "abort-plan" -> {
+            val plan = abortPlan(
+                steering = input.strList("steering"),
+                followUp = input.strList("followUp"),
+                currentText = input["currentText"] as? String ?: "",
+                clearOk = input["clearOk"] as? Boolean ?: true,
+            )
+            mapOf(
+                "order" to plan.order,
+                "degraded" to plan.degraded,
+                "count" to plan.count,
+                "text" to plan.text,
+            )
         }
         else -> throw IllegalArgumentException("安卓无域 $domain 的对应纯函数")
     }
