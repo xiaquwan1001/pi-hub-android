@@ -5,6 +5,15 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.58.0 — 2026-12-21（versionCode 94）
+
+**选择文本弹窗修复 + 附件跨端可见（图片缩略图/全屏查看器）+ 协议锁 1.14.0**
+
+- **选择文本弹窗 UI 重叠修复（android-select-text-overlap-r1）**：`SelectableTextDialog` 从 Compose `Dialog`+`AndroidView(ScrollView)` 改为纯原生 `android.app.Dialog` 纵向分段布局（标题→封顶可滚正文→提示→两行按钮）；根因是嵌入 `AndroidView` 不裁剪且 ScrollView 以 UNSPECIFIED 量全文高度，正文越界盖住标题/提示/按钮。保留系统选择手柄/ActionMode、全选/复制选中/分享选中/系统处理/关闭全部行为与文案；`SelectableTextTest` 6 条正/阴控。
+- **附件跨端可见（attachment-cross-client-visibility-r1）**：`Api.kt` 解析 history/SSE `attachments`（纯图空 text 消息不再丢弃，`attachmentsFromEchoTail` 按扩展名判图，回显合并服务端附件不双气泡）；`AttachmentIntent.kt` hub-only 图片 tap 改 `PREVIEW_IMAGE`（与 web 对齐，夹具 177 条同步）；`ImageViewer.kt` 新增 hub 路径图片加载（Bearer 下载 `/v1/files`、内存 LRU + 磁盘缓存、降采样、失败占位），缩略图与全屏查看器均可显示另一端发的图片。
+- **协议锁**：`protocol.lock.json` 与生成物同步 `pi-hub-protocol@1.14.0`（attachments additive；protocolVersion 1）。
+- **测试/门**：`:app:testDebugUnitTest` 1307 tests / 0 fail；`check-ui.sh` 144 PASS；cross spec 501 断言；`check-behavior-intents` FAIL=0；`check-i18n --android` PASS。
+
 ## v0.57.6 — 2026-12-21（versionCode 93）
 
 **修复：排队中消息面板快捷编辑区正文空白；注释编号对齐 X49/X50**
