@@ -11,10 +11,15 @@ internal enum class AttachmentTapAction { PREVIEW_IMAGE, DOWNLOAD_SHEET, OPEN_LO
 
 /**
  * 卡片点击去向的唯一判据（纯函数，单测 [AttachmentInteractionTest] 钉住全部真值表）：
- * 图片有本地 uri ⇒ 全屏预览；有 hub 路径 ⇒ 下载/保存面板；本地 uri ⇒ 用其他应用打开/预览；都没有 ⇒ 明确提示已失效。
+ * 图片有本地 uri 或仅 hub 路径（服务端 `attachments[]` 给的 `/v1/files` 图片）⇒ 全屏预览；
+ * 非图且 hub 路径 ⇒ 下载/保存面板；仅本地 uri ⇒ 用其他应用打开/预览；都没有 ⇒ 明确提示已失效。
+ *
+ * `isImage && hubPath` 走 PREVIEW_IMAGE 与 web `model-attachments.js#attachmentTapAction` 对齐
+ * （attachment-cross-client-visibility-r1：hub-only 图片真渲染缩略图 + 查看器，不再落下载面板）。
  */
 internal fun attachmentTapAction(isImage: Boolean, uri: String?, hubPath: String?): AttachmentTapAction = when {
     isImage && !uri.isNullOrBlank() -> AttachmentTapAction.PREVIEW_IMAGE
+    isImage && !hubPath.isNullOrBlank() -> AttachmentTapAction.PREVIEW_IMAGE
     !hubPath.isNullOrBlank() -> AttachmentTapAction.DOWNLOAD_SHEET
     !uri.isNullOrBlank() -> AttachmentTapAction.OPEN_LOCAL
     else -> AttachmentTapAction.EXPIRED

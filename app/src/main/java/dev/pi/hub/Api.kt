@@ -148,7 +148,8 @@ data class ThinkingInfo(val level: String, val levels: List<String>, val model: 
  *
  * [uri] 用字符串存（`content://` 的 `toString()`）：要能写进缓存 JSON，进程重启后也不持有对象。
  * 相册来源通常拿不到持久授权 ⇒ 读不到时 UI 退化成 chip，不崩。
- * [hubPath] 只有**文档**有（`composePrompt` 上传后的服务端路径），图片是内联 base64、没有路径。
+ * [hubPath] 是服务端 `UPLOAD_DIR` 下的绝对路径：文档来自 `composePrompt` 上传 / `[附件]` 尾注，
+ * 内联图片来自协议 additive `attachments[]`（服务端把内联图片材料化后回传，attachment-cross-client-visibility-r1）。
  */
 data class MessageAttachment(
     val name: String,
@@ -1856,6 +1857,28 @@ class HubApi(@Volatile var cfg: HubConfig) {
     }
 
     /**
+     * 读取 `GET /v1/files?path=` 的原始字节（已发送/历史图片的 hub-only 预览用）。
+     * 有界读取（[maxBytes] 闸，防服务端异常大响应把手机 OOM），非 2xx 抛 [httpError]（403/404 都在错误码里）。
+     */
+    fun readFileBytes(path: String, maxBytes: Long = MAX_ATTACHMENT_BYTES): ByteArray {
+        val url = cfg.baseUrl + ProtocolPaths.path("files") + "?path=" + URLEncoder.encode(path, "UTF-8")
+        val request = Request.Builder()
+            .url(url)
+            .header("authorization", "Bearer ${cfg.token}")
+            .build()
+        return httpDownload.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val raw = runCatching { resp.body?.string() }.getOrNull().orEmpty()
+                throw httpError(resp.code, raw)
+            }
+            val body = resp.body ?: throw IOException(Strings.t("api.emptyBody"))
+            val declared = body.contentLength()
+            if (declared > maxBytes) throw IOException(Strings.t("attach.read.tooLarge", "limit" to "${maxBytes / (1024L * 1024L)} MB"))
+            readBounded(body.byteStream(), maxBytes)
+        }
+    }
+
+    /**
      * 老接口（导出分享用）：内容落到 [dest] 并返回它。走 [downloadTo] 的流式路径，行为对调用方不变
      * （返回 File 而不是 ByteArray 是为了不再把整个 HTML 读进内存）。
      */
@@ -3316,10 +3339,130 @@ internal fun forgetSentAttachmentsForTexts(
 }
 
 /**
- * 从服务端回显文本里推断文档附件（`[附件] /path` 行）。
+ * 图片附件扩展名（与 web `attachments.js#IMAGE_EXT` / 服务端 `attachments.mjs` 同口径）。
+ * `[附件] path` 与历史 `attachments[]` 的 isImage 判定共用这一份，不各写一份名单（attachment-cross-client-visibility-r1）。
+ */
+private val IMAGE_ATTACHMENT_EXTS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "svg", "heic", "heif")
+
+/** 文件名/路径是否图片（只看扩展名；空/无扩展名 = false）。 */
+internal fun isImageAttachmentPath(path: String?): Boolean {
+    val base = path?.trim()?.substringAfterLast('/')?.substringAfterLast('\\') ?: return false
+    val at = base.lastIndexOf('.')
+    if (at <= 0 || at == base.length - 1) return false
+    return base.substring(at + 1).lowercase() in IMAGE_ATTACHMENT_EXTS
+}
+
+/**
+ * 服务端 `attachments[]` 的一条 → [MessageAttachment]（纯函数，JVM 可测；不碰 org.json）。
+ * `isImage = type=="image" || mimeType 以 image/ 开头 || 图片扩展名`；`path` 存进 [MessageAttachment.hubPath]；
+ * `name` 缺省取路径末段；`name`/`path` 都空 = 坏条目，返回 null 由调用方跳过。
+ */
+internal fun serverAttachmentOf(
+    type: String?,
+    name: String?,
+    path: String?,
+    mimeType: String? = null,
+): MessageAttachment? {
+    val p = path?.trim().orEmpty()
+    val n = name?.trim().orEmpty().ifBlank { p.substringAfterLast('/').ifBlank { p } }
+    if (n.isBlank() && p.isBlank()) return null
+    val t = type?.trim()?.lowercase().orEmpty()
+    val mime = mimeType?.trim()?.lowercase().orEmpty()
+    val isImage = t == "image" || mime.startsWith("image/") || isImageAttachmentPath(p) || isImageAttachmentPath(n)
+    return MessageAttachment(
+        name = n,
+        uri = null,
+        isImage = isImage,
+        size = 0L,
+        hubPath = p.ifBlank { null },
+    )
+}
+
+/** 服务端 `attachments` JSON 数组 → [MessageAttachment] 列表（跳过坏条目，按 path/name 去重）。 */
+internal fun attachmentsFromJsonArray(arr: JSONArray?): List<MessageAttachment> {
+    if (arr == null || arr.length() == 0) return emptyList()
+    val raw = ArrayList<MessageAttachment>(arr.length())
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        serverAttachmentOf(
+            type = o.optStringOrNull("type"),
+            name = o.optStringOrNull("name"),
+            path = o.optStringOrNull("path"),
+            mimeType = o.optStringOrNull("mimeType"),
+        )?.let { raw += it }
+    }
+    return dedupeAttachments(raw)
+}
+
+/** 按 hubPath 去重（无 path 的旧条目按 name 去重），保持原序。 */
+private fun dedupeAttachments(items: List<MessageAttachment>): List<MessageAttachment> {
+    if (items.size <= 1) return items
+    val seen = HashSet<String>()
+    val out = ArrayList<MessageAttachment>(items.size)
+    for (att in items) {
+        val key = att.hubPath?.takeIf { it.isNotBlank() }?.let { "p:$it" }
+            ?: "n:${att.name}"
+        if (seen.add(key)) out += att
+    }
+    return out
+}
+
+/**
+ * 本地附件索引（有 `content://` uri 缩略图）∪ 服务端 `attachments[]` / `[附件]` 尾注：
+ * 按 hubPath/name 精确配对，再按图片/文档顺序 1:1 配对，**本地 uri 优先**、只补回服务端 hubPath；
+ * 远端独有条目（另一台设备发送 / 本地无索引）追加。同一消息的图片/文档顺序两端各自稳定，配对不串位。
+ */
+internal fun mergeUserAttachments(
+    local: List<MessageAttachment>,
+    remote: List<MessageAttachment>,
+): List<MessageAttachment> {
+    if (local.isEmpty()) return dedupeAttachments(remote)
+    if (remote.isEmpty()) return local
+    val outList = local.toMutableList()
+    val used = BooleanArray(remote.size)
+    // 1) 精确匹配：hubPath 相同或 name 相同 ⇒ 保留本地条目（有 uri），只把缺失的 hubPath 补上
+    for (li in outList.indices) {
+        val l = outList[li]
+        val ri = remote.indices.firstOrNull { i ->
+            !used[i] && (
+                (!l.hubPath.isNullOrBlank() && l.hubPath == remote[i].hubPath) ||
+                    (l.name.isNotBlank() && l.name == remote[i].name)
+                )
+        } ?: continue
+        used[ri] = true
+        val r = remote[ri]
+        if (l.hubPath.isNullOrBlank() && !r.hubPath.isNullOrBlank()) {
+            outList[li] = l.copy(hubPath = r.hubPath)
+        }
+    }
+    // 2) 同类顺序配对：本地无 hubPath 的图片/文档与未配对的远端同类条目逐张对齐
+    //    （服务端可能给材料化图片另起 att-<hash>.png 名字，不能只靠 name 相等）
+    for (imageKind in listOf(true, false)) {
+        val localSlots = outList.indices.filter { i ->
+            outList[i].isImage == imageKind && outList[i].hubPath.isNullOrBlank()
+        }
+        val remoteSlots = remote.indices.filter { i -> !used[i] && remote[i].isImage == imageKind }
+        for ((k, li) in localSlots.withIndex()) {
+            val ri = remoteSlots.getOrNull(k) ?: break
+            used[ri] = true
+            val r = remote[ri]
+            val hub = r.hubPath
+            if (!hub.isNullOrBlank()) {
+                val item = outList[li]
+                outList[li] = item.copy(hubPath = hub)
+            }
+        }
+    }
+    // 3) 远端独有条目（跨端/桌面写者、本地缓存被清）
+    for (ri in remote.indices) if (!used[ri]) outList += remote[ri]
+    return dedupeAttachments(outList)
+}
+
+/**
+ * 从服务端回显文本里推断附件（`[附件] /path` 行）。
  *
- * 本地缓存被清掉/关掉时，路径是唯一还能点开的入口：没有索引就退回这里，名字取路径末段。
- * 图片内联在 prompt 里、回显没有痕迹，只能靠 [sentAttachments] 索引补。
+ * 本地缓存被清掉/关掉时，路径是唯一还能点开的入口：没有索引就退回这里，名字取路径末段；
+ * 按扩展名判图片（`.png`/`.jpg`… ⇒ isImage=true，attach 模式的图片尾注也能进查看器），不再恒 false。
  */
 internal fun attachmentsFromEchoTail(text: String): List<MessageAttachment> =
     text.lines()
@@ -3331,7 +3474,7 @@ internal fun attachmentsFromEchoTail(text: String): List<MessageAttachment> =
             MessageAttachment(
                 name = path.substringAfterLast('/').ifBlank { path },
                 uri = null,
-                isImage = false,
+                isImage = isImageAttachmentPath(path),
                 size = 0L,
                 hubPath = path,
             )
@@ -3339,7 +3482,8 @@ internal fun attachmentsFromEchoTail(text: String): List<MessageAttachment> =
 
 /**
  * 把附件元数据贴回历史里的 user 消息，并把服务端尾注从**展示**文本里剥掉（正文存 `sessionRaw`，不丢）。
- * [index] 是当前会话的「正文键 → 附件」索引（内存 + [SessionCache]）；没索引时退回回显里的路径。
+ * [index] 是当前会话的「正文键 → 附件」索引（内存 + [SessionCache]）；消息自身带服务端结构化
+ * `attachments[]`（方案 A）时与本地索引合并、本地 uri 优先，没结构化字段（旧服务端）才退回尾注。
  */
 internal fun attachUserAttachments(
     messages: List<ChatMessage>,
@@ -3349,23 +3493,9 @@ internal fun attachUserAttachments(
         msg
     } else {
         val key = attachmentBodyKey(msg.text)
-        val attachments = index[key]?.takeIf { it.isNotEmpty() } ?: attachmentsFromEchoTail(msg.text)
-        if (attachments.isEmpty()) msg else msg.copy(text = key, attachments = attachments)
-    }
-}
-
-/**
- * 用回显里的 `[附件] /path` 补上本地附件缺失的 [MessageAttachment.hubPath]（按文件名对，图片不补）。
- * 乐观气泡先上屏、上传路径后到：两边都住时以本地 uri 为准，只把 hub 路径补进去。
- */
-internal fun withEchoPaths(
-    attachments: List<MessageAttachment>,
-    derived: List<MessageAttachment>,
-): List<MessageAttachment> {
-    if (attachments.isEmpty() || derived.isEmpty()) return attachments
-    return attachments.map { att ->
-        if (att.isImage || att.hubPath != null) att
-        else att.copy(hubPath = derived.firstOrNull { it.name == att.name }?.hubPath)
+        val remote = msg.attachments.ifEmpty { attachmentsFromEchoTail(msg.text) }
+        val merged = mergeUserAttachments(index[key].orEmpty(), remote)
+        if (merged.isEmpty() && msg.text == key) msg else msg.copy(text = key, attachments = merged)
     }
 }
 
@@ -3375,26 +3505,29 @@ internal fun withEchoPaths(
  * 最后一条是 user 且正文键（[attachmentBodyKey]）相同 ⇒ **就地升级**那条（正文换成回显正文、
  * 附件回填），不追加第二条；文本整串相等时也照旧丢掉（没有附件的普通消息就是这条路）。
  * 正文键不同（两条不同的发言）⇒ 照常追加，绝不误并。
+ * [attachments] 是事件/历史里的服务端结构化附件清单（默认空 = 兼容旧帧，仍从尾注推断）。
  */
 internal fun mergeUserEcho(
     messages: List<ChatMessage>,
     text: String,
     newKey: Long,
     index: Map<String, List<MessageAttachment>> = emptyMap(),
+    attachments: List<MessageAttachment> = emptyList(),
 ): List<ChatMessage> {
     val last = messages.lastOrNull()
     if (last != null && last.role == "user" &&
         (last.text == text || attachmentBodyKey(last.text) == attachmentBodyKey(text))
     ) {
-        val merged = confirmUserEcho(last, text, index = index)
+        val merged = confirmUserEcho(last, text, index = index, attachments = attachments)
         // 重复帧（内容一字未变）原样返回：调用方据此不再发一次状态更新
         return if (merged == last) messages else messages.dropLast(1) + merged
     }
     val incomingKey = attachmentBodyKey(text)
-    val attachments = index[incomingKey]?.takeIf { it.isNotEmpty() } ?: attachmentsFromEchoTail(text)
+    val remote = attachments.ifEmpty { attachmentsFromEchoTail(text) }
+    val merged = mergeUserAttachments(index[incomingKey].orEmpty(), remote)
     // 尾注剥掉后的展示正文；没有附件时原样展示（普通消息一个字都不改）
-    val display = if (attachments.isEmpty()) text else incomingKey
-    return messages + ChatMessage(newKey, "user", display, attachments = attachments)
+    val display = if (merged.isEmpty()) text else incomingKey
+    return messages + ChatMessage(newKey, "user", display, attachments = merged)
 }
 
 /**
@@ -3403,19 +3536,23 @@ internal fun mergeUserEcho(
  *
  * `user_message` 的两条命中路径共用这一处口径：[planUserEcho] 确认「刚发出去那条」，
  * [mergeUserEcho] 升级「最后一条」（排队发送没有乐观气泡，靠它按正文键并回去）。
+ * 附件合并以**本地 uri 优先**（乐观气泡的缩略图不丢），服务端 `attachments[]`（或旧尾注）只补 hubPath。
  */
 internal fun confirmUserEcho(
     msg: ChatMessage,
     text: String,
     tsMs: Long = 0L,
     index: Map<String, List<MessageAttachment>> = emptyMap(),
+    attachments: List<MessageAttachment> = emptyList(),
 ): ChatMessage {
     val incomingKey = attachmentBodyKey(text)
-    val attachments = index[incomingKey]?.takeIf { it.isNotEmpty() } ?: attachmentsFromEchoTail(text)
-    val display = if (attachments.isEmpty()) text else incomingKey
+    val remote = attachments.ifEmpty { attachmentsFromEchoTail(text) }
+    val local = msg.attachments.ifEmpty { index[incomingKey].orEmpty() }
+    val merged = mergeUserAttachments(local, remote)
+    val display = if (merged.isEmpty()) text else incomingKey
     return msg.copy(
         text = display,
-        attachments = withEchoPaths(msg.attachments.ifEmpty { attachments }, attachmentsFromEchoTail(text)),
+        attachments = merged,
         pending = false,
         // 解析不出的 ts（旧服务端/本地时钟）保留原值，别把时刻清成 0
         sentAtMs = if (tsMs > 0L) tsMs else msg.sentAtMs,
@@ -3463,6 +3600,7 @@ internal fun planUserEcho(
     tsIso: String? = null,
     nowMs: Long = 0L,
     source: String? = null,
+    attachments: List<MessageAttachment> = emptyList(),
 ): UserEchoPlan {
     val incoming = attachmentBodyKey(text).trim()
     val first = maxOf(0, messages.size - USER_ECHO_SCAN_MAX)
@@ -3553,6 +3691,29 @@ internal fun legacyHistoryBlocks(
 }
 
 /**
+ * user 历史行保留判据（纯函数）：有正文或有附件（纯图片消息 `text=""` 不再丢）；
+ * 空文本且无附件仍丢弃（旧口径不变）。
+ */
+internal fun shouldKeepHistoryUserMessage(text: String, attachments: List<MessageAttachment>): Boolean =
+    text.isNotBlank() || attachments.isNotEmpty()
+
+/** 历史 user 行 → ChatMessage（保留判据的唯一出口，JVM 可测）；应丢弃时返回 null。 */
+internal fun historyUserMessageOf(
+    key: Long,
+    text: String,
+    entryId: String? = null,
+    attachments: List<MessageAttachment> = emptyList(),
+): ChatMessage? = if (shouldKeepHistoryUserMessage(text, attachments)) {
+    ChatMessage(
+        key,
+        "user",
+        text,
+        entryId = entryId,
+        attachments = mergeUserAttachments(emptyList(), attachments),
+    )
+} else null
+
+/**
  * 把服务端历史（原始 JSON 文本，按时间升序）解析成展示用行。
  * `keyStart` 只影响分配出来的 key 起点：分页往前插入时一次性重排成更小的 key（见 ViewModel.loadEarlier）。
  * 放在顶层（不在 HubApi 里）：读本地缓存时没有 API 实例，也要能解析。
@@ -3593,7 +3754,15 @@ internal fun parseHistoryMessages(raw: List<String>, keyStart: Long = 1L): List<
         }
         val toolCallId = m.optStringOrNull("toolCallId")
         when (role) {
-            "user" -> if (text.isNotBlank()) out += ChatMessage(key++, "user", text, entryId = entryId)
+            "user" -> {
+                // 协议 additive attachments[]（attachment-cross-client-visibility-r1 方案 A）：
+                // 服务端把内联图片材料化 + 文档尾注合并成结构化清单；纯图消息 text="" 也保留。
+                val attachments = attachmentsFromJsonArray(m.optJSONArray("attachments"))
+                historyUserMessageOf(key, text, entryId, attachments)?.let {
+                    out += it
+                    key++
+                }
+            }
             "assistant" -> {
                 // 优先按服务端保序 `blocks` 展开；缺省（旧服务端/旧夹具）走旧字段但保持同一顺序口径：
                 // 先 assistant(text/thinking)，再 toolCalls 的 tool 行（U1：反过来会把正文后的 tool 折进旧组）。

@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 fdad41d422487bc47a3edb0bced8829d583b3cd095265dee079e17f411f6436d）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 e48e12f936af75cb680720a9d404e9d01b48d3c0268f89e493fe521767c45140）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -718,7 +718,13 @@ object ProtocolGenerated {
             ProtoField(name = "type", type = "string", required = true, nullable = false),
             ProtoField(name = "text", type = "string", required = true, nullable = false),
             ProtoField(name = "ts", type = "string", required = true, nullable = false),
-            ProtoField(name = "source", type = "string", required = false, nullable = false)
+            ProtoField(name = "source", type = "string", required = false, nullable = false),
+            ProtoField(name = "attachments", type = "array", required = false, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "type", type = "string", required = true, nullable = false),
+                        ProtoField(name = "name", type = "string", required = true, nullable = false),
+                        ProtoField(name = "path", type = "string", required = true, nullable = false),
+                        ProtoField(name = "mimeType", type = "string", required = false, nullable = false)
+                    )))
         )
     )
 
@@ -1090,6 +1096,12 @@ object ProtocolGenerated {
                                         ProtoField(name = "id", type = "string", required = false, nullable = true),
                                         ProtoField(name = "name", type = "string", required = false, nullable = true),
                                         ProtoField(name = "args", type = "any", required = false, nullable = true)
+                                    ))),
+                            ProtoField(name = "attachments", type = "array", required = false, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                                        ProtoField(name = "type", type = "string", required = true, nullable = false),
+                                        ProtoField(name = "name", type = "string", required = true, nullable = false),
+                                        ProtoField(name = "path", type = "string", required = true, nullable = false),
+                                        ProtoField(name = "mimeType", type = "string", required = false, nullable = false)
                                     ))),
                             ProtoField(name = "turnIndex", type = "integer", required = true, nullable = false),
                             ProtoField(name = "messageIndex", type = "integer", required = true, nullable = false),

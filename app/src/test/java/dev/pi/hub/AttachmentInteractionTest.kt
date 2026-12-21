@@ -41,8 +41,9 @@ class AttachmentInteractionTest {
     fun `卡片点击去向真值表：图片预览、文档下载面板、本地打开、已失效`() {
         assertEquals(AttachmentTapAction.PREVIEW_IMAGE, attachmentTapAction(true, "content://x/1", null))
         assertEquals(AttachmentTapAction.PREVIEW_IMAGE, attachmentTapAction(true, "content://x/1", "/tmp/a.png"))
-        // 只有 hub 路径的图片（历史 [附件] path）没有页内本地图 ⇒ 走下载/保存面板，不误报预览
-        assertEquals(AttachmentTapAction.DOWNLOAD_SHEET, attachmentTapAction(true, null, "/tmp/a.png"))
+        // 只有 hub 路径的图片（历史/服务端 attachments[] 给的材料化图片）也能页内预览（与 web 真值表对齐，
+        // attachment-cross-client-visibility-r1：hub-only 图片走缩略图 + 全屏查看器，不再落下载面板）
+        assertEquals(AttachmentTapAction.PREVIEW_IMAGE, attachmentTapAction(true, null, "/tmp/a.png"))
         assertEquals(AttachmentTapAction.DOWNLOAD_SHEET, attachmentTapAction(false, null, "/tmp/a.txt"))
         assertEquals(AttachmentTapAction.DOWNLOAD_SHEET, attachmentTapAction(false, "content://x/2", "/tmp/a.txt"))
         assertEquals(AttachmentTapAction.OPEN_LOCAL, attachmentTapAction(false, "content://x/2", null))

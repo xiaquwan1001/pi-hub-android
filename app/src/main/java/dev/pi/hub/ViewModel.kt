@@ -6089,7 +6089,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (type) {
             ProtocolConst.EVENT_USER_MESSAGE -> {
                 val text = e.optString("text")
-                if (text.isBlank()) return
+                // 协议 additive `attachments[]`（attachment-cross-client-visibility-r1 方案 A）：
+                // 纯图消息可能 text="" 但带附件；只有空文本且无附件才真的丢弃。
+                val evAttachments = attachmentsFromJsonArray(e.optJSONArray("attachments"))
+                if (text.isBlank() && evAttachments.isEmpty()) return
                 // attach 模式的桌面写者也会回显用户消息（hub 侧补发，`source:"attach"`；spawn 路径本来就有）。
                 // 两条都先问一句「这是我刚发出去的那条吗」：命中 ⇒ 只确认乐观气泡（`pending=false`，不开第二条），
                 // 未命中（桌面手敲 / 插件注入 / 排队那句）⇒ 照旧合并追加。
@@ -6100,24 +6103,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     tsIso = e.optString("ts").takeIf { it.isNotBlank() },
                     nowMs = System.currentTimeMillis(),
                     source = e.optString("source").takeIf { it.isNotBlank() },
+                    attachments = evAttachments,
                 )
                 // 去重/升级看**剥掉附件尾注后的正文键**（`attachmentBodyKey`），不再整串比：
                 // 乐观气泡只剩正文、回显带 `[附件] /path`，整串比必不相等 ⇒ 同一条消息两条气泡（r13 #4）。
                 val after: List<ChatMessage> = if (echo is UserEchoPlan.Confirm) {
                     val old = before[echo.index]
-                    val confirmed = confirmUserEcho(old, text, echo.tsMs, sentAttachments)
+                    val confirmed = confirmUserEcho(old, text, echo.tsMs, sentAttachments, evAttachments)
                     if (confirmed == old) before else before.toMutableList().also { it[echo.index] = confirmed }
                 } else {
-                    mergeUserEcho(before, text, nextKey.incrementAndGet(), sentAttachments)
+                    mergeUserEcho(before, text, nextKey.incrementAndGet(), sentAttachments, evAttachments)
                 }
                 if (after !== before) {
                     // userEchoTick：让列表无条件拍回底部（见 UiState 注释；插队那句没有乐观气泡）
                     _state.update { it.copy(messages = after, streaming = true, userEchoTick = it.userEchoTick + 1) }
                 }
-                // 回显里带回了文档路径而本地索引没有（缓存被清/关掉）⇒ 补一份进索引，重载历史时仍在
+                // 回显里带回了附件而本地索引没有（跨端发送/缓存被清/关掉）⇒ 补一份进索引，重载历史时仍在
                 val incomingKey = attachmentBodyKey(text)
                 if (incomingKey !in sentAttachments) {
-                    val derived = attachmentsFromEchoTail(text)
+                    val derived = evAttachments.ifEmpty { attachmentsFromEchoTail(text) }
                     if (derived.isNotEmpty()) {
                         sentAttachments = sentAttachments + (incomingKey to derived)
                         _state.value.currentId?.let { persistSentAttachments(it) }

@@ -313,6 +313,20 @@
       "expected": "preview-image"
     },
     {
+      "id": "attachment-tap-image-hub-only",
+      "domain": "attachment-tap",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "isImage": true,
+        "uri": null,
+        "hubPath": "/w/a.png"
+      },
+      "expected": "preview-image"
+    },
+    {
       "id": "attachment-tap-doc-hub-only",
       "domain": "attachment-tap",
       "sides": [

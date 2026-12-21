@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "fdad41d422487bc47a3edb0bced8829d583b3cd095265dee079e17f411f6436d",
+  "sha256": "e48e12f936af75cb680720a9d404e9d01b48d3c0268f89e493fe521767c45140",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -293,7 +293,20 @@
             "model": null,
             "provider": null,
             "durationMs": null,
-            "stopReason": null
+            "stopReason": null,
+            "attachments": [
+              {
+                "type": "image",
+                "name": "att-1a2b3c4d5e6f7a8b.png",
+                "path": "/home/xuqianhui/.cache/pi-hub/uploads/att-1a2b3c4d5e6f7a8b.png",
+                "mimeType": "image/png"
+              },
+              {
+                "type": "doc",
+                "name": "spec.pdf",
+                "path": "/home/xuqianhui/.cache/pi-hub/uploads/spec.pdf"
+              }
+            ]
           },
           {
             "entryId": "a2",
@@ -2321,7 +2334,15 @@
       "data": {
         "type": "user_message",
         "text": "把协议抽成契约",
-        "ts": "2026-12-12T10:00:00.000Z"
+        "ts": "2026-12-12T10:00:00.000Z",
+        "attachments": [
+          {
+            "type": "image",
+            "name": "att-0123456789abcdef.jpg",
+            "path": "/home/xuqianhui/.cache/pi-hub/uploads/att-0123456789abcdef.jpg",
+            "mimeType": "image/jpeg"
+          }
+        ]
       }
     }
   ]

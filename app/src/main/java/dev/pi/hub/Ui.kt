@@ -3491,6 +3491,7 @@ private fun MessageItem(
             uri = target.uri,
             title = target.name,
             onDismiss = { viewerTarget = null },
+            hubPath = target.hubPath,
         )
     }
 }
@@ -4790,6 +4791,7 @@ private fun InputBar(
             uri = att.uri.toString(),
             title = att.name,
             onDismiss = { pendingViewer = null },
+            hubPath = att.hubPath,
         )
     }
 }

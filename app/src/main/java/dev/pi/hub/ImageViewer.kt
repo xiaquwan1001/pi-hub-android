@@ -54,6 +54,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** 全屏查看器的解码上限（长边）：原图动辄 4000px，直接整张解码在手机上会 OOM。 */
 private const val FULL_SCREEN_MAX_PX = 2048
@@ -67,6 +68,8 @@ private const val MAX_SCALE = 8f
  *
  * 双指缩放 + 单指平移 + 点空白处关闭（右上角另有关闭键，便于单手操作）。
  * [uri] 为 null / 读不到（跨进程重启后相册授权失效）不崩：给一行「图片已失效」，仍然能关掉。
+ * [hubPath] 非空且无本地 uri（服务端 `attachments[]` 下发的 `/v1/files` 图片）时用 Bearer token
+ * 下载到 cache 再解码（[HubImageStore]）；403/404/超时同样落「图片已失效」文案，不崩。
  */
 @Composable
 fun FullScreenImage(
@@ -74,9 +77,16 @@ fun FullScreenImage(
     uri: String?,
     title: String,
     onDismiss: () -> Unit,
+    hubPath: String? = null,
 ) {
-    val bitmap by produceState<Bitmap?>(initialValue = null, uri) {
-        value = uri?.let { withContext(Dispatchers.IO) { decodeFullScreen(context, Uri.parse(it)) } }
+    val bitmap by produceState<Bitmap?>(initialValue = null, uri, hubPath) {
+        val localUri = uri?.takeIf { it.isNotBlank() }
+        val remotePath = hubPath?.takeIf { it.isNotBlank() }
+        value = when {
+            localUri != null -> withContext(Dispatchers.IO) { decodeFullScreen(context, Uri.parse(localUri)) }
+            remotePath != null -> HubImageStore.load(context, remotePath, FULL_SCREEN_MAX_PX)
+            else -> null
+        }
     }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -106,7 +116,7 @@ fun FullScreenImage(
                 ) {
                     Text(t("image.expired"), color = Color.White, fontSize = 15.sp)
                     Text(
-                        if (uri == null) t("image.noLocalCopy") else title,
+                        if (uri.isNullOrBlank() && hubPath.isNullOrBlank()) t("image.noLocalCopy") else title,
                         color = Color.White.copy(alpha = 0.6f),
                         fontSize = 12.sp,
                     )
@@ -162,6 +172,68 @@ private fun decodeFullScreen(context: Context, uri: Uri): Bitmap? = runCatching 
     }
 }.getOrNull()
 
+/** 字节 → 按长边上限降采样解码（解不出返回 null，绝不抛到 UI）。 */
+private fun decodeImageBytes(bytes: ByteArray, maxPx: Int): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        null
+    } else {
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxPx) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+}.getOrNull()
+
+/**
+ * hub-only 图片字节缓存（attachment-cross-client-visibility-r1）：
+ * `isImage && uri == null && hubPath != null` 时用当前激活主机的 Bearer token 下载 `GET /v1/files?path=`，
+ * 磁盘 cacheDir/hub-images + 内存 LRU（按路径与解码上限）；403/404/超时/解不出返 null，
+ * 调用方退回占位/「图片已失效」文案，不崩也不阻塞主线程。
+ */
+private object HubImageStore {
+    private const val MAX_BYTES = 32L * 1024 * 1024
+    private const val MEM_CACHE_MAX = 16
+    private val mem = object : LinkedHashMap<String, Bitmap>(MEM_CACHE_MAX, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > MEM_CACHE_MAX
+    }
+
+    private fun cacheName(hubPath: String): String = runCatching {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(hubPath.toByteArray(Charsets.UTF_8))
+        digest.joinToString("") { "%02x".format(it) }.take(32)
+    }.getOrElse { Integer.toHexString(hubPath.hashCode()) }
+
+    private fun bytesOf(context: Context, hubPath: String): ByteArray? {
+        val app = context.applicationContext ?: context
+        val dir = File(app.cacheDir, "hub-images")
+        val file = File(dir, cacheName(hubPath))
+        runCatching { if (file.isFile && file.length() > 0L) return file.readBytes() }
+        return runCatching {
+            val cfg = Prefs(app).config()
+            if (cfg.baseUrl.isBlank() || cfg.token.isBlank()) return@runCatching null
+            val bytes = HubApi(cfg).readFileBytes(hubPath, MAX_BYTES)
+            if (bytes.isNotEmpty()) runCatching {
+                dir.mkdirs()
+                val tmp = File(dir, file.name + ".tmp")
+                tmp.writeBytes(bytes)
+                if (file.exists()) file.delete()
+                if (!tmp.renameTo(file)) tmp.delete()
+            }
+            bytes
+        }.getOrNull()
+    }
+
+    suspend fun load(context: Context, hubPath: String, maxPx: Int): Bitmap? = withContext(Dispatchers.IO) {
+        val key = "$hubPath#$maxPx"
+        synchronized(mem) { mem[key] }?.let { return@withContext it }
+        val bytes = bytesOf(context, hubPath) ?: return@withContext null
+        val bmp = decodeImageBytes(bytes, maxPx) ?: return@withContext null
+        synchronized(mem) { mem[key] = bmp }
+        bmp
+    }
+}
+
 /* ---------------- 用户气泡里的已发附件（mobile-r13 #3） ---------------- */
 
 /**
@@ -194,8 +266,13 @@ internal fun openLocalAttachment(context: Context, uriString: String): Boolean =
 internal fun UserAttachmentThumb(attachment: MessageAttachment, size: Int, onOpen: () -> Unit) {
     val context = LocalContext.current
     val colors = LocalPiColors.current
-    val bitmap by produceState<Bitmap?>(initialValue = null, attachment.uri) {
-        value = attachment.uri?.let { loadThumbnail(context, Uri.parse(it), px = 240) }
+    val hubPath = attachment.hubPath
+    val bitmap by produceState<Bitmap?>(initialValue = null, attachment.uri, hubPath, attachment.isImage) {
+        value = when {
+            !attachment.uri.isNullOrBlank() -> loadThumbnail(context, Uri.parse(attachment.uri), px = 240)
+            attachment.isImage && !hubPath.isNullOrBlank() -> HubImageStore.load(context, hubPath, maxPx = 240)
+            else -> null
+        }
     }
     val shape = RoundedCornerShape(10.dp)
     val bmp = bitmap
