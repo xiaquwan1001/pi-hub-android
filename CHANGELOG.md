@@ -5,6 +5,13 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.57.6 — 2026-12-21（versionCode 93）
+
+**修复：排队中消息面板快捷编辑区正文空白；注释编号对齐 X49/X50**
+
+- **Bugfix（排队消息预览）**：`Ui.kt#ComposerQueueRow` 由单 `Row` 改为两行：第 1 行正文（+来源徽标）独占全宽（`maxLines=3`），第 2 行切 kind/↑/↓/编辑/撤回动作右对齐；修复 360dp 屏 5 个固定宽按钮吃满行宽导致正文 `weight(1f)` 被压成 0 宽画成空白、末位「撤回」溢出屏外。回调/disabled/40dp/contentDescription/Tooltip 语义不变；`ComposerPanelTest` 新增源码锚点回归（正控+阴控上限），`check-ui.sh` #70 追加正反控（PASS=144）。
+- **P2-1 注释编号**：N4/N5 相关注释与 check-ui #130/#131 标签旧编号 X23/X24 改为现行 X49/X50（10 处 X23 + 7 处 X24，零行为变化）。
+
 ## v0.57.5 — 2026-12-21（versionCode 92）
 
 **N6 任意点位回退 + N4 分组多选目录 + N5 动作 icon/长按统一 + 双端对齐 an1/an2；协议锁 1.13.0**
