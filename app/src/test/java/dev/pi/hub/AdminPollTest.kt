@@ -16,6 +16,11 @@ class AdminPollTest {
         val step = restartPollStep(1, "scheduled")
         assertTrue(step.keepPolling)
         assertTrue(step.message.contains("重启中"))
+        // R3：按已等待秒数显示（1 × 1.5 s 向下取整 = 1 秒），不再出现「第 n 次检查」。
+        assertTrue("应显示已等待秒数: ${step.message}", step.message.contains("已等待"))
+        assertTrue("应带秒数: ${step.message}", step.message.contains("秒"))
+        assertFalse("不得再显示第 n 次: ${step.message}", step.message.contains("第"))
+        assertFalse("不得再显示次检查: ${step.message}", step.message.contains("次检查"))
     }
 
     @Test
@@ -74,6 +79,35 @@ class AdminPollTest {
         assertTrue(updatePollStep(ADMIN_UPDATE_MAX_ATTEMPTS, "running").failed)
         // 还在轮询的步骤不能被当成失败终态
         assertFalse(updatePollStep(1, "running").failed)
+    }
+
+    /** R3：轮询反馈按时间秒数（ADMIN_POLL_MS 换算，至少 0），不再显示「第 {n} 次检查」。 */
+    @Test
+    fun adminPollElapsedSecondsConvertsAttempts() {
+        assertEquals(0, adminPollElapsedSeconds(0))
+        assertEquals(0, adminPollElapsedSeconds(-3))
+        assertEquals(1, adminPollElapsedSeconds(1))
+        assertEquals(3, adminPollElapsedSeconds(2))
+        assertEquals(6, adminPollElapsedSeconds(4))
+        assertEquals(60, adminPollElapsedSeconds(ADMIN_RESTART_MAX_ATTEMPTS))
+    }
+
+    @Test
+    fun restartAndUpdatePollingMessagesUseElapsedSeconds() {
+        val restart = restartPollStep(4, "scheduled")
+        assertTrue(restart.keepPolling)
+        assertTrue("4 次 × 1.5s = 6 秒: ${restart.message}", restart.message.contains("已等待 6 秒"))
+        assertFalse(restart.message.contains("第"))
+        assertFalse(restart.message.contains("次检查"))
+        val update = updatePollStep(4, "running")
+        assertTrue(update.keepPolling)
+        assertTrue("4 次 × 1.5s = 6 秒: ${update.message}", update.message.contains("已等待 6 秒"))
+        assertFalse(update.message.contains("第"))
+        assertFalse(update.message.contains("次检查"))
+        // 英文档同样按秒（不是 check {n}）
+        val en = Strings.tAt(LOCALE_MODE_EN, "admin.poll.updating", "sec" to adminPollElapsedSeconds(4))
+        assertEquals("Updating… (6s elapsed)", en)
+        assertFalse(en.contains("check "))
     }
 
     @Test
@@ -139,5 +173,61 @@ class AdminPollTest {
         assertTrue(adminSkipReasonLabel("no_session_file").contains("会话文件"))
         assertEquals("weird_code", adminSkipReasonLabel("weird_code"))
         assertEquals("", adminSkipReasonLabel(null))
+    }
+
+    /* ------------------------- R2：服务端更新成功弹窗数据 ------------------------- */
+
+    @Test
+    fun serverUpdateNoticePrefersCurrentNotes() {
+        val info = UpdateInfo(
+            server = UpdateChannel(
+                current = "0.73.0",
+                latest = "0.73.0",
+                url = null,
+                currentNotes = ReleaseNotes(version = "0.73.0", items = listOf("修复 A", "优化 B")),
+                newer = listOf(ReleaseNotes(version = "0.74.0", items = listOf("未来条目"))),
+            ),
+        )
+        val notice = serverUpdateNoticeFrom(info)
+        assertEquals("0.73.0", notice.version)
+        assertEquals(listOf("修复 A", "优化 B"), notice.items)
+        // 阴控：若误取 newer 而不是 currentNotes，items/version 都会跑偏（0.74.0/未来条目）。
+        assertFalse(notice.items.contains("未来条目"))
+        assertFalse(notice.version == "0.74.0")
+    }
+
+    @Test
+    fun serverUpdateNoticeFallsBackToFirstNewer() {
+        val info = UpdateInfo(
+            server = UpdateChannel(
+                current = null,
+                latest = null,
+                url = null,
+                currentNotes = null,
+                newer = listOf(
+                    ReleaseNotes(version = "0.74.0", items = listOf("新条目")),
+                    ReleaseNotes(version = "0.73.0", items = listOf("旧条目")),
+                ),
+            ),
+        )
+        val notice = serverUpdateNoticeFrom(info)
+        assertEquals("0.74.0", notice.version)
+        assertEquals(listOf("新条目"), notice.items)
+    }
+
+    @Test
+    fun serverUpdateNoticeDoesNotFabricateWithoutInfo() {
+        // 阴控：无 info / 无 notes 时不编造版本、不编造条目。
+        val empty = serverUpdateNoticeFrom(null)
+        assertEquals(null, empty.version)
+        assertTrue(empty.items.isEmpty())
+        val fallback = serverUpdateNoticeFrom(null, fallbackVersion = "9.9.9")
+        assertEquals("9.9.9", fallback.version)
+        assertTrue(fallback.items.isEmpty())
+        // 有 current 但没 notes ⇒ 版本保留、items 空表（不拿别的字段凑）
+        val noNotes = UpdateInfo(server = UpdateChannel(current = "0.75.0", latest = null, url = null))
+        val notice = serverUpdateNoticeFrom(noNotes)
+        assertEquals("0.75.0", notice.version)
+        assertTrue(notice.items.isEmpty())
     }
 }

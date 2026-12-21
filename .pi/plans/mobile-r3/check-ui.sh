@@ -263,6 +263,18 @@
 # 2026-12-21 真机回归修复（android-queue-sheet-r1 同 lane）：排队行正文空白 + 末位「撤回」出屏——
 #   ComposerQueueRow 旧版把正文与 5 个固定宽动作按钮塞进同一个 Row（360dp 上正文 weight(1f) 被压成 0 宽）；
 #   修复 = 分两行（正文独占一行、动作在下一行）。#70 追加逐函数体正控+阴控（条数不变，编号不变）。
+# user-todo-20261221-r4 R1 的 #136（安卓分享会话修复：ANDROID-SHARE-DESIGN Phase 1）—— Share.kt 纯函数真源
+#   `shareHeadingTitle`/`shareToolSummary`/`shareLineFor`/`buildTurnShareMarkdown`；user 分支必须
+#   `Strings.t("vm.share.youPrefix") + it` 拼正文；header 单次 `vm.share.excerptTitle` + `shareHeadingTitle(title)`
+#   + `.append("\n\n")`；tool 有 `shareToolSummary(msg.toolArgs)` 时走 `vm.share.toolLine` 否则 `toolPrefix`+name；
+#   `ViewModel.kt` 不再重复定义同名函数；`StringsZhCn`/`StringsEn` 双表 `vm.share.toolLine`；`ShareTurnTest` 新用例在册。
+#   = 148 条 PASS 行，最大编号 136。阴性控制：去掉 `+ it` / 恢复重复标题 / 去 tool 摘要分支 ⇒ #136 + ShareTurnTest 必红。
+# user-todo-20261221-r4 R2/R3 的 #137（更新轮询按已等待秒数不再显示「第 n 次检查」+ 更新成功弹窗/服务端 changelog/
+#   关于页服务端更新段 + AdminPollTest 单测在册）与 R5 的 #138（user_message 到达即清排队本地状态与附件登记 +
+#   QueueOps.kt#removeDeliveredQueuedText 纯函数 / ViewModel 接线 / QueueOpsTest 在册）——
+#   = 150 条 PASS 行，最大编号 138。阴性控制：① 轮询文案恢复「第 {n} 次检查」或换回 attempt 计数 ⇒ #137 + AdminPollTest 必红；
+#   ② 成功不设 serverUpdateNotice / 不取 server changelog（旧行为）⇒ #137 必红；③ removeDeliveredQueuedText 恒不改或
+#   ViewModel user_message 不调用清理 ⇒ #138 + QueueOpsTest 必红（证据见 evidence/android-update-*.log / android-queue-*.log）。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -6946,6 +6958,269 @@ if [ -z "$missing" ]; then
   pass "#135 user-todo-20261221-r3 需求 2 安卓侧：附件多选意图（AttachmentIntent.kt#planAttachmentAdds 返回 accepted/rejected[index,key]/error=key；纯 Kotlin 无 Compose/Android 导入过 A14；Attachments.kt 只留平台函数+attachmentReject 本地化适配；Ui.kt 保留 OpenMultipleDocuments()+PickMultipleVisualMedia(maxItems=4)；VM 按 accepted 入列+error 本地化；AttachmentLimitTest $n_att135 条含 attach-plan 7 条夹具向量与 B-31 + ParityFixtureTest 接线）"
 else
   fail "#135 附件多选意图缺:$missing"
+fi
+
+# #136 user-todo-20261221-r4 R1：安卓分享会话修复（单一真源 Share.kt + 用户正文 + 单标题换行 + 工具摘要）
+SHARE_KT136="$REPO/app/src/main/java/dev/pi/hub/Share.kt"
+SHARE_TEST136="$HUB_TESTS/ShareTurnTest.kt"
+missing=""
+if [ -f "$SHARE_KT136" ]; then
+  for needle136 in 'internal fun shareHeadingTitle(' 'internal fun shareToolSummary(' \
+                   'internal fun shareLineFor(' 'internal fun buildTurnShareMarkdown(' \
+                   'msg.toolArgs' 'vm.share.toolLine'; do
+    grep -qF "$needle136" "$SHARE_KT136" || missing="$missing Share.kt 缺 $needle136"
+  done
+  # ① shareLineFor user 分支必须拼正文（去掉 `+ it` 必红）；tool 摘要与回落都要在
+  LINE136=$(awk '/^internal fun shareLineFor\(/{b=1} b{print} b && /^}$/{exit}' "$SHARE_KT136" 2>/dev/null)
+  [ -n "$LINE136" ] || missing="$missing 抽不到 Share.kt shareLineFor 函数体"
+  grep -qF 'Strings.t("vm.share.youPrefix") + it' <<< "$LINE136" || \
+    missing="$missing shareLineFor user 分支没拼正文（需 Strings.t(\"vm.share.youPrefix\") + it）"
+  grep -qF 'shareToolSummary(msg.toolArgs)' <<< "$LINE136" || \
+    missing="$missing shareLineFor tool 分支没走 shareToolSummary(msg.toolArgs)"
+  grep -qF 'Strings.t("vm.share.toolLine", "name" to name, "summary" to summary)' <<< "$LINE136" || \
+    missing="$missing shareLineFor tool 摘要分支没调 vm.share.toolLine"
+  grep -qF 'Strings.t("vm.share.toolPrefix") + name' <<< "$LINE136" || \
+    missing="$missing shareLineFor tool 无摘要没回落 toolPrefix+name"
+  # ② header 只拼一次 excerptTitle + "\n\n"，标题经 shareHeadingTitle 清理，不再手拼 "# "
+  HEAD136=$(awk '/^internal fun buildTurnShareMarkdown\(/{b=1} b{print} b && /^}$/{exit}' "$SHARE_KT136" 2>/dev/null)
+  [ -n "$HEAD136" ] || missing="$missing 抽不到 Share.kt buildTurnShareMarkdown 函数体"
+  n_ex136=$(grep -cF 'vm.share.excerptTitle' <<< "$HEAD136" || true)
+  [ "${n_ex136:-0}" -eq 1 ] || missing="$missing buildTurnShareMarkdown 的 excerptTitle 调用次数=$n_ex136（须恰好 1 次）"
+  grep -qF 'Strings.t("vm.share.excerptTitle", "title" to shareHeadingTitle(title))' <<< "$HEAD136" || \
+    missing="$missing buildTurnShareMarkdown header 没用 shareHeadingTitle(title) 清理标题"
+  grep -qF '.append("\n\n")' <<< "$HEAD136" || \
+    missing="$missing buildTurnShareMarkdown header 后缺 \"\\n\\n\" 换行"
+  grep -qE 'StringBuilder\("# "\)|append\("# "\)' <<< "$HEAD136" && \
+    missing="$missing buildTurnShareMarkdown 又手拼 \"# \" 前缀（标题重复）"
+  grep -qF 'buildTurns(messages)' <<< "$HEAD136" || missing="$missing buildTurnShareMarkdown 没按 buildTurns 顺序"
+else
+  missing="$missing 缺 Share.kt"
+fi
+# ③ ViewModel 不再重复定义同名函数（调用点走 Share.kt 真源）
+grep -qE 'internal fun shareLineFor\(' "$VM" && missing="$missing ViewModel.kt 仍定义 shareLineFor（重复真源）"
+grep -qE 'internal fun buildTurnShareMarkdown\(' "$VM" && missing="$missing ViewModel.kt 仍定义 buildTurnShareMarkdown（重复真源）"
+# ④ vm.share.toolLine 双表对称
+grep -qF '"vm.share.toolLine" to "- 工具: {name} — {summary}"' "$STRINGS_ZH_KT" || \
+  missing="$missing StringsZhCn 缺 vm.share.toolLine「- 工具: {name} — {summary}」"
+grep -qF '"vm.share.toolLine" to "- Tool: {name} — {summary}"' "$STRINGS_EN_KT" || \
+  missing="$missing StringsEn 缺 vm.share.toolLine「- Tool: {name} — {summary}」"
+# ⑤ ShareTurnTest 新用例在册（真实路径 shareLineFor/buildTurnShareMarkdown + 两个纯函数）
+if [ -f "$SHARE_TEST136" ]; then
+  n_share136=$(grep -c '@Test' "$SHARE_TEST136")
+  [ "${n_share136:-0}" -ge 13 ] || missing="$missing ShareTurnTest @Test=$n_share136<13"
+  for t136 in 'shareLineFor' 'buildTurnShareMarkdown' 'shareHeadingTitle' 'shareToolSummary'; do
+    grep -qF "$t136" "$SHARE_TEST136" || missing="$missing ShareTurnTest 缺 $t136 用例"
+  done
+else
+  missing="$missing 缺 ShareTurnTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#136 user-todo-20261221-r4 R1 安卓分享会话修复：Share.kt 纯函数真源（shareHeadingTitle/shareToolSummary/shareLineFor/buildTurnShareMarkdown）；user 分支 youPrefix+it 拼正文；header 单次 excerptTitle+shareHeadingTitle+\"\\n\\n\"；tool 有 toolArgs 走 vm.share.toolLine（zh/en 双表）否则 toolPrefix+name；ViewModel.kt 同名定义已删；ShareTurnTest $n_share136 条覆盖真实路径"
+else
+  fail "#136 分享会话修复缺:$missing"
+fi
+
+
+# ---------- #137 user-todo-20261221-r4 R2/R3：更新轮询秒数反馈 + 更新成功弹窗/服务端 changelog + 关于页服务端更新段 ----------
+missing=""
+VM137="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+ADMIN_POLL137="$REPO/app/src/main/java/dev/pi/hub/AdminPoll.kt"
+ADMIN_POLL_T137="$HUB_TESTS/AdminPollTest.kt"
+UI137="$REPO/app/src/main/java/dev/pi/hub/Ui.kt"
+SETTINGS137="$SETTINGS_KT"
+# ① AdminPoll.kt：elapsedSeconds 纯函数 + 两处 keepPolling 走 sec（不再 attempt 计数），保留 maxAttempts/failed/终态
+grep -qF 'internal fun adminPollElapsedSeconds(attempt: Int): Int' "$ADMIN_POLL137" || \
+  missing="$missing AdminPoll.kt 缺 adminPollElapsedSeconds(attempt: Int): Int"
+ELAPSED137=$(awk '/^internal fun adminPollElapsedSeconds\(/{b=1} b{print} b && /^}$/{exit}' "$ADMIN_POLL137" 2>/dev/null)
+[ -n "$ELAPSED137" ] || missing="$missing 抽不到 adminPollElapsedSeconds 函数体"
+grep -qF 'ADMIN_POLL_MS' <<< "$ELAPSED137" || missing="$missing adminPollElapsedSeconds 没用 ADMIN_POLL_MS 换算"
+grep -qF 'coerceAtLeast(0)' <<< "$ELAPSED137" || missing="$missing adminPollElapsedSeconds 没夹到至少 0"
+RESTART137=$(awk '/^internal fun restartPollStep\(/{b=1} b{print} b && /^}$/{exit}' "$ADMIN_POLL137" 2>/dev/null)
+UPDATE137=$(awk '/^internal fun updatePollStep\(/{b=1} b{print} b && /^}$/{exit}' "$ADMIN_POLL137" 2>/dev/null)
+[ -n "$RESTART137" ] || missing="$missing 抽不到 restartPollStep 函数体"
+[ -n "$UPDATE137" ] || missing="$missing 抽不到 updatePollStep 函数体"
+grep -qF 'Strings.t("admin.poll.restarting", "sec" to adminPollElapsedSeconds(attempt))' <<< "$RESTART137" || \
+  missing="$missing restartPollStep keepPolling 没按已等待秒数（sec）传文案"
+grep -qF 'Strings.t("admin.poll.updating", "sec" to adminPollElapsedSeconds(attempt))' <<< "$UPDATE137" || \
+  missing="$missing updatePollStep keepPolling 没按已等待秒数（sec）传文案"
+grep -qE '"n" to attempt' <<< "$RESTART137" && missing="$missing restartPollStep 仍把 attempt 次数传给文案（回潮第 n 次检查）"
+grep -qE '"n" to attempt' <<< "$UPDATE137" && missing="$missing updatePollStep 仍把 attempt 次数传给文案（回潮第 n 次检查）"
+grep -qF 'attempt >= maxAttempts -> PollStep(false, Strings.t("admin.poll.restartTimeout"), failed = true)' <<< "$RESTART137" || \
+  missing="$missing restartPollStep 超时终态/maxAttempts 语义被改"
+grep -qF 'attempt >= maxAttempts -> PollStep(false, Strings.t("admin.poll.updateTimeout"), failed = true)' <<< "$UPDATE137" || \
+  missing="$missing updatePollStep 超时终态/maxAttempts 语义被改"
+grep -qF 'failed = true' <<< "$RESTART137" || missing="$missing restartPollStep 失败终态丢 failed"
+grep -qF 'failed = true' <<< "$UPDATE137" || missing="$missing updatePollStep 失败终态丢 failed"
+# ② i18n 双表：新文案（{sec} 占位一致）且旧「第 {n} 次检查」/check {n} 不得回潮
+grep -qF '"admin.poll.restarting" to "重启中…（已等待 {sec} 秒）"' "$STRINGS_ZH_KT" || \
+  missing="$missing StringsZhCn 缺 admin.poll.restarting「重启中…（已等待 {sec} 秒）」"
+grep -qF '"admin.poll.updating" to "更新中…（已等待 {sec} 秒）"' "$STRINGS_ZH_KT" || \
+  missing="$missing StringsZhCn 缺 admin.poll.updating「更新中…（已等待 {sec} 秒）」"
+grep -qF '"admin.poll.restarting" to "Restarting… ({sec}s elapsed)"' "$STRINGS_EN_KT" || \
+  missing="$missing StringsEn 缺 admin.poll.restarting「Restarting… ({sec}s elapsed)」"
+grep -qF '"admin.poll.updating" to "Updating… ({sec}s elapsed)"' "$STRINGS_EN_KT" || \
+  missing="$missing StringsEn 缺 admin.poll.updating「Updating… ({sec}s elapsed)」"
+grep -qF '第 {n} 次检查' "$STRINGS_ZH_KT" && missing="$missing StringsZhCn 仍出现「第 {n} 次检查」"
+grep -qF '(check {n})' "$STRINGS_EN_KT" && missing="$missing StringsEn 仍出现 check {n}"
+grep -qF '"ui.serverUpdatedTo" to "服务器已更新到 {version}"' "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 ui.serverUpdatedTo"
+grep -qF '"ui.serverUpdatedTo" to "Server updated to {version}"' "$STRINGS_EN_KT" || missing="$missing EN 缺键 ui.serverUpdatedTo"
+grep -qF '"ui.serverUpdateDone" to "服务器更新完成"' "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 ui.serverUpdateDone"
+grep -qF '"ui.serverUpdateDone" to "Server update complete"' "$STRINGS_EN_KT" || missing="$missing EN 缺键 ui.serverUpdateDone"
+grep -qF '"ui.serverChangelogEmpty" to "新版本说明暂不可用（见服务端更新日志）"' "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 ui.serverChangelogEmpty"
+grep -qF '"ui.serverChangelogEmpty" to "Release notes unavailable (see the server changelog)"' "$STRINGS_EN_KT" || missing="$missing EN 缺键 ui.serverChangelogEmpty"
+grep -qF '"settings.changelog.serverVersion" to "服务端更新内容（v{version}）"' "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 settings.changelog.serverVersion"
+grep -qF '"settings.changelog.serverVersion" to "Server changes (v{version})"' "$STRINGS_EN_KT" || missing="$missing EN 缺键 settings.changelog.serverVersion"
+# ③ ServerUpdateNotice 纯数据 + serverUpdateNoticeFrom（currentNotes 优先 / newer 兜底 / 不编造）
+grep -qF 'data class ServerUpdateNotice(' "$ADMIN_POLL137" || missing="$missing 缺 data class ServerUpdateNotice"
+grep -qF 'internal fun serverUpdateNoticeFrom(info: UpdateInfo?, fallbackVersion: String? = null): ServerUpdateNotice' "$ADMIN_POLL137" || \
+  missing="$missing 缺 serverUpdateNoticeFrom(UpdateInfo?, fallbackVersion)"
+NOTICE137=$(awk '/^internal fun serverUpdateNoticeFrom\(/{b=1} b{print} b && /^}$/{exit}' "$ADMIN_POLL137" 2>/dev/null)
+[ -n "$NOTICE137" ] || missing="$missing 抽不到 serverUpdateNoticeFrom 函数体"
+grep -qF 'info?.server?.currentNotes ?: info?.server?.newer?.firstOrNull()' <<< "$NOTICE137" || \
+  missing="$missing serverUpdateNoticeFrom 没按 currentNotes 优先 + newer 首段兜底"
+grep -qF 'info?.server?.current ?: notes?.version ?: fallbackVersion' <<< "$NOTICE137" || \
+  missing="$missing serverUpdateNoticeFrom version 取值不对（current → notes.version → fallback）"
+grep -qF 'notes?.items.orEmpty()' <<< "$NOTICE137" || missing="$missing serverUpdateNoticeFrom items 没取 notes?.items.orEmpty()"
+# ④ ViewModel：UiState 字段 + dismiss + updateHubFor 仅在成功终态拉 /v1/update 并写 serverUpdateNotice
+grep -qF 'val serverUpdateNotice: ServerUpdateNotice? = null' "$VM137" || missing="$missing UiState 缺 serverUpdateNotice 字段"
+grep -qF 'fun dismissServerUpdateNotice()' "$VM137" || missing="$missing ViewModel 缺 dismissServerUpdateNotice()"
+grep -qF 'serverUpdateNotice = null' "$VM137" || missing="$missing 清理处没清 serverUpdateNotice（删主机/换主机/开始更新）"
+grep -qF 'serverUpdateNotice = if (owned) null else it.serverUpdateNotice' "$VM137" || missing="$missing deleteHost 没按主机清理 serverUpdateNotice"
+UPDHUB137=$(awk '/^    fun updateHubFor\(/{b=1} b{print} b && /^    }$/{exit}' "$VM137" 2>/dev/null)
+[ -n "$UPDHUB137" ] || missing="$missing 抽不到 updateHubFor 函数体"
+grep -qF 'var lastStep: PollStep? = null' <<< "$UPDHUB137" || missing="$missing updateHubFor 没记录最后 PollStep"
+grep -qF 'lastStep = step' <<< "$UPDHUB137" || missing="$missing updateHubFor 轮询没存 lastStep"
+grep -qF '!it.failed && !it.keepPolling' <<< "$UPDHUB137" || missing="$missing updateHubFor 成功终态判定不对（须 !failed && !keepPolling）"
+grep -qF 'withTimeoutOrNull(6000)' <<< "$UPDHUB137" || missing="$missing updateHubFor 拉 /v1/update 没用 withTimeoutOrNull(6000) 超时保护"
+grep -qF 'target.update(_state.value.appInfo.versionName.ifBlank { null })' <<< "$UPDHUB137" || \
+  missing="$missing updateHubFor 没调 target.update(本机版本)"
+grep -qF 'serverUpdateNoticeFrom(info, null)' <<< "$UPDHUB137" || missing="$missing updateHubFor 没经 serverUpdateNoticeFrom(info, null) 构造弹窗数据"
+grep -qF 'if (info == null) return@launch' <<< "$UPDHUB137" && missing="$missing updateHubFor 拉取 changelog 失败/超时仍提前返回（更新已成功却不弹成功消息）"
+grep -qF '更新已成功：即使 /v1/update 失败/超时也弹成功提示' <<< "$UPDHUB137" || missing="$missing updateHubFor 缺「更新成功但 changelog 失败仍弹成功提示」口径注释/路径"
+grep -qF '_state.update { it.copy(serverUpdateNotice = notice) }' <<< "$UPDHUB137" || missing="$missing updateHubFor 成功终态没写 serverUpdateNotice"
+grep -qF 'if (_state.value.adminForHost != hostId) return@launch' <<< "$UPDHUB137" || missing="$missing updateHubFor 缺 adminForHost 串台守卫"
+grep -qF 'loadAdminStatusFor(hostId)' <<< "$UPDHUB137" || missing="$missing updateHubFor 丢了原有 loadAdminStatusFor(hostId)"
+grep -qF 'adminLoading = false' <<< "$UPDHUB137" || missing="$missing updateHubFor 丢了原有 adminLoading = false"
+# 顺序断言：成功终态判定必须在拉 /v1/update 之前，再写 serverUpdateNotice；且 serverUpdateNotice 写点全 VM 只有 1 处
+l_done137=$(grep -nF 'val done = lastStep?.let { !it.failed && !it.keepPolling } == true' <<< "$UPDHUB137" | head -1 | cut -d: -f1)
+l_fetch137=$(grep -nF 'withTimeoutOrNull(6000)' <<< "$UPDHUB137" | head -1 | cut -d: -f1)
+l_write137=$(grep -nF '_state.update { it.copy(serverUpdateNotice = notice) }' <<< "$UPDHUB137" | head -1 | cut -d: -f1)
+if [ -n "$l_done137" ] && [ -n "$l_fetch137" ] && [ -n "$l_write137" ] && [ "$l_done137" -lt "$l_fetch137" ] && [ "$l_fetch137" -lt "$l_write137" ]; then :; else
+  missing="$missing updateHubFor 成功判定→拉 /v1/update→写 serverUpdateNotice 顺序不对"
+fi
+n_swrite137=$(grep -cF 'serverUpdateNotice = notice' "$VM137" || true)
+[ "${n_swrite137:-0}" -eq 1 ] || missing="$missing VM 的 serverUpdateNotice = notice 命中 $n_swrite137 处（只准 updateHubFor 成功终态 1 处）"
+# ⑤ Ui.kt：AppRoot 渲染 + ServerUpdateNoticeDialog（标题分版本/无版本、ScrollableDialogBody 限高 420dp、空说明兜底、复用 gotIt）
+grep -qF 'st.serverUpdateNotice?.let { notice -> ServerUpdateNoticeDialog(notice) { vm.dismissServerUpdateNotice() } }' "$UI137" || \
+  missing="$missing Ui.kt AppRoot 没在 versionNotice 附近渲染 serverUpdateNotice 弹窗"
+grep -qF 'private fun ServerUpdateNoticeDialog(notice: ServerUpdateNotice, onDismiss: () -> Unit)' "$UI137" || \
+  missing="$missing Ui.kt 缺 ServerUpdateNoticeDialog(notice, onDismiss)"
+SDLG137=$(awk '/^private fun ServerUpdateNoticeDialog\(/{b=1} b{print} b && /^}$/{exit}' "$UI137" 2>/dev/null)
+[ -n "$SDLG137" ] || missing="$missing 抽不到 ServerUpdateNoticeDialog 函数体"
+grep -qF 'AlertDialog(' <<< "$SDLG137" || missing="$missing ServerUpdateNoticeDialog 不是 AlertDialog"
+grep -qF 'ui.serverUpdatedTo' <<< "$SDLG137" || missing="$missing ServerUpdateNoticeDialog 标题缺 ui.serverUpdatedTo"
+grep -qF 'ui.serverUpdateDone' <<< "$SDLG137" || missing="$missing ServerUpdateNoticeDialog 标题缺 ui.serverUpdateDone（无版本兜底）"
+grep -qF 'ScrollableDialogBody(maxHeight = 420.dp, spacing = 4.dp)' <<< "$SDLG137" || \
+  missing="$missing ServerUpdateNoticeDialog 正文没用 ScrollableDialogBody(maxHeight = 420.dp, spacing = 4.dp)（#133 规范）"
+grep -qF 'ui.updateWhatChanged' <<< "$SDLG137" || missing="$missing ServerUpdateNoticeDialog 有 items 时没先显示 ui.updateWhatChanged"
+grep -qF '"· $item"' <<< "$SDLG137" || missing="$missing ServerUpdateNoticeDialog 条目没按「· {item}」渲染"
+grep -qF 'ui.serverChangelogEmpty' <<< "$SDLG137" || missing="$missing ServerUpdateNoticeDialog 无 items 时缺 ui.serverChangelogEmpty 兜底"
+grep -qF 'settings.recommend.gotIt' <<< "$SDLG137" || missing="$missing ServerUpdateNoticeDialog 确认键没复用 settings.recommend.gotIt"
+grep -qF 'fillMaxHeight' <<< "$SDLG137" && missing="$missing ServerUpdateNoticeDialog 不得用 fillMaxHeight（#133 禁）"
+# ⑥ Settings.kt AboutSettingsPage：服务端更新内容段（currentNotes 可展开，标题走 settings.changelog.serverVersion）
+grep -qF 'st.appInfo.result?.server?.currentNotes' "$SETTINGS137" || \
+  missing="$missing Settings.kt 没读取 appInfo.result?.server?.currentNotes"
+ABOUT137=$(awk '/^private fun AboutSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS137" 2>/dev/null)
+[ -n "$ABOUT137" ] || missing="$missing 抽不到 AboutSettingsPage 函数体"
+grep -qF 'st.appInfo.result?.server?.currentNotes' <<< "$ABOUT137" || missing="$missing AboutSettingsPage 体内没接服务端更新内容段"
+grep -qF 't("settings.changelog.serverVersion", "version" to serverNotes.version)' <<< "$ABOUT137" || \
+  missing="$missing AboutSettingsPage 服务端更新内容标题没用 settings.changelog.serverVersion 带 version"
+grep -qF 'expanded = serverNotesOpen' <<< "$ABOUT137" || missing="$missing AboutSettingsPage 服务端更新内容段不是可展开 NavRow"
+grep -qF 'serverNotes.title?.let' <<< "$ABOUT137" || missing="$missing AboutSettingsPage 服务端更新内容展开没显示 notes.title（若有）"
+grep -qF '"· $item"' <<< "$ABOUT137" || missing="$missing AboutSettingsPage 服务端更新内容条目没按「· 」前缀"
+# ⑦ AdminPollTest 新用例在册（R3 秒数 + R2 正控/阴控）
+[ -f "$ADMIN_POLL_T137" ] || missing="$missing 缺 AdminPollTest.kt"
+if [ -f "$ADMIN_POLL_T137" ]; then
+  for t137 in 'fun adminPollElapsedSecondsConvertsAttempts' 'fun restartAndUpdatePollingMessagesUseElapsedSeconds' \
+              'fun serverUpdateNoticePrefersCurrentNotes' 'fun serverUpdateNoticeFallsBackToFirstNewer' \
+              'fun serverUpdateNoticeDoesNotFabricateWithoutInfo'; do
+    grep -qF "$t137" "$ADMIN_POLL_T137" || missing="$missing AdminPollTest 缺「$t137」"
+  done
+  grep -qF 'contains("已等待")' "$ADMIN_POLL_T137" || missing="$missing AdminPollTest 没断言含「已等待」"
+  grep -qF 'contains("次检查")' "$ADMIN_POLL_T137" || missing="$missing AdminPollTest 没断言不含「次检查」"
+  n_admin137=$(grep -c '@Test' "$ADMIN_POLL_T137")
+  [ "${n_admin137:-0}" -ge 20 ] || missing="$missing AdminPollTest @Test=$n_admin137<20"
+fi
+if [ -z "$missing" ]; then
+  pass "#137 user-todo-20261221-r4 R2/R3：更新轮询按已等待秒数（adminPollElapsedSeconds 用 ADMIN_POLL_MS 换算至少 0；restarting/updating 走 {sec} 文案，不再「第 n 次检查」，保留终态/超时/maxAttempts/failed）+ 更新成功弹窗（ServerUpdateNotice/serverUpdateNoticeFrom：currentNotes 优先/newer 兜底/不编造；updateHubFor 仅成功终态 withTimeoutOrNull(6000) 拉 /v1/update 且 adminForHost 守卫后写 serverUpdateNotice；Ui ServerUpdateNoticeDialog 用 ScrollableDialogBody(420dp,4dp)、版本/无版本标题、空说明兜底、复用 gotIt）+ 关于页服务端更新内容段（AboutSettingsPage 读 server.currentNotes 可展开，标题 settings.changelog.serverVersion）+ i18n 双表 7 键 + AdminPollTest $n_admin137 条含正控/阴控"
+else
+  fail "#137 更新秒数反馈/成功弹窗/服务端 changelog 缺:$missing"
+fi
+
+# ---------- #138 user-todo-20261221-r4 R5：user_message 到达即清本地排队状态与附件登记 ----------
+missing=""
+QUEUE_OPS138="$QUEUE_KT"
+QUEUE_OPS_T138="$HUB_TESTS/QueueOpsTest.kt"
+VM138="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+# ① QueueOps.kt 纯函数（无 Android/Compose 依赖）
+[ -f "$QUEUE_OPS138" ] || missing="$missing 缺 QueueOps.kt"
+grep -qF 'data class QueueDeliveryCleanup(' "$QUEUE_OPS138" || missing="$missing QueueOps.kt 缺 data class QueueDeliveryCleanup"
+grep -qF 'val steering: List<String>' "$QUEUE_OPS138" || missing="$missing QueueDeliveryCleanup 缺 steering"
+grep -qF 'val followUp: List<String>' "$QUEUE_OPS138" || missing="$missing QueueDeliveryCleanup 缺 followUp"
+grep -qF 'val items: List<QueueItem>?' "$QUEUE_OPS138" || missing="$missing QueueDeliveryCleanup 缺 items（可空保 legacy）"
+grep -qF 'val removedTexts: List<String>' "$QUEUE_OPS138" || missing="$missing QueueDeliveryCleanup 缺 removedTexts"
+grep -qF 'fun removeDeliveredQueuedText(' "$QUEUE_OPS138" || missing="$missing QueueOps.kt 缺 removeDeliveredQueuedText"
+REMOVE138=$(awk '/^fun removeDeliveredQueuedText\(/{b=1} b{print} b && /^}$/{exit}' "$QUEUE_OPS138" 2>/dev/null)
+[ -n "$REMOVE138" ] || missing="$missing 抽不到 removeDeliveredQueuedText 函数体"
+grep -qF 'deliveredText: String' <<< "$REMOVE138" || missing="$missing removeDeliveredQueuedText 缺 deliveredText 入参"
+grep -qF 'stripQueuedAttachments(' <<< "$REMOVE138" || missing="$missing removeDeliveredQueuedText 没剥附件尾注做正文键匹配"
+grep -qF 'QUEUE_KIND_STEERING' <<< "$REMOVE138" || missing="$missing removeDeliveredQueuedText 没按 steering 优先"
+grep -qF 'QUEUE_KIND_FOLLOW_UP' <<< "$REMOVE138" || missing="$missing removeDeliveredQueuedText 没按 followUp"
+grep -qF 'normalizeQueueItems(' <<< "$REMOVE138" || missing="$missing removeDeliveredQueuedText 移除 items 后没重排 index（normalizeQueueItems）"
+# 顺序断言：steering 命中分支必须在 followUp 命中分支之前（steering 优先）
+l_st138=$(grep -nF 'val steeringIndex = steering.indexOfFirst(::matches)' <<< "$REMOVE138" | head -1 | cut -d: -f1)
+l_fu138=$(grep -nF 'val followUpIndex = followUp.indexOfFirst(::matches)' <<< "$REMOVE138" | head -1 | cut -d: -f1)
+if [ -n "$l_st138" ] && [ -n "$l_fu138" ] && [ "$l_st138" -lt "$l_fu138" ]; then :; else
+  missing="$missing removeDeliveredQueuedText 的 steering 命中分支不在 followUp 之前"
+fi
+grep -qF 'removedTexts = listOf(removed)' <<< "$REMOVE138" || missing="$missing removeDeliveredQueuedText 没把被移除原文放进 removedTexts"
+grep -qE '^import (android|androidx)' "$QUEUE_OPS138" && missing="$missing QueueOps.kt 混入 Android/Compose 依赖（须纯 Kotlin）"
+# ② ViewModel EVENT_USER_MESSAGE 接线（user_message 到达即清，不依赖 queue 帧；命中清队列字段 + 附件登记）
+l_um138=$(grep -nF 'ProtocolConst.EVENT_USER_MESSAGE ->' "$VM138" | head -1 | cut -d: -f1)
+l_as138=$(grep -nF 'ProtocolConst.EVENT_ASSISTANT_START ->' "$VM138" | head -1 | cut -d: -f1)
+l_rm138=$(grep -nF 'removeDeliveredQueuedText(' "$VM138" | head -1 | cut -d: -f1)
+if [ -n "$l_um138" ] && [ -n "$l_rm138" ] && [ -n "$l_as138" ] && [ "$l_um138" -lt "$l_rm138" ] && [ "$l_rm138" -lt "$l_as138" ]; then :; else
+  missing="$missing ViewModel 的 removeDeliveredQueuedText 调用点不在 EVENT_USER_MESSAGE 分支内（user_message 到达即清）"
+fi
+n_rm138=$(grep -cF 'removeDeliveredQueuedText(' "$VM138" || true)
+[ "${n_rm138:-0}" -eq 1 ] || missing="$missing VM 的 removeDeliveredQueuedText 调用命中 $n_rm138 处（须唯一调用点）"
+grep -qF 'val q = _state.value' "$VM138" || missing="$missing VM 清理前没取当前 state 快照"
+grep -qF 'removeDeliveredQueuedText(q.queueSteering, q.queueFollowUp, q.queueItems, text)' "$VM138" || \
+  missing="$missing VM 没按 user_message 回显文本清理本地队列"
+grep -qF 'dropQueuedAttachments(queuedAttachments, id, cleanup.removedTexts)' "$VM138" || \
+  missing="$missing VM 命中后没用 cleanup.removedTexts 消费附件登记"
+grep -qF 'queueSteering = cleanup.steering' "$VM138" || missing="$missing VM 命中后没更新 queueSteering"
+grep -qF 'queueFollowUp = cleanup.followUp' "$VM138" || missing="$missing VM 命中后没更新 queueFollowUp"
+grep -qF 'queueItems = cleanup.items' "$VM138" || missing="$missing VM 命中后没更新 queueItems"
+grep -qF 'if (!queueMoveInFlight)' "$VM138" || missing="$missing VM user_message 清理没跳过 queueMoveInFlight 在途窗口"
+# ③ QueueOpsTest 用例在册（正控 + 阴控 + 坏样本）
+[ -f "$QUEUE_OPS_T138" ] || missing="$missing 缺 QueueOpsTest.kt"
+if [ -f "$QUEUE_OPS_T138" ]; then
+  for t138 in 'R5 removeDeliveredQueuedText：精确匹配 steering 优先、重复文本 FIFO 只删一条' \
+              'R5 removeDeliveredQueuedText：items 移除对应 kind 第一行并重排 index（steering 在前）' \
+              'R5 removeDeliveredQueuedText：附件尾注剥除后的正文键相等也匹配' \
+              'R5 removeDeliveredQueuedText：removedTexts 可直接消费附件登记' \
+              'R5 removeDeliveredQueuedText：空文本与未命中一律原样返回' \
+              '阴性控制_R5已发出文本仍留在队列必红'; do
+    grep -qF "$t138" "$QUEUE_OPS_T138" || missing="$missing QueueOpsTest 缺用例「$t138」"
+  done
+  n_q138=$(grep -c '@Test' "$QUEUE_OPS_T138")
+  [ "${n_q138:-0}" -ge 43 ] || missing="$missing QueueOpsTest @Test=$n_q138<43"
+fi
+if [ -z "$missing" ]; then
+  pass "#138 user-todo-20261221-r4 R5：user_message 到达即清本地排队状态与附件登记（QueueOps.kt#removeDeliveredQueuedText 纯函数：trim 精确或剥 [附件] 尾注正文键匹配、steering 优先再 followUp FIFO 只删一条、items 按对应 kind 第一行移除并 normalize 重排、removedTexts 回原文、未命中/空文本原样返回；ViewModel EVENT_USER_MESSAGE 取当前快照清理 queueSteering/queueFollowUp/queueItems 且 dropQueuedAttachments 消费附件，queueMoveInFlight 保守跳过；QueueOpsTest $n_q138 条含阴控）"
+else
+  fail "#138 user_message 清理本地排队状态缺:$missing"
 fi
 
 rm -f "$UI_ALL"

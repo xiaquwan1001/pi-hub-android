@@ -23,6 +23,15 @@ internal const val ADMIN_UPDATE_MAX_ATTEMPTS = 400
 internal data class PollStep(val keepPolling: Boolean, val message: String, val failed: Boolean = false)
 
 /**
+ * 轮询已等待秒数（R3）：用户 2026-12-21 反馈「第 n 次检查」像在报错，实际只是还在等。
+ * 用 [ADMIN_POLL_MS] 把次数换算成秒（向下取整），负数/0 一律 0（不显示负秒）。
+ */
+internal fun adminPollElapsedSeconds(attempt: Int): Int {
+    val n = attempt.coerceAtLeast(0)
+    return ((n.toLong() * ADMIN_POLL_MS) / 1000L).toInt().coerceAtLeast(0)
+}
+
+/**
  * 重启轮询的一步：
  * - `ready` → 停（新进程已监听，`startedAt` 变了）；
  * - `failed` / `error` → 停（把服务端给的 error 原样带出来）；
@@ -40,7 +49,7 @@ internal fun restartPollStep(
         s == "ready" -> PollStep(false, Strings.t("admin.poll.restartReady"))
         s == "failed" || s == "error" -> PollStep(false, Strings.t("admin.poll.restartFailed") + (error?.takeIf { it.isNotBlank() } ?: s), failed = true)
         attempt >= maxAttempts -> PollStep(false, Strings.t("admin.poll.restartTimeout"), failed = true)
-        else -> PollStep(true, Strings.t("admin.poll.restarting", "n" to attempt))
+        else -> PollStep(true, Strings.t("admin.poll.restarting", "sec" to adminPollElapsedSeconds(attempt)))
     }
 }
 
@@ -60,7 +69,7 @@ internal fun updatePollStep(
         s == "ok" -> PollStep(false, Strings.t("admin.poll.updateDone") + if (error.isNullOrBlank()) "" else "：$error")
         s == "failed" || s == "error" -> PollStep(false, Strings.t("admin.poll.updateFailed") + (error?.takeIf { it.isNotBlank() } ?: s), failed = true)
         attempt >= maxAttempts -> PollStep(false, Strings.t("admin.poll.updateTimeout"), failed = true)
-        else -> PollStep(true, Strings.t("admin.poll.updating", "n" to attempt))
+        else -> PollStep(true, Strings.t("admin.poll.updating", "sec" to adminPollElapsedSeconds(attempt)))
     }
 }
 
@@ -126,4 +135,28 @@ internal fun formatUptime(startedAt: String?, nowMs: Long): String? {
         sec < 86_400 -> Strings.t("admin.uptime.hoursMinutes", "h" to sec / 3600, "m" to sec % 3600 / 60)
         else -> Strings.t("admin.uptime.daysHours", "d" to sec / 86_400, "h" to sec % 86_400 / 3600)
     }
+}
+
+
+/* ---------- R2：更新成功后的服务端 changelog 提示（纯数据 + 解析，UI 只管画） ---------- */
+
+/**
+ * 更新成功弹窗的数据：[version] = 新服务端版本（拿不到不编造），[items] = /v1/update 的
+ * `server.currentNotes`（或 `server.newer` 首段）更新条目（空 = 更新说明暂不可用）。
+ */
+data class ServerUpdateNotice(
+    val version: String? = null,
+    val items: List<String> = emptyList(),
+)
+
+/**
+ * `/v1/update` 回包 → 成功弹窗数据（纯函数，便于单测）：
+ * - notes = `server.currentNotes`，没有就回落 `server.newer` 第一段（更新刚完成时 current 可能还慢一拍）；
+ * - version = `server.current` → notes.version → 调用方兜底（都没有则为 null，不编造）；
+ * - items = notes.items（无 notes 一律空表）。
+ */
+internal fun serverUpdateNoticeFrom(info: UpdateInfo?, fallbackVersion: String? = null): ServerUpdateNotice {
+    val notes = info?.server?.currentNotes ?: info?.server?.newer?.firstOrNull()
+    val version = info?.server?.current ?: notes?.version ?: fallbackVersion
+    return ServerUpdateNotice(version = version, items = notes?.items.orEmpty())
 }

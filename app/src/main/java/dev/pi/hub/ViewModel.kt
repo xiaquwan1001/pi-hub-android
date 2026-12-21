@@ -445,6 +445,8 @@ data class UiState(
     val versionNotes: ChangelogEntry? = null,
     /** 版本变化后的一次性提示（§2.7）：消费后置 null，之后不再弹。 */
     val versionNotice: VersionNotice? = null,
+    /** 服务端远程更新成功后的弹窗数据（R2）：版本 + 服务端 changelog；null = 不显示。 */
+    val serverUpdateNotice: ServerUpdateNotice? = null,
     /** `/v1/admin/status`（§2.3）；null = 还没拉过 / 旧服务端（原因看 [adminError]）。 */
     val adminStatus: AdminStatus? = null,
     val adminLoading: Boolean = false,
@@ -1240,6 +1242,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 adminProgress = if (owned) null else it.adminProgress,
                 adminNotice = if (owned) null else it.adminNotice,
                 adminNoticeError = if (owned) false else it.adminNoticeError,
+                serverUpdateNotice = if (owned) null else it.serverUpdateNotice,
             )
         }
         // 删的正是正在看的那台：退回主机列表（详情已经没有数据源）
@@ -2034,6 +2037,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(versionNotice = null) }
     }
 
+    /** 关掉服务端更新成功弹窗（R2）。 */
+    fun dismissServerUpdateNotice() {
+        _state.update { it.copy(serverUpdateNotice = null) }
+    }
+
     /** B-23 首运引导「知道了/关闭」：落盘后不再弹（与 web localStorage 的 dismissed 同语义）。 */
     fun dismissFirstRunGuide() {
         foldPrefs.edit().putBoolean(FIRST_RUN_DISMISSED_KEY, true).apply()
@@ -2179,6 +2187,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     adminForHost = hostId,
                     adminNotice = if (same) it.adminNotice else null,
                     adminNoticeError = if (same) it.adminNoticeError else false,
+                    serverUpdateNotice = if (same) it.serverUpdateNotice else null,
                 )
             }
             return
@@ -2194,6 +2203,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 adminProgress = if (it.adminForHost == hostId) it.adminProgress else null,
                 adminNotice = if (it.adminForHost == hostId) it.adminNotice else null,
                 adminNoticeError = if (it.adminForHost == hostId) it.adminNoticeError else false,
+                serverUpdateNotice = if (it.adminForHost == hostId) it.serverUpdateNotice else null,
             )
         }
         viewModelScope.launch {
@@ -2317,6 +2327,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     adminProgress = Strings.t("vm.requestingUpdate"),
                     adminNotice = null,
                     adminNoticeError = false,
+                    serverUpdateNotice = null,
                     adminError = null,
                     adminForHost = hostId,
                 )
@@ -2339,6 +2350,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val id = posted.getOrThrow().id
             var attempt = 0
+            var lastStep: PollStep? = null
             while (true) {
                 if (_state.value.adminForHost != hostId) return@launch
                 attempt += 1
@@ -2346,12 +2358,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val status = withContext(Dispatchers.IO) { runCatching { target.updateStatus(id) } }
                 val st = status.getOrNull()
                 val step = updatePollStep(attempt, st?.state, status.exceptionOrNull()?.let(::adminErrorText))
+                lastStep = step
                 applyAdminStep(hostId, step)
                 if (!step.keepPolling) break
             }
             if (_state.value.adminForHost != hostId) return@launch
             _state.update { it.copy(adminLoading = false) }
             loadAdminStatusFor(hostId)
+            // R2：只有「轮询成功终态」（非失败、非继续）才拉 /v1/update 弹成功框 + 服务端 changelog；
+            // 失败/超时/查询失败一律不弹（adminNotice 已由 applyAdminStep 落「更新完成」或失败原因）。
+            val done = lastStep?.let { !it.failed && !it.keepPolling } == true
+            if (!done) return@launch
+            val info = withContext(Dispatchers.IO) {
+                withTimeoutOrNull(6000) {
+                    runCatching { target.update(_state.value.appInfo.versionName.ifBlank { null }) }.getOrNull()
+                }
+            }
+            // 更新已成功：即使 /v1/update 失败/超时也弹成功提示（changelog 空表走兜底文案），
+            // 否则用户又在「更新成功但没弹窗」的原始 bug 里。
+            val notice = serverUpdateNoticeFrom(info, null)
+            if (_state.value.adminForHost != hostId) return@launch
+            _state.update { it.copy(serverUpdateNotice = notice) }
         }
     }
 
@@ -6134,6 +6161,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         _state.value.currentId?.let { persistSentAttachments(it) }
                     }
                 }
+                // R5：user_message 到达即证明对应排队项已投递 ⇒ 本地清队列与附件登记，不依赖随后 queue 帧
+                // （老服务端/漏帧也不会让已发出的消息留在暂存区）。改序提交在途时保守跳过，交由权威帧对账。
+                if (!queueMoveInFlight) {
+                    val q = _state.value
+                    val cleanup = removeDeliveredQueuedText(q.queueSteering, q.queueFollowUp, q.queueItems, text)
+                    if (cleanup.removedTexts.isNotEmpty()) {
+                        queuedAttachments = dropQueuedAttachments(queuedAttachments, id, cleanup.removedTexts)
+                        _state.update {
+                            it.copy(
+                                queueSteering = cleanup.steering,
+                                queueFollowUp = cleanup.followUp,
+                                queueItems = cleanup.items,
+                            )
+                        }
+                    }
+                }
             }
 
             ProtocolConst.EVENT_ASSISTANT_START -> {
@@ -8051,29 +8094,6 @@ internal fun liveProcessGroup(group: ProcessGroup, draft: StreamDraft?): Process
         ?: return group
     if (live.reasoning.isNotBlank()) return group
     return group.copy(reasoningCount = group.reasoningCount + 1)
-}
-
-/** 分享内容里单条消息对应的 markdown 行；工具调用折叠成一行，其他角色跳过。 */
-internal fun shareLineFor(msg: ChatMessage): String? = when (msg.role) {
-    "user" -> msg.text.trim().takeIf { it.isNotBlank() }?.let { Strings.t("vm.share.youPrefix") }
-    "assistant" -> msg.text.trim().takeIf { it.isNotBlank() }?.let { "**pi**: $it" }
-    "tool" -> Strings.t("vm.share.toolPrefix") + (msg.toolName?.takeIf { it.isNotBlank() } ?: "tool")
-    else -> null
-}
-
-/** 轮次级分享：`# <标题> 摘录` + 按原顺序输出选中轮的原文。 */
-internal fun buildTurnShareMarkdown(
-    title: String,
-    messages: List<ChatMessage>,
-    selectedTurns: Set<Long>,
-): String {
-    val sb = StringBuilder("# ").append(title).append(Strings.t("vm.share.excerptTitle", "title" to title))
-    buildTurns(messages).forEach { (turnKey, msgs) ->
-        if (turnKey in selectedTurns) {
-            msgs.mapNotNull { shareLineFor(it) }.forEach { sb.append(it).append("\n\n") }
-        }
-    }
-    return sb.toString()
 }
 
 /** 把分享正文写成 `cacheDir/share/pi-hub-<yyyyMMdd-HHmmss>.md`（FileProvider 已覆盖 share/）。 */

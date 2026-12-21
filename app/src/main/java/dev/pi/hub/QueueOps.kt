@@ -631,3 +631,72 @@ fun dragPlan(rows: List<QueueItem>, id: String, toKind: String, toIndex: Int?): 
     if (toKind != item.kind) return null // 第一阶段不接线（Stage 4 放开）：跨组拖动不产生 move 请求
     return movePlan(rows, id, toKind, toIndex)
 }
+
+
+/* ---------- R5：user_message 到达即清本地排队状态（排队消息已发出仍留在暂存区） ---------- */
+
+/**
+ * [removeDeliveredQueuedText] 的结果：清理后的两份文本队列、`items`（旧服务端 null 保持 null）
+ * 与被移除的原文（消费附件登记用；未命中为空列表）。
+ */
+data class QueueDeliveryCleanup(
+    val steering: List<String>,
+    val followUp: List<String>,
+    val items: List<QueueItem>?,
+    val removedTexts: List<String>,
+)
+
+/** 文本匹配：trim 后精确相等，或剥掉 `[附件]` 尾注后的正文键相等（空文本/空正文不匹配）。 */
+private fun queueDeliveryMatches(candidate: String, deliveredRaw: String, deliveredBody: String): Boolean {
+    val c = candidate.trim()
+    if (c.isEmpty()) return false
+    if (c == deliveredRaw) return true
+    if (deliveredBody.isEmpty()) return false
+    return stripQueuedAttachments(c).text.trim() == deliveredBody
+}
+
+/**
+ * 「user_message 已到达」⇒ 按回显文本把对应排队项从本地状态移除（R5，不依赖 queue 帧）：
+ * 匹配按 steering 优先、再 followUp FIFO 只移除一条；`items` 非 null 时移除对应 kind 第一行同文本项，
+ * 并把 index 重排为「steering 在前、followUp 在后」的 kind 内下标；未命中原样返回（不制造改动）；
+ * `removedTexts` 返回被移除原文（供 [dropQueuedAttachments] 按同文本消费附件登记）。
+ */
+fun removeDeliveredQueuedText(
+    steering: List<String>,
+    followUp: List<String>,
+    items: List<QueueItem>?,
+    deliveredText: String,
+): QueueDeliveryCleanup {
+    val deliveredRaw = deliveredText.trim()
+    val unchanged = QueueDeliveryCleanup(steering = steering, followUp = followUp, items = items, removedTexts = emptyList())
+    if (deliveredRaw.isEmpty()) return unchanged
+    val deliveredBody = stripQueuedAttachments(deliveredRaw).text.trim()
+    fun matches(text: String): Boolean = queueDeliveryMatches(text, deliveredRaw, deliveredBody)
+    fun removeItem(kind: String, rows: List<QueueItem>): List<QueueItem> {
+        val hit = rows.indexOfFirst { it.kind == kind && matches(it.text) }
+        val rest = rows.toMutableList()
+        if (hit >= 0) rest.removeAt(hit)
+        return normalizeQueueItems(rest)
+    }
+    val steeringIndex = steering.indexOfFirst(::matches)
+    if (steeringIndex >= 0) {
+        val removed = steering[steeringIndex]
+        return QueueDeliveryCleanup(
+            steering = steering.toMutableList().also { it.removeAt(steeringIndex) },
+            followUp = followUp,
+            items = items?.let { removeItem(QUEUE_KIND_STEERING, it) },
+            removedTexts = listOf(removed),
+        )
+    }
+    val followUpIndex = followUp.indexOfFirst(::matches)
+    if (followUpIndex >= 0) {
+        val removed = followUp[followUpIndex]
+        return QueueDeliveryCleanup(
+            steering = steering,
+            followUp = followUp.toMutableList().also { it.removeAt(followUpIndex) },
+            items = items?.let { removeItem(QUEUE_KIND_FOLLOW_UP, it) },
+            removedTexts = listOf(removed),
+        )
+    }
+    return unchanged
+}

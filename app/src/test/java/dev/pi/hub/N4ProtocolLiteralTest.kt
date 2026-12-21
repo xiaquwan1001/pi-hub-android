@@ -139,8 +139,9 @@ class N4ProtocolLiteralTest {
     /**
      * 3. 剩下的字面量分支标签**恰好**是那批非协议取值：内置命令名（`model`/`thinking`/`name`/`session`）、
      * `ui_notify` method（`notify`）、banner level（`error`/`danger`/`warning`/`warn`）、`status` 事件值
-     * （`running`/`thinking`/`compacting`）、消息角色（`user`/`assistant`/`tool`）、子代理计划原因（`empty_text`）。
-     * 多一个 ⇒ 又有裸字面量混进来；少一个 ⇒ 白名单过期（顺手把断言收紧）。
+     * （`running`/`thinking`/`compacting`）、子代理计划原因（`empty_text`）。
+     * 消息角色（`user`/`assistant`/`tool`）已随分享生成真源迁到 `Share.kt`（user-todo-20261221-r4 R1），
+     * ViewModel 不再有这三处标签。多一个 ⇒ 又有裸字面量混进来；少一个 ⇒ 白名单过期（顺手把断言收紧）。
      */
     @Test
     fun `剩下的字面量分支标签只有非协议取值`() {
@@ -150,7 +151,6 @@ class N4ProtocolLiteralTest {
             "notify",
             "error", "danger", "warning", "warn",
             "running", "compacting",
-            "user", "assistant", "tool",
         )
         val actual = literalLabels(vmSource()).flatMap { it.tokens }.toSet()
         assertEquals("ViewModel.kt 的字面量分支标签集合变了", expected, actual)

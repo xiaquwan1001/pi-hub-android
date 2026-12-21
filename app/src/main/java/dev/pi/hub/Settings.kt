@@ -2172,6 +2172,7 @@ private fun ActiveSessionsBody(vm: AppViewModel, hostId: String, st: ActiveSetti
 @Composable
 private fun AboutSettingsPage(vm: AppViewModel, st: UiState) {
     var notesOpen by rememberSaveable { mutableStateOf(false) }
+    var serverNotesOpen by rememberSaveable { mutableStateOf(false) }
     val hint = updateHomeHint(st.appInfo.result, st.appInfo.versionName, st.appInfo.error, st.appInfo.checking)
     SettingsPage(title = t("settings.category.about"), onBack = { vm.closeSettingsSection() }) {
         // 本版更新内容（vX）：离线来自 assets/CHANGELOG.md（gradle copyChangelog 生成）。
@@ -2191,6 +2192,21 @@ private fun AboutSettingsPage(vm: AppViewModel, st: UiState) {
                 }
             }
             Spacer(Modifier.height(SettingsDimens.GapRow))
+        }
+        // 服务端更新内容（R2）：最近一次 /v1/update 的 server.currentNotes，持久可查（可展开）。
+        st.appInfo.result?.server?.currentNotes?.let { serverNotes ->
+            NavRow(
+                title = t("settings.changelog.serverVersion", "version" to serverNotes.version),
+                expanded = serverNotesOpen,
+                onClick = { serverNotesOpen = !serverNotesOpen },
+            )
+            if (serverNotesOpen) {
+                serverNotes.title?.let { HintText(it, tone = HintTone.Body) }
+                serverNotes.items.forEach { item ->
+                    HintText("· $item", modifier = Modifier.padding(start = SettingsDimens.ListIndent))
+                }
+                Spacer(Modifier.height(SettingsDimens.GapRow))
+            }
         }
         if (!hint.isNullOrBlank()) {
             HintText(

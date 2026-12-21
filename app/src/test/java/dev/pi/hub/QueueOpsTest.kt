@@ -508,4 +508,99 @@ class QueueOpsTest {
             assertEquals(listOf(ABORT_STEP_CLEAR, ABORT_STEP_DEQUEUE, ABORT_STEP_ABORT), plan.order)
         }
     }
+
+    /* ---------- R5：user_message 到达即清本地排队状态 ---------- */
+
+    @Test
+    fun `R5 removeDeliveredQueuedText：精确匹配 steering 优先、重复文本 FIFO 只删一条`() {
+        val hitSteering = removeDeliveredQueuedText(listOf("A", "B", "A"), listOf("A", "C"), null, " A ")
+        assertEquals("steering 优先且只删第一条", listOf("B", "A"), hitSteering.steering)
+        assertEquals("followUp 不被同一次回显连带删掉", listOf("A", "C"), hitSteering.followUp)
+        assertEquals("removedTexts 回原文供附件登记消费", listOf("A"), hitSteering.removedTexts)
+        assertNull("旧服务端 items=null 必须原样保持 null", hitSteering.items)
+
+        val hitFollowUp = removeDeliveredQueuedText(emptyList(), listOf("X", "X", "Y"), null, "X")
+        assertTrue(hitFollowUp.steering.isEmpty())
+        assertEquals("followUp FIFO 只删第一条", listOf("X", "Y"), hitFollowUp.followUp)
+        assertEquals(listOf("X"), hitFollowUp.removedTexts)
+    }
+
+    @Test
+    fun `R5 removeDeliveredQueuedText：items 移除对应 kind 第一行并重排 index（steering 在前）`() {
+        val rows = rowsOf(listOf("a" to "A", "b" to "B"), listOf("x" to "X", "y" to "Y"))
+        val out = removeDeliveredQueuedText(listOf("A", "B"), listOf("X", "Y"), rows, "B")
+        assertEquals(listOf("A"), out.steering)
+        assertEquals(listOf("X", "Y"), out.followUp)
+        val items = out.items!!
+        assertEquals(listOf("a", "x", "y"), items.map { it.id })
+        assertEquals(listOf(QUEUE_KIND_STEERING, QUEUE_KIND_FOLLOW_UP, QUEUE_KIND_FOLLOW_UP), items.map { it.kind })
+        assertEquals(listOf(0, 0, 1), items.map { it.index })
+
+        val outX = removeDeliveredQueuedText(listOf("A", "B"), listOf("X", "Y"), rows, "X")
+        assertEquals(listOf("A", "B"), outX.steering)
+        assertEquals(listOf("Y"), outX.followUp)
+        assertEquals(listOf("a", "b", "y"), outX.items!!.map { it.id })
+        assertEquals(listOf(0, 1, 0), outX.items!!.map { it.index })
+    }
+
+    @Test
+    fun `R5 removeDeliveredQueuedText：附件尾注剥除后的正文键相等也匹配`() {
+        val queuedWithTail = "看这个\n\n$QUEUE_ATTACH_PREFIX /tmp/a.pdf"
+        // 队列项带尾注、user_message 回显纯正文 ⇒ 命中，removedTexts 仍是队列项原文（供附件登记消费）
+        val byBody = removeDeliveredQueuedText(
+            listOf(queuedWithTail), listOf(), null, "看这个",
+        )
+        assertEquals(emptyList<String>(), byBody.steering)
+        assertEquals(listOf(queuedWithTail), byBody.removedTexts)
+        // 反向：回显带尾注、队列项是纯正文 ⇒ 也命中
+        val byEchoTail = removeDeliveredQueuedText(
+            listOf("hello"), emptyList(), null, "hello\n\n$QUEUE_ATTACH_PREFIX /tmp/b.pdf",
+        )
+        assertEquals(emptyList<String>(), byEchoTail.steering)
+        assertEquals(listOf("hello"), byEchoTail.removedTexts)
+    }
+
+    @Test
+    fun `R5 removeDeliveredQueuedText：removedTexts 可直接消费附件登记`() {
+        val queued = "看这个\n\n$QUEUE_ATTACH_PREFIX /tmp/a.pdf"
+        val map = recordQueuedAttachments(
+            emptyMap(), "s1", queued,
+            listOf(QueuedAttachmentEntry(name = "a.pdf", hubPath = "/tmp/a.pdf")),
+        )
+        val cleanup = removeDeliveredQueuedText(listOf(queued), emptyList(), null, "看这个")
+        val after = dropQueuedAttachments(map, "s1", cleanup.removedTexts)
+        assertTrue("命中后附件登记应被消费（空表删键）", after["s1"].orEmpty().isEmpty())
+    }
+
+    @Test
+    fun `R5 removeDeliveredQueuedText：空文本与未命中一律原样返回`() {
+        val rows = rowsOf(listOf("a" to "A"), listOf("x" to "Y"))
+        val empty = removeDeliveredQueuedText(listOf("A"), listOf("Y"), rows, "   ")
+        assertEquals(listOf("A"), empty.steering)
+        assertEquals(listOf("Y"), empty.followUp)
+        assertEquals(rows, empty.items)
+        assertTrue("空文本不匹配", empty.removedTexts.isEmpty())
+
+        val miss = removeDeliveredQueuedText(listOf("A"), listOf("Y"), rows, "Z")
+        assertEquals(listOf("A"), miss.steering)
+        assertEquals(listOf("Y"), miss.followUp)
+        assertEquals(rows, miss.items)
+        assertTrue("未命中不制造改动", miss.removedTexts.isEmpty())
+
+        // 纯附件尾注（正文键为空）不匹配别的附件项（空正文不参与匹配）
+        val onlyTail = removeDeliveredQueuedText(
+            listOf("$QUEUE_ATTACH_PREFIX /tmp/a.pdf"), emptyList(), null, "$QUEUE_ATTACH_PREFIX /tmp/b.pdf",
+        )
+        assertTrue("空正文键不得互相匹配", onlyTail.removedTexts.isEmpty())
+        assertEquals(1, onlyTail.steering.size)
+    }
+
+    @Test
+    fun `阴性控制_R5已发出文本仍留在队列必红`() {
+        // 恒不改的坏实现会让 removedTexts 为空且原队列项仍在 ⇒ 本断言直接抓红。
+        val out = removeDeliveredQueuedText(listOf("A"), listOf("B"), null, "A")
+        assertTrue("已投递文本必须产生 removedTexts", out.removedTexts.isNotEmpty())
+        assertFalse("已投递文本不得仍留在 steering", "A" in out.steering)
+        assertEquals("只删命中的那条，别的排队项不动", listOf("B"), out.followUp)
+    }
 }

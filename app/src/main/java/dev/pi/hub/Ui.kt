@@ -377,6 +377,8 @@ fun AppRoot(vm: AppViewModel) {
             }
             // 版本变化的一次性提示（§2.7 P1-6）：`lastSeenVersion` 已落盘 ⇒ 同版本只弹一次
             st.versionNotice?.let { notice -> VersionNoticeDialog(notice) { vm.dismissVersionNotice() } }
+            // R2：远程更新服务端成功弹窗（版本 + 服务端 changelog；失败/超时不设本状态）
+            st.serverUpdateNotice?.let { notice -> ServerUpdateNoticeDialog(notice) { vm.dismissServerUpdateNotice() } }
             // B-23（R-6）：首次运行引导（`reach.firstRun = true` 且未关闭才弹；关闭落 prefs 不再弹）
             val firstRun = firstRunGuide(st.firstRunReach, st.firstRunDismissed)
             if (firstRun.show) {
@@ -452,6 +454,35 @@ private fun VersionNoticeDialog(notice: VersionNotice, onDismiss: () -> Unit) {
             ) {
                 if (notice.items.isEmpty()) {
                     Text(t("ui.updateNoEntries"), fontSize = 13.sp)
+                } else {
+                    Text(t("ui.updateWhatChanged"), fontSize = 12.sp, color = c.secondary)
+                    notice.items.forEach { item ->
+                        Text("· $item", fontSize = 13.sp, lineHeight = 18.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(t("settings.recommend.gotIt"), fontSize = 13.sp) } },
+    )
+}
+
+/** R2：远程更新服务端成功弹窗（版本 + /v1/update 的服务端 changelog；正文限高可滚）。 */
+@Composable
+private fun ServerUpdateNoticeDialog(notice: ServerUpdateNotice, onDismiss: () -> Unit) {
+    val c = LocalPiColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                notice.version?.takeIf { it.isNotBlank() }?.let { t("ui.serverUpdatedTo", "version" to it) }
+                    ?: t("ui.serverUpdateDone"),
+                fontSize = 16.sp,
+            )
+        },
+        text = {
+            ScrollableDialogBody(maxHeight = 420.dp, spacing = 4.dp) {
+                if (notice.items.isEmpty()) {
+                    Text(t("ui.serverChangelogEmpty"), fontSize = 13.sp)
                 } else {
                     Text(t("ui.updateWhatChanged"), fontSize = 12.sp, color = c.secondary)
                     notice.items.forEach { item ->
