@@ -5,6 +5,16 @@
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
 > 版本号对不上时以**本文件 + tag** 为准：先改 `versionName/versionCode`，再打 tag。
 
+## v0.60.0 — 2026-12-21（versionCode 96）
+
+**分享会话修复 + 远程更新反馈/服务端 changelog + 排队消息投递即清理 + README 精简**
+
+- **分享会话（ANDROID-SHARE-DESIGN Phase 1）**：以 `Share.kt` 纯函数为真源统一 `shareLineFor`/`buildTurnShareMarkdown`；修 user 正文丢失与标题重复/缺换行；标题取首行去前导 `#`；工具行有 `toolArgs` 时带首行摘要（80 字符+`…`），否则回落 `- 工具: name`；`ShareTurnTest` 13 条 + `check-ui #136`。
+- **服务器远程更新反馈**：轮询文案由「第 n 次检查」改为「已等待 {sec} 秒」；更新成功弹窗（版本 + 服务端 changelog，`/v1/update` 6s 超时兜底仍弹成功提示），关于页新增服务端更新内容段；`AdminPollTest` 20 条 + `check-ui #137`。
+- **排队消息清理**：`user_message` 到达即按回显文本清理本地 `queueSteering/queueFollowUp/queueItems` 与附件登记（`QueueOps.removeDeliveredQueuedText`）；服务端队列影子同步按 `user_message` 对账广播权威 `queue` 帧；`QueueOpsTest` 43 条 + `check-ui #138`。
+- **README 精简**：GitHub README 去旧截图/过期版本与流水账，保留功能分组、下载/构建/6 位码配对/教程入口。
+- **测试/门**：`:app:testDebugUnitTest` 1343 tests / 0 fail；`check-ui.sh` 150 PASS；`check-i18n --android --strict-zero` CJK=0。
+
 ## v0.59.0 — 2026-12-21（versionCode 95）
 
 **用量统计可滚动弹层规范 + 过程块/系统通知回到此处 + 附件多选意图 B-36 + 单一生成中**
