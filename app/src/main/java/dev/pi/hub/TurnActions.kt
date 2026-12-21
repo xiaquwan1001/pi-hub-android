@@ -91,29 +91,22 @@ internal fun turnUsageChips(usage: UsageInfo?, durationMs: Long?, contextWindow:
 }
 
 /**
- * 生成中状态文案的判定结果（dual-client-align-r2 B-25 / R2-27；R-6）。
+ * 生成中状态文案的判定结果（B-25；user-todo-20261221-r3 generating-label-simplify）。
  *
- * `key` 是 i18n 键（`ui.generatingTokens` 带 `tokens` / `ui.generatingWaiting`），**不是本地化串**：
- * 两端夹具按 key 对账，渲染层自己 `Strings.t(key, "tokens" to tokens)`。
+ * `key` 恒定是 i18n 键 `ui.generating`，**不是本地化串**；两端夹具按 key 对账，渲染层自己 `Strings.t(key)`。
+ * `tokens` 仅为旧数据形状兼容保留（恒为 null，不再输出计数）。
  */
 internal data class GeneratingLabel(val key: String, val tokens: String? = null)
 
-/** 生成中状态文案的输入（跨端夹具 `generating-label-*` 的输入形状 `{totalTokens}`）。 */
+/** 生成中状态文案的输入（跨端夹具 `generating-label-*` 的输入形状 `{totalTokens}`；不再参与判定）。 */
 internal data class GeneratingLabelInput(val totalTokens: Long? = null)
 
 /**
- * 「生成中」那一行的文案键（r12 U-3：**含 0 不画 0**）。
- *
- * `totalTokens > 0` ⇒ `ui.generatingTokens`（`tokens = formatTokens(n)`）；0 / null ⇒ `ui.generatingWaiting`。
- * 与网页 `pi-hub-web/model-view.js#generatingLabel` 同值。
- *
- * 为何把参数包成 [GeneratingLabelInput]：`Ui.kt` 旧定义 `generatingLabel(usageTotal: Long?): String`
- * 在同一个包里，同名同参会在 Kotlin 里 conflicting overloads（本轮 an1 不改 Ui.kt）⇒ 参数类型错开，
- * 旧定义由 an2 删掉并改调本函数（见 `.pi/plans/dual-client-align-r2/LANE-an1.md` 待接清单）。
+ * 「生成中」那一行的文案键：恒定返回单一 `ui.generating`（不区分是否已收到首个输出，
+ * 不读 `totalTokens`、不返回 tokens/等待态）。与网页 `pi-hub-web/model-view.js#generatingLabel` 同值。
  */
 internal fun generatingLabel(input: GeneratingLabelInput): GeneratingLabel {
-    val n = input.totalTokens ?: 0L
-    return if (n > 0L) GeneratingLabel("ui.generatingTokens", formatTokens(n)) else GeneratingLabel("ui.generatingWaiting")
+    return GeneratingLabel("ui.generating")
 }
 
 /**

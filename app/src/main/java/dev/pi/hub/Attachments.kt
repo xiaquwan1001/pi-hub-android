@@ -135,65 +135,13 @@ internal fun attachPendingHubPaths(
 }
 
 /**
- * 附件配额：一次最多 5 个附件、其中图片最多 4 张、文档单文件 ≤32 MB。
- * 「一次」= 当前草稿键那一条列表（[planAttachmentAdds] 的既有计数按它算，各会话互不挤占）。
+ * 附件配额拒绝键 → 本地化文案的适配器（输入 key/name 出文案；纯判定在 AttachmentIntent.kt）。
+ * `error`/`rejected[].key` 只携带 `attach.reject.*` i18n key（跨端夹具同值），
+ * `fileTooLarge` 的 `{name}` 占位符由调用方传入首个被拒候选名；其余键直接查表。
  */
-internal const val MAX_ATTACHMENTS = 5
-internal const val MAX_IMAGE_ATTACHMENTS = 4
-internal const val MAX_ATTACHMENT_BYTES = 32L * 1024 * 1024
-
-/**
- * 批量入列的单条候选：已经用 [queryFileMeta] 从 Uri 读出的元数据。
- * 单独成纯值是为了让配额判定能在 JVM 单测里跑（`PendingAttachment` 持有 Android `Uri`）。
- */
-internal data class AttachmentCandidate(val isImage: Boolean, val size: Long, val name: String)
-
-/** [planAttachmentAdds] 的结果：[accepted] 是候选下标（保持系统返回顺序），[error] 是首个拒绝原因。 */
-internal data class AttachmentPlan(val accepted: List<Int>, val error: String?)
-
-/**
- * 单条附件配额判定：返回要显示给用户的错误文案，null = 可以收。
- * 纯函数，ViewModel 与批量入列共用同一份口径；判定本身走 [attachmentQuota]（同参/同序，见 AttachmentIntent.kt）。
- *
- * 为何判定在 AttachmentIntent.kt 而不在本文件：本文件是 Compose 渲染层（`import androidx.compose`），
- * A14 禁止渲染层定义与意图表同名的纯函数（`attachmentQuota` 已声明在 INTENT-B B-31）。
- */
-internal fun attachmentReject(
-    imageCount: Int,
-    totalCount: Int,
-    isImage: Boolean,
-    size: Long,
-    name: String,
-): String? = when (val key = attachmentQuota(imageCount, totalCount, isImage, size)) {
-    null -> null
+internal fun attachmentReject(key: String, name: String = ""): String = when (key) {
     "attach.reject.fileTooLarge" -> Strings.t(key, "name" to name)
     else -> Strings.t(key)
-}
-
-/**
- * 多选批量入列决策：按系统返回顺序逐条判定，超限的只跳过该条、不连坐整批已合格的；
- * 首个拒绝原因作为提示返回（不静默丢）。
- */
-internal fun planAttachmentAdds(
-    existingImageCount: Int,
-    existingTotalCount: Int,
-    candidates: List<AttachmentCandidate>,
-): AttachmentPlan {
-    val accepted = ArrayList<Int>(candidates.size)
-    var imageCount = existingImageCount
-    var totalCount = existingTotalCount
-    var error: String? = null
-    candidates.forEachIndexed { index, candidate ->
-        val reject = attachmentReject(imageCount, totalCount, candidate.isImage, candidate.size, candidate.name)
-        if (reject != null) {
-            if (error == null) error = reject
-        } else {
-            accepted += index
-            totalCount++
-            if (candidate.isImage) imageCount++
-        }
-    }
-    return AttachmentPlan(accepted, error)
 }
 
 /* -------------------- 附件按草稿键隔离（ui-r16 R6） -------------------- */

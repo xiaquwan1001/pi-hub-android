@@ -230,6 +230,36 @@
 #   + RewindPickerDialog/RewindConfirmDialog + 会话菜单 openRewindPicker/长按 rewindHere + PLAN §3 35 键双表 +
 #   RewindPointsTest 正控+阴控）= 144 条 PASS 行，最大编号 132（#17 谓词不变：会话内新入口由
 #   rewindPickerSheetAction 追加在 ActionSheet 调用处，不写进 SessionContentSheet 切片块以免动跨端夹具）。
+# user-todo-20261221-r3 需求 5 的 #133（长内容弹层正文统一可滚动：DialogScroll.kt#ScrollableDialogBody
+#   等价容器 = fillMaxWidth + heightIn(max=cap) + verticalScroll(rememberScrollState()) + 禁 fillMaxHeight；
+#   纯函数 dialogBodyMaxHeightDp（屏高 60% 夹在 [160,460]）+ UsageDialog 修复 + 首运引导/服务器状态/
+#   分享预览/插件面板/移动分组/分组管理/重启控制台/推荐说明/下载面板统一接入；VersionNoticeDialog 既有等价保留；
+#   docs/UI-CONVENTIONS §6 + DialogScrollTest 正控+阴控）= 145 条 PASS 行，最大编号 133。
+#   阴性控制（实测见 evidence/android-usage-negative-control.log）：
+#   a) 去掉 ScrollableDialogBody 的 verticalScroll ⇒ #133 红；
+#   b) UsageDialog 正文改回无滚动 Column ⇒ #133 + DialogScrollTest 红；
+#   c) 给正文加 fillMaxHeight ⇒ #133 + DialogScrollTest 红。
+# user-todo-20261221-r3 需求 6 + 系统通知追加的 #134（rewind-entry：过程块（思考/工具调用/工具输出）
+#   与已进入对话的系统通知【pi:…】长按「回到此处」；toolCall 块无独立 entry ⇒ historyAssistantRows 把所属
+#   assistant message entryId 带进 tool 行、独立 toolResult 行用自身 entryId；系统通知/custom_message
+#   landing=before、assistant/中断/toolResult=at 对照 pi 原生 resolveTreeNavigationTarget；UI
+#   combinedClickable+≥40dp+contentDescription+RewindHereMenu(冻结键 rewind.menuHere)；VM startRewindHere
+#   过 rewindHereEntryId+requestRewindConfirm；RewindHereEntryTest 正控+阴控）= 146 条 PASS 行，最大编号 134。
+#   阴性控制（实测见 evidence/android-rewind-negative-controls.log）：
+#   a) tool 行丢 entryId = assistant.entryId ⇒ #134 + RewindHereEntryTest 红；
+#   b) 系统通知/custom_message landing 改 at（或 toolResult 并回时覆盖 entryId）⇒ #134 + RewindHereEntryTest 红；
+#   c) NotifyTagRow/ProcessReasoning/ToolRow 去 combinedClickable 或去 heightIn(min=TOUCH_TARGET_MIN_DP.dp)
+#      ⇒ #134 + RewindHereEntryTest 红。
+# user-todo-20261221-r3 需求 2 安卓侧的 #135（附件多选意图 B-36：`planAttachmentAdds`/
+#   `AttachmentCandidate`/`AttachmentPlan`/`AttachmentReject` + 配额常量从 Attachments.kt 迁到纯 Kotlin 文件
+#   `AttachmentIntent.kt`（无 Compose/Android 导入，过 A14）；返回 `{accepted,rejected:[{index,key}],error:key|null}`
+#   （error 是 i18n key 不本地化，分类由入口 isImage）；`Ui.kt` 保留 `OpenMultipleDocuments()` 与
+#   `PickMultipleVisualMedia(maxItems=4)`；`ViewModel.addAttachments` 按 accepted 顺序入列 + `plan.error` 经
+#   `attachmentReject(key,name)` 本地化；AttachmentLimitTest 覆盖 attach-plan 7 条夹具向量 + B-31 保留）
+#   = 147 条 PASS 行，最大编号 135。
+#   阴性控制（实测见 evidence/android-attach-negative-controls.log）：
+#   a) Ui.kt 的 OpenMultipleDocuments() 改回 OpenDocument() ⇒ #135 红；
+#   b) 把 planAttachmentAdds 搬回 Attachments.kt（渲染层）或删 ViewModel 调用 ⇒ #135 红。
 # 2026-12-21 真机回归修复（android-queue-sheet-r1 同 lane）：排队行正文空白 + 末位「撤回」出屏——
 #   ComposerQueueRow 旧版把正文与 5 个固定宽动作按钮塞进同一个 Row（360dp 上正文 weight(1f) 被压成 0 宽）；
 #   修复 = 分两行（正文独占一行、动作在下一行）。#70 追加逐函数体正控+阴控（条数不变，编号不变）。
@@ -745,9 +775,11 @@ grep -qF 'fun ProcessReasoning(' "$UI" || missing="$missing ProcessReasoning"
 PR=$(mktemp)
 trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$PR"' EXIT
 awk '/private fun ProcessReasoning\(/,/^}/' "$UI" > "$PR"
+# rewind-entry（#134）按实装改写谓词（意图不变）：标签行/正文行从 clickable 换成 combinedClickable
+# （短按行为不变，长按弹「回到此处」）——仍钉住「标签行可折叠自己 + 正文可收起整组」。
 if grep -qF 'val toggle: () -> Unit' "$PR" \
-   && grep -qF 'clickable(onClick = toggle)' "$PR" \
-   && grep -qF 'clickable(onClick = onCollapse)' "$PR" \
+   && grep -A3 -F '.combinedClickable(' "$PR" | grep -qF 'onClick = toggle,' \
+   && grep -A3 -F '.combinedClickable(' "$PR" | grep -qF 'onClick = onCollapse,' \
    && grep -qF 'REASONING_COLLAPSE_CHARS' "$PR"; then
   pass "25b 思考行可折叠自己 + 正文可收起整组 + 长思考折叠阈值"
 else
@@ -1227,18 +1259,34 @@ else
   fail "#42 顺序单测缺:$missing"
 fi
 
-# ---------- #43 r12 U-3：生成中不许画「0 tokens」（usage 全零帧是常态） ----------
+# ---------- #43 r12 U-3 + user-todo-20261221-r3 单一文案：生成中只保留一个统一状态（不区分首次输出/不画 0 tokens） ----------
 missing=""
 # dual-client-align-r2 B-25：判据抽到 TurnActions.kt#generatingLabel(GeneratingLabelInput)（A14 禁止 Ui 再定义同名函数）。
-grep -qF 'internal fun generatingLabel(input: GeneratingLabelInput)' "$REPO/app/src/main/java/dev/pi/hub/TurnActions.kt" ||
+grep -qF 'internal fun generatingLabel(input: GeneratingLabelInput)' "$TURN_UI" ||
   missing="$missing TurnActions.kt 缺 generatingLabel 纯函数"
+grep -qF 'GeneratingLabel("ui.generating")' "$TURN_UI" ||
+  missing="$missing TurnActions.kt generatingLabel 未恒返单一 ui.generating"
 grep -qF 'generatingLabel(GeneratingLabelInput(' "$UI_MAIN" || missing="$missing 气泡没走纯函数"
+grep -qF 'Strings.t(generating.key)' "$UI_MAIN" || missing="$missing Ui.kt 生成中未按单一 key 取文案"
 grep -qF 'fun generatingLabel(' "$UI_MAIN" && missing="$missing Ui.kt 仍有渲染层同名定义（A14）"
+GEN_LABEL_FN=$(awk '/^internal fun generatingLabel\(input: GeneratingLabelInput\)/{b=1} b{print} b && /^}$/{exit}' "$TURN_UI" 2>/dev/null)
+[ -n "$GEN_LABEL_FN" ] || missing="$missing 抽不到 TurnActions.generatingLabel 函数体"
+# 反向（阴控）：恢复等待态/按 totalTokens 分支/旧文案键，任一命中即红。
+grep -qF 'input.totalTokens' <<< "$GEN_LABEL_FN" && missing="$missing generatingLabel 仍读 totalTokens（应恒定单一）"
+grep -qF 'formatTokens(' <<< "$GEN_LABEL_FN" && missing="$missing generatingLabel 仍返回 tokens 计数"
+grep -qF 'ui.generatingWaiting' "$TURN_UI" "$UI_MAIN" "$STRINGS_ZH_KT" "$STRINGS_EN_KT" && missing="$missing 旧等待态键 ui.generatingWaiting 仍在"
+grep -qF 'ui.generatingTokens' "$TURN_UI" "$UI_MAIN" "$STRINGS_ZH_KT" "$STRINGS_EN_KT" && missing="$missing 旧按 token 分支键 ui.generatingTokens 仍在"
+grep -qF 'generating.tokens' "$UI_MAIN" && missing="$missing Ui.kt 仍按 tokens 分支"
+grep -qF '"ui.generating" to "生成中…"' "$STRINGS_ZH_KT" || missing="$missing StringsZhCn 缺 ui.generating 中文文案"
+grep -qF '"ui.generating" to "Generating…"' "$STRINGS_EN_KT" || missing="$missing StringsEn 缺 ui.generating 英文文案"
+grep -qF '等待首个输出' "$UI_MAIN" "$STRINGS_ZH_KT" && missing="$missing 旧的等待态文案仍在"
+grep -qF '等待首个输出' "$REPO/app/src/test/java/dev/pi/hub/GeneratingLabelTest.kt" && missing="$missing 单测仍断言等待态文案"
+grep -qF 'generatingLabel(GeneratingLabelInput(0L))' "$REPO/app/src/test/java/dev/pi/hub/GeneratingLabelTest.kt" || missing="$missing 单测未覆盖零用量"
+grep -qF '生成中…' "$REPO/app/src/test/java/dev/pi/hub/GeneratingLabelTest.kt" || missing="$missing 单测未钉单一文案「生成中…」"
 # 反向：旧写法（直接拼 usage.totalTokens）必须消失
 grep -qF '"生成中 · ${formatTokens(view.usage.totalTokens)} tokens"' "$UI_MAIN" && missing="$missing 旧的「0 tokens」直书仍在"
-grep -qF 'generatingLabel(GeneratingLabelInput(0L))' "$REPO/app/src/test/java/dev/pi/hub/GeneratingLabelTest.kt" || missing="$missing 单测未覆盖零用量"
 if [ -z "$missing" ]; then
-  pass "#43 生成中文案去 0 tokens（纯函数 TurnActions.kt#generatingLabel + 单测；Ui 不再重复定义）"
+  pass "#43 生成中单一文案 ui.generating（纯函数 TurnActions.kt#generatingLabel 恒定、不读 totalTokens/不返 tokens；Ui 只 Strings.t(key)；无等待态/0 tokens；单测 + 阴控）"
 else
   fail "#43 生成中文案缺:$missing"
 fi
@@ -6629,6 +6677,275 @@ if [ -z "$missing" ]; then
   pass "#132 rewind-any-point-r1 N6 android：RewindPoints.kt 纯逻辑（分类/landing/warning/过滤/坏形安全/confirmPlan/command）+ VM rewindToEntry 同会话 /tree（不 fork/不换会话/不自动 send，流式拦）+ RewindPickerDialog/RewindConfirmDialog（≥40dp/semantics/旧支开关/当前 leaf/warning）+ 会话菜单 openRewindPicker 与长按 rewindHere（不改 B-27 表）+ PLAN §3 35 键双表 + RewindPointsTest $n_rw_tests 条（正控+阴控）"
 else
   fail "#132 rewind-any-point-r1 N6 android 缺:$missing"
+fi
+
+# ---------- #133 user-todo-20261221-r3 需求 5：长内容弹层正文统一可滚动（UsageDialog 截断修复） ----------
+#   口径（PLAN §1 android-usage-scroll + D4 + docs/UI-CONVENTIONS.md §6）：
+#   ① DialogScroll.kt：ScrollableDialogBody（fillMaxWidth + heightIn(max=cap) + verticalScroll(rememberScrollState())，
+#      禁 fillMaxHeight；AlertDialog text 槽位自带 weight(1f, fill=false) 保证按钮不被顶出）+ 纯函数
+#      dialogBodyMaxHeightDp（屏高 60% 夹 [160,460]）；
+#   ② UsageDialog 改走统一容器（根因：旧正文 Column 无 verticalScroll，超屏被裁剪且滑不动）；
+#   ③ 同类长内容弹层一并收口：首运引导 / 服务器状态 / 分享预览 / 插件面板 / 移动分组 / 分组管理（Ui.kt）
+#      + 重启控制台 / 推荐说明（Settings.kt）+ 下载面板（FileBrowser.kt）；VersionNoticeDialog 既有
+#      heightIn(max=420.dp)+verticalScroll 等价保留（#102 继续钉住）；
+#   ④ docs/UI-CONVENTIONS.md §6 条款 + DialogScrollTest 在册（正控 + 阴控）。
+DLG_SCROLL133="$REPO/app/src/main/java/dev/pi/hub/DialogScroll.kt"
+DLG_CONV133="$REPO/docs/UI-CONVENTIONS.md"
+DLG_TEST133="$HUB_TESTS/DialogScrollTest.kt"
+missing=""
+[ -f "$DLG_SCROLL133" ] || missing="$missing 缺 DialogScroll.kt"
+if [ -f "$DLG_SCROLL133" ]; then
+  for need in 'const val DIALOG_BODY_MAX_HEIGHT_DP' 'const val DIALOG_BODY_MIN_HEIGHT_DP' \
+              'fun dialogBodyMaxHeightDp(' 'fun ScrollableDialogBody('; do
+    grep -qF "$need" "$DLG_SCROLL133" || missing="$missing DialogScroll.kt 缺 $need"
+  done
+  grep -qF '.fillMaxWidth()' "$DLG_SCROLL133" || missing="$missing DialogScroll 正文没有 fillMaxWidth"
+  grep -qF '.heightIn(max = cap)' "$DLG_SCROLL133" || missing="$missing DialogScroll 正文没有高度封顶"
+  grep -qF '.verticalScroll(rememberScrollState())' "$DLG_SCROLL133" || missing="$missing DialogScroll 正文没有纵向滚动"
+  grep -vE '^[[:space:]]*(//|\*|/\*)' "$DLG_SCROLL133" | grep -qF 'fillMaxHeight' && missing="$missing DialogScroll 出现 fillMaxHeight（会把按钮区顶出）"
+fi
+# UsageDialog：函数体内必须走统一容器（旧坏形状：无滚动 Column）
+USAGE133=$(awk '/^private fun UsageDialog\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+[ -n "$USAGE133" ] || missing="$missing 抽不到 Ui.UsageDialog 函数体"
+grep -qE 'ScrollableDialogBody[[:space:]]*[({]' <<< "$USAGE133" || missing="$missing UsageDialog 正文没有走 ScrollableDialogBody（超出被截断无法滚动）"
+grep -qF 'Column(Modifier.fillMaxWidth(), verticalArrangement' <<< "$USAGE133" && missing="$missing UsageDialog 又写回无滚动 Column 正文"
+# 其它长内容弹层：统一容器或既有显式等价（verticalScroll）
+for fn133 in 'FirstRunGuideDialog' 'VersionNoticeDialog' 'SharePreviewDialog' 'ComposerPluginSheet' 'MoveGroupDialog' 'GroupManageDialog'; do
+  body133=$(awk -v name="private fun ${fn133}(" 'index($0, name) > 0 {b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+  [ -n "$body133" ] || missing="$missing 抽不到 Ui.$fn133"
+  if ! grep -qE 'ScrollableDialogBody[[:space:]]*[({]' <<< "$body133" && ! grep -qF 'verticalScroll(rememberScrollState())' <<< "$body133"; then
+    missing="$missing Ui.$fn133 正文不可滚动"
+  fi
+done
+STATUS133=$(awk '/if \(showServerStatus\) \{/{b=1} b{print} b && /^    }$/{exit}' "$UI_MAIN" 2>/dev/null)
+[ -n "$STATUS133" ] || missing="$missing 抽不到服务器状态弹层块"
+grep -qE 'ScrollableDialogBody[[:space:]]*[({]' <<< "$STATUS133" || missing="$missing 服务器状态弹层正文没有走 ScrollableDialogBody"
+# Settings.kt：重启控制台 + 推荐说明弹层
+RST133=$(awk '/private fun RestartConsoleDialog\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT" 2>/dev/null)
+[ -n "$RST133" ] || missing="$missing 抽不到 Settings.RestartConsoleDialog 函数体"
+grep -qE 'ScrollableDialogBody[[:space:]]*[({]' <<< "$RST133" || missing="$missing RestartConsoleDialog 正文没有走 ScrollableDialogBody"
+HOW133=$(awk '/if \(showWhy\) \{/{b=1} b{print} b && /^    }$/{exit}' "$SETTINGS_KT" 2>/dev/null)
+[ -n "$HOW133" ] || missing="$missing 抽不到推荐说明弹层块"
+grep -qE 'ScrollableDialogBody[[:space:]]*[({]' <<< "$HOW133" || missing="$missing 推荐说明弹层正文没有走 ScrollableDialogBody"
+# FileBrowser.kt：下载面板
+FD133=$(awk '/^internal fun FileDownloadSheet\(/{b=1} b{print} b && /^}$/{exit}' "$REPO/app/src/main/java/dev/pi/hub/FileBrowser.kt" 2>/dev/null)
+[ -n "$FD133" ] || missing="$missing 抽不到 FileBrowser.FileDownloadSheet 函数体"
+grep -qE 'ScrollableDialogBody[[:space:]]*[({]' <<< "$FD133" || missing="$missing FileDownloadSheet 正文没有走 ScrollableDialogBody"
+# 规范文档 §6
+if [ -f "$DLG_CONV133" ]; then
+  grep -qF '## 6.' "$DLG_CONV133" || missing="$missing UI-CONVENTIONS 缺 §6 可滚动弹层条款"
+  for kw133 in 'ScrollableDialogBody' 'verticalScroll' 'weight(1f, fill = false)' '标题固定'; do
+    grep -qF "$kw133" "$DLG_CONV133" || missing="$missing UI-CONVENTIONS §6 缺关键词 $kw133"
+  done
+else
+  missing="$missing 缺 docs/UI-CONVENTIONS.md"
+fi
+# 单测在册（正控 + 阴控）
+n_dlg133=0
+if [ -f "$DLG_TEST133" ]; then
+  n_dlg133=$(grep -c '@Test' "$DLG_TEST133")
+  [ "${n_dlg133:-0}" -ge 7 ] || missing="$missing DialogScrollTest @Test=$n_dlg133<7"
+  for t133 in 'dialogBodyMaxHeightDp 屏高百分比并夹在上下限' \
+              'dialogBodyMaxHeightDp 极小或坏输入回落下限' \
+              '源码锚点：ScrollableDialogBody 限高 + 纵向滚动 + 不用 fillMaxHeight' \
+              '阴控 去掉 verticalScroll 或加 fillMaxHeight 必红' \
+              '源码锚点：UsageDialog 与长内容弹层统一走 ScrollableDialogBody' \
+              '源码锚点：设置与下载面板长内容弹层统一走 ScrollableDialogBody' \
+              '规范文档 §6 钉住可滚动弹层条款'; do
+    grep -qF "$t133" "$DLG_TEST133" || missing="$missing DialogScrollTest 缺「$t133」用例"
+  done
+else
+  missing="$missing 缺 DialogScrollTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#133 user-todo-20261221-r3 需求 5：长内容弹层正文统一可滚动（DialogScroll.kt#ScrollableDialogBody 限高+verticalScroll+禁 fillMaxHeight + 纯函数 dialogBodyMaxHeightDp；UsageDialog 修复 + 首运引导/服务器状态/分享预览/插件面板/移动分组/分组管理/重启控制台/推荐说明/下载面板统一接入；VersionNoticeDialog 既有等价保留；UI-CONVENTIONS §6 + DialogScrollTest $n_dlg133 条）"
+else
+  fail "#133 长内容弹层可滚动缺:$missing"
+fi
+
+# ---------- #134 user-todo-20261221-r3 需求 6 + 系统通知追加：rewind-entry（过程块与系统通知长按「回到此处」） ----------
+#   口径（PLAN §1 android-rewind-entry + X51 + pi 原生 resolveTreeNavigationTarget）：
+#   ① 纯逻辑：rewindHereEntryId（缺 entryId ⇒ null，VM 走 rewind.confirmNoEntry 诚实提示，不假入口）；
+#      RewindPoints 分类/landing 已覆盖系统通知（【pi:…】注入 user ⇒ system/before）与 custom_message（before）；
+#   ② 映射：toolCall 块无独立 entry ⇒ historyAssistantRows 把所属 assistant message entryId 带进 tool 行；
+#      独立 toolResult 行用自身 entryId（at）；并回工具卡不覆盖 entryId；
+#   ③ UI：思考块 / 工具调用卡 / 独立工具输出行 / 系统通知行（NotifyTagRow）都 combinedClickable 长按弹
+#      RewindHereMenu（唯一项冻结键 rewind.menuHere），触控 ≥40dp、semantics contentDescription（新键
+#      rewind.menuHereAria zh/en 对称），ProcessItem 透传 onRewindHere、MessageList 接 vm.startRewindHere；
+#   ④ VM：startRewindHere 过 rewindHereEntryId + requestRewindConfirm（复用判据/二次确认/流式拦截/rewindToEntry）；
+#   ⑤ 单测 RewindHereEntryTest（正控 + 阴控）。
+#   阴控（实测见 evidence/android-rewind-negative-controls.log）：
+#   a) tool 行丢 entryId = assistant.entryId ⇒ #134 + RewindHereEntryTest 红；
+#   b) 系统通知/custom_message landing 改 at（或 toolResult 并回时覆盖 entryId）⇒ #134 + RewindHereEntryTest 红；
+#   c) NotifyTagRow/ProcessReasoning/ToolRow 去 combinedClickable 或去 heightIn(min=TOUCH_TARGET_MIN_DP.dp) ⇒ #134 红。
+missing=""
+RW_PURE134="$REPO/app/src/main/java/dev/pi/hub/RewindPoints.kt"
+RW_TEST134="$HUB_TESTS/RewindHereEntryTest.kt"
+RW_API134="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+# ① 纯逻辑 + 系统通知/custom_message landing 口径
+[ -f "$RW_PURE134" ] || missing="$missing 缺 RewindPoints.kt"
+grep -qF 'internal fun rewindHereEntryId(' "$RW_PURE134" || missing="$missing RewindPoints.kt 缺 rewindHereEntryId（缺 entryId 诚实提示的唯一入口）"
+RW_CLASSIFY134=$(awk '/^private fun classifyRewind\(/{b=1} b{print} b && /^}$/{exit}' "$RW_PURE134" 2>/dev/null)
+[ -n "$RW_CLASSIFY134" ] || missing="$missing 抽不到 RewindPoints.classifyRewind 函数体"
+grep -qE 'if \(entry\.type == "custom_message"\) return RewindClass\(REWIND_KIND_CUSTOM, REWIND_LANDING_BEFORE\)' <<< "$RW_CLASSIFY134" || \
+  missing="$missing custom_message landing 不是 before（应与 pi 原生 resolveTreeNavigationTarget 1:1）"
+grep -qE 'if \(notifyTagOf\(entry\.text\) != null\) REWIND_KIND_SYSTEM else REWIND_KIND_USER,' <<< "$RW_CLASSIFY134" || \
+  missing="$missing 系统通知（【pi:…】注入 user）未分到 system"
+RW_SYSLAND134=$(awk '/REWIND_KIND_SYSTEM else REWIND_KIND_USER,/{getline; print}' "$RW_PURE134" 2>/dev/null)
+grep -qF 'REWIND_LANDING_BEFORE,' <<< "$RW_SYSLAND134" || missing="$missing 系统通知 landing 不是 before"
+# ② Api.kt：toolCall 块承接所属 assistant entryId；独立 toolResult 行用自身 entryId；并回卡不覆盖
+[ -f "$RW_API134" ] || missing="$missing 缺 Api.kt"
+RW_HASSIST134=$(awk '/^internal fun historyAssistantRows\(/{b=1} b{print} b && /^}$/{exit}' "$RW_API134" 2>/dev/null)
+[ -n "$RW_HASSIST134" ] || missing="$missing 抽不到 Api.historyAssistantRows 函数体"
+grep -qF 'entryId = assistant.entryId,' <<< "$RW_HASSIST134" || \
+  missing="$missing historyAssistantRows 没把所属 assistant entryId 带进 tool 行（思考/工具调用无锚点）"
+RW_TR134=$(awk '/"toolResult" -> if \(text.isNotBlank\(\)\) \{/{b=1} b{print} b && /^            \}$/{exit}' "$RW_API134" 2>/dev/null)
+[ -n "$RW_TR134" ] || missing="$missing 抽不到 Api.parseHistoryMessages 的 toolResult 分支"
+grep -qF 'entryId = entryId,' <<< "$RW_TR134" || missing="$missing 独立 toolResult 行漏自身 entryId"
+RW_MERGE134=$(awk '/out\[idx\] = done\.copy\(/{b=1} b{print} b && /^                    \)$/{exit}' "$RW_API134" 2>/dev/null)
+[ -n "$RW_MERGE134" ] || missing="$missing 抽不到 toolResult 并回工具卡的 copy"
+grep -qF 'entryId' <<< "$RW_MERGE134" && missing="$missing toolResult 并回工具卡覆盖了所属 assistant entryId"
+# ③ UI：长按入口 + 触控 ≥40dp + 无障碍 + 菜单
+RW_NOTIFY134=$(awk '/^private fun NotifyTagRow\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+[ -n "$RW_NOTIFY134" ] || missing="$missing 抽不到 Ui.NotifyTagRow 函数体"
+for need in 'combinedClickable(' '.heightIn(min = TOUCH_TARGET_MIN_DP.dp)' \
+            'semantics { contentDescription = Strings.t("rewind.menuHereAria") }' 'RewindHereMenu('; do
+  grep -qF "$need" <<< "$RW_NOTIFY134" || missing="$missing NotifyTagRow 缺 $need"
+done
+grep -qF 'NotifyTagRow(tag = notifyTag, msgKey = msg.key, onRewindHere = onRewindHere)' "$UI_MAIN" || \
+  missing="$missing 系统通知行没接 onRewindHere（【pi:…】注入 user 长按入口缺失）"
+for fn134 in 'ProcessReasoning' 'ToolRow' 'ToolResultRow'; do
+  body134=$(awk -v sig="private fun ${fn134}(" 'index($0, sig) == 1 {b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+  [ -n "$body134" ] || missing="$missing 抽不到 Ui.$fn134 函数体"
+  for need in 'combinedClickable(' '.heightIn(min = TOUCH_TARGET_MIN_DP.dp)' \
+              'onRewindHere: (() -> Unit)? = null' 'RewindHereMenu(' 'onRewindHere?.invoke()'; do
+    grep -qF "$need" <<< "$body134" || missing="$missing $fn134 缺 $need"
+  done
+done
+RW_PROC134=$(awk '/^private fun ProcessItem\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+[ -n "$RW_PROC134" ] || missing="$missing 抽不到 Ui.ProcessItem 函数体"
+grep -qF 'onRewindHere: (ChatMessage) -> Unit = {}' <<< "$RW_PROC134" || missing="$missing ProcessItem 缺 onRewindHere 参数"
+[ "$(grep -cF 'onRewindHere(msg)' <<< "$RW_PROC134")" -ge 3 ] || missing="$missing ProcessItem 没把 onRewindHere 传给思考/工具/工具输出三行"
+grep -qF 'onRewindHere = { msg -> vm.startRewindHere(msg) }' "$UI_MAIN" || missing="$missing 消息列表没给 ProcessItem 接 vm.startRewindHere"
+# ④ VM：startRewindHere 过纯判据 + 统一确认入口
+RW_START134=$(awk '/^    fun startRewindHere\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+[ -n "$RW_START134" ] || missing="$missing 抽不到 VM.startRewindHere 函数体"
+grep -qF 'rewindHereEntryId(msg.entryId)' <<< "$RW_START134" || missing="$missing startRewindHere 没走 rewindHereEntryId"
+grep -qF 'requestRewindConfirm(' <<< "$RW_START134" || missing="$missing startRewindHere 没走 requestRewindConfirm"
+# ⑤ i18n 新键双表
+for k134 in rewind.menuHereAria; do
+  grep -qF "\"$k134\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k134"
+  grep -qF "\"$k134\" to " "$STRINGS_EN_KT" || missing="$missing en 缺键 $k134"
+done
+# ⑥ 单测在册（正控 + 阴控）
+if [ -f "$RW_TEST134" ]; then
+  n_rw134=$(grep -c '@Test' "$RW_TEST134")
+  [ "${n_rw134:-0}" -ge 8 ] || missing="$missing RewindHereEntryTest @Test=$n_rw134<8"
+  for t134 in 'rewindHereEntryId 非空 trim 保留' \
+               '缺 entryId 走 rewindConfirmPlan 的 confirmNoEntry' \
+               'historyAssistantRows 把所属 assistant entryId 映射到 thinking 行与 tool 行' \
+               '无 entryId 的模板（旧会话）映射出 null 而不是编造' \
+               '源码锚点：parseHistoryMessages 承接 toolCall 与独立 toolResult 的 entryId' \
+               '系统通知（【pi 注入 user）与 custom_message 的 landing 为 before' \
+               'UI 静态锚点：过程块与系统通知长按入口' \
+               'VM 源码锚点：startRewindHere 过 rewindHereEntryId' \
+               'i18n 新增 rewind_menuHereAria'; do
+    grep -qF "$t134" "$RW_TEST134" || missing="$missing RewindHereEntryTest 缺「$t134」用例"
+  done
+else
+  missing="$missing 缺 RewindHereEntryTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#134 user-todo-20261221-r3 需求 6 + 系统通知：rewind-entry（过程块思考/工具调用/工具输出与已进入对话的系统通知【pi:…】长按「回到此处」；toolCall 块锚定所属 assistant entryId、独立 toolResult 用自身 entryId；系统通知/custom_message landing=before、assistant/中断/toolResult=at 对照 pi 原生；UI combinedClickable+≥40dp+contentDescription+RewindHereMenu；VM startRewindHere 过 rewindHereEntryId+requestRewindConfirm；i18n rewind.menuHereAria 双表；RewindHereEntryTest $n_rw134 条）"
+else
+  fail "#134 rewind-entry 缺:$missing"
+fi
+
+# ---------- #135 user-todo-20261221-r3 需求 2 安卓侧：附件多选意图（B-36） ----------
+#   口径（INTENT-ATTACH-MULTI.md 冻结契约 + A14）：
+#   ① 纯函数在 AttachmentIntent.kt：planAttachmentAdds / AttachmentCandidate / AttachmentReject / AttachmentPlan
+#      + 配额常量；返回 {accepted:[int], rejected:[{index,key}], error:i18n key|null}；
+#      分类由入口 isImage（不猜扩展名）；按选择顺序；被拒不计数不连坐；不自动去重；32MB 边界放行；空批次安全。
+#   ② Attachments.kt（Compose 渲染层）不再定义同名纯函数，只留平台函数 + attachmentReject(key,name) 本地化适配。
+#   ③ Ui.kt 保留 OpenMultipleDocuments() 文档多选 + PickMultipleVisualMedia(maxItems=4) 图片多选；
+#      ViewModel.addAttachments 调 planAttachmentAdds，按 accepted 顺序入列，plan.error 经 attachmentReject 翻文案。
+#   ④ AttachmentLimitTest 覆盖 7 条 attach-plan 夹具向量（保留 attach-quota B-31）+ ParityFixtureTest 接 attach-plan。
+missing=""
+ATT_INTENT135="$REPO/app/src/main/java/dev/pi/hub/AttachmentIntent.kt"
+ATT135="$REPO/app/src/main/java/dev/pi/hub/Attachments.kt"
+ATT_TEST135="$HUB_TESTS/AttachmentLimitTest.kt"
+[ -f "$ATT_INTENT135" ] || missing="$missing 缺 AttachmentIntent.kt"
+[ -f "$ATT135" ] || missing="$missing 缺 Attachments.kt"
+if [ -f "$ATT_INTENT135" ]; then
+  for needle135 in 'internal fun planAttachmentAdds(' 'internal data class AttachmentCandidate(' \
+                   'internal data class AttachmentReject(' 'internal data class AttachmentPlan(' \
+                   'internal const val MAX_ATTACHMENTS' 'internal const val MAX_IMAGE_ATTACHMENTS' \
+                   'internal const val MAX_ATTACHMENT_BYTES'; do
+    grep -qF "$needle135" "$ATT_INTENT135" || missing="$missing AttachmentIntent.kt 缺 $needle135"
+  done
+  if grep -qE '^import (androidx\.compose|android\.|androidx\.activity)' "$ATT_INTENT135"; then
+    missing="$missing AttachmentIntent.kt 出现 Compose/Android 导入（A14 纯 Kotlin 要求）"
+  fi
+  PLAN135=$(awk '/^internal fun planAttachmentAdds\(/{b=1} b{print} b && /^}$/{exit}' "$ATT_INTENT135" 2>/dev/null)
+  [ -n "$PLAN135" ] || missing="$missing 抽不到 AttachmentIntent.planAttachmentAdds 函数体"
+  grep -qF 'attachmentQuota(imageCount, totalCount, candidate.isImage, candidate.size)' <<< "$PLAN135" || \
+    missing="$missing planAttachmentAdds 没走 B-31 attachmentQuota 单条判据"
+  grep -qF 'rejected += AttachmentReject(index, key)' <<< "$PLAN135" || \
+    missing="$missing planAttachmentAdds 没把被拒项收进 rejected（需 index+key）"
+  grep -qF 'rejected.firstOrNull()?.key' <<< "$PLAN135" || \
+    missing="$missing planAttachmentAdds 的 error 不是首个拒绝 key"
+  grep -qF 'accepted += index' <<< "$PLAN135" || missing="$missing planAttachmentAdds 没按选择顺序收下下标"
+fi
+if [ -f "$ATT135" ]; then
+  grep -qF 'fun planAttachmentAdds(' "$ATT135" && \
+    missing="$missing Attachments.kt（渲染层）又定义了 planAttachmentAdds（A14 禁同名纯函数）"
+  grep -qF 'data class AttachmentCandidate(' "$ATT135" && \
+    missing="$missing Attachments.kt 又定义了 AttachmentCandidate"
+  grep -qF 'data class AttachmentPlan(' "$ATT135" && \
+    missing="$missing Attachments.kt 又定义了 AttachmentPlan"
+  grep -qF 'internal fun attachmentReject(key: String, name: String = "")' "$ATT135" || \
+    missing="$missing Attachments.kt 缺 attachmentReject(key,name) 本地化适配"
+  grep -qF 'fun queryFileMeta(' "$ATT135" || missing="$missing Attachments.kt 缺平台函数 queryFileMeta"
+  grep -qF 'suspend fun readBytes(' "$ATT135" || missing="$missing Attachments.kt 缺平台函数 readBytes"
+fi
+# ② 选择器：文档多选 OpenMultipleDocuments 保留（阴控改 OpenDocument 必红）
+grep -qF 'ActivityResultContracts.OpenMultipleDocuments()' "$UI_MAIN" || \
+  missing="$missing Ui.kt 文档选择器不是 OpenMultipleDocuments()（多选丢失）"
+grep -qF 'vm.addAttachments(uris, false)' "$UI_MAIN" || missing="$missing Ui.kt 文档选择器没接 vm.addAttachments(uris, false)"
+grep -qF 'ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)' "$UI_MAIN" || \
+  missing="$missing Ui.kt 图片选择器不是 PickMultipleVisualMedia(maxItems=4)"
+grep -qF 'vm.addAttachments(uris, true)' "$UI_MAIN" || missing="$missing Ui.kt 图片选择器没接 vm.addAttachments(uris, true)"
+# ③ ViewModel：调纯函数 + accepted 顺序入列 + error key 本地化
+ADDATT135=$(awk '/^    fun addAttachments\(/{b=1} b{print} b && /^    }$/{exit}' "$VM" 2>/dev/null)
+[ -n "$ADDATT135" ] || missing="$missing 抽不到 VM.addAttachments 函数体"
+grep -qF 'planAttachmentAdds(' <<< "$ADDATT135" || missing="$missing addAttachments 没调 planAttachmentAdds"
+grep -qF 'plan.accepted.map { i ->' <<< "$ADDATT135" || missing="$missing addAttachments 没按 accepted 顺序入列"
+grep -qF 'plan.rejected.firstOrNull()?.let { metas[it.index].first }' <<< "$ADDATT135" || \
+  missing="$missing addAttachments 没取首个被拒候选 name（fileTooLarge 占位符）"
+grep -qF 'attachmentReject(it, firstRejectedName)' <<< "$ADDATT135" || \
+  missing="$missing addAttachments 没把 plan.error key 翻成本地化文案"
+grep -qF 'copy(error = plan.error)' <<< "$ADDATT135" && \
+  missing="$missing addAttachments 直接把 i18n key 塞进 error（未本地化）"
+# ④ 单测在册：7 条 attach-plan 夹具向量 + B-31 保留 + ParityFixtureTest 接 attach-plan
+if [ -f "$ATT_TEST135" ]; then
+  n_att135=$(grep -c '@Test' "$ATT_TEST135")
+  [ "${n_att135:-0}" -ge 16 ] || missing="$missing AttachmentLimitTest @Test=$n_att135<16"
+  for t135 in 'attach-plan-order-mixed' 'attach-plan-partial-image-limit' 'attach-plan-partial-doc-huge' \
+               'attach-plan-all-rejected-first-error' 'attach-plan-boundary-32mb' \
+               'attach-plan-duplicates-kept' 'attach-plan-empty' \
+               'attach-quota-4-images' 'attach-quota-5-total' 'attach-quota-32mb-boundary' \
+               'attach-quota-ok-boundary'; do
+    grep -qF "$t135" "$ATT_TEST135" || missing="$missing AttachmentLimitTest 缺夹具『$t135』"
+  done
+else
+  missing="$missing 缺 AttachmentLimitTest.kt"
+fi
+grep -qF '"attach-plan" ->' "$HUB_TESTS/ParityFixtureTest.kt" || \
+  missing="$missing ParityFixtureTest 未接 attach-plan 共享夹具"
+if [ -z "$missing" ]; then
+  pass "#135 user-todo-20261221-r3 需求 2 安卓侧：附件多选意图（AttachmentIntent.kt#planAttachmentAdds 返回 accepted/rejected[index,key]/error=key；纯 Kotlin 无 Compose/Android 导入过 A14；Attachments.kt 只留平台函数+attachmentReject 本地化适配；Ui.kt 保留 OpenMultipleDocuments()+PickMultipleVisualMedia(maxItems=4)；VM 按 accepted 入列+error 本地化；AttachmentLimitTest $n_att135 条含 attach-plan 7 条夹具向量与 B-31 + ParityFixtureTest 接线）"
+else
+  fail "#135 附件多选意图缺:$missing"
 fi
 
 rm -f "$UI_ALL"

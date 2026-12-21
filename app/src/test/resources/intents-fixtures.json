@@ -225,6 +225,252 @@
       }
     },
     {
+      "id": "attach-plan-order-mixed",
+      "domain": "attach-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "existingImageCount": 0,
+        "existingTotalCount": 0,
+        "candidates": [
+          {
+            "isImage": true,
+            "size": 1000,
+            "name": "i1.jpg"
+          },
+          {
+            "isImage": false,
+            "size": 1000,
+            "name": "d1.pdf"
+          },
+          {
+            "isImage": true,
+            "size": 1000,
+            "name": "i2.jpg"
+          },
+          {
+            "isImage": false,
+            "size": 1000,
+            "name": "d2.pdf"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "rejected": [],
+        "error": null
+      }
+    },
+    {
+      "id": "attach-plan-partial-image-limit",
+      "domain": "attach-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "existingImageCount": 4,
+        "existingTotalCount": 4,
+        "candidates": [
+          {
+            "isImage": true,
+            "size": 1000,
+            "name": "x.jpg"
+          },
+          {
+            "isImage": false,
+            "size": 1000,
+            "name": "b.pdf"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": [
+          1
+        ],
+        "rejected": [
+          {
+            "index": 0,
+            "key": "attach.reject.imageLimit"
+          }
+        ],
+        "error": "attach.reject.imageLimit"
+      }
+    },
+    {
+      "id": "attach-plan-partial-doc-huge",
+      "domain": "attach-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "existingImageCount": 0,
+        "existingTotalCount": 0,
+        "candidates": [
+          {
+            "isImage": false,
+            "size": 1000,
+            "name": "a.txt"
+          },
+          {
+            "isImage": false,
+            "size": 33554433,
+            "name": "big.bin"
+          },
+          {
+            "isImage": false,
+            "size": 1000,
+            "name": "c.txt"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": [
+          0,
+          2
+        ],
+        "rejected": [
+          {
+            "index": 1,
+            "key": "attach.reject.fileTooLarge"
+          }
+        ],
+        "error": "attach.reject.fileTooLarge"
+      }
+    },
+    {
+      "id": "attach-plan-all-rejected-first-error",
+      "domain": "attach-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "existingImageCount": 4,
+        "existingTotalCount": 5,
+        "candidates": [
+          {
+            "isImage": true,
+            "size": 1000,
+            "name": "x.jpg"
+          },
+          {
+            "isImage": false,
+            "size": 1000,
+            "name": "b.pdf"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": [],
+        "rejected": [
+          {
+            "index": 0,
+            "key": "attach.reject.imageLimit"
+          },
+          {
+            "index": 1,
+            "key": "attach.reject.totalLimit"
+          }
+        ],
+        "error": "attach.reject.imageLimit"
+      }
+    },
+    {
+      "id": "attach-plan-boundary-32mb",
+      "domain": "attach-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "existingImageCount": 0,
+        "existingTotalCount": 0,
+        "candidates": [
+          {
+            "isImage": false,
+            "size": 33554432,
+            "name": "ok.bin"
+          },
+          {
+            "isImage": false,
+            "size": 33554433,
+            "name": "big.bin"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": [
+          0
+        ],
+        "rejected": [
+          {
+            "index": 1,
+            "key": "attach.reject.fileTooLarge"
+          }
+        ],
+        "error": "attach.reject.fileTooLarge"
+      }
+    },
+    {
+      "id": "attach-plan-duplicates-kept",
+      "domain": "attach-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "existingImageCount": 0,
+        "existingTotalCount": 0,
+        "candidates": [
+          {
+            "isImage": false,
+            "size": 10,
+            "name": "a.txt"
+          },
+          {
+            "isImage": false,
+            "size": 10,
+            "name": "a.txt"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": [
+          0,
+          1
+        ],
+        "rejected": [],
+        "error": null
+      }
+    },
+    {
+      "id": "attach-plan-empty",
+      "domain": "attach-plan",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "existingImageCount": 0,
+        "existingTotalCount": 0,
+        "candidates": []
+      },
+      "expected": {
+        "accepted": [],
+        "rejected": [],
+        "error": null
+      }
+    },
+    {
       "id": "attach-quota-4-images",
       "domain": "attach-quota",
       "sides": [
@@ -1394,7 +1640,7 @@
         "totalTokens": 0
       },
       "expected": {
-        "key": "ui.generatingWaiting"
+        "key": "ui.generating"
       }
     },
     {
@@ -1408,8 +1654,7 @@
         "totalTokens": 5000
       },
       "expected": {
-        "key": "ui.generatingTokens",
-        "tokens": "5.0k"
+        "key": "ui.generating"
       }
     },
     {
@@ -1423,7 +1668,7 @@
         "totalTokens": null
       },
       "expected": {
-        "key": "ui.generatingWaiting"
+        "key": "ui.generating"
       }
     },
     {

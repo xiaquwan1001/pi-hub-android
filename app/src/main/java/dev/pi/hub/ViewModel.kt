@@ -3730,9 +3730,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 长按 assistant 工具栏的「回退到此处」直达入口（无 entryId 的老会话 ⇒ `rewind.confirmNoEntry`）。 */
+    /**
+     * 长按/右键「回到此处」直达入口（assistant 行、过程块（思考/工具调用）与已进入对话的系统通知共用）：
+     * 入口统一过 [rewindHereEntryId]；无 entryId（旧会话 / 流式中尚未落盘的 live 行）⇒ [rewindConfirmPlan] 给 `rewind.confirmNoEntry`。
+     * 确认后走 [confirmRewindEntry] → [rewindToEntry]（同会话 `/tree <entryId>`，不 fork/不自动 send）。
+     */
     fun startRewindHere(msg: ChatMessage) {
-        requestRewindConfirm(msg.entryId)
+        requestRewindConfirm(rewindHereEntryId(msg.entryId))
     }
 
     /** 确认弹层的「回退」：关确认层并执行 [rewindToEntry]。 */
@@ -4350,7 +4354,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 系统选择器回传的多个 Uri（多选）：先读元数据，再按 [planAttachmentAdds] 逐条入列。
-     * 超限的只跳过该条（不连坐整批已合格的），首个拒绝原因写进 `error`。
+     * 分类只看入口 `isImage`（不猜扩展名）；超限的只跳过该条（不连坐整批已合格的）；
+     * `plan.error` 是 i18n key，这里经 [attachmentReject] 翻成本地化文案（`fileTooLarge` 取首个被拒候选 name）。
      */
     fun addAttachments(uris: List<Uri>, isImage: Boolean) {
         if (uris.isEmpty()) return
@@ -4363,8 +4368,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 existingTotalCount = existing.size,
                 candidates = metas.map { (name, size) -> AttachmentCandidate(isImage, size, name) },
             )
+            val firstRejectedName = plan.rejected.firstOrNull()?.let { metas[it.index].first }.orEmpty()
+            val rejectText = plan.error?.let { attachmentReject(it, firstRejectedName) }
             if (plan.accepted.isEmpty()) {
-                _state.update { it.copy(error = plan.error) }
+                _state.update { it.copy(error = rejectText) }
                 return@launch
             }
             _state.update { s ->
@@ -4376,8 +4383,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         uri = uris[i], name = name, isImage = isImage, size = size,
                     )
                 }
-                // 收下成功时清掉上一轮错误（与单条时代一致）；有拒绝就把提示留着
-                s.setPendingAttachments(current + added).copy(error = plan.error)
+                // 收下成功时清掉上一轮错误（与单条时代一致）；有拒绝就把首个拒绝文案留着
+                s.setPendingAttachments(current + added).copy(error = rejectText)
             }
         }
     }

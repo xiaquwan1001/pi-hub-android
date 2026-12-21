@@ -46,3 +46,21 @@
 - 邀请输入的提示语以「…」结尾：`搜索会话…`、`输入…`、`给 Pi 发送消息…`、`输入文本…`。
 - 名词性示例值 / 字段型占位符不加「…」：`/home/me/project`、`6 位配对码`、`http://127.0.0.1:6768`。
 - 按钮、状态、标题不加「…」；中文标点用全角（`（）`、`：`、`·`）。
+
+## 6. 长内容弹层（标题固定 / 正文可滚 / 按钮区固定）
+
+适用范围：所有内容长度可变的 `AlertDialog`（用量统计、更新日志、服务器状态、首运引导、分享预览、
+插件面板、移动/管理分组、重启控制台、推荐说明、下载面板等）。**禁止**把可变长度正文直接放进无滚动/无限高的 `Column`。
+
+- **统一容器**：正文一律走 `DialogScroll.kt#ScrollableDialogBody`（`Modifier.fillMaxWidth().heightIn(max = ...).verticalScroll(rememberScrollState())`，
+  行距由 `spacing` 指定）。需要固定上限的历史口径显式传 `maxHeight`（如分享预览 420dp、分组管理 360/460dp）；
+  其余按 `dialogBodyMaxHeightDp(screenHeightDp)` = 屏高 60% 夹在 `[160, 460]` dp，小屏/分屏不溢出、大屏不无限拉长。
+- **标题固定**：标题留在 `AlertDialog` 的 `title` 槽位（或自定义 `Dialog` 的顶部 `Row`），不进滚动区。
+- **按钮区固定**：Material3 `AlertDialog` 的 `text` 槽位外层自带 `weight(1f, fill = false)`（按钮不会被正文顶出）；
+  自定义 `Dialog` + `Surface` 的弹层必须显式让正文区 `Modifier.weight(1f, fill = false)`（或 `LazyColumn(Modifier.weight(1f, fill = false))`），
+  标题/底部按钮在滚动区之外。**禁止**给弹层正文加 `fillMaxHeight()`。
+- **长文本不截断**：正文文本默认换行（不设 `maxLines = 1` / 不靠 `TextOverflow.Ellipsis` 收尾）；
+  表格类行（如 `StatRow`）的标签与值都要允许换行并按列对齐。确实只能单行的列表项（模型名/路径）才用省略号。
+- **等价写法**：`VersionNoticeDialog` 既有的 `heightIn(max = 420.dp).verticalScroll(rememberScrollState())` 属等价显式形式，
+  由静态门 `check-ui.sh` #133 锁住；新写或改动的长内容弹层一律接 `ScrollableDialogBody`。
+- 回归门：`bash .pi/plans/mobile-r3/check-ui.sh` #133 + `DialogScrollTest`（含「去掉 `verticalScroll` / 加 `fillMaxHeight` 必红」阴控）。

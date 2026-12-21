@@ -135,7 +135,7 @@ internal fun FileDownloadSheet(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScrollableDialogBody(spacing = 8.dp) {
                 Text(
                     pathDisplayLabel(ref.path, home),
                     fontSize = 11.sp,

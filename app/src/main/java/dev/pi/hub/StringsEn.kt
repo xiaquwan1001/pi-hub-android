@@ -1037,8 +1037,7 @@ internal val EN: Map<String, String> = mapOf(
     "ui.toolOutputCollapse" to "Tool output ▸",
     "ui.queueReminder" to "Queued messages reminder",
     "ui.extensionPanel" to "Extension panel",
-    "ui.generatingTokens" to "Generating · {tokens} tokens",
-    "ui.generatingWaiting" to "Generating · waiting for first output",
+    "ui.generating" to "Generating…",
     "ui.inputActions" to "Composer action row",
     "ui.stop" to "Stop",
     "ui.streamingSendMode" to "Send while running: ",
@@ -1215,6 +1214,7 @@ internal val EN: Map<String, String> = mapOf(
     "rewind.done" to "Rewound to the selected point",
     "rewind.failed" to "Rewind failed: {message}",
     "rewind.menuHere" to "Rewind to here",
+    "rewind.menuHereAria" to "Long-press to rewind here",
     "rewind.menuOpenPicker" to "Rewind to any point…",
     "rewind.menuEditBefore" to "Rewind to before and edit",
 )

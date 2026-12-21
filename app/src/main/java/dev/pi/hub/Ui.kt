@@ -402,7 +402,7 @@ private fun FirstRunGuideDialog(tutorial: Boolean, onDismiss: () -> Unit, onOpen
         onDismissRequest = onDismiss,
         title = { Text(t("firstRun.title")) },
         text = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            ScrollableDialogBody {
                 Text(t("firstRun.line1"), fontSize = 13.sp, lineHeight = 19.sp, color = c.onBackground)
                 Text(t("firstRun.line2"), fontSize = 13.sp, lineHeight = 19.sp, color = c.onBackground)
                 Text(t("firstRun.line3"), fontSize = 13.sp, lineHeight = 19.sp, color = c.onBackground)
@@ -2093,7 +2093,7 @@ private fun ComposerPluginSheet(
         onDismissRequest = onDismiss,
         title = { Text(t("composer.panel.plugins")) },
         text = {
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+            ScrollableDialogBody(spacing = 0.dp) {
                 composerPluginEntryItems(extensionCommands.size).forEach { segment ->
                     when (segment) {
                         COMPOSER_PLUGIN_SEGMENT_COMMANDS -> {
@@ -2933,6 +2933,8 @@ private fun MessageList(
                                 draftFlow = vm.draft,
                                 onExpand = { vm.toggleExpand(it) },
                                 onOpenFile = { vm.openFileSheet(it) },
+                                // rewind-entry（N6 扩展）：过程块长按「回到此处」（msg 已带锚定 entryId；缺时诚实提示）。
+                                onRewindHere = { msg -> vm.startRewindHere(msg) },
                             )
                         }
                     }
@@ -3111,38 +3113,59 @@ internal fun collapseKeyOf(msg: ChatMessage): String =
  * 插件注入消息（`【pi:<source>[:<kind>]】`）的系统提示行（PLAN r6-compat §6 第 5 条）。
  * 一行灰底只露标签名，点一下展开正文（默认收起：交接 kickoff 的整段 brief 会像用户发言一样占屏）。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NotifyTagRow(tag: NotifyTag, msgKey: Long) {
+private fun NotifyTagRow(tag: NotifyTag, msgKey: Long, onRewindHere: (() -> Unit)? = null) {
     val c = LocalPiColors.current
     var expanded by remember(msgKey) { mutableStateOf(false) }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(c.surfaceVariant)
-            .clickable { expanded = !expanded }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(t("ui.systemPrompt"), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = c.secondary)
-            Spacer(Modifier.width(6.dp))
-            Text(
-                tag.label,
-                fontSize = 10.sp,
-                color = c.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (tag.body.isNotBlank()) {
+    // rewind-entry（N6 扩展）：已进入对话的系统通知（`【pi:…】` 注入 user 消息）也能长按「回到此处」——
+    // landing=before（leaf 回 parentId）由 pi 原生 `resolveTreeNavigationTarget` 在服务端 `/tree` 决定；
+    // 缺 entryId（旧会话 / 流式中尚未落盘的 live 行）点了走 `rewind.confirmNoEntry` 诚实提示。
+    var menuOpen by remember(msgKey) { mutableStateOf(false) }
+    val press = remember(msgKey) { PressPointTracker() }
+    Box {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 2.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(c.surfaceVariant)
+                // 长按触控面 ≥40dp（与 X1/X33 阈值 400ms 同一口径）；单击仍是开合正文。
+                .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
+                .trackPressPoint(press)
+                .combinedClickable(
+                    onClick = { expanded = !expanded },
+                    onLongClick = { if (onRewindHere != null) menuOpen = true },
+                )
+                .semantics { contentDescription = Strings.t("rewind.menuHereAria") }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(t("ui.systemPrompt"), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = c.secondary)
                 Spacer(Modifier.width(6.dp))
-                Text(if (expanded) t("subagent.collapse") else t("subagent.expand"), fontSize = 10.sp, color = c.secondary, maxLines = 1)
+                Text(
+                    tag.label,
+                    fontSize = 10.sp,
+                    color = c.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (tag.body.isNotBlank()) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (expanded) t("subagent.collapse") else t("subagent.expand"), fontSize = 10.sp, color = c.secondary, maxLines = 1)
+                }
+            }
+            if (expanded && tag.body.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(tag.body, fontSize = 12.sp, lineHeight = 18.sp, color = c.onBackground)
             }
         }
-        if (expanded && tag.body.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(tag.body, fontSize = 12.sp, lineHeight = 18.sp, color = c.onBackground)
+        if (menuOpen) {
+            RewindHereMenu(anchor = press.lastPress, onDismiss = { menuOpen = false }) {
+                onRewindHere?.invoke()
+            }
         }
     }
 }
@@ -3216,7 +3239,7 @@ private fun MessageItem(
             // 它不是用户手敲的发言：渲染成可折叠的系统提示行，不按普通 user 气泡排。
             val notifyTag = notifyTagOf(msg.text)
             if (notifyTag != null) {
-                NotifyTagRow(tag = notifyTag, msgKey = msg.key)
+                NotifyTagRow(tag = notifyTag, msgKey = msg.key, onRewindHere = onRewindHere)
                 return
             }
             val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.8f).dp
@@ -3421,13 +3444,11 @@ private fun MessageItem(
                     }
                 }
             }
-            // r12 U-3：生成中不再显示「0 tokens」。生成期间 provider 只在最后一个 chunk 给 usage、
-            // hub 原样透传 ⇒ 客户端会连续收到 totalTokens=0 的帧；照原样画就成了「生成中 · 0 tokens」（用户截图）。
+            // B-25：生成中只显示一个统一状态（ui.generating），不再按是否收到首个输出 / token 数分支。
             if (view.streaming) {
-                val generating = generatingLabel(GeneratingLabelInput(view.usage?.totalTokens))
+                val generating = generatingLabel(GeneratingLabelInput())
                 Text(
-                    if (generating.tokens != null) Strings.t(generating.key, "tokens" to generating.tokens)
-                    else Strings.t(generating.key),
+                    Strings.t(generating.key),
                     fontSize = 11.sp,
                     color = c.secondary,
                 )
@@ -3524,6 +3545,8 @@ private fun ProcessItem(
     onExpand: (Long) -> Unit,
     /** 工具输出里的文件路径被点击（PLAN §2.3：「toolResult 卡下方一行小 chip」）。 */
     onOpenFile: (FileRef) -> Unit = {},
+    /** rewind-entry（N6 扩展）：过程块（思考 / 工具调用 / 工具输出）长按「回到此处」——msg 已带锚定 entryId。 */
+    onRewindHere: (ChatMessage) -> Unit = {},
 ) {
     val c = LocalPiColors.current
     // 运行中自动展开过就**不再**在结束时自动折叠：正读着的过程（思考/工具输出）整段消失会让
@@ -3617,16 +3640,19 @@ private fun ProcessItem(
                         // 思考行（组内子行）：标签行点 = 只折叠这段思考；正文点 = 收起整组
                         //（读到底不用翻回组头）。正文非空的 assistant 在这里只贡献思考，正文在组外。
                         "assistant" -> if (msg.reasoning.isNotBlank()) {
+                            // 思考块：entryId 就是所属 assistant message（「回到此处」landing=at）。
                             ProcessReasoning(
                                 msg,
                                 draftFlow = draftFlow,
                                 live = msg.key == liveReasoningKey,
                                 onCollapse = collapse,
+                                onRewindHere = { onRewindHere(msg) },
                             )
                         }
-                        "tool" -> ToolRow(msg) { onExpand(msg.key) }
+                        // 工具调用块：tool 行已由 `historyAssistantRows` 承接所属 assistant message 的 entryId。
+                        "tool" -> ToolRow(msg, onExpand = { onExpand(msg.key) }, onRewindHere = { onRewindHere(msg) })
                         "toolResult" -> {
-                            ToolResultRow(msg) { onExpand(msg.key) }
+                            ToolResultRow(msg, onExpand = { onExpand(msg.key) }, onRewindHere = { onRewindHere(msg) })
                             val refs = remember(msg.text) { findFileRefs(msg.text, null) }
                             if (refs.isNotEmpty()) {
                                 FileChipRow(refs, onOpen = onOpenFile)
@@ -3667,12 +3693,15 @@ private fun ProcessItem(
  * - 点标签行 = 只折叠/展开**这段**思考（长思考默认折 3 行，先给工具卡让位）
  * - 点正文   = 收起整组（沿用 r11 的「读到底不用翻回组头」）
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ProcessReasoning(
     msg: ChatMessage,
     draftFlow: StateFlow<StreamDraft?>,
     live: Boolean,
     onCollapse: () -> Unit = {},
+    /** rewind-entry（N6 扩展）：思考块长按「回到此处」（无 entryId 时点了走 confirmNoEntry 诚实提示）。 */
+    onRewindHere: (() -> Unit)? = null,
 ) {
     val c = LocalPiColors.current
     val draft by if (live) draftFlow.collectAsStateWithLifecycle() else remember { mutableStateOf<StreamDraft?>(null) }
@@ -3685,12 +3714,29 @@ private fun ProcessReasoning(
     val expanded = override ?: autoShownOnce
     val long = text.length > REASONING_COLLAPSE_CHARS
     val toggle: () -> Unit = { override = !expanded }
+    // rewind-entry（N6 扩展）：短按行为不变（标签行折叠自己 / 正文收起整组），长按（400ms）弹「回到此处」。
+    var menuOpen by remember(msg.key) { mutableStateOf(false) }
+    var menuAnchor by remember(msg.key) { mutableStateOf(IntOffset.Zero) }
+    val headerPress = remember(msg.key) { PressPointTracker() }
+    val bodyPress = remember(msg.key) { PressPointTracker() }
     Column(Modifier.fillMaxWidth()) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(6.dp))
-                .clickable(onClick = toggle)
+                // 长按触控面 ≥40dp（与 X1/X33 阈值 400ms 同一口径）。
+                .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
+                .trackPressPoint(headerPress)
+                .combinedClickable(
+                    onClick = toggle,
+                    onLongClick = {
+                        if (onRewindHere != null) {
+                            menuAnchor = headerPress.lastPress
+                            menuOpen = true
+                        }
+                    },
+                )
+                .semantics { contentDescription = Strings.t("rewind.menuHereAria") }
                 // r13 B：与工具行**同一视觉规格** —— 同款顶端淡分隔线、8dp 左缩进、13dp 专属图标、
                 // 12sp Medium 标签、右侧 11sp 度量、14dp 折叠箭头。层级=组头卡 > 子行(8dp) > 正文(20dp)
                 .drawBehind {
@@ -3700,6 +3746,7 @@ private fun ProcessReasoning(
                     )
                 }
                 .padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 5.dp),
+            verticalArrangement = Arrangement.Center,
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -3733,7 +3780,16 @@ private fun ProcessReasoning(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onCollapse)
+                    .trackPressPoint(bodyPress)
+                    .combinedClickable(
+                        onClick = onCollapse,
+                        onLongClick = {
+                            if (onRewindHere != null) {
+                                menuAnchor = bodyPress.lastPress
+                                menuOpen = true
+                            }
+                        },
+                    )
                     // 与工具行展开内容**同一个文字起点**：工具行是 8dp 行缩进 + 20dp 内容缩进 = 28dp，
                     // 思考行没有外层 8dp 包着，所以这里直接给 28dp（否则正文比工具输出左移 8dp，真机看得出不齐）
                     .padding(start = 28.dp, end = 4.dp, top = 2.dp),
@@ -3745,6 +3801,11 @@ private fun ProcessReasoning(
                 ) {
                     Text(t("ui.fullText"), fontSize = 11.sp, color = c.primary)
                 }
+            }
+        }
+        if (menuOpen) {
+            RewindHereMenu(anchor = menuAnchor, onDismiss = { menuOpen = false }) {
+                onRewindHere?.invoke()
             }
         }
     }
@@ -4038,16 +4099,43 @@ private fun TypingDots() {
     Text("•••", fontSize = 18.sp, color = c.secondary, letterSpacing = 2.sp)
 }
 
+/**
+ * rewind-entry（N6 扩展）：过程块（思考 / 工具调用 / 工具输出）与系统通知的长按菜单。
+ * 只一项「回退到此处」（冻结键 `rewind.menuHere`），点点走 [onRewindHere]（内部仍过纯判据 +
+ * 二次确认 + 同会话 `/tree <entryId>`；缺 entryId 给 `rewind.confirmNoEntry` 诚实提示）。
+ */
 @Composable
-private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
+private fun RewindHereMenu(anchor: IntOffset, onDismiss: () -> Unit, onRewindHere: () -> Unit) {
+    ActionSheet(
+        anchor = anchor,
+        title = null,
+        subtitle = null,
+        actions = listOf(SheetAction(t("rewind.menuHere")) { onRewindHere() }),
+        onDismiss = onDismiss,
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit, onRewindHere: (() -> Unit)? = null) {
     val c = LocalPiColors.current
+    // rewind-entry（N6 扩展）：工具调用卡长按「回到此处」；msg.entryId = 所属 assistant message（toolCall 无独立 entry）。
+    var menuOpen by remember(msg.key) { mutableStateOf(false) }
+    val press = remember(msg.key) { PressPointTracker() }
     // 不再用 Surface 包一个个框：它们现在是同一个「过程」标签里的行（参考 paseo），
     // 每个框单独一张卡就是用户说的「一个个独立、不能折叠的框」。
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .clickable { onExpand() }
+            // 长按触控面 ≥40dp（与 X1/X33 阈值 400ms 同一口径）；短按仍是展开/折叠参数与输出。
+            .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
+            .trackPressPoint(press)
+            .combinedClickable(
+                onClick = { onExpand() },
+                onLongClick = { if (onRewindHere != null) menuOpen = true },
+            )
+            .semantics { contentDescription = Strings.t("rewind.menuHereAria") }
             // 缩进比思考行深一层（8dp vs 0）+ 一条极淡分隔线：工具行是思考扇出的「下一级」
             .drawBehind {
                 drawRect(
@@ -4123,16 +4211,32 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit) {
             )
         }
     }
+    if (menuOpen) {
+        RewindHereMenu(anchor = press.lastPress, onDismiss = { menuOpen = false }) {
+            onRewindHere?.invoke()
+        }
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ToolResultRow(msg: ChatMessage, onExpand: () -> Unit) {
+private fun ToolResultRow(msg: ChatMessage, onExpand: () -> Unit, onRewindHere: (() -> Unit)? = null) {
     val c = LocalPiColors.current
+    // rewind-entry（N6 扩展）：独立工具输出行（没并回工具卡时）也支持长按「回到此处」；
+    // 它的 entryId 是 toolResult 条目自身（landing=at）。
+    var menuOpen by remember(msg.key) { mutableStateOf(false) }
+    val press = remember(msg.key) { PressPointTracker() }
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .clickable { onExpand() }
+            .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
+            .trackPressPoint(press)
+            .combinedClickable(
+                onClick = { onExpand() },
+                onLongClick = { if (onRewindHere != null) menuOpen = true },
+            )
+            .semantics { contentDescription = Strings.t("rewind.menuHereAria") }
             .padding(horizontal = 4.dp, vertical = 2.dp)
     ) {
         Text(
@@ -4150,6 +4254,11 @@ private fun ToolResultRow(msg: ChatMessage, onExpand: () -> Unit) {
                 maxLines = 60,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+    if (menuOpen) {
+        RewindHereMenu(anchor = press.lastPress, onDismiss = { menuOpen = false }) {
+            onRewindHere?.invoke()
         }
     }
 }
@@ -5996,7 +6105,7 @@ private fun DrawerContent(
             onDismissRequest = { showServerStatus = false },
             title = { Text(t("ui.serverStatus")) },
             text = {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                ScrollableDialogBody {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(statusDot))
                     StatRow(t("ui.address"), view.baseUrl.ifBlank { t("ui.unset") })
                     StatRow("Token", view.token.ifBlank { t("ui.none") })
@@ -6584,10 +6693,7 @@ private fun MoveGroupDialog(
         onDismissRequest = onDismiss,
         title = { Text(t("drawer.groupMoveTo")) },
         text = {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            ScrollableDialogBody(maxHeight = 360.dp, spacing = 6.dp) {
                 Text(t("drawer.groupMoveHint"), fontSize = 12.sp, color = c.secondary)
                 val entries = listOf("" to t("drawer.groupUngrouped")) +
                     st.workspaceGroups.map { it.id to it.name }
@@ -6644,11 +6750,9 @@ private fun GroupManageDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (createOnly) t("drawer.groupCreate") else t("drawer.groupManage")) },
         text = {
-            Column(
-                Modifier.fillMaxWidth()
-                    .heightIn(max = if (createOnly) 460.dp else 360.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ScrollableDialogBody(
+                maxHeight = if (createOnly) 460.dp else 360.dp,
+                spacing = 6.dp,
             ) {
                 if (!createOnly && st.workspaceGroups.isEmpty()) {
                     Text(t("drawer.groupEmpty"), fontSize = 12.sp, color = c.secondary)
@@ -6913,7 +7017,7 @@ private fun UsageDialog(st: UiState, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(t("usage.title")) },
         text = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            ScrollableDialogBody {
                 if (ctx != null) {
                     StatRow(
                         t("usage.contextOccupancy"),
@@ -7795,7 +7899,7 @@ private fun SharePreviewDialog(preview: String, onShare: () -> Unit, onCopy: () 
         onDismissRequest = onDismiss,
         title = { Text(t("ui.toShare")) },
         text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            ScrollableDialogBody(maxHeight = 420.dp, spacing = 0.dp) {
                 Text(
                     preview,
                     fontSize = 12.sp,

@@ -1313,17 +1313,19 @@ private fun ReachSuggestionSection(
             onDismissRequest = { showWhy = false },
             title = { Text(t("settings.recommend.howTitle"), fontSize = 16.sp) },
             text = {
-                Text(
-                    buildString {
-                        appendLine(t("settings.recommend.how1"))
-                        appendLine(t("settings.recommend.how2"))
-                        appendLine(t("settings.recommend.how3"))
-                        appendLine(t("settings.recommend.how4"))
-                        append(t("settings.recommend.how5"))
-                    },
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                )
+                ScrollableDialogBody(spacing = 0.dp) {
+                    Text(
+                        buildString {
+                            appendLine(t("settings.recommend.how1"))
+                            appendLine(t("settings.recommend.how2"))
+                            appendLine(t("settings.recommend.how3"))
+                            appendLine(t("settings.recommend.how4"))
+                            append(t("settings.recommend.how5"))
+                        },
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                    )
+                }
             },
             confirmButton = { PiTextButton(t("settings.recommend.gotIt"), onClick = { showWhy = false }) },
         )
@@ -1925,12 +1927,7 @@ private fun RestartConsoleDialog(
         onDismissRequest = onDismiss,
         title = { Text(t(if (isUpdate) "settings.restartConsole.titleUpdate" else "settings.restartConsole.title"), fontSize = 16.sp) },
         text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(SettingsDimens.GapInner),
-            ) {
+            ScrollableDialogBody(spacing = SettingsDimens.GapInner) {
                 HintText(
                     t(if (isUpdate) "settings.restartConsole.noteUpdate" else "settings.restartConsole.note", "n" to status.liveSessions.size),
                     tone = HintTone.Body,

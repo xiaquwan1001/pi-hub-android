@@ -1037,8 +1037,7 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "ui.toolOutputCollapse" to "工具输出 ▸",
     "ui.queueReminder" to "排队消息提醒",
     "ui.extensionPanel" to "扩展面板",
-    "ui.generatingTokens" to "生成中 · {tokens} tokens",
-    "ui.generatingWaiting" to "生成中 · 等待首个输出",
+    "ui.generating" to "生成中…",
     "ui.inputActions" to "输入栏动作列",
     "ui.stop" to "停止",
     "ui.streamingSendMode" to "运行中发送方式：",
@@ -1215,6 +1214,7 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "rewind.done" to "已回退到所选点位",
     "rewind.failed" to "回退失败：{message}",
     "rewind.menuHere" to "回退到此处",
+    "rewind.menuHereAria" to "长按可回退到此处",
     "rewind.menuOpenPicker" to "回退到任意点位…",
     "rewind.menuEditBefore" to "回到提问前并编辑",
 )

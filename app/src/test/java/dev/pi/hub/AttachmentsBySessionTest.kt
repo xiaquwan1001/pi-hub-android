@@ -83,7 +83,7 @@ class AttachmentsBySessionTest {
             candidates = listOf(file("x.pdf")),
         )
         assertTrue(a.accepted.isEmpty())
-        assertEquals("一次最多 5 个附件", a.error)
+        assertEquals("attach.reject.totalLimit", a.error)
 
         val b = planAttachmentAdds(
             existingImageCount = attachmentsFor(map, keyB).size,
@@ -103,7 +103,7 @@ class AttachmentsBySessionTest {
             candidates = listOf(image("e.jpg")),
         )
         assertTrue(a.accepted.isEmpty())
-        assertEquals("最多一次发送 4 张图片", a.error)
+        assertEquals("attach.reject.imageLimit", a.error)
 
         val b = planAttachmentAdds(
             existingImageCount = attachmentsFor(map, keyB).size,

@@ -3635,7 +3635,10 @@ internal data class HistoryBlock(
  * 口径（dispatch-r14 A-PROCESS U1）：
  * - 按 [blocks] 顺序输出：连续 text/thinking 合并成同一条 assistant（文字进 text、思考进 reasoning），
  *   toolCall 各自成一条已完成的 tool 行；正文之后的 tool 必须排在 assistant 之后，不能被折回正文前的旧过程组；
- * - 空块/空白正文忽略；key 从 [keyStart] 起递增，返回 (行列表, 下一个 key)。
+ * - 空块/空白正文忽略；key 从 [keyStart] 起递增，返回 (行列表, 下一个 key)；
+ * - **entryId 归属**（rewind-entry，长按「回到此处」用）：thinking 块没有独立 entry，随 assistant 行；
+ *   toolCall 块同样没有独立 entry id，tool 行承接所属 assistant message 的 `entryId`（[assistant] 模板）——
+ *   两者回退都落到该 assistant 条目（pi 原生 `landing:"at"`）。
  */
 internal fun historyAssistantRows(
     keyStart: Long,
@@ -3664,6 +3667,9 @@ internal fun historyAssistantRows(
                 flushAssistant()
                 rows += ChatMessage(
                     key++, "tool",
+                    // toolCall 块在会话树里没有自己的 entry id：锚定所属 assistant message 的 entryId，
+                    // 长按「回到此处」才有点位可回（缺 entryId 时保持 null，UI 走诚实的「无点位」提示）。
+                    entryId = assistant.entryId,
                     toolId = b.toolId,
                     toolName = b.toolName ?: "tool",
                     toolArgs = b.toolArgs?.takeIf { it.isNotBlank() },
@@ -3819,6 +3825,7 @@ internal fun parseHistoryMessages(raw: List<String>, keyStart: Long = 1L): List<
                 val resultMs = if (m.isNull("durationMs")) null else m.optLong("durationMs")
                 if (idx >= 0) {
                     val done = out[idx]
+                    // 结果并回工具卡：entryId 保持工具行已有的「所属 assistant message」锚点，不覆盖。
                     out[idx] = done.copy(
                         text = text,
                         toolName = done.toolName ?: toolName,
@@ -3827,8 +3834,11 @@ internal fun parseHistoryMessages(raw: List<String>, keyStart: Long = 1L): List<
                         toolDone = true,
                     )
                 } else {
+                    // 独立 toolResult 行（没并回工具卡）：它自己是会话树里的 message 条目，
+                    // 回退落点 = 该条目自身（pi 原生 `landing:"at"`）。
                     out += ChatMessage(
                         key++, "toolResult", text,
+                        entryId = entryId,
                         toolName = toolName, durationMs = resultMs, isError = isError, toolDone = true,
                     )
                 }

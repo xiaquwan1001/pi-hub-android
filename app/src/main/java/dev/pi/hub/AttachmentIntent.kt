@@ -52,3 +52,58 @@ internal fun attachmentQuota(
     totalCount >= MAX_ATTACHMENTS -> "attach.reject.totalLimit"
     else -> null
 }
+
+/**
+ * 附件配额：一次最多 5 个附件、其中图片最多 4 张、文档单文件 ≤32 MB。
+ * 「一次」= 当前草稿键那一条列表（[planAttachmentAdds] 的既有计数按它算，各会话互不挤占）。
+ */
+internal const val MAX_ATTACHMENTS = 5
+internal const val MAX_IMAGE_ATTACHMENTS = 4
+internal const val MAX_ATTACHMENT_BYTES = 32L * 1024 * 1024
+
+/**
+ * 批量入列的单条候选：已经用 `queryFileMeta` 从 Uri 读出的元数据。
+ * 单独成纯值是为了让配额判定能在 JVM 单测里跑（`PendingAttachment` 持有 Android `Uri`）。
+ */
+internal data class AttachmentCandidate(val isImage: Boolean, val size: Long, val name: String)
+
+/** 被拒候选：`index` 是候选下标，`key` 是 `attach.reject.*` i18n key（不本地化）。 */
+internal data class AttachmentReject(val index: Int, val key: String)
+
+/**
+ * [planAttachmentAdds] 的结果（跨端夹具 `attach-plan`）：[accepted] 保持选择顺序，
+ * [rejected] 与被拒候选同序，[error] 为 `rejected[0].key`（全收时 null，恒为 i18n key）。
+ */
+internal data class AttachmentPlan(
+    val accepted: List<Int>,
+    val rejected: List<AttachmentReject>,
+    val error: String?,
+)
+
+/**
+ * 多选批量入列决策（user-todo-20261221-r3 / B-36）：按系统返回顺序逐条跑 [attachmentQuota]，
+ * 超限的只跳过该条、不连坐整批已合格的；首个拒绝键作为提示返回（不本地化，调用方翻文案）。
+ * 不自动去重、不覆盖已有附件；被拒项不增加计数；空批次返回空计划。
+ */
+internal fun planAttachmentAdds(
+    existingImageCount: Int,
+    existingTotalCount: Int,
+    candidates: List<AttachmentCandidate>,
+): AttachmentPlan {
+    val accepted = ArrayList<Int>(candidates.size)
+    val rejected = ArrayList<AttachmentReject>()
+    var imageCount = existingImageCount
+    var totalCount = existingTotalCount
+    candidates.forEachIndexed { index, candidate ->
+        val key = attachmentQuota(imageCount, totalCount, candidate.isImage, candidate.size)
+        if (key != null) {
+            rejected += AttachmentReject(index, key)
+        } else {
+            accepted += index
+            totalCount++
+            if (candidate.isImage) imageCount++
+        }
+    }
+    return AttachmentPlan(accepted, rejected, rejected.firstOrNull()?.key)
+}
+

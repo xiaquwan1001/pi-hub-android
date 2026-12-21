@@ -6,8 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * mobile-r13 lane A：附件多选后的配额判定（`Attachments.kt` 的 [attachmentReject] /
- * [planAttachmentAdds]）。纯决策函数，不碰 ContentResolver 也不碰 Uri。
+ * 附件多选入列计划（B-36 / 跨端夹具 `attach-plan-*`）+ 单条配额（B-31 / `attach-quota-*`）。
+ *
+ * 纯决策函数在 `AttachmentIntent.kt`（`planAttachmentAdds` / `attachmentQuota`，无 Compose/Android 依赖）；
+ * `Attachments.kt#attachmentReject` 只负责把 i18n key 翻成本地化文案。这里只断言 key（不钉中文文案），
+ * 与跨端共享夹具 `.pi/plans/cross-platform/fixtures/intents/attach-plan.json` 的 7 条向量逐值一致。
  */
 class AttachmentLimitTest {
 
@@ -17,82 +20,104 @@ class AttachmentLimitTest {
     private fun file(name: String = "a.pdf", size: Long = 1024) =
         AttachmentCandidate(isImage = false, size = size, name = name)
 
+    private fun plan(
+        existingImageCount: Int,
+        existingTotalCount: Int,
+        candidates: List<AttachmentCandidate>,
+    ) = planAttachmentAdds(
+        existingImageCount = existingImageCount,
+        existingTotalCount = existingTotalCount,
+        candidates = candidates,
+    )
+
+    /* ---------- user-todo-20261221-r3 B-36：INTENT §6 的 7 条夹具向量 ---------- */
+
     @Test
-    fun `已收 4 张图片时第 5 张被拒`() {
-        assertNull(attachmentReject(imageCount = 3, totalCount = 3, isImage = true, size = 1024, name = "d.jpg"))
+    fun `attach-plan-order-mixed：混合分类按选择顺序全收`() {
+        val p = plan(0, 0, listOf(image("1.jpg"), file("2.pdf"), image("3.jpg"), file("4.pdf")))
+        assertEquals(listOf(0, 1, 2, 3), p.accepted)
+        assertEquals(emptyList<AttachmentReject>(), p.rejected)
+        assertNull(p.error)
+    }
+
+    @Test
+    fun `attach-plan-partial-image-limit：跳过被拒图片继续收后续文档`() {
+        // 已有 4 图 4 件，批次 [image, doc]：image 被拒、doc 仍可收（不连坐）。
+        val p = plan(4, 4, listOf(image("x.jpg"), file("b.pdf")))
+        assertEquals(listOf(1), p.accepted)
+        assertEquals(listOf(AttachmentReject(0, "attach.reject.imageLimit")), p.rejected)
+        assertEquals("attach.reject.imageLimit", p.error)
+    }
+
+    @Test
+    fun `attach-plan-partial-doc-huge：单条超大文档被拒不影响前后合法文档`() {
+        val p = plan(
+            0,
+            0,
+            listOf(file("ok1.pdf"), file("huge.pdf", MAX_ATTACHMENT_BYTES + 1), file("ok2.pdf")),
+        )
+        assertEquals(listOf(0, 2), p.accepted)
+        assertEquals(listOf(AttachmentReject(1, "attach.reject.fileTooLarge")), p.rejected)
+        assertEquals("attach.reject.fileTooLarge", p.error)
+    }
+
+    @Test
+    fun `attach-plan-all-rejected-first-error：判定优先级 image 先于 total，首错取第一项`() {
+        val p = plan(4, 5, listOf(image("x.jpg"), file("b.pdf")))
+        assertTrue(p.accepted.isEmpty())
         assertEquals(
-            "最多一次发送 4 张图片",
-            attachmentReject(imageCount = 4, totalCount = 4, isImage = true, size = 1024, name = "e.jpg"),
+            listOf(
+                AttachmentReject(0, "attach.reject.imageLimit"),
+                AttachmentReject(1, "attach.reject.totalLimit"),
+            ),
+            p.rejected,
         )
+        assertEquals("attach.reject.imageLimit", p.error)
     }
 
     @Test
-    fun `已收 5 个附件时第 6 个被拒`() {
-        assertEquals(
-            "一次最多 5 个附件",
-            attachmentReject(imageCount = 1, totalCount = 5, isImage = false, size = 1024, name = "f.pdf"),
-        )
-        assertEquals(
-            "一次最多 5 个附件",
-            attachmentReject(imageCount = 3, totalCount = 5, isImage = true, size = 1024, name = "f.jpg"),
-        )
+    fun `attach-plan-boundary-32mb：恰好 32MB 放行，多 1 字节拒 fileTooLarge`() {
+        val p = plan(0, 0, listOf(file("exact.pdf", 33_554_432L), file("over.pdf", 33_554_433L)))
+        assertEquals(listOf(0), p.accepted)
+        assertEquals(listOf(AttachmentReject(1, "attach.reject.fileTooLarge")), p.rejected)
+        assertEquals("attach.reject.fileTooLarge", p.error)
     }
 
     @Test
-    fun `超过 32 MB 的文档被拒`() {
-        assertNull(
-            attachmentReject(imageCount = 0, totalCount = 0, isImage = false, size = MAX_ATTACHMENT_BYTES, name = "big.pdf"),
-        )
-        assertEquals(
-            "文件超过 32 MB：big.pdf",
-            attachmentReject(imageCount = 0, totalCount = 0, isImage = false, size = MAX_ATTACHMENT_BYTES + 1, name = "big.pdf"),
-        )
+    fun `attach-plan-duplicates-kept：重复候选不自动去重不覆盖，各占配额`() {
+        val p = plan(0, 0, listOf(file("same.pdf"), file("same.pdf")))
+        assertEquals(listOf(0, 1), p.accepted)
+        assertEquals(emptyList<AttachmentReject>(), p.rejected)
+        assertNull(p.error)
     }
 
     @Test
-    fun `全部合法时逐个收下并保持顺序`() {
-        val plan = planAttachmentAdds(
-            existingImageCount = 0,
-            existingTotalCount = 0,
-            candidates = listOf(image("1.jpg"), file("2.pdf"), image("3.jpg")),
-        )
-        assertEquals(listOf(0, 1, 2), plan.accepted)
-        assertNull(plan.error)
+    fun `attach-plan-empty：空批次安全，返回空计划`() {
+        val p = plan(0, 0, emptyList())
+        assertTrue(p.accepted.isEmpty())
+        assertTrue(p.rejected.isEmpty())
+        assertNull(p.error)
+    }
+
+    /* ---------- 分类由入口 isImage 决定（文档入口里选到 .jpg 仍按文档查 32MB） ---------- */
+
+    @Test
+    fun `分类看入口 isImage 不猜扩展名：文档入口的 jpg 按文档大小判据`() {
+        val asDoc = plan(0, 0, listOf(AttachmentCandidate(isImage = false, size = MAX_ATTACHMENT_BYTES + 1, name = "photo.jpg")))
+        assertEquals(listOf(AttachmentReject(0, "attach.reject.fileTooLarge")), asDoc.rejected)
+        val asImage = plan(0, 0, listOf(AttachmentCandidate(isImage = true, size = MAX_ATTACHMENT_BYTES + 1, name = "photo.jpg")))
+        assertEquals(listOf(0), asImage.accepted)
+        assertNull(asImage.error)
     }
 
     @Test
-    fun `超出剩余配额时收下能收的并给出首个拒绝原因`() {
-        // 已有 3 张图 + 1 个文档，多选 3 张图：只收第 1 张（凑满 4 张），后两张被拒但不影响前者。
-        val plan = planAttachmentAdds(
-            existingImageCount = 3,
-            existingTotalCount = 4,
-            candidates = listOf(image("a.jpg"), image("b.jpg"), file("c.pdf")),
-        )
-        assertEquals(listOf(0), plan.accepted)
-        assertEquals("最多一次发送 4 张图片", plan.error)
-    }
-
-    @Test
-    fun `单个超限不连坐整批`() {
-        // 第 2 个文档 40 MB 被拒，第 1、3 个照收（顺序不乱）。
-        val plan = planAttachmentAdds(
-            existingImageCount = 0,
-            existingTotalCount = 0,
-            candidates = listOf(file("ok1.pdf"), file("huge.pdf", 40L * 1024 * 1024), file("ok2.pdf")),
-        )
-        assertEquals(listOf(0, 2), plan.accepted)
-        assertEquals("文件超过 32 MB：huge.pdf", plan.error)
-    }
-
-    @Test
-    fun `图片与总附件同时超限时只报图片原因`() {
-        val plan = planAttachmentAdds(
-            existingImageCount = 4,
-            existingTotalCount = 5,
-            candidates = listOf(image("x.jpg")),
-        )
-        assertTrue(plan.accepted.isEmpty())
-        assertEquals("最多一次发送 4 张图片", plan.error)
+    fun `被拒项不增加计数：连续被拒后仍按原计数判定后续`() {
+        // 已有 3 件 3 图：[image(ok→4 图 4 件), image(拒 imageLimit), doc(ok→5 件)]
+        // 若被拒项误加计数，doc 会因 totalCount=5 被误拒 totalLimit。
+        val p = plan(3, 3, listOf(image("a.jpg"), image("b.jpg"), file("c.pdf")))
+        assertEquals(listOf(0, 2), p.accepted)
+        assertEquals(listOf(AttachmentReject(1, "attach.reject.imageLimit")), p.rejected)
+        assertEquals("attach.reject.imageLimit", p.error)
     }
 
     /* ---------- dual-client-align-r2 B-31：attachmentQuota（与 web 同名同参同键，夹具 attach-quota-*） ---------- */
@@ -128,19 +153,23 @@ class AttachmentLimitTest {
         assertNull(attachmentQuota(0, 0, false, 32L * 1024 * 1024))
     }
 
+    /* ---------- 渲染层本地化适配：attachmentReject(key, name) ---------- */
+
     @Test
-    fun `attachmentReject 与 attachmentQuota 同判据（单一来源）`() {
-        // 同一组输入：键非 null 时文案也非 null，键为 null 时文案也 null
-        val cases = listOf(
-            Triple(4, 4, true),
-            Triple(0, 5, false),
-            Triple(3, 4, true),
-            Triple(0, 0, false),
-        )
-        cases.forEach { (images, total, isImage) ->
-            val key = attachmentQuota(images, total, isImage, 1000)
-            val text = attachmentReject(images, total, isImage, 1000, "a.pdf")
-            assertEquals("images=$images total=$total isImage=$isImage", key == null, text == null)
-        }
+    fun `attachmentReject 把 key 翻成本地表（fileTooLarge 带 name 占位符）`() {
+        assertEquals(Strings.t("attach.reject.imageLimit"), attachmentReject("attach.reject.imageLimit"))
+        assertEquals(Strings.t("attach.reject.totalLimit"), attachmentReject("attach.reject.totalLimit"))
+        val tooLarge = attachmentReject("attach.reject.fileTooLarge", "big.pdf")
+        assertEquals(Strings.t("attach.reject.fileTooLarge", "name" to "big.pdf"), tooLarge)
+        assertTrue(tooLarge.contains("big.pdf"))
+    }
+
+    @Test
+    fun `坏样本 bad-attach-plan-localized-error：计划 error 必须是 key 不是本地化文案`() {
+        // 阴控：若 planAttachmentAdds 把文案塞回 error/键，则与冻结 key 不等必红
+        val p = plan(4, 4, listOf(image("x.jpg")))
+        assertEquals("attach.reject.imageLimit", p.error)
+        assertEquals(listOf(AttachmentReject(0, "attach.reject.imageLimit")), p.rejected)
+        assertTrue(p.error != Strings.t("attach.reject.imageLimit"))
     }
 }

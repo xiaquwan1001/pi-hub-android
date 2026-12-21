@@ -108,6 +108,22 @@ internal fun rewindConfirmPlan(
  */
 internal fun rewindCommandText(entryId: String): String = editRewindCommand(entryId)
 
+/**
+ * 聊天行「回到此处」可用的 entry id（纯函数，rewind-entry 入口统一走它）：
+ * 有非空 entryId 就用它（trim 后），空/空白/缺失 ⇒ null。
+ *
+ * - 思考块：所属 assistant message 的 entryId（assistant 行自带）；
+ * - 工具调用块：同样锚定所属 assistant message 的 entryId（`historyAssistantRows` 映射，toolCall 无独立 entry）；
+ * - 已进入对话的系统通知（`【pi:…】` 注入 user 行）：user 条目自身 entryId；
+ * - `custom_message` 条目不进聊天行（`/history` 不投影），只能从选择器入口进入，本函数不猜它的锚点。
+ *
+ * 返回 null 时调用方必须走 `rewind.confirmNoEntry` 诚实提示（旧会话缺 entryId / 流式中尚未落盘的 live 行），
+ * **不**编造 entry id。落点（before/at）由 pi 原生 `resolveTreeNavigationTarget` 在服务端 `/tree` 决定：
+ * user / 系统通知 / custom_message ⇒ `before`（leaf=parentId），assistant / 中断 / toolResult ⇒ `at`（leaf=entry）。
+ */
+internal fun rewindHereEntryId(entryId: String?): String? =
+    entryId?.trim()?.takeIf { it.isNotEmpty() }
+
 /** 「回退到任意点位」选择器状态（`UiState.rewindPicker`）：非 null = 弹层开着。 */
 data class RewindPickerState(
     val sessionId: String,

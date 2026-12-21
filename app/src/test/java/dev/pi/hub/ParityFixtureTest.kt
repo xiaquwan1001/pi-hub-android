@@ -466,7 +466,7 @@ class ParityFixtureTest {
         "format-context-window" -> formatContextWindow(input.long("n"))
         "generating-label" -> {
             val label = generatingLabel(GeneratingLabelInput(input.longOrNull("totalTokens")))
-            if (label.tokens != null) mapOf("key" to label.key, "tokens" to label.tokens) else mapOf("key" to label.key)
+            mapOf("key" to label.key)
         }
         "share-turn" -> {
             val item = input.obj("item")
@@ -555,6 +555,27 @@ class ParityFixtureTest {
                 "degraded" to plan.degraded,
                 "count" to plan.count,
                 "text" to plan.text,
+            )
+        }
+        // B-36：附件多选入列计划（共享夹具 `attach-plan.json`，同输入同 `{accepted,rejected,error}`）。
+        "attach-plan" -> {
+            val candidates = (input["candidates"] as? List<*> ?: emptyList<Any?>()).map { raw ->
+                val m = raw.asObj()
+                AttachmentCandidate(
+                    isImage = m.bool("isImage"),
+                    size = m.long("size"),
+                    name = m.str("name"),
+                )
+            }
+            val plan = planAttachmentAdds(
+                existingImageCount = input.int("existingImageCount"),
+                existingTotalCount = input.int("existingTotalCount"),
+                candidates = candidates,
+            )
+            mapOf(
+                "accepted" to plan.accepted,
+                "rejected" to plan.rejected.map { mapOf("index" to it.index, "key" to it.key) },
+                "error" to plan.error,
             )
         }
         else -> throw IllegalArgumentException("安卓无域 $domain 的对应纯函数")

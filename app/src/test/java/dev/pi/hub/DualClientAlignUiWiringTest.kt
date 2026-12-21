@@ -220,17 +220,21 @@ class DualClientAlignUiWiringTest {
         assertFalse("删掉 model 传参后谓词应失败", replyUsesTurnUsageLine(mutated))
     }
 
-    // ---------- B-25 生成中（A14 清零 + 新签名） ----------
+    // ---------- B-25 生成中（单一文案键；A14 清零 + 新签名） ----------
     private fun generatingLabelWired(ui: String): Boolean =
-        ui.contains("generatingLabel(GeneratingLabelInput(view.usage?.totalTokens))") &&
+        ui.contains("generatingLabel(GeneratingLabelInput())") &&
+            ui.contains("Strings.t(generating.key)") &&
+            !ui.contains("generating.tokens") &&
             !ui.contains("fun generatingLabel(")
 
     @Test
-    fun `B-25 生成中文案走 TurnActions 的 generatingLabel 且 Ui 无重复定义`() {
+    fun `B-25 生成中走单一 generatingLabel 且 Ui 不分支 tokens 无重复定义`() {
         val ui = mainSource("Ui.kt")
         assertTrue(generatingLabelWired(ui))
         val mutated = ui + "\ninternal fun generatingLabel(usageTotal: Long?): String = \"\"\n"
         assertFalse("Ui 重新定义 generatingLabel 后谓词应失败", generatingLabelWired(mutated))
+        val oldBranch = ui.replace("Strings.t(generating.key)", "if (generating.tokens != null) Strings.t(generating.key) else Strings.t(generating.key)")
+        assertFalse("Ui 恢复按 tokens 分支后谓词应失败", generatingLabelWired(oldBranch))
     }
 
     // ---------- B-27 消息长按菜单（含回滚项 + A14） ----------
