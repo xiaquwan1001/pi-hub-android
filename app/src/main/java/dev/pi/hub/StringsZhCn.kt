@@ -1157,6 +1157,8 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "drawer.groupEmpty" to "还没有分组，在下方新建一个",
     "drawer.groupNamePlaceholder" to "分组名称",
     "drawer.groupCreate" to "新建分组",
+    "drawer.groupLongPressMenu" to "分组「{name}」，长按可管理",
+    "drawer.groupRenameField" to "编辑分组名称：{name}",
     "ui.groupRenamePrompt" to "输入新的分组名称",
     "ui.groupDeleteConfirm" to "删除分组「{name}」？其工作区会回到未分组",
     "ui.groupMoved" to "已移动分组",

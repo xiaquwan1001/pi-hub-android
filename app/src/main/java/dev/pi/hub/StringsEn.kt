@@ -1157,6 +1157,8 @@ internal val EN: Map<String, String> = mapOf(
     "drawer.groupEmpty" to "No groups yet; create one below",
     "drawer.groupNamePlaceholder" to "Group name",
     "drawer.groupCreate" to "New group",
+    "drawer.groupLongPressMenu" to "Group \"{name}\"; long-press to manage",
+    "drawer.groupRenameField" to "Edit group name: {name}",
     "ui.groupRenamePrompt" to "Enter a new group name",
     "ui.groupDeleteConfirm" to "Delete group \"{name}\"? Its workspaces will become ungrouped",
     "ui.groupMoved" to "Moved to group",

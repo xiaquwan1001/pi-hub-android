@@ -261,6 +261,35 @@ internal fun resolveGroupTab(groups: List<WorkspaceGroupEntry>, tabId: String?):
     return if (base.any { it.id == tabId }) tabId!! else ALL_GROUP_TAB
 }
 
+/** 已有自定义组气泡的长按菜单动作 id（android-group-menu R2；顺序与 web 分组菜单同源）。 */
+const val GROUP_MENU_RENAME = "rename"
+const val GROUP_MENU_MOVE_UP = "move-up"
+const val GROUP_MENU_MOVE_DOWN = "move-down"
+const val GROUP_MENU_DELETE = "delete"
+
+/** 菜单项：[enabled] = false 时置灰且不响应（边界：首项禁用上移、末项禁用下移）。 */
+data class WorkspaceGroupMenuAction(val id: String, val enabled: Boolean)
+
+/**
+ * 已有分组气泡长按菜单项表（唯一有序动作表）：重命名 → 上移 → 下移 → 删除。
+ * 首项禁用上移、末项禁用下移；单组全禁用；越界索引也不放宽边界。
+ */
+internal fun workspaceGroupMenuActions(index: Int, total: Int): List<WorkspaceGroupMenuAction> {
+    val inRange = index >= 0 && index < total
+    return listOf(
+        WorkspaceGroupMenuAction(GROUP_MENU_RENAME, true),
+        WorkspaceGroupMenuAction(GROUP_MENU_MOVE_UP, inRange && index > 0),
+        WorkspaceGroupMenuAction(GROUP_MENU_MOVE_DOWN, inRange && index < total - 1),
+        WorkspaceGroupMenuAction(GROUP_MENU_DELETE, true),
+    )
+}
+
+/** 气泡内联重命名提交判据：trim 后空名 ⇒ null（不提交）；否则返回去空白后的新名。 */
+internal fun groupRenameSubmission(raw: String?): String? {
+    val clean = raw?.trim().orEmpty()
+    return clean.ifEmpty { null }
+}
+
 // ---------- 最小 JSON 扫描器（不引 Android JSON 桩：JVM 单测里其是桩） ----------
 
 private class MiniJson(private val s: String) {

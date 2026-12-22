@@ -46,12 +46,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Bolt
@@ -64,18 +65,12 @@ import androidx.compose.material.icons.outlined.CallSplit
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.CreateNewFolder
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DoneAll
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Memory
@@ -84,7 +79,6 @@ import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
-import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -108,11 +102,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
@@ -167,6 +159,11 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -180,10 +177,13 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -1090,11 +1090,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     var deleteTarget by remember { mutableStateOf<SessionItem?>(null) }
     // 工作区菜单「删除工作区」的二次确认目标（mobile-r14 #4）：删的是会话，不是磁盘目录。
     var workspaceDeleteTarget by remember { mutableStateOf<Workspace?>(null) }
-    // workspace-groups-r1（X19）：分组切换 tab（内存态，不持久化）+ 「移动到分组」弹层目标 + 管理弹层开关。
+    // workspace-groups-r1（X19）：分组切换 tab（内存态，不持久化）+ 「移动到分组」弹层目标 + 新建分组弹层开关。
     var activeGroupTab by rememberSaveable { mutableStateOf(ALL_GROUP_TAB) }
     var moveGroupTarget by remember { mutableStateOf<Workspace?>(null) }
-    var showGroupManage by remember { mutableStateOf(false) }
-    var groupManageCreateOnly by remember { mutableStateOf(false) }
+    var showGroupCreate by remember { mutableStateOf(false) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
     // 会话头部面包屑（PLAN r6-compat §3）：`祖先 › 父 › 当前`，最多 3 段，更早的祖先折叠成 `…`。
     // 当前会话行不在已载入列表里（刚建/刚 handoff 过来的那一瞬间）就不画。
@@ -1148,8 +1147,10 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     searchVisible = searchVisible,
                     activeGroupTab = activeGroupTab,
                     onSelectGroupTab = { activeGroupTab = it },
-                    onOpenGroupManage = { groupManageCreateOnly = false; showGroupManage = true },
-                    onCreateGroup = { groupManageCreateOnly = true; showGroupManage = true },
+                    onRenameGroup = { id, name -> vm.renameGroup(id, name) },
+                    onReorderGroup = { id, delta -> vm.reorderGroup(id, delta) },
+                    onDeleteGroup = { id -> vm.removeGroup(id) },
+                    onCreateGroup = { showGroupCreate = true },
                     onSearchChange = { searchQuery = it },
                     // B-18 / R-1：收起保词（不再清 searchQuery；清空只走清空键/输入置空）。
                     onToggleSearch = { searchVisible = !searchVisible },
@@ -1634,14 +1635,13 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
             onDismiss = { moveGroupTarget = null },
         )
     }
-    if (showGroupManage) {
+    if (showGroupCreate) {
         GroupManageDialog(
             st = st,
             vm = vm,
-            createOnly = groupManageCreateOnly,
             // N4（D-N4-1）：新建带目录后切到新组 tab，让用户立刻看到该组的工作区。
             onCreated = { activeGroupTab = it },
-            onDismiss = { showGroupManage = false; groupManageCreateOnly = false },
+            onDismiss = { showGroupCreate = false },
         )
     }
     if (showModelSheet) {
@@ -5517,7 +5517,9 @@ private fun DrawerContent(
     /** 工作区自定义分组当前 tab（workspace-groups-r1 X19，内存态）。 */
     activeGroupTab: String,
     onSelectGroupTab: (String) -> Unit,
-    onOpenGroupManage: () -> Unit,
+    onRenameGroup: (String, String) -> Unit,
+    onReorderGroup: (String, Int) -> Unit,
+    onDeleteGroup: (String) -> Unit,
     onCreateGroup: () -> Unit,
     onSearchChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
@@ -5860,7 +5862,9 @@ private fun DrawerContent(
                     st = st,
                     activeTab = activeGroupTab,
                     onSelect = onSelectGroupTab,
-                    onManage = onOpenGroupManage,
+                    onRenameGroup = onRenameGroup,
+                    onReorderGroup = onReorderGroup,
+                    onDeleteGroup = onDeleteGroup,
                     onCreate = onCreateGroup,
                 )
             }
@@ -6700,16 +6704,18 @@ private fun buildWorkspaceGroups(
 }
 
 /**
- * 工作区自定义分组切换条（workspace-groups-r1 / web-group-ux-r1）：
- * 全部 / 自定义组（按序）+ 末尾「新建分组」。未归属工作区只出现在「全部」，不显示「未分组」chip；
- * 再次点击当前已选中的自定义组 = 打开分组管理（改名/排序/删除）。
+ * 工作区自定义分组切换条（workspace-groups-r1 / web-group-ux-r1 / android-group-menu R2）：
+ * 全部 / 自定义组 + 「新建分组」；单击只选中，已有组气泡长按 ≥400ms 弹锚定菜单，重命名走原地内联编辑。
+@OptIn(ExperimentalFoundationApi::class)
  */
 @Composable
 private fun WorkspaceGroupTabsRow(
     st: UiState,
     activeTab: String,
     onSelect: (String) -> Unit,
-    onManage: () -> Unit,
+    onRenameGroup: (String, String) -> Unit,
+    onReorderGroup: (String, Int) -> Unit,
+    onDeleteGroup: (String) -> Unit,
     onCreate: () -> Unit,
 ) {
     val c = LocalPiColors.current
@@ -6722,6 +6728,10 @@ private fun WorkspaceGroupTabsRow(
     val tabs = remember(st.workspaceGroups, workspacePaths) { workspaceGroupTabs(st.workspaceGroups, workspacePaths) }
     val current = resolveGroupTab(st.workspaceGroups, activeTab)
     val activeHere = activeWorkspaceGroupTab(st.workspaceGroups, canonicalWorkspacePath(st.activeCwd, st.home))
+    var menuGroupId by remember { mutableStateOf<String?>(null) }
+    var menuAnchor by remember { mutableStateOf(IntOffset.Zero) }
+    var editingId by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val pillShape = RoundedCornerShape(999.dp)
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
@@ -6729,29 +6739,65 @@ private fun WorkspaceGroupTabsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tabs.forEach { id ->
-            val label = if (id == ALL_GROUP_TAB) t("drawer.groupAll")
-                else st.workspaceGroups.firstOrNull { it.id == id }?.name ?: id
+            val group = st.workspaceGroups.firstOrNull { it.id == id }
+            val label = if (id == ALL_GROUP_TAB) t("drawer.groupAll") else group?.name ?: id
             val selected = id == current
-            Row(
-                Modifier
-                    .heightIn(min = 40.dp)
-                    .clip(pillShape)
-                    .border(1.dp, if (selected) c.primary else c.outline, pillShape)
-                    .clickable {
-                        if (id != ALL_GROUP_TAB && id == current) onManage() else onSelect(id)
+            val ariaLabel = if (id == ALL_GROUP_TAB) label else t("drawer.groupLongPressMenu", "name" to label)
+            val press = remember(id) { PressPointTracker() }
+            if (id != ALL_GROUP_TAB && id == editingId && group != null) {
+                Row(
+                    Modifier
+                        .heightIn(min = 40.dp)
+                        .clip(pillShape)
+                        .border(1.dp, c.primary, pillShape)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WorkspaceGroupInlineRenameField(
+                        initial = group.name,
+                        onSubmit = { name ->
+                            val submitted = groupRenameSubmission(name)
+                            if (submitted != null) onRenameGroup(id, submitted)
+                            editingId = null
+                        },
+                        onCancel = { editingId = null },
+                    )
+                }
+            } else {
+                Row(
+                    Modifier
+                        .heightIn(min = 40.dp)
+                        .clip(pillShape)
+                        .border(1.dp, if (selected) c.primary else c.outline, pillShape)
+                        .then(
+                            if (id == ALL_GROUP_TAB) {
+                                Modifier.clickable { onSelect(id) }
+                            } else {
+                                Modifier.trackPressPoint(press).combinedClickable(
+                                    onClick = { onSelect(id) },
+                                    onLongClick = {
+                                        if (rowMenuTrigger(android.os.SystemClock.uptimeMillis() - press.downAt)) {
+                                            menuGroupId = id
+                                            menuAnchor = press.lastPress
+                                        }
+                                    },
+                                )
+                            }
+                        )
+                        .semantics { contentDescription = ariaLabel }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        label,
+                        fontSize = 12.sp,
+                        color = if (selected) c.primary else c.secondary,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                    if (id != ALL_GROUP_TAB && id == activeHere) {
+                        Spacer(Modifier.width(4.dp))
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(c.primary))
                     }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    label,
-                    fontSize = 12.sp,
-                    color = if (selected) c.primary else c.secondary,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                )
-                if (id != ALL_GROUP_TAB && id == activeHere) {
-                    Spacer(Modifier.width(4.dp))
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(c.primary))
                 }
             }
         }
@@ -6765,6 +6811,43 @@ private fun WorkspaceGroupTabsRow(
         ) {
             Text(t("drawer.groupCreate"), fontSize = 12.sp, color = c.secondary)
         }
+    val menuGroup = menuGroupId?.let { id -> st.workspaceGroups.firstOrNull { it.id == id } }
+    if (menuGroup != null) {
+        val index = st.workspaceGroups.indexOf(menuGroup)
+        ActionSheet(
+            anchor = menuAnchor,
+            title = menuGroup.name,
+            subtitle = null,
+            actions = workspaceGroupMenuActions(index, st.workspaceGroups.size).mapNotNull { action ->
+                when (action.id) {
+                    GROUP_MENU_RENAME -> SheetAction(t("drawer.groupRename")) { editingId = menuGroup.id }
+                    GROUP_MENU_MOVE_UP -> SheetAction(t("drawer.groupMoveUp"), enabled = action.enabled) { onReorderGroup(menuGroup.id, -1) }
+                    GROUP_MENU_MOVE_DOWN -> SheetAction(t("drawer.groupMoveDown"), enabled = action.enabled) { onReorderGroup(menuGroup.id, 1) }
+                    GROUP_MENU_DELETE -> SheetAction(t("drawer.groupDelete")) { pendingDeleteId = menuGroup.id }
+                    else -> null
+                }
+            },
+            onDismiss = { menuGroupId = null },
+        )
+    }
+    pendingDeleteId?.let { id ->
+        val group = st.workspaceGroups.firstOrNull { it.id == id }
+        if (group != null) {
+            AlertDialog(
+                onDismissRequest = { pendingDeleteId = null },
+                title = { Text(t("drawer.groupDelete")) },
+                text = { Text(t("ui.groupDeleteConfirm", "name" to group.name)) },
+                confirmButton = {
+                    TextButton(onClick = { onDeleteGroup(group.id); pendingDeleteId = null }) {
+                        Text(t("common.delete"), color = c.danger)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteId = null }) { Text(t("common.cancel")) }
+                },
+            )
+        }
+    }
     }
 }
 
@@ -6817,126 +6900,55 @@ private fun MoveGroupDialog(
 }
 
 /**
- * 分组弹层（workspace-groups-r1 G6/G7 / web-group-ux-r1）：
- * `createOnly = true` = 顶栏「新建分组」入口，只显示新建表单，建完自动关层；
- * 默认 = 完整管理（改名/上移下移/删除二次确认/新建）。
+ * 新建分组弹层（workspace-groups-r1 G6 / web-group-ux-r1 / android-group-menu R2）：
+ * 只保留新建表单（名称 + 多选目录 + 确认/关闭），建完自动关层；已有分组的重命名/上移/下移/删除
+ * 全部移到分组气泡长按锚定菜单（见 [WorkspaceGroupTabsRow]），此处不再有管理列表。
  */
 @Composable
 private fun GroupManageDialog(
     st: UiState,
     vm: AppViewModel,
-    createOnly: Boolean = false,
     onCreated: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    var editingId by remember { mutableStateOf<String?>(null) }
-    var editingName by remember { mutableStateOf("") }
-    var pendingDelete by remember { mutableStateOf<WorkspaceGroupEntry?>(null) }
     var newName by remember { mutableStateOf("") }
-    // N4（X49）：createOnly 新建表单里多选目录的已选表（切换浏览目录不丢已选，保选择顺序）。
+    // N4（X49）：新建表单里多选目录的已选表（切换浏览目录不丢已选，保选择顺序）。
     var pickedDirs by remember { mutableStateOf<List<String>>(emptyList()) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (createOnly) t("drawer.groupCreate") else t("drawer.groupManage")) },
+        title = { Text(t("drawer.groupCreate")) },
         text = {
-            ScrollableDialogBody(
-                maxHeight = if (createOnly) 460.dp else 360.dp,
-                spacing = 6.dp,
-            ) {
-                if (!createOnly && st.workspaceGroups.isEmpty()) {
-                    Text(t("drawer.groupEmpty"), fontSize = 12.sp, color = c.secondary)
-                }
-                if (!createOnly) st.workspaceGroups.forEachIndexed { index, group ->
-                    if (editingId == group.id) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = editingName,
-                                onValueChange = { editingName = it },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 13.sp),
-                            )
-                            TextButton(onClick = { vm.renameGroup(group.id, editingName); editingId = null }) {
-                                Text(t("common.save"), color = c.primary)
-                            }
-                            TextButton(onClick = { editingId = null }) {
-                                Text(t("common.cancel"), color = c.secondary)
-                            }
-                        }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                group.name,
-                                modifier = Modifier.weight(1f),
-                                fontSize = 13.sp,
-                                color = c.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            TextButton(onClick = { editingId = group.id; editingName = group.name }) {
-                                Text(t("drawer.groupRename"), color = c.primary, fontSize = 12.sp)
-                            }
-                            TextButton(onClick = { vm.reorderGroup(group.id, -1) }, enabled = index > 0) {
-                                Text(t("drawer.groupMoveUp"), color = c.secondary, fontSize = 12.sp)
-                            }
-                            TextButton(onClick = { vm.reorderGroup(group.id, 1) }, enabled = index < st.workspaceGroups.lastIndex) {
-                                Text(t("drawer.groupMoveDown"), color = c.secondary, fontSize = 12.sp)
-                            }
-                            TextButton(onClick = { pendingDelete = group }) {
-                                Text(t("drawer.groupDelete"), color = c.danger, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-                if (createOnly) {
-                    // N4（user-todo-20261220-r2 X49）：新建分组 = 名称 + 多选目录（直接登记为分组工作区）。
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text(t("drawer.groupNamePlaceholder"), fontSize = 12.sp, color = c.secondary) },
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 13.sp),
-                    )
-                    GroupDirPickerSection(
-                        st = st,
-                        vm = vm,
-                        selected = pickedDirs,
-                        onSelectedChange = { pickedDirs = it },
-                        error = st.error,
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(
-                            onClick = {
-                                vm.newWorkspaceGroupWithPaths(newName, pickedDirs) { id ->
-                                    newName = ""
-                                    pickedDirs = emptyList()
-                                    onCreated(id)
-                                    if (createOnly) onDismiss()
-                                }
-                            },
-                            enabled = newName.isNotBlank(),
-                            modifier = Modifier.heightIn(min = 40.dp),
-                        ) { Text(t("drawer.groupPickConfirm", "n" to pickedDirs.size), color = c.primary, fontSize = 13.sp) }
-                    }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = newName,
-                            onValueChange = { newName = it },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            placeholder = { Text(t("drawer.groupNamePlaceholder"), fontSize = 12.sp, color = c.secondary) },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 13.sp),
-                        )
-                        TextButton(onClick = {
-                            if (newName.isNotBlank()) {
-                                vm.newWorkspaceGroup(newName)
+            ScrollableDialogBody(maxHeight = 460.dp, spacing = 6.dp) {
+                // N4（user-todo-20261220-r2 X49）：新建分组 = 名称 + 多选目录（直接登记为分组工作区）。
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(t("drawer.groupNamePlaceholder"), fontSize = 12.sp, color = c.secondary) },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 13.sp),
+                )
+                GroupDirPickerSection(
+                    st = st,
+                    vm = vm,
+                    selected = pickedDirs,
+                    onSelectedChange = { pickedDirs = it },
+                    error = st.error,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(
+                        onClick = {
+                            vm.newWorkspaceGroupWithPaths(newName, pickedDirs) { id ->
+                                pickedDirs = emptyList()
+                                onCreated(id)
+                                onDismiss()
                                 newName = ""
                             }
-                        }) { Text(t("drawer.groupCreate"), color = c.primary, fontSize = 12.sp) }
-                    }
+                        },
+                        enabled = newName.isNotBlank(),
+                        modifier = Modifier.heightIn(min = 40.dp),
+                    ) { Text(t("drawer.groupPickConfirm", "n" to pickedDirs.size), color = c.primary, fontSize = 13.sp) }
                 }
             }
         },
@@ -6944,21 +6956,6 @@ private fun GroupManageDialog(
             TextButton(onClick = onDismiss) { Text(t("common.close"), color = c.primary) }
         },
     )
-    pendingDelete?.let { group ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(t("drawer.groupDelete")) },
-            text = { Text(t("ui.groupDeleteConfirm", "name" to group.name)) },
-            confirmButton = {
-                TextButton(onClick = { vm.removeGroup(group.id); pendingDelete = null }) {
-                    Text(t("common.delete"), color = c.danger)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text(t("common.cancel")) }
-            },
-        )
-    }
 }
 
 /**
@@ -8570,4 +8567,58 @@ private fun sessionContentActions(vm: AppViewModel, id: String): List<SheetActio
         "usage" to SheetAction(label = t("usage.title")) { vm.showUsage() },
     )
     return ids.mapNotNull { actionId -> all.firstOrNull { it.first == actionId }?.second }
+
+/**
+ * android-group-menu R2：已有分组气泡的就地重命名输入框（紧贴气泡内，不弹中心对话帧）。
+ * 进编辑态自动 focus 并全选；Enter/IME Done 提交（空名在调用方不提交）；Esc / 返回键取消还原。
+ */
+@Composable
+private fun WorkspaceGroupInlineRenameField(
+    initial: String,
+    onSubmit: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val renameAria = t("drawer.groupRenameField", "name" to initial)
+    var value by remember(initial) {
+        mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length)))
+    }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    BasicTextField(
+        value = value,
+        onValueChange = { value = it },
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 12.sp),
+        cursorBrush = SolidColor(c.primary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            keyboard?.hide()
+            onSubmit(value.text)
+        }),
+        modifier = Modifier
+            .widthIn(min = 72.dp, max = 150.dp)
+            .focusRequester(focus)
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown) {
+                    when (event.key) {
+                        Key.Escape -> {
+                            keyboard?.hide()
+                            onCancel()
+                            true
+                        }
+                        Key.Enter -> {
+                            keyboard?.hide()
+                            onSubmit(value.text)
+                            true
+                        }
+                        else -> false
+                    }
+                } else false
+            }
+            .semantics { contentDescription = renameAria },
+    )
+    BackHandler { keyboard?.hide(); onCancel() }
+}
 }

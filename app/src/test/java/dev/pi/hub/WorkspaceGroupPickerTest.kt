@@ -163,7 +163,11 @@ class WorkspaceGroupPickerTest {
         return dialog.contains("GroupDirPickerSection(") &&
             dialog.contains("newWorkspaceGroupWithPaths(newName, pickedDirs)") &&
             dialog.contains("var pickedDirs by remember") &&
-            dialog.contains("if (createOnly) onDismiss()") &&
+            dialog.contains("onDismiss()") &&
+            !dialog.contains("createOnly") &&
+            !dialog.contains("renameGroup(") &&
+            !dialog.contains("reorderGroup(") &&
+            !dialog.contains("removeGroup(") &&
             ui.contains("onCreated = { activeGroupTab = it }") &&
             picker.contains("pickerSubdirs(") &&
             picker.contains("togglePickedDir(") &&
@@ -191,6 +195,14 @@ class WorkspaceGroupPickerTest {
         // 阴控 h) 新建后不切新组 tab ⇒ 红
         val noSwitchTab = ui.replace("onCreated = { activeGroupTab = it },", "")
         assertFalse(uiWiresMultiPicker(noSwitchTab))
+        // 阴控 i) 新建弹层又塞回已有组管理列表 ⇒ 红
+        val withManageList = ui.replace(
+            "vm.newWorkspaceGroupWithPaths(newName, pickedDirs) { id ->",
+            "vm.renameGroup(id, newName)\n                            vm.newWorkspaceGroupWithPaths(newName, pickedDirs) { id ->",
+        )
+        assertFalse(uiWiresMultiPicker(withManageList))
+        // 阴控 j) 新建成功后不关层 ⇒ 红
+        assertFalse(uiWiresMultiPicker(ui.replace("onDismiss()\n                            }", "}")))
     }
 
     @Test
