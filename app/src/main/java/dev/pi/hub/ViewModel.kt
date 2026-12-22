@@ -4280,7 +4280,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         olderKeyFloor = OLDER_KEY_BASE
         _state.update {
             it.copy(
-                currentId = null, currentTitle = "", messages = emptyList(),
+                currentId = null, currentTitle = if (cwd.isNotBlank()) workspaceName(cwd) else "", messages = emptyList(),
                 peekNote = "",
                 // 队列属于上一个会话（queue-reorder-r1）：回新会话窗口清空并作废挂起的改序回调。
                 queueSteering = emptyList(),
