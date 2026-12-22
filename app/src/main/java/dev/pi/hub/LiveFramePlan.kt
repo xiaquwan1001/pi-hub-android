@@ -53,6 +53,10 @@ internal data class LiveFrame(
     val model: String? = null,
     val provider: String? = null,
     val durationMs: Long? = null,
+    /** `assistant_message.stopReason`（R5）：收尾状态；null = 旧服务端/未知。 */
+    val stopReason: String? = null,
+    /** `assistant_message.errorMessage`（R5 additive）：上游错误原文；null = 无/旧服务端。 */
+    val errorMessage: String? = null,
     val streaming: Boolean = true,
 )
 
@@ -157,6 +161,8 @@ internal fun planLiveFrame(
                     model = f.model ?: old.model,
                     provider = f.provider ?: old.provider,
                     durationMs = f.durationMs ?: old.durationMs,
+                    stopReason = f.stopReason ?: old.stopReason,
+                    errorMessage = f.errorMessage ?: old.errorMessage,
                     // 旧条目缺身份时由这一帧补上：下一帧同身份就能直接命中
                     turnIndex = old.turnIndex ?: f.turnIndex,
                     messageIndex = old.messageIndex ?: f.messageIndex,
@@ -165,7 +171,9 @@ internal fun planLiveFrame(
                 return if (updated == old) LivePlan(messages, LiveOutcome.Unchanged, old.key)
                 else LivePlan(replacedAt(base, idx, updated), LiveOutcome.Updated, updated.key)
             }
-            if (f.text.isBlank() && f.thinking.isBlank()) return LivePlan(messages, LiveOutcome.Unchanged, null)
+            // R5：空正文的终态事件（error/aborted/length）也要新建行，不能静默丢弃（否则整条错误消失）。
+            val terminal = isTerminationStop(f.stopReason) || !f.errorMessage.isNullOrBlank()
+            if (f.text.isBlank() && f.thinking.isBlank() && !terminal) return LivePlan(messages, LiveOutcome.Unchanged, null)
             val created = ChatMessage(
                 key = nextKey(),
                 role = "assistant",
@@ -178,6 +186,8 @@ internal fun planLiveFrame(
                 model = f.model,
                 provider = f.provider,
                 durationMs = f.durationMs,
+                stopReason = f.stopReason,
+                errorMessage = f.errorMessage,
                 streaming = f.streaming,
             )
             return LivePlan(base + created, LiveOutcome.Added, created.key)

@@ -71,19 +71,29 @@ class EditResendPlanTest {
     }
 
     @Test
-    fun `生成中一律禁用（即使有 entryId）`() {
+    fun `流式中带 entryId 走 abort 后继续（D1，不再死拒）`() {
         val plan = editResendPlan("user", "e-1", streaming = true, rewound = false)
-        assertEquals(EditResendMode.DISABLED, plan.mode)
-        assertFalse(plan.needRewind)
-        assertEquals(EDIT_RESEND_STREAMING_HINT, plan.hint)
+        assertEquals(EditResendMode.REWIND, plan.mode)
+        assertTrue(plan.needRewind)
+        assertTrue("D1：流式中应标 abortFirst（先 abort 等 settled 再 /tree）", plan.abortFirst)
+        assertNull(plan.hint)
+        // 已经回滚过（needRewind=false）就不再 abort 重来
+        assertFalse(editResendPlan("user", "e-1", streaming = true, rewound = true).abortFirst)
     }
 
     @Test
-    fun `生成中优先于无 entryId 判定（先提示「生成中」）`() {
-        assertEquals(
-            EditResendMode.DISABLED,
-            editResendPlan("user", null, streaming = true, rewound = false).mode,
-        )
+    fun `流式中无 entryId 仍归不可编辑（先判锚点，不假入口）`() {
+        val plan = editResendPlan("user", null, streaming = true, rewound = false)
+        assertEquals(EditResendMode.NOT_SUPPORTED, plan.mode)
+        assertFalse(plan.abortFirst)
+        assertEquals(EDIT_RESEND_NO_ENTRY_HINT, plan.hint)
+    }
+
+    @Test
+    fun `非流式且已带 entryId 无需 abort 也不刷新即可开始编辑`() {
+        val plan = editResendPlan("user", "e-1", streaming = false, rewound = false)
+        assertEquals(EditResendMode.REWIND, plan.mode)
+        assertFalse(plan.abortFirst)
     }
 
     @Test

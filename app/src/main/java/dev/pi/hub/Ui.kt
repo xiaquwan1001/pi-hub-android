@@ -1062,7 +1062,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     // r10 F7：输入草稿按会话隔离（会话 id / 新会话窗口按工作区）。内存权威在 ViewModel，
     // 这里只是当前键的编辑副本；rememberSaveable 让旋转/切后台不丢正在打的那段。
     val drafts by vm.drafts.collectAsStateWithLifecycle()
-    val draftKey = draftKeyOf(st.currentId, st.activeCwd, st.cwd)
+    // R6 D6：草稿键带激活主机维度（`s@<hostId>:<id>` / `n@<hostId>:<dir>`）—— 两台主机同路径/同名 id 不串。
+    val draftKey = draftKeyOf(st.activeHostId, st.currentId, st.activeCwd, st.cwd)
     var input by rememberSaveable(draftKey) { mutableStateOf(drafts[draftKey].orEmpty()) }
     // 切会话：把该会话暂存的草稿读进来（没有就空）——这就是「各自独立的缓存副本」。
     LaunchedEffect(draftKey) { input = vm.draftOf(draftKey) }
@@ -3276,6 +3277,7 @@ private fun MessageItem(
             val maxWidth = (LocalConfiguration.current.screenWidthDp * 0.8f).dp
             var menuOpen by remember(msg.key) { mutableStateOf(false) }
             var selectOpen by remember(msg.key) { mutableStateOf(false) }
+            var shareCardText by remember(msg.key) { mutableStateOf<String?>(null) }
             val press = remember(msg.key) { PressPointTracker() }
             val images = msg.attachments.filter { it.isImage }
             val docs = msg.attachments.filterNot { it.isImage }
@@ -3300,11 +3302,14 @@ private fun MessageItem(
                             .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(18.dp)) else Modifier)
                             // 长按 400ms（平台默认，与参考 App 一致）开锚定触点的上下文菜单（A1-a）；
                             // r11 E1：单击 = 折叠/展开这条自己发的内容（轮次多选时 onToggleCollapse 为 null，
-                            // 单击回到「什么都不做」，不抢多选手势）。
-                            .trackPressPoint(press)
-                            .combinedClickable(
-                                onClick = { onToggleCollapse?.invoke() },
-                                onLongClick = { menuOpen = true },
+                            // 单击回到「什么都不做」，不抢多选手势）。内联选择态（B-37）禁用长按菜单，
+                            // 让 SelectionContainer 接管长按/拖动选区。
+                            .then(
+                                if (selectOpen) Modifier
+                                else Modifier.trackPressPoint(press).combinedClickable(
+                                    onClick = { onToggleCollapse?.invoke() },
+                                    onLongClick = { menuOpen = true },
+                                )
                             ),
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -3317,17 +3322,37 @@ private fun MessageItem(
                                 }
                                 if (msg.text.isNotBlank()) Spacer(Modifier.height(8.dp))
                             }
+                            if (selectOpen) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        t("message.selectText.hint"),
+                                        fontSize = 11.sp,
+                                        color = c.secondary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = { selectOpen = false }) {
+                                        Text(t("common.close"), fontSize = 12.sp)
+                                    }
+                                }
+                            }
                             Row(verticalAlignment = Alignment.Top) {
                                 if (msg.text.isNotBlank()) {
-                                    Text(
-                                        msg.text,
-                                        fontSize = 16.sp,
-                                        lineHeight = 25.sp,
-                                        color = c.userText,
-                                        maxLines = if (collapsed) 1 else Int.MAX_VALUE,
-                                        overflow = if (collapsed) TextOverflow.Ellipsis else TextOverflow.Clip,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
+                                    val userTextContent: @Composable () -> Unit = {
+                                        Text(
+                                            msg.text,
+                                            fontSize = 16.sp,
+                                            lineHeight = 25.sp,
+                                            color = c.userText,
+                                            maxLines = if (collapsed && !selectOpen) 1 else Int.MAX_VALUE,
+                                            overflow = if (collapsed && !selectOpen) TextOverflow.Ellipsis else TextOverflow.Clip,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                    }
+                                    if (selectOpen) {
+                                        InlineSelectableText(onShare = { shareCardText = it }, content = userTextContent)
+                                    } else {
+                                        userTextContent()
+                                    }
                                 }
                                 // 折叠态行尾的「…」标记：告诉你这气泡是被自己收起的，再点就展开。
                                 if (collapsed) {
@@ -3367,7 +3392,8 @@ private fun MessageItem(
                                     hasUsage = false,
                                     canFork = canFork,
                                     canShare = onShareTurn != null,
-                                    // 只有 user 且有 entryId 才给「编辑并发送」；生成中点了只给提示（见 startEditMessage）
+                                    // 只有 user 且有 entryId 才给「编辑并发送」（R9：entryId 一到就可编辑/回退）；
+                                    // 流式中按 D1 不再死拒：startEditMessage 先 abort 等 settled 再开编辑器
                                     canEditResend = msg.entryId != null,
                                     canSelectTurn = onSelectTurn != null,
                                 ),
@@ -3385,8 +3411,8 @@ private fun MessageItem(
                             onDismiss = { menuOpen = false },
                         )
                     }
-                    if (selectOpen) {
-                        SelectableTextDialog(text = msg.text, onDismiss = { selectOpen = false })
+                    shareCardText?.let { text ->
+                        ShareCardDialog(text = text, onDismiss = { shareCardText = null })
                     }
                 }
             }
@@ -3395,6 +3421,7 @@ private fun MessageItem(
         "assistant" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             var menuOpen by remember(msg.key) { mutableStateOf(false) }
             var selectOpen by remember(msg.key) { mutableStateOf(false) }
+            var shareCardText by remember(msg.key) { mutableStateOf<String?>(null) }
             val press = remember(msg.key) { PressPointTracker() }
             // mobile-r12 F5（主选）：思考画在「过程」组里（`buildDisplayItems` 把带思考的 assistant 折进组），
             // 组外不再出现第二个折叠头 —— 这里只渲染正文。
@@ -3404,9 +3431,11 @@ private fun MessageItem(
                         Modifier
                             .fillMaxWidth()
                             .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(12.dp)) else Modifier)
-                            // 同用户气泡：单击无动作，长按出锚定触点的上下文菜单（A1-a）。
-                            .trackPressPoint(press)
-                            .combinedClickable(onClick = {}, onLongClick = { menuOpen = true })
+                            // 同用户气泡：单击无动作，长按出锚定触点的上下文菜单（A1-a）；内联选择态禁用长按菜单。
+                            .then(
+                                if (selectOpen) Modifier
+                                else Modifier.trackPressPoint(press).combinedClickable(onClick = {}, onLongClick = { menuOpen = true })
+                            )
                             .padding(if (selected) 10.dp else 0.dp)
                     ) {
                         if (selected) {
@@ -3419,14 +3448,34 @@ private fun MessageItem(
                                 )
                             }
                         }
+                        if (selectOpen) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    t("message.selectText.hint"),
+                                    fontSize = 11.sp,
+                                    color = c.secondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { selectOpen = false }) {
+                                    Text(t("common.close"), fontSize = 12.sp)
+                                }
+                            }
+                        }
                         if (view.text.isNotBlank()) {
-                            MarkdownText(
-                                text = view.text,
-                                linkColor = c.primary,
-                                codeBg = c.codeBg,
-                                color = c.onBackground,
-                                streaming = view.streaming,
-                            )
+                            val mdContent: @Composable () -> Unit = {
+                                MarkdownText(
+                                    text = view.text,
+                                    linkColor = c.primary,
+                                    codeBg = c.codeBg,
+                                    color = c.onBackground,
+                                    streaming = view.streaming,
+                                )
+                            }
+                            if (selectOpen) {
+                                InlineSelectableText(onShare = { shareCardText = it }, content = mdContent)
+                            } else {
+                                mdContent()
+                            }
                         } else if (view.streaming) {
                             TypingDots()
                         }
@@ -3470,10 +3519,20 @@ private fun MessageItem(
                             onDismiss = { menuOpen = false },
                         )
                     }
-                    if (selectOpen) {
-                        SelectableTextDialog(text = msg.text, onDismiss = { selectOpen = false })
+                    shareCardText?.let { text ->
+                        ShareCardDialog(text = text, onDismiss = { shareCardText = null })
                     }
                 }
+            }
+            // R5：意外终止/错误收尾条（在正文条件外；空正文的 error/aborted 也显示；纯文本，不渲染 HTML）。
+            val termNotice = terminationNoticeText(view)
+            if (termNotice != null) {
+                Text(
+                    termNotice,
+                    fontSize = 12.sp,
+                    color = if (terminationNoticeIsError(view)) c.danger else c.secondary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             // B-25：生成中只显示一个统一状态（ui.generating），不再按是否收到首个输出 / token 数分支。
             if (view.streaming) {

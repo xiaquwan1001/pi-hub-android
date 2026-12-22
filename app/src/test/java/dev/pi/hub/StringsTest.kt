@@ -315,4 +315,29 @@ class StringsTest {
         assertEquals("settings.hostDetail.notAKey", Strings.t("settings.hostDetail.notAKey"))
         assertTrue(Strings.missing.contains("settings.hostDetail.notAKey"))
     }
+
+    /** R5：消息终止/错误条文案两表齐全、占位符可替换、原文保留不截断。 */
+    @Test
+    fun `R5 终止条文案两表齐全且原文逐字保留`() {
+        val keys = listOf(
+            "ui.terminationAborted",
+            "ui.terminationAbortedNoMessage",
+            "ui.terminationError",
+            "ui.terminationErrorNoMessage",
+            "ui.terminationLength",
+            "ui.terminationLengthDetail",
+        )
+        for (k in keys) {
+            assertTrue("zh 缺键: $k", ZH_CN.containsKey(k))
+            assertTrue("en 缺键: $k", EN.containsKey(k))
+        }
+        val detail = "401 Unauthorized: invalid api key"
+        assertEquals("意外中断：$detail", Strings.t("ui.terminationError", "message" to detail))
+        assertEquals("已中止：Operation aborted", Strings.t("ui.terminationAborted", "message" to "Operation aborted"))
+        Strings.setLocale(LOCALE_MODE_EN)
+        assertEquals("Interrupted: $detail", Strings.t("ui.terminationError", "message" to detail))
+        assertEquals("Aborted: Operation aborted", Strings.t("ui.terminationAborted", "message" to "Operation aborted"))
+        Strings.setLocale(LOCALE_MODE_ZH_CN)
+        assertTrue("终止文案不该写死 pi 的 bash 文案 command aborted", !Strings.t("ui.terminationAbortedNoMessage").contains("command aborted"))
+    }
 }

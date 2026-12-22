@@ -186,11 +186,18 @@ private fun decodeImageBytes(bytes: ByteArray, maxPx: Int): Bitmap? = runCatchin
     }
 }.getOrNull()
 
+/** hub 图片缓存根目录名（`cacheDir/hub-images`）：旧扁平层清的就是这一层里的直接子文件。 */
+internal const val HUB_IMAGES_DIR = "hub-images"
+
 /**
  * hub-only 图片字节缓存（attachment-cross-client-visibility-r1）：
  * `isImage && uri == null && hubPath != null` 时用当前激活主机的 Bearer token 下载 `GET /v1/files?path=`，
- * 磁盘 cacheDir/hub-images + 内存 LRU（按路径与解码上限）；403/404/超时/解不出返 null，
+ * 磁盘 `cacheDir/hub-images/<cacheHostDirName(hostId)>` + 内存 LRU；403/404/超时/解不出返 null，
  * 调用方退回占位/「图片已失效」文案，不崩也不阻塞主线程。
+ *
+ * **按主机分目录 + 内存键带 hostId**（user-todo-20261222 R6 D7）：`hubPath` 只有主机内含义，两台主机
+ * 同路径的图原来是同一个缓存文件/同一个内存键 —— A 的图片字节会直接给 B 用。旧的扁平层
+ * `hub-images/<hash>` 不带主机维度 ⇒ 首次用到就整层清掉（缓存可再生，不迁移）。
  */
 private object HubImageStore {
     private const val MAX_BYTES = 32L * 1024 * 1024
@@ -198,16 +205,24 @@ private object HubImageStore {
     private val mem = object : LinkedHashMap<String, Bitmap>(MEM_CACHE_MAX, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > MEM_CACHE_MAX
     }
+    /** 旧的扁平缓存只清一次/进程（D7）。 */
+    private var legacyFlatCleaned = false
 
-    private fun cacheName(hubPath: String): String = runCatching {
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(hubPath.toByteArray(Charsets.UTF_8))
-        digest.joinToString("") { "%02x".format(it) }.take(32)
-    }.getOrElse { Integer.toHexString(hubPath.hashCode()) }
+    /** 当前激活主机的 scope id（空串 = 无主机 ⇒ `_no-host` 子目录，与缓存目录同一口径）。 */
+    private fun hostScopeId(context: Context): String = Prefs(context).activeHostScopeId()
 
     private fun bytesOf(context: Context, hubPath: String): ByteArray? {
         val app = context.applicationContext ?: context
-        val dir = File(app.cacheDir, "hub-images")
-        val file = File(dir, cacheName(hubPath))
+        val root = File(app.cacheDir, HUB_IMAGES_DIR)
+        val hostId = hostScopeId(app)
+        val dir = File(root, hubImageDirName(hostId))
+        synchronized(mem) {
+            if (!legacyFlatCleaned) {
+                legacyFlatCleaned = true
+                runCatching { root.listFiles()?.filter { it.isFile }?.forEach { it.delete() } }
+            }
+        }
+        val file = File(dir, hubImageCacheName(hubPath))
         runCatching { if (file.isFile && file.length() > 0L) return file.readBytes() }
         return runCatching {
             val cfg = Prefs(app).config()
@@ -225,7 +240,8 @@ private object HubImageStore {
     }
 
     suspend fun load(context: Context, hubPath: String, maxPx: Int): Bitmap? = withContext(Dispatchers.IO) {
-        val key = "$hubPath#$maxPx"
+        val app = context.applicationContext ?: context
+        val key = hubImageMemKey(hostScopeId(app), hubPath, maxPx)
         synchronized(mem) { mem[key] }?.let { return@withContext it }
         val bytes = bytesOf(context, hubPath) ?: return@withContext null
         val bmp = decodeImageBytes(bytes, maxPx) ?: return@withContext null
@@ -233,6 +249,22 @@ private object HubImageStore {
         bmp
     }
 }
+
+/* ---------- hub 图片缓存的键（R6 D7：按主机分目录 + 内存键带 hostId；纯函数，单测 HostImageCacheTest） ---------- */
+
+/** hub 图片的主机子目录名：与 `history-cache` 同一拼法（[cacheHostDirName]，单层、无穿越）。 */
+internal fun hubImageDirName(hostId: String): String = cacheHostDirName(hostId)
+
+/** hub 图片的磁盘文件名：hubPath 的 SHA-256 前 32 位（坏输入退回 hashCode 的十六进制）。 */
+internal fun hubImageCacheName(hubPath: String): String = runCatching {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    digest.update(hubPath.toByteArray(Charsets.UTF_8))
+    digest.digest().joinToString("") { "%02x".format(it) }.take(32)
+}.getOrElse { Integer.toHexString(hubPath.hashCode()) }
+
+/** hub 图片内存 LRU 的键：主机子目录名 + hubPath + 解码上限（两台主机同 hubPath 不共用一张位图）。 */
+internal fun hubImageMemKey(hostId: String, hubPath: String, maxPx: Int): String =
+    "${hubImageDirName(hostId)}#$hubPath#$maxPx"
 
 /* ---------------- 用户气泡里的已发附件（mobile-r13 #3） ---------------- */
 

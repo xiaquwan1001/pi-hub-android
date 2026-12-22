@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "e48e12f936af75cb680720a9d404e9d01b48d3c0268f89e493fe521767c45140",
+  "sha256": "7775ec7f63e1e153b096ee9a18082708f663e8972f3c504ff06ae2a8c8c78896",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -294,6 +294,7 @@
             "provider": null,
             "durationMs": null,
             "stopReason": null,
+            "errorMessage": null,
             "attachments": [
               {
                 "type": "image",
@@ -362,7 +363,8 @@
             "model": "ustc-dsf",
             "provider": "custom.ustc-pool",
             "durationMs": 1200,
-            "stopReason": "end_turn"
+            "stopReason": "end_turn",
+            "errorMessage": null
           }
         ],
         "hasMore": true,
@@ -733,6 +735,30 @@
       }
     },
     {
+      "path": "errors/boot_read_failed.json",
+      "http": 500,
+      "body": {
+        "error": "cannot resolve config dir: EACCES",
+        "code": "boot_read_failed"
+      }
+    },
+    {
+      "path": "errors/boot_validator_unavailable.json",
+      "http": null,
+      "body": {
+        "error": "validator unavailable: ENOENT",
+        "code": "boot_validator_unavailable"
+      }
+    },
+    {
+      "path": "errors/boot_write_failed.json",
+      "http": 500,
+      "body": {
+        "error": "cannot write boot-list.txt: EACCES",
+        "code": "boot_write_failed"
+      }
+    },
+    {
       "path": "errors/brief_too_large.json",
       "http": 400,
       "body": {
@@ -922,6 +948,14 @@
       "body": {
         "error": "before 游标不合法",
         "code": "invalid_before"
+      }
+    },
+    {
+      "path": "errors/invalid_boot_content.json",
+      "http": 400,
+      "body": {
+        "error": "unsupported field for boot-inbox: pointers (pointers is read-only)",
+        "code": "invalid_boot_content"
       }
     },
     {
@@ -1706,6 +1740,14 @@
       }
     },
     {
+      "path": "errors/workspace_not_found.json",
+      "http": 404,
+      "body": {
+        "error": "workspace not in known workspaces: /tmp/ws-evil",
+        "code": "workspace_not_found"
+      }
+    },
+    {
       "path": "sse/assistant_message.json",
       "frame": "event",
       "event": "message",
@@ -1715,6 +1757,7 @@
         "thinking": "先确认 events[] 有没有漏",
         "ts": "2026-12-12T10:00:00.000Z",
         "stopReason": "stop",
+        "errorMessage": null,
         "usage": {
           "input": 1200,
           "output": 340,
@@ -2342,7 +2385,8 @@
             "path": "/home/xuqianhui/.cache/pi-hub/uploads/att-0123456789abcdef.jpg",
             "mimeType": "image/jpeg"
           }
-        ]
+        ],
+        "entryId": "entry-0123456789abcdef"
       }
     }
   ]

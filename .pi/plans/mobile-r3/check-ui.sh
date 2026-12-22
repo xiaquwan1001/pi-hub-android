@@ -275,6 +275,22 @@
 #   = 150 条 PASS 行，最大编号 138。阴性控制：① 轮询文案恢复「第 {n} 次检查」或换回 attempt 计数 ⇒ #137 + AdminPollTest 必红；
 #   ② 成功不设 serverUpdateNotice / 不取 server changelog（旧行为）⇒ #137 必红；③ removeDeliveredQueuedText 恒不改或
 #   ViewModel user_message 不调用清理 ⇒ #138 + QueueOpsTest 必红（证据见 evidence/android-update-*.log / android-queue-*.log）。
+# user-todo-20261222 R5 的 #141（消息意外终止/错误收尾：Api.kt ChatMessage stopReason/errorMessage + parseHistoryMessages
+#   读取 + historyAssistantRows 空正文 error/aborted 终态行；LiveFrame/LiveFramePlan/liveFrameOf 透传；Ui.kt 正文条件外
+#   渲染 terminationNoticeText；buildDisplayItems 终态空正文保持 Single；字符串表 6 键；HistoryBlocksTest/
+#   LiveFramePlanTest/ProcessGroupTest/StringsTest 用例在册）= 最大编号 141。
+# user-todo-20261222 R7 的 #142（安卓地址测速旧值：纯函数 probeUrlKey/mergeAddressProbes/mergeHostProbes/
+#   hostProbes/removeHostAddressProbes + UiState.probesByHost 按 (hostId,address) 唯一真源；probeAllAddresses /
+#   probeDetailAddresses 合并写回，detailFor 按 host 读取，selectHost 按新主机取表，删/改地址清旧键 +
+#   AddressProbesTest 正控+阴控在册）与 R8 的 #143（远程更新同版本幂等：AdminPoll.kt ServerUpdateAction/
+#   serverUpdateDecision 版本闸门 + updateHubFor 先查 /v1/update 再决定：同版本/降级直接返回提示不 POST
+#   adminUpdate，admin.update.alreadyCurrent/downgradeSkipped 双表同键 + AdminPollTest 正控+阴控在册）
+#   = 最大编号 143。
+# user-todo-20261222 R9 的 #144（用户消息进入对话区即注册 entryId + D1 abort→settled→/tree：Api.kt
+#   confirmUserEcho/mergeUserEcho 可选 entryId + ChatMessage.live + needsLiveUserEntryIds/planLiveUserEntryIds；
+#   VM EVENT_USER_MESSAGE 读 additive entryId、settled/点击前按需对账、startEditMessage/rewindToEntry/
+#   editAndResend 先 abortAndAwaitSettled 再 /tree；RewindPoints 去 BLOCKED+abortFirst、EditResendMode 去
+#   DISABLED+abortFirst；UserEntryIdTest 17 条正控+阴控）= 最大编号 144。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -1372,10 +1388,10 @@ API_PIN="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
 missing=""
 grep -qF 'var pinnedSessions: List<String>' "$API_PIN" || missing="$missing 缺 pinnedSessions"
 grep -qF 'var pinnedWorkspaces: List<String>' "$API_PIN" || missing="$missing 缺 pinnedWorkspaces"
-grep -qF 'p.getString("pinnedSessions", "")' "$API_PIN" || missing="$missing pinnedSessions 读键名不对"
-grep -qF 'p.getString("pinnedWorkspaces", "")' "$API_PIN" || missing="$missing pinnedWorkspaces 读键名不对"
-grep -qF 'putString("pinnedSessions", serializePinned(v))' "$API_PIN" || missing="$missing pinnedSessions 写回没走 serializePinned"
-grep -qF 'putString("pinnedWorkspaces", serializePinned(v))' "$API_PIN" || missing="$missing pinnedWorkspaces 写回没走 serializePinned"
+grep -qF 'get() = parsePinned(scoped.string("pinnedSessions"))' "$API_PIN" || missing="$missing pinnedSessions 读键名不对（R6 按主机分域：scoped.string）"
+grep -qF 'get() = parsePinned(scoped.string("pinnedWorkspaces"))' "$API_PIN" || missing="$missing pinnedWorkspaces 读键名不对（R6 按主机分域：scoped.string）"
+grep -qF 'scoped.putString("pinnedSessions", serializePinned(v))' "$API_PIN" || missing="$missing pinnedSessions 写回没走 serializePinned（scoped.putString）"
+grep -qF 'scoped.putString("pinnedWorkspaces", serializePinned(v))' "$API_PIN" || missing="$missing pinnedWorkspaces 写回没走 serializePinned（scoped.putString）"
 grep -qF 'pinnedSessions = prefs.pinnedSessions' "$VM" || missing="$missing VM 初始状态没读 Prefs"
 grep -qF 'pinnedWorkspaces = prefs.pinnedWorkspaces' "$VM" || missing="$missing VM 初始状态没读 Prefs"
 if [ -z "$missing" ]; then
@@ -1619,12 +1635,14 @@ grep -qF 'vm.selectHost(host.id)' "$SETTINGS_KT" || missing="$missing 主机行�
 # selectHost 体内真行为（空体/漏清理必须红）
 SELECT_HOST=$(awk '/fun selectHost\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM")
 [ -n "$SELECT_HOST" ] || missing="$missing 抽不到 selectHost 函数体"
-for need in 'prefs.activeHost = id' 'stopSse()' 'currentId = null' 'prefs.pendingModel = ""' 'refreshSessions(force = true)' 'refreshModels()'; do
+for need in 'prefs.activeHost = id' 'stopSse()' 'currentId = null' 'pendingModel = scope.pendingModel' 'refreshSessions(force = true)' 'refreshModels()'; do
   grep -qF "$need" <<< "$SELECT_HOST" || missing="$missing selectHost 体内缺 $need"
 done
-# 带缩进的 `activeCwd = "",` 才是 UiState.copy 里那一行；prefs 那行要单独断言（复核 P2-e③）
-grep -qF '                activeCwd = "",' <<< "$SELECT_HOST" || missing="$missing selectHost 没清 state.activeCwd"
-grep -qF 'prefs.activeCwd = ""' <<< "$SELECT_HOST" || missing="$missing selectHost 没清 prefs.activeCwd"
+# R6（user-todo-20261222）：切主机 = 从本机 scoped 键重读快照（rebuildForHost），不再清全局 activeCwd/pendingModel
+grep -qF 'val scope = rebuildForHost(id)' <<< "$SELECT_HOST" || missing="$missing selectHost 没走统一重建 rebuildForHost（R6）"
+grep -qF '                activeCwd = scope.activeCwd,' <<< "$SELECT_HOST" || missing="$missing selectHost 没按主机重读 state.activeCwd（R6）"
+grep -qF 'prefs.activeCwd = ""' <<< "$SELECT_HOST" && missing="$missing selectHost 还在清全局 prefs.activeCwd（按主机分域后切回 A 会丢）"
+grep -qF 'prefs.pendingModel = ""' <<< "$SELECT_HOST" && missing="$missing selectHost 还在清全局 prefs.pendingModel（按主机分域后切回 A 会丢）"
 # 切主机竞态：世代号 + 三处在途响应丢弃
 grep -qF 'private var hostEpoch = 0' "$VM" || missing="$missing 主机世代号 hostEpoch"
 # 世代校验必须落在各自函数体内（全文件 grep 会被 connect 那行满足 ⇒ 写错也绿；r13 复核 P2-e①）
@@ -3542,16 +3560,26 @@ for base in workspaces hiddenWorkspaces knownCwds; do
     grep -qF "$bad" <<< "$body" && missing="$missing Api.$base 还有全局键读写：$bad"
   done
 done
-# ② 读侧 helper：shouldReadLegacy 回落 + 判空用键存在性（contains）
-while read -r nm88 nx88; do
-  body=$(fn_body_between88 "$nm88" "$nx88" "$API")
-  if [ -z "$body" ]; then missing="$missing 抽不到 Api.$nm88（prefs 分域读侧丢了）"; continue; fi
-  grep -qF 'PrefsKeys.shouldReadLegacy(' <<< "$body" ||
-    missing="$missing Api.$nm88 缺 shouldReadLegacy（单主机 legacy 回落口径）"
-  grep -qF 'p.contains(' <<< "$body" ||
-    missing="$missing Api.$nm88 判空没用键存在性（删光工作区会把 legacy 读回来）"
-done <<< "scopedLines scopedPathSet
-scopedPathSet hostScopedLong"
+# ② 读侧 helper：R6 起薄委托到统一落点 HostPrefs.kt（HostScopedPrefs），回落/判空/迁移在那边核
+grep -qF 'private fun scopedLines(base: String): List<String> = scoped.lines(base)' "$API" ||
+  missing="$missing Api.scopedLines 没委托给 HostScopedPrefs.lines（分域唯一落点丢了）"
+grep -qF 'private fun scopedPathSet(base: String): Set<String> = scoped.pathSet(base)' "$API" ||
+  missing="$missing Api.scopedPathSet 没委托给 HostScopedPrefs.pathSet"
+HOSTPREFS88="$REPO/app/src/main/java/dev/pi/hub/HostPrefs.kt"
+[ -f "$HOSTPREFS88" ] || missing="$missing 缺 HostPrefs.kt（按主机分域唯一落点）"
+if [ -f "$HOSTPREFS88" ]; then
+  for nm88 in raw pathSet; do
+    body=$(awk -v n="fun $nm88(" 'index($0,n){b=1} b{print} b && /^    }$/{exit}' "$HOSTPREFS88")
+    if [ -z "$body" ]; then missing="$missing 抽不到 HostScopedPrefs.$nm88（prefs 分域读侧丢了）"; continue; fi
+    grep -qF 'PrefsKeys.shouldReadLegacy(' <<< "$body" ||
+      missing="$missing HostScopedPrefs.$nm88 缺 shouldReadLegacy（单主机 legacy 回落口径）"
+    grep -qF 'kv.contains(' <<< "$body" ||
+      missing="$missing HostScopedPrefs.$nm88 判空没用键存在性（删光工作区会把 legacy 读回来）"
+  done
+  body=$(awk -v n="fun migrateLegacyString(" 'index($0,n){b=1} b{print} b && /^    }$/{exit}' "$HOSTPREFS88")
+  grep -qF 'PrefsKeys.shouldMigrateLegacy(' <<< "$body" ||
+    missing="$missing HostScopedPrefs 缺 legacy→首个主机迁移（加第二台主机后老工作区会丢）"
+fi
 # ③ orderWorkspaces 只接线：体内调反向校验纯函数并传可信证据面标志
 ORDER_WS88=$(awk 'index($0,"fun orderWorkspaces("){b=1} b{print} b && index($0,"fun workspaceSessionIds("){exit}' "$VM")
 if [ -z "$ORDER_WS88" ]; then
@@ -3598,10 +3626,14 @@ for a in 'serverOk=false 时别机的弱证据一律不裁' 'serverOk=true 且�
 done
 # ⑦ 追加锚点（复核 P1）：legacy 全局键 → 首个主机分域键的一次性迁移必须在场
 #    不加的话，加第二台主机后第一台的老工作区/knownCwds/隐藏项永久看不到（升级即丢数据）。
-for nm88 in scopedLines scopedPathSet; do
-  body=$(fn_body_between88 "$nm88" "$(echo scopedLines scopedPathSet | awk -v k="$nm88" '{for(i=1;i<NF;i++) if($i==k){print $(i+1)}}')" "$API")
+# R6 起唯一落点在 HostPrefs.kt：raw 走 migrateLegacyString，pathSet 体内内联；两处都要有 shouldMigrateLegacy
+for nm88 in raw pathSet; do
+  body=$(awk -v n="fun $nm88(" 'index($0,n){b=1} b{print} b && /^    }$/{exit}' "$HOSTPREFS88")
+  if [ "$nm88" = "raw" ]; then
+    body="$body$(awk -v n="fun migrateLegacyString(" 'index($0,n){b=1} b{print} b && /^    }$/{exit}' "$HOSTPREFS88")"
+  fi
   grep -qF 'shouldMigrateLegacy(' <<< "$body" ||
-    missing="$missing Api.$nm88 缺 legacy→首个主机迁移（加第二台主机后老工作区会丢）"
+    missing="$missing HostScopedPrefs.$nm88 缺 legacy→首个主机迁移（加第二台主机后老工作区会丢）"
 done
 grep -qF 'fun shouldMigrateLegacy(' "$REPO/app/src/main/java/dev/pi/hub/PrefsKeys.kt" ||
   missing="$missing PrefsKeys 缺 shouldMigrateLegacy 纯函数"
@@ -4485,8 +4517,10 @@ grep -qF 'resolveGroupExpanded(override, turnCollapsed, item.group.active, proce
 if [ -f "$VM" ]; then
   grep -qF 'val processFoldedSessions: Set<String> = emptySet(),' "$VM" || missing="$missing UiState 缺 processFoldedSessions"
   grep -qF 'val processFoldTick: Int = 0,' "$VM" || missing="$missing UiState 缺 processFoldTick"
-  grep -qF 'parseProcessFolded(foldPrefs.getString(PROCESS_FOLDED_KEY, ""))' "$VM" ||
-    missing="$missing ViewModel 启动没从 prefs 回放 processFolded（且走 parseProcessFolded 坏值回落）"
+  grep -qF 'processFoldedSessions = prefs.processFolded,' "$VM" ||
+    missing="$missing ViewModel 启动没从 Prefs 回放 processFolded（R6：按主机分域）"
+  grep -qF 'parseProcessFolded(scoped.string(PROCESS_FOLDED_KEY))' "$API" ||
+    missing="$missing Prefs.processFolded 没走 scoped + parseProcessFolded 坏值回落（R6）"
   # dual-client-align-r2 U5=A：I-4 已冻结 android 不做 ⇒ 孤儿 toggleProcessFold() 必须已清理（不复现）。
   grep -qF 'fun toggleProcessFold(' "$VM" && missing="$missing ViewModel 仍残留孤儿 toggleProcessFold()（U5=A 应清理）"
 fi
@@ -5494,19 +5528,20 @@ else
   fail "#113 子代理 i18n 差额键缺:$missing"
 fi
 
-# ---------- #114 文本选择 + 系统意图（用户 2026-12-17 追加） ----------
+# ---------- #114 文本选择（B-37：内联选择替代独立弹窗） ----------
 missing=""
 SEL_KT="$REPO/app/src/main/java/dev/pi/hub/SelectableText.kt"
 SEL_TEST="$HUB_TESTS/SelectableTextTest.kt"
 [ -f "$SEL_KT" ] || missing="$missing 缺 SelectableText.kt"
 [ -f "$SEL_TEST" ] || missing="$missing 缺 SelectableTextTest.kt"
 grep -qF 'fun selectionSlice(' "$SEL_KT" || missing="$missing 缺纯函数 selectionSlice"
-grep -qF 'setTextIsSelectable(true)' "$SEL_KT" || missing="$missing TextView 未开启系统可选文本"
-grep -qF 'ACTION_PROCESS_TEXT' "$SEL_KT" || missing="$missing 缺 ACTION_PROCESS_TEXT 系统意图"
-grep -qF 'Intent.ACTION_SEND' "$SEL_KT" || missing="$missing 缺 ACTION_SEND 分享意图"
-grep -qF 'setCustomSelectionActionModeCallback' "$SEL_KT" || missing="$missing 缺系统选择 ActionMode 回调"
-grep -qF 'android.intent.action.PROCESS_TEXT' "$REPO/app/src/main/AndroidManifest.xml" || missing="$missing Manifest 缺 PROCESS_TEXT queries（Android 11+ 包可见性）"
-grep -qF 'SelectableTextDialog(' "$UI_MAIN" || missing="$missing Ui 未挂 SelectableTextDialog"
+for needle114 in 'SelectionContainer' 'LocalTextToolbar' 'TextToolbar' 'InlineSelectableText(' 'shareCard.copy' 'shareCard.selectAll' 'shareCard.share'; do
+  grep -qF "$needle114" "$SEL_KT" || missing="$missing 缺内联选择锚点 $needle114"
+done
+grep -qF 'SelectableTextDialog(' "$SEL_KT" && missing="$missing SelectableText.kt 仍保留旧独立选择弹窗"
+grep -qF 'InlineSelectableText(' "$UI_MAIN" || missing="$missing Ui 未挂 InlineSelectableText"
+grep -qF 'ShareCardDialog(text = text' "$UI_MAIN" || missing="$missing Ui 分享选中未接 ShareCardDialog"
+grep -qF 'SelectableTextDialog(' "$UI_MAIN" && missing="$missing Ui 仍挂旧 SelectableTextDialog"
 grep -qF 'onSelectText = { selectOpen = true }' "$UI_MAIN" || missing="$missing 消息菜单未接选择文本"
 grep -qF 't("message.selectText")' "$UI_MAIN" || missing="$missing 消息菜单缺选择文本入口"
 for k114 in 'message.selectText' 'message.selectText.hint' 'message.copySelection' 'message.shareSelection' 'message.processSelection'; do
@@ -5514,9 +5549,9 @@ for k114 in 'message.selectText' 'message.selectText.hint' 'message.copySelectio
   grep -qF "\"$k114\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 $k114"
 done
 n_sel_test=0; [ -f "$SEL_TEST" ] && n_sel_test=$(grep -c '@Test' "$SEL_TEST")
-[ "${n_sel_test:-0}" -ge 3 ] || missing="$missing SelectableTextTest @Test=$n_sel_test<3"
+[ "${n_sel_test:-0}" -ge 5 ] || missing="$missing SelectableTextTest @Test=$n_sel_test<5"
 if [ -z "$missing" ]; then
-  pass "#114 选择文本 + 系统意图：原生可选 TextView（setTextIsSelectable/ActionMode 回调）+ ACTION_SEND 分享 + ACTION_PROCESS_TEXT 系统处理；消息长按菜单加「选择文本」并弹 SelectableTextDialog；selectionSlice 纯函数 + SelectableTextTest $n_sel_test 条"
+  pass "#114 选择文本（B-37 内联选择）：会话内 SelectionContainer + 自定义 TextToolbar「复制/全选/分享」替代独立 SelectableTextDialog 弹窗；消息长按菜单「选择文本」进入内联选择态；分享选中接 ShareCardDialog；selectionSlice 纯函数 + SelectableTextTest $n_sel_test 条"
 else
   fail "#114 选择文本缺:$missing"
 fi
@@ -7221,6 +7256,469 @@ if [ -z "$missing" ]; then
   pass "#138 user-todo-20261221-r4 R5：user_message 到达即清本地排队状态与附件登记（QueueOps.kt#removeDeliveredQueuedText 纯函数：trim 精确或剥 [附件] 尾注正文键匹配、steering 优先再 followUp FIFO 只删一条、items 按对应 kind 第一行移除并 normalize 重排、removedTexts 回原文、未命中/空文本原样返回；ViewModel EVENT_USER_MESSAGE 取当前快照清理 queueSteering/queueFollowUp/queueItems 且 dropQueuedAttachments 消费附件，queueMoveInFlight 保守跳过；QueueOpsTest $n_q138 条含阴控）"
 else
   fail "#138 user_message 清理本地排队状态缺:$missing"
+fi
+
+# ---------- #139 user-todo-20261222 R6：安卓按主机隔离状态/记忆/联想（统一落点 + 禁裸键 + 切主机重建 + 删主机清干净） ----------
+#   设计见 .pi/plans/user-todo-20261222/ANDROID-HOST-ISOLATION-RESEARCH.md §3/§5，裁定 D1–D8。
+#   ① 统一落点 HostPrefs.kt（ScopedKv/HostScopedPrefs/PREF_SCOPE_TABLE/hostScopedKeysOf/hostCacheDirPaths）；
+#   ② Api.kt 的 Prefs 把 recentCwds/activeCwd/pinnedSessions/pinnedWorkspaces/workspaceGroups/collapsedWorkspaces/
+#      drafts/readAt/pendingModel/processFolded 全部改走 HostScopedPrefs（键形 <base>.<hostId>，legacy 只迁首主机）；
+#   ③ selectHost 统一 rebuildForHost + HOST_SCOPED_RESETS 扩容（recentCwds/activeCwd/pinned*/groups/collapsed/readAt/
+#      processFolded/pendingModel/home/pathListing/models/thinkingLevel/commands/plugins/reach*/admin*/sessionEntries/
+#      rewind*/marks/share*/downloadJob/fileBrowser*）；不再清全局 prefs.activeCwd/pendingModel；
+#   ④ listPathDir 在途作废按 seq + hostEpoch；refreshModels 空表照写；commands/plugins 回包世代校验；
+#   ⑤ deleteHost 走 clearHostData（全部 .<id> scoped 键 + 凭据）+ clearHostCacheDirs（history-cache/<id>、hub-images/<id>）；
+#   ⑥ HubImageStore 按 hostId 分目录 + 内存键带 hostId + 旧扁平层直接清（D7）；
+#   ⑦ draftKeyOf 带 hostId（s@<hostId>:<id> / n@<hostId>:<dir>），legacy 键迁首主机时改写（D5/D6）；
+#   ⑧ 单测在册：HostPrefsIsolationTest（双主机交替/改地址/删主机/legacy 迁移/联想）+ HostScopeTableTest（禁裸键门）
+#      + HostSwitchTest（扩容后的 HOST_SCOPED_RESETS 阴性控制）+ DraftKeyTest（hostId 键形）。
+#   阴性控制（实测见 evidence/host-isolation-*）：把 recentCwds 改回裸键 / 删 rebuildForHost 的 cancel+seq /
+#   删 draftKeyOf 的 hostId / 删 clearHostData / 删 selectHost 的复位 ⇒ 本判据或对应单测必红。
+missing=""
+HOSTPREFS139="$HUB_SRC/HostPrefs.kt"
+API139="$HUB_SRC/Api.kt"
+VM139="$HUB_SRC/ViewModel.kt"
+UI139="$HUB_SRC/Ui.kt"
+IMG139="$HUB_SRC/ImageViewer.kt"
+DRAFTS139="$HUB_SRC/Drafts.kt"
+SWITCH139="$HUB_SRC/HostSwitch.kt"
+HUB_T139="$HUB_TESTS/HostPrefsIsolationTest.kt"
+HUB_SCOPE_T139="$HUB_TESTS/HostScopeTableTest.kt"
+# ① 统一落点
+[ -f "$HOSTPREFS139" ] || missing="$missing 缺 HostPrefs.kt"
+if [ -f "$HOSTPREFS139" ]; then
+  grep -qF 'internal enum class PrefScope' "$HOSTPREFS139" || missing="$missing HostPrefs.kt 缺 PrefScope 归属枚举"
+  grep -qF 'internal val PREF_SCOPE_TABLE: Map<String, PrefScope> = mapOf(' "$HOSTPREFS139" || missing="$missing HostPrefs.kt 缺 PREF_SCOPE_TABLE"
+  grep -qF 'internal interface ScopedKv' "$HOSTPREFS139" || missing="$missing HostPrefs.kt 缺 ScopedKv 接口"
+  grep -qF 'internal class HostScopedPrefs(' "$HOSTPREFS139" || missing="$missing HostPrefs.kt 缺 HostScopedPrefs"
+  grep -qF 'fun clearHost(id: String): List<String>' "$HOSTPREFS139" || missing="$missing HostScopedPrefs 缺 clearHost"
+  grep -qF 'internal fun hostScopedKeysOf(' "$HOSTPREFS139" || missing="$missing HostPrefs.kt 缺 hostScopedKeysOf"
+  grep -qF 'internal fun hostCacheDirPaths(' "$HOSTPREFS139" || missing="$missing HostPrefs.kt 缺 hostCacheDirPaths"
+  # 表里必须显式登记：R6 收口的 HOST 键 + D3 的半全局 GLOBAL 键
+  for k139 in recentCwds activeCwd pinnedSessions pinnedWorkspaces workspaceGroups collapsedWorkspaces drafts readAt processFolded pendingModel token deviceId addresses; do
+    grep -qF "\"$k139\" to PrefScope.HOST," "$HOSTPREFS139" || missing="$missing PREF_SCOPE_TABLE 缺 $k139=HOST（新增/改动键必须登记）"
+  done
+  for k139 in drawerSortMode autoRead streamingSendMode defaultPort autoAddress unreadClearDays lastUnreadClearAt; do
+    grep -qF "\"$k139\" to PrefScope.GLOBAL," "$HOSTPREFS139" || missing="$missing PREF_SCOPE_TABLE 缺 $k139=GLOBAL（D3 保持全局）"
+  done
+fi
+# ② Api.kt Prefs：R6 收口（不再裸读裸写）
+if [ -f "$API139" ]; then
+  grep -qF 'get() = scoped.lines("recentCwds")' "$API139" || missing="$missing recentCwds 没走 scoped.lines（按主机）"
+  grep -qF 'set(v) = scoped.putLines("recentCwds", v.distinct().take(8))' "$API139" || missing="$missing recentCwds 写入没走 scoped.putLines"
+  grep -qF 'get() = scoped.raw("activeCwd")?.takeIf { it.isNotBlank() } ?: cwd' "$API139" || missing="$missing activeCwd 没按主机 scoped.raw"
+  grep -qF 'set(v) = scoped.putString("activeCwd", v)' "$API139" || missing="$missing activeCwd 写入没走 scoped.putString"
+  for b139 in pinnedSessions pinnedWorkspaces workspaceGroups; do
+    grep -qF "scoped.string(\"$b139\")" "$API139" || missing="$missing $b139 读没走 scoped.string"
+    grep -qF "scoped.putString(\"$b139\"" "$API139" || missing="$missing $b139 写没走 scoped.putString"
+  done
+  grep -qF 'get() = scoped.pathSet("collapsedWorkspaces")' "$API139" || missing="$missing collapsedWorkspaces 读没走 scoped.pathSet"
+  grep -qF 'set(v) = scoped.putPathSet("collapsedWorkspaces", v.toSet())' "$API139" || missing="$missing collapsedWorkspaces 写没走 scoped.putPathSet"
+  grep -qF 'migrateDraftKeysForHost(decodeDrafts(legacy), hostId)' "$API139" || missing="$missing drafts legacy 迁移没改写草稿键（D5）"
+  grep -qF 'get() = decodeReadAt(scoped.string("readAt"))' "$API139" || missing="$missing readAt 没走 scoped.string"
+  grep -qF 'get() = parseProcessFolded(scoped.string(PROCESS_FOLDED_KEY))' "$API139" || missing="$missing processFolded 没走 scoped.string"
+  grep -qF 'get() = scoped.string("pendingModel")' "$API139" || missing="$missing pendingModel 没走 scoped.string"
+  grep -qF 'fun clearHostData(id: String)' "$API139" || missing="$missing Prefs 缺 clearHostData（删主机清全部按主机数据）"
+  grep -qF 'scoped.clearHost(id)' "$API139" || missing="$missing clearHostData 没清 scoped 键（删主机数据会残留）"
+  grep -qF 'fun activeHostScopeId(): String' "$API139" || missing="$missing Prefs 缺 activeHostScopeId（图片缓存按主机用）"
+  # 裸键反查：R6 收口的键绝不许再出现 p.getString/putString 的裸形态（改回去必红）
+  for b139 in recentCwds activeCwd pinnedSessions pinnedWorkspaces workspaceGroups collapsedWorkspaces drafts readAt pendingModel; do
+    for bad139 in "p.getString(\"$b139\"" "p.edit().putString(\"$b139\"" "p.getStringSet(\"$b139\"" "p.edit().putStringSet(\"$b139\"" "p.getString(\"$b139\","; do
+      grep -qF "$bad139" "$API139" && missing="$missing Api.kt 的 $b139 又改回裸键读写：$bad139"
+    done
+  done
+fi
+# ③ selectHost 统一重建 + HOST_SCOPED_RESETS 扩容
+SELECT139=$(awk '/fun selectHost\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM139")
+[ -n "$SELECT139" ] || missing="$missing 抽不到 selectHost 函数体"
+if [ -n "$SELECT139" ]; then
+  for need139 in 'val scope = rebuildForHost(id)' 'recentCwds = scope.recentCwds' 'activeCwd = scope.activeCwd' \
+                  'pinnedSessions = scope.pinnedSessions' 'pinnedWorkspaces = scope.pinnedWorkspaces' \
+                  'workspaceGroups = scope.workspaceGroups' 'collapsedWorkspaces = scope.collapsedWorkspaces' \
+                  'readAt = scope.readAt' 'processFoldedSessions = scope.processFoldedSessions' \
+                  'pendingModel = scope.pendingModel' 'home = null' 'pathListing = PathListing()' \
+                  'models = emptyList()' 'commands = emptyList()' 'plugins = null' 'pluginsError = null' \
+                  'reachSuggestions = null' 'adminStatus = null' 'sessionEntries = null' 'marks = emptyList()' \
+                  'sharePreview = null' 'downloadJob = null' 'showFileBrowser = false' 'fileList = null'; do
+    grep -qF "$need139" <<< "$SELECT139" || missing="$missing selectHost 体内缺「$need139」（R6 主机派生复位/重读）"
+  done
+  grep -qF '                sessionsLoading = false,' <<< "$SELECT139" || missing="$missing selectHost 没复位 sessionsLoading"
+  grep -qF '                activeCwd = "",' <<< "$SELECT139" && missing="$missing selectHost 又清 state.activeCwd 为空（R6 应按主机重读）"
+  grep -qF 'prefs.activeCwd = ""' <<< "$SELECT139" && missing="$missing selectHost 又清全局 prefs.activeCwd（按主机分域后切回 A 会丢）"
+  grep -qF 'prefs.pendingModel = ""' <<< "$SELECT139" && missing="$missing selectHost 又清全局 prefs.pendingModel（同理会丢）"
+  # REVIEW P1：草稿落盘必须先判旧激活主机仍在名单里（否则 deleteHost → selectHost 会用 A 的草稿表覆盖 B）
+  grep -qF 'if (shouldFlushDraftsOnHostSwitch(_state.value.activeHostId, prefs.hosts)) {' <<< "$SELECT139" || missing="$missing selectHost 草稿落盘缺 shouldFlushDraftsOnHostSwitch 守卫（REVIEW P1）"
+  grep -qE '^        prefs\.drafts = _drafts\.value$' <<< "$SELECT139" && missing="$missing selectHost 还在无条件 flush _drafts（REVIEW P1）"
+fi
+# HOST_SCOPED_RESETS 必须登记扩容项（源码门 HostSwitchTest 逐条阴性控制）
+grep -qF '"recentCwds = scope.recentCwds",' "$SWITCH139" || missing="$missing HOST_SCOPED_RESETS 没登记 recentCwds（R6 直接根因）"
+grep -qF '"activeCwd = scope.activeCwd",' "$SWITCH139" || missing="$missing HOST_SCOPED_RESETS 没登记 activeCwd"
+grep -qF '"pathListing = PathListing()",' "$SWITCH139" || missing="$missing HOST_SCOPED_RESETS 没登记 pathListing"
+grep -qF '"home = null",' "$SWITCH139" || missing="$missing HOST_SCOPED_RESETS 没登记 home"
+grep -qF '"models = emptyList()",' "$SWITCH139" || missing="$missing HOST_SCOPED_RESETS 没登记 models"
+grep -qF '"commands = emptyList()",' "$SWITCH139" || missing="$missing HOST_SCOPED_RESETS 没登记 commands"
+grep -qF '"plugins = null",' "$SWITCH139" || missing="$missing HOST_SCOPED_RESETS 没登记 plugins"
+grep -qF '"pendingModel = scope.pendingModel",' "$SWITCH139" || missing="$missing HOST_SCOPED_RESETS 没登记 pendingModel"
+grep -qF '"readAt = scope.readAt",' "$SWITCH139" || missing="$missing HOST_SCOPED_RESETS 没登记 readAt"
+# ④ rebuildForHost / listPathDir / 缓存世代
+REBUILD139=$(awk '/private fun rebuildForHost\(/{b=1} b{print} b && /^    }$/{exit}' "$VM139")
+[ -n "$REBUILD139" ] || missing="$missing 抽不到 rebuildForHost 函数体"
+if [ -n "$REBUILD139" ]; then
+  for need139 in 'pathListingJob?.cancel()' 'pathListingSeq += 1' 'searchBackfillJob?.cancel()' 'commandsAt = 0L' \
+                  'draftsSaveJob?.cancel()' '_drafts.value = prefs.drafts' 'return HostScopeSnapshot.read(prefs)'; do
+    grep -qF "$need139" <<< "$REBUILD139" || missing="$missing rebuildForHost 缺「$need139」"
+  done
+fi
+LISTDIR139=$(awk '/fun listPathDir\(/{b=1} b{print} b && /^    }$/{exit}' "$VM139")
+[ -n "$LISTDIR139" ] || missing="$missing 抽不到 listPathDir 函数体"
+if [ -n "$LISTDIR139" ]; then
+  grep -qF 'val epoch = hostEpoch' <<< "$LISTDIR139" || missing="$missing listPathDir 没记 hostEpoch（R6：切主机后 A 的在途响应会落进 B）"
+  grep -qF 'if (seq != pathListingSeq || epoch != hostEpoch) return@launch' <<< "$LISTDIR139" || missing="$missing listPathDir 回包没按 seq+hostEpoch 双重作废"
+fi
+RM139=$(awk '/fun refreshModels\(/{b=1} b{print} b && /^    }$/{exit}' "$VM139")
+grep -qF 'if (models.isNotEmpty())' <<< "$RM139" && missing="$missing refreshModels 又只在 non-empty 时覆盖（B 拉空会留 A 的模型表）"
+grep -qF '_state.update { it.copy(models = models) }' <<< "$RM139" || missing="$missing refreshModels 成功没照写 models（空表也要写）"
+RC139=$(awk '/private fun refreshCommands\(/{b=1} b{print} b && /^    }$/{exit}' "$VM139")
+grep -qF 'if (epoch != hostEpoch) return@launch' <<< "$RC139" || missing="$missing refreshCommands 缺 hostEpoch 校验（A 的 slash 候选会盖到 B）"
+RE139=$(awk '/fun refreshExtensions\(/{b=1} b{print} b && /^    }$/{exit}' "$VM139")
+grep -qF 'if (epoch != hostEpoch) return@launch' <<< "$RE139" || missing="$missing refreshExtensions 缺 hostEpoch 校验（A 的插件会画到 B）"
+# ⑤ deleteHost 清干净
+DEL139=$(awk '/fun deleteHost\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM139")
+[ -n "$DEL139" ] || missing="$missing 抽不到 deleteHost 函数体"
+if [ -n "$DEL139" ]; then
+  grep -qF 'prefs.clearHostData(id)' <<< "$DEL139" || missing="$missing deleteHost 没走 clearHostData（按主机 scoped 键会残留）"
+  grep -qF 'clearHostCacheDirs(id)' <<< "$DEL139" || missing="$missing deleteHost 没清按主机缓存目录"
+  grep -qF 'prefs.clearHostSecrets(id)' <<< "$DEL139" && missing="$missing deleteHost 还在只清凭据（scoped 记忆键会残留）"
+  grep -qF 'prefs.activeCwd = ""' <<< "$DEL139" || missing="$missing deleteHost 零台分支没清 prefs.activeCwd"
+  grep -qF 'stopGlobalSse()' <<< "$DEL139" || missing="$missing deleteHost 没断全局事件流"
+  # REVIEW P2：删主机后内存草稿/附件里的被删 hostId 键按 s@/n@ 过滤清掉
+  grep -qF 'withoutHostDraftKeys(_drafts.value, id)' <<< "$DEL139" || missing="$missing deleteHost 没清内存 _drafts 里的被删主机键（REVIEW P2）"
+  grep -qF 'withoutHostDraftKeys(it.attachmentsByKey, id)' <<< "$DEL139" || missing="$missing deleteHost 没清内存 attachmentsByKey 里的被删主机键（REVIEW P2）"
+fi
+CHCD139=$(awk '/private fun clearHostCacheDirs\(/{b=1} b{print} b && /^    }$/{exit}' "$VM139")
+grep -qF 'hostCacheDirPaths(app.filesDir, app.cacheDir, hostId)' <<< "$CHCD139" || missing="$missing clearHostCacheDirs 没用 hostCacheDirPaths（history-cache + hub-images）"
+grep -qF 'dir.deleteRecursively()' <<< "$CHCD139" || missing="$missing clearHostCacheDirs 没真删目录"
+# ⑥ 图片缓存按主机（D7）
+grep -qF 'File(root, hubImageDirName(hostId))' "$IMG139" || missing="$missing HubImageStore 没按 hostId 分目录"
+grep -qF 'hubImageMemKey(hostScopeId(app), hubPath, maxPx)' "$IMG139" || missing="$missing HubImageStore 内存键没带 hostId"
+grep -qF 'root.listFiles()?.filter { it.isFile }?.forEach { it.delete() }' "$IMG139" || missing="$missing HubImageStore 没清旧扁平缓存（D7）"
+grep -qF 'internal fun hubImageDirName(hostId: String): String = cacheHostDirName(hostId)' "$IMG139" || missing="$missing 缺纯函数 hubImageDirName"
+# ⑦ 草稿键带 hostId（D5/D6）
+grep -qF 'internal fun draftKeyOf(hostId: String?, sessionId: String?, activeCwd: String, cwd: String): String' "$DRAFTS139" || missing="$missing draftKeyOf 没带 hostId 参数（R6 D6）"
+grep -qF 'internal fun draftKeyForHost(key: String, hostId: String?): String' "$DRAFTS139" || missing="$missing 缺 draftKeyForHost 纯函数"
+grep -qF 'internal fun migrateDraftKeysForHost(' "$DRAFTS139" || missing="$missing 缺 migrateDraftKeysForHost 纯函数"
+# REVIEW P1/P2 纯函数
+grep -qF 'internal fun shouldFlushDraftsOnHostSwitch(oldHostId: String, hosts: List<HostProfile>): Boolean' "$DRAFTS139" || missing="$missing 缺 shouldFlushDraftsOnHostSwitch 纯函数（REVIEW P1）"
+grep -qF 'internal fun <T> withoutHostDraftKeys(map: Map<String, T>, hostId: String): Map<String, T>' "$DRAFTS139" || missing="$missing 缺 withoutHostDraftKeys 纯函数（REVIEW P2）"
+grep -qF 'draftKeyOf(st.activeHostId, st.currentId, st.activeCwd, prefs.cwd)' "$VM139" || missing="$missing ViewModel 草稿键没绑激活主机"
+grep -qF 'draftKeyOf(st.activeHostId, st.currentId, st.activeCwd, st.cwd)' "$UI139" || missing="$missing Ui.kt 草稿键没绑激活主机"
+grep -qF 'draftKeyOf(host, id, "", "")' "$VM139" || missing="$missing 删会话的附件键没带当前主机"
+# ⑧ 单测在册
+[ -f "$HUB_T139" ] || missing="$missing 缺 HostPrefsIsolationTest.kt"
+if [ -f "$HUB_T139" ]; then
+  for t139 in '双主机交替：A 写的最近路径与当前目录在 B 上读不到，切回 A 原值仍在' \
+              '改主机地址 baseUrl 不换 scope 且 A 的记忆与置顶还在（键只看 hostId）' \
+              '单主机时 legacy 全局键迁给首主机且可读，legacy 保留不删' \
+              '加第二台主机后 legacy 不回落：B 读不到 A 时代的旧值（多主机不回落）' \
+              '删主机清掉该 hostId 的全部 scoped 键，别的台与全局键与 legacy 一条不动' \
+              'legacy drafts 迁首主机时键也改写（旧键 s- n- 加 hostId），legacy 原文保留' \
+              'B 的本地路径联想不含 A 的最近路径与当前目录' \
+              'deleteHost 后 selectHost 状态机：被删主机 A 的草稿表不覆盖幸存主机 B（REVIEW P1）'; do
+    grep -qF "$t139" "$HUB_T139" || missing="$missing HostPrefsIsolationTest 缺「$t139」"
+  done
+  n_hub139=$(grep -c '@Test' "$HUB_T139")
+  [ "${n_hub139:-0}" -ge 13 ] || missing="$missing HostPrefsIsolationTest @Test=$n_hub139<13"
+fi
+[ -f "$HUB_SCOPE_T139" ] || missing="$missing 缺 HostScopeTableTest.kt"
+if [ -f "$HUB_SCOPE_T139" ]; then
+  for t139 in 'Prefs 里每个裸读写键都必须在 PREF_SCOPE_TABLE 登记' \
+              'HOST 键不许被裸读裸写（只能经 HostScopedPrefs）' \
+              'listPathDir 的旧响应按 seq 与 hostEpoch 双重作废（A 在途不落 B）' \
+              'refreshModels 空表也照写、commands 与 plugins 回包有世代校验' \
+              'deleteHost 走 clearHostData 并清按主机的磁盘缓存目录' \
+              'draftKeyOf 带 hostId 参数且 ViewModel 传入 activeHostId'; do
+    grep -qF "$t139" "$HUB_SCOPE_T139" || missing="$missing HostScopeTableTest 缺「$t139」"
+  done
+  n_scope139=$(grep -c '@Test' "$HUB_SCOPE_T139")
+  [ "${n_scope139:-0}" -ge 10 ] || missing="$missing HostScopeTableTest @Test=$n_scope139<10"
+fi
+grep -qF 'R6 草稿键带主机维度' "$HUB_TESTS/DraftKeyTest.kt" || missing="$missing DraftKeyTest 缺 R6 hostId 键形用例"
+grep -qF 'R6 旧草稿键迁移到首主机且幂等' "$HUB_TESTS/DraftKeyTest.kt" || missing="$missing DraftKeyTest 缺 R6 迁移用例"
+if [ -z "$missing" ]; then
+  pass "#139 user-todo-20261222 R6 安卓按主机隔离（统一落点 HostPrefs.kt：PREF_SCOPE_TABLE 禁裸键 + HostScopedPrefs 统一分域/legacy 迁首主机/多主机不回落/clearHost；Prefs 把 recentCwds/activeCwd/pinned*/workspaceGroups/collapsedWorkspaces/drafts/readAt/processFolded/pendingModel 全部 scoped；selectHost 走 rebuildForHost + HOST_SCOPED_RESETS 扩容（含 home/pathListing/models/commands/plugins/reach*/admin*/marks/share*/fileBrowser*）且不再清全局 activeCwd/pendingModel；listPathDir 按 seq+hostEpoch 作废；refreshModels 空表照写 + commands/plugins 世代校验；deleteHost 走 clearHostData + clearHostCacheDirs；HubImageStore 按 hostId 分目录+内存键且清旧扁平层；draftKeyOf 带 hostId；HostPrefsIsolationTest $n_hub139 条 / HostScopeTableTest $n_scope139 条 / DraftKeyTest R6 用例在册）"
+else
+  fail "#139 安卓按主机隔离缺:$missing"
+fi
+
+# ---------- #140 B-37 双端摘录图片分享卡片（统一意图/排版） + 安卓内联选择 ----------
+missing=""
+SC_KT="$REPO/app/src/main/java/dev/pi/hub/ShareCard.kt"
+SC_RENDER="$REPO/app/src/main/java/dev/pi/hub/ShareCardRender.kt"
+SC_TEST="$HUB_TESTS/ShareCardTest.kt"
+[ -f "$SC_KT" ] || missing="$missing 缺 ShareCard.kt"
+[ -f "$SC_RENDER" ] || missing="$missing 缺 ShareCardRender.kt"
+[ -f "$SC_TEST" ] || missing="$missing 缺 ShareCardTest.kt"
+for n140 in 'internal fun shareCardExcerpt(' 'internal fun shareCardModel(' 'internal fun shareCardLayout(' 'SHARE_CARD_MAX_CHARS'; do
+  grep -qF "$n140" "$SC_KT" || missing="$missing ShareCard.kt 缺 $n140"
+done
+for n140r in 'renderShareCardBitmap(' 'shareCardModel(' 'shareCardLayout()' 'StaticLayout.Builder.obtain' 'Intent.ACTION_SEND' 'image/png' 'MediaStore.Images.Media.EXTERNAL_CONTENT_URI' 'shareCard.saveImage' 'shareCard.share' 'shareCard.excerptDate' 'shareCard.disclaimer'; do
+  grep -qF "$n140r" "$SC_RENDER" || missing="$missing ShareCardRender.kt 缺 $n140r"
+done
+for k140 in 'shareCard.title' 'shareCard.copy' 'shareCard.selectAll' 'shareCard.share' 'shareCard.saveImage' 'shareCard.excerptDate' 'shareCard.disclaimer' 'shareCard.saved' 'shareCard.saveFailed' 'shareCard.shareFailed' 'shareCard.barAria'; do
+  grep -qF "\"$k140\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k140"
+  grep -qF "\"$k140\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 $k140"
+done
+[ -f "$HUB_TESTS/../resources/intents-fixtures.json" ] || true
+FIX140="$REPO/app/src/test/resources/intents-fixtures.json"
+grep -qF '"share-card-basic"' "$FIX140" || missing="$missing intents-fixtures.json 缺 share-card-basic"
+grep -qF '"share-card-layout"' "$FIX140" || missing="$missing intents-fixtures.json 缺 share-card-layout"
+if [ -f "$SC_TEST" ]; then
+  n_sc140=$(grep -c '@Test' "$SC_TEST")
+  [ "${n_sc140:-0}" -ge 5 ] || missing="$missing ShareCardTest @Test=$n_sc140<5"
+  for t140 in 'shareCardModel' 'shareCardLayout' 'renderShareCardBitmap' 'shareCard.disclaimer'; do
+    grep -qF "$t140" "$SC_TEST" || missing="$missing ShareCardTest 缺 $t140 用例"
+  done
+else
+  missing="$missing 缺 ShareCardTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#140 B-37 摘录图片分享卡片（统一意图/排版）：ShareCard.kt 纯模型（shareCardExcerpt/shareCardModel/shareCardLayout 1200 字截断/统一常量）；ShareCardRender.kt Canvas/StaticLayout 深色引用卡片（品牌/引号/正文/摘录日期/AI 声明）+ FileProvider 分享 PNG + MediaStore 保存图片 + 底部预览弹层（分享/保存）；Ui 内联选择态 SelectionContainer + 自定义 TextToolbar 复制/全选/分享，替代旧 SelectableTextDialog；shareCard.* 双表 11 键；夹具 share-card-* + ShareCardTest $n_sc140 条"
+else
+  fail "#140 摘录图片分享卡片缺:$missing"
+fi
+
+# ---------- #141 user-todo-20261222 R5 消息意外终止/错误收尾（空正文 error/aborted 终态行 + 双端展示） ----------
+missing=""
+API141="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+LFP141="$REPO/app/src/main/java/dev/pi/hub/LiveFramePlan.kt"
+VM141="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+UI141="$REPO/app/src/main/java/dev/pi/hub/Ui.kt"
+grep -qF 'val stopReason: String? = null' "$API141" || missing="$missing ChatMessage 缺 stopReason"
+grep -qF 'val errorMessage: String? = null' "$API141" || missing="$missing ChatMessage 缺 errorMessage"
+grep -qF 'stopReason = m.optStringOrNull("stopReason")' "$API141" || missing="$missing parseHistoryMessages 没读 stopReason"
+grep -qF 'errorMessage = m.optStringOrNull("errorMessage")' "$API141" || missing="$missing parseHistoryMessages 没读 errorMessage"
+grep -qF 'rows.none { it.role == "assistant" } && hasTerminationNotice(assistant)' "$API141" || missing="$missing historyAssistantRows 缺空正文终态承接行"
+grep -qF 'internal fun hasTerminationNotice(' "$API141" || missing="$missing 缺 hasTerminationNotice 纯函数"
+grep -qF 'val stopReason: String? = null' "$LFP141" || missing="$missing LiveFrame 缺 stopReason"
+grep -qF 'val errorMessage: String? = null' "$LFP141" || missing="$missing LiveFrame 缺 errorMessage"
+grep -qF 'val terminal = isTerminationStop(f.stopReason) || !f.errorMessage.isNullOrBlank()' "$LFP141" || missing="$missing planLiveFrame 空正文终态未新建行"
+grep -qF 'msg.role == "assistant" && msg.text.isBlank() && hasTerminationNotice(msg)' "$VM141" || missing="$missing buildDisplayItems 终态空正文未保持 Single"
+grep -qF 'internal fun terminationNoticeText(' "$VM141" || missing="$missing 缺 terminationNoticeText 纯函数"
+grep -qF 'val termNotice = terminationNoticeText(view)' "$UI141" || missing="$missing Ui assistant 分支没渲染终止条"
+for k141 in 'ui.terminationAborted' 'ui.terminationAbortedNoMessage' 'ui.terminationError' 'ui.terminationErrorNoMessage' 'ui.terminationLength' 'ui.terminationLengthDetail'; do
+  grep -qF "\"$k141\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k141"
+  grep -qF "\"$k141\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 $k141"
+done
+for t141 in 'R5 空正文 error 也产出终态行' 'R5 tool-only 末尾追加承接行' 'R5 阴性控制_删掉空正文终态特判必红'; do
+  grep -qF "$t141" "$HUB_TESTS/HistoryBlocksTest.kt" || missing="$missing HistoryBlocksTest 缺 $t141"
+done
+for t141 in 'R5 空正文 error 的 assistant_message 也新建行并带 errorMessage' 'R5 阴性控制_删掉空正文终态特判必红'; do
+  grep -qF "$t141" "$HUB_TESTS/LiveFramePlanTest.kt" || missing="$missing LiveFramePlanTest 缺 $t141"
+done
+for t141 in 'R5 空正文 error assistant 保持 Single 不折进 Process' 'R5 tool-only 轮次 + 终态承接行'; do
+  grep -qF "$t141" "$HUB_TESTS/ProcessGroupTest.kt" || missing="$missing ProcessGroupTest 缺 $t141"
+done
+grep -qF 'R5 终止条文案两表齐全且原文逐字保留' "$HUB_TESTS/StringsTest.kt" || missing="$missing StringsTest 缺 R5 终止条用例"
+if [ -z "$missing" ]; then
+  pass "#141 user-todo-20261222 R5 消息意外终止/错误收尾：Api.kt ChatMessage stopReason/errorMessage + parseHistoryMessages 读取 + historyAssistantRows 空正文 error/aborted 终态行（tool-only 末尾承接）；LiveFrame/LiveFramePlan/liveFrameOf 透传（空正文终态新建行）；buildDisplayItems 终态空正文保持 Single；Ui.kt 正文条件外 terminationNoticeText；ui.termination* 双表 6 键；HistoryBlocksTest/LiveFramePlanTest/ProcessGroupTest/StringsTest 正控+阴控在册"
+else
+  fail "#141 意外终止/错误收尾缺:$missing"
+fi
+
+# ---------- #142 user-todo-20261222 R7 安卓地址测速按 (hostId,address) 更新最新值 ----------
+missing=""
+AP142="$REPO/app/src/main/java/dev/pi/hub/AddressPick.kt"
+VM142="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+SET142="$REPO/app/src/main/java/dev/pi/hub/Settings.kt"
+TEST142="$HUB_TESTS/AddressProbesTest.kt"
+for fn142 in 'internal fun probeUrlKey(url: String): String' \
+             'internal fun mergeAddressProbes(existing: List<AddressProbe>, fresh: List<AddressProbe>): List<AddressProbe>' \
+             'internal fun mergeHostProbes(' \
+             'internal fun hostProbes(' \
+             'internal fun removeHostAddressProbes('; do
+  grep -qF "$fn142" "$AP142" || missing="$missing AddressPick.kt 缺 $fn142"
+done
+grep -qF 'val probesByHost: Map<String, List<AddressProbe>> = emptyMap(),' "$VM142" || missing="$missing UiState 缺 probesByHost（按 hostId 存结果）"
+grep -qF 'probes = hostProbes(_state.value.probesByHost, host.id),' "$VM142" || missing="$missing detailFor 没按 host 读 probesByHost（刷新/重进会读旧值）"
+grep -qF 'if (isActive) _state.value.addressProbes else emptyList()' "$VM142" && missing="$missing detailFor 仍只借激活主机 addressProbes（旧值根因）"
+PROBE142A=$(awk '/fun probeAllAddresses\(/{b=1} b{print} b && /^    }$/{exit}' "$VM142")
+grep -qF 'val byHost = mergeHostProbes(st.probesByHost, st.activeHostId, probes)' <<< "$PROBE142A" || missing="$missing probeAllAddresses 没按 (hostId,address) 合并"
+grep -qF 'addressProbes = merged,' <<< "$PROBE142A" || missing="$missing probeAllAddresses 没同步激活主机 addressProbes"
+PROBE142D=$(awk '/fun probeDetailAddresses\(/{b=1} b{print} b && /^    }$/{exit}' "$VM142")
+grep -qF 'val byHost = mergeHostProbes(st.probesByHost, id, probes)' <<< "$PROBE142D" || missing="$missing probeDetailAddresses 没写回 probesByHost（旧根因：只写 hostDetail.probes）"
+grep -qF 'probesByHost = byHost,' <<< "$PROBE142D" || missing="$missing probeDetailAddresses 没写 probesByHost"
+grep -qF 'addressProbes = if (id == st.activeHostId) merged else st.addressProbes,' <<< "$PROBE142D" || missing="$missing probeDetailAddresses 没同步激活主机 addressProbes"
+grep -qF 'hostDetail = st.hostDetail?.takeIf { d -> d.hostId == id }?.copy(probing = false, probes = merged) ?: st.hostDetail,' <<< "$PROBE142D" || missing="$missing probeDetailAddresses 没按 hostId 写回合并后的 detail.probes"
+grep -qF 'addressProbes = hostProbes(it.probesByHost, id),' "$VM142" || missing="$missing selectHost 没按新主机取 probesByHost（切主机读旧/空值）"
+grep -qF 'probesByHost = removeHostAddressProbes(it.probesByHost, it.activeHostId, listOf(old)),' "$VM142" || missing="$missing 编辑地址没清旧地址键"
+grep -qF 'probesByHost = removeHostAddressProbes(it.probesByHost, it.activeHostId, listOf(url)),' "$VM142" || missing="$missing 删除地址没清旧地址键"
+grep -qF 'probesByHost = if (it.activeHostId.isBlank()) it.probesByHost else it.probesByHost - it.activeHostId,' "$VM142" || missing="$missing setDefaultPort 没清该主机旧测速键"
+DEL142=$(awk '/fun deleteHost\(id: String\)/{b=1} b{print} b && /^    }$/{exit}' "$VM142")
+grep -qF 'probesByHost = it.probesByHost - id,' <<< "$DEL142" || missing="$missing deleteHost 没清被删主机的 probesByHost"
+grep -qF 'probesByHost = emptyMap(),' <<< "$DEL142" || missing="$missing deleteHost 零台分支没清空 probesByHost"
+grep -qF 'addressProbes = emptyList(),' <<< "$DEL142" || missing="$missing deleteHost 零台分支没清空 addressProbes"
+grep -qF 'detail.probes' "$SET142" || missing="$missing UI 没读 detail.probes"
+grep -qF '.firstOrNull { normalizeBaseUrl(it.url) == normalizeBaseUrl(addr) }' "$SET142" || missing="$missing UI 行内测速徽标没按地址取结果"
+[ -f "$TEST142" ] || missing="$missing 缺 AddressProbesTest.kt"
+if [ -f "$TEST142" ]; then
+  for t142 in 'sameHostSequentialProbesKeepEachAddressLatest' \
+              'negativeControl_reprobeDoesNotKeepStaleLatency' \
+              'normalizedAddressKeyReplacesInsteadOfDuplicating' \
+              'hostSwitchAndRefreshReadEachHostOwnLatestOnly' \
+              'reProbeSameHostAfterSwitchUpdatesOnlyThatHostAddress' \
+              'blankHostIdDoesNotCreateOrphanProbeEntry' \
+              'removedAddressProbeDroppedWithoutTouchingOtherAddressOrHost'; do
+    grep -qF "$t142" "$TEST142" || missing="$missing AddressProbesTest 缺 $t142"
+  done
+  n142=$(grep -c '@Test' "$TEST142")
+  [ "${n142:-0}" -ge 7 ] || missing="$missing AddressProbesTest @Test=$n142<7"
+fi
+if [ -z "$missing" ]; then
+  pass "#142 user-todo-20261222 R7 地址测速旧值：唯一真源 probesByHost(hostId→规范化地址→最新 AddressProbe)，mergeAddressProbes/mergeHostProbes 按地址覆盖不整体覆盖、normalize 去重；probeAll/probeDetail 合并写回并同步 detail.probes；detailFor/selectHost 按 host 读取；删改地址清旧键；AddressProbesTest $n142 条正控+阴控"
+else
+  fail "#142 地址测速旧值修复缺:$missing"
+fi
+
+# ---------- #143 user-todo-20261222 R8 远程更新同版本幂等（不重装/重启，直接提示） ----------
+missing=""
+ADMIN143="$REPO/app/src/main/java/dev/pi/hub/AdminPoll.kt"
+VM143="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+ADMINTEST143="$HUB_TESTS/AdminPollTest.kt"
+grep -qF 'internal enum class ServerUpdateAction { Update, AlreadyCurrent, Downgrade, Unknown }' "$ADMIN143" || missing="$missing AdminPoll.kt 缺 ServerUpdateAction"
+grep -qF 'internal fun serverUpdateDecision(current: String?, latest: String?): ServerUpdateAction' "$ADMIN143" || missing="$missing AdminPoll.kt 缺 serverUpdateDecision 纯函数"
+grep -qF 'cmp == 0 -> ServerUpdateAction.AlreadyCurrent' "$ADMIN143" || missing="$missing serverUpdateDecision 没把同版本判 AlreadyCurrent"
+grep -qF 'cmp < 0 -> ServerUpdateAction.Downgrade' "$ADMIN143" || missing="$missing serverUpdateDecision 没区分降级"
+UP143=$(awk '/fun updateHubFor\(/{b=1} b{print} b && /^    }$/{exit}' "$VM143")
+[ -n "$UP143" ] || missing="$missing 抽不到 updateHubFor 函数体"
+grep -qF 'when (serverUpdateDecision(serverChannel?.current, serverChannel?.latest)) {' <<< "$UP143" || missing="$missing updateHubFor 没做版本闸门（同版本仍会 POST 更新）"
+grep -qF 'ServerUpdateAction.AlreadyCurrent ->' <<< "$UP143" || missing="$missing updateHubFor 没处理 AlreadyCurrent 直接返回"
+grep -qF 'admin.update.alreadyCurrent' <<< "$UP143" || missing="$missing updateHubFor 同版本没给提示文案键"
+grep -qF 'ServerUpdateAction.Downgrade ->' <<< "$UP143" || missing="$missing updateHubFor 没区分降级分支"
+grep -qF 'admin.update.downgradeSkipped' <<< "$UP143" || missing="$missing updateHubFor 降级没给提示文案键"
+pos143_dec=$(grep -bo 'when (serverUpdateDecision(serverChannel?.current, serverChannel?.latest)) {' <<< "$UP143" | head -1 | cut -d: -f1)
+pos143_upd=$(grep -bo 'target.adminUpdate(' <<< "$UP143" | head -1 | cut -d: -f1)
+if [ -z "$pos143_dec" ] || [ -z "$pos143_upd" ]; then
+  missing="$missing updateHubFor 缺闸门或 adminUpdate 调用点"
+elif [ "$pos143_dec" -ge "$pos143_upd" ]; then
+  missing="$missing updateHubFor 版本闸门不在 adminUpdate 之前（同版本仍会调用安装/重启）"
+fi
+for k143 in 'admin.update.alreadyCurrent' 'admin.update.downgradeSkipped'; do
+  grep -qF "\"$k143\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k143"
+  grep -qF "\"$k143\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 $k143"
+done
+for t143 in 'serverUpdateDecisionSameVersionIsAlreadyCurrent' \
+            'serverUpdateDecisionDistinguishesUpdateDowngradeAndUnknown' \
+            'serverUpdateDecisionTreatsPrereleaseAsDifferentVersion' \
+            'adminUpdateAlreadyCurrentNoticeIsBilingualSameKey'; do
+  grep -qF "$t143" "$ADMINTEST143" || missing="$missing AdminPollTest 缺 $t143"
+done
+if [ -z "$missing" ]; then
+  pass "#143 user-todo-20261222 R8 远程更新同版本幂等：updateHubFor 先查目标 /v1/update 的 server.current/latest（serverUpdateDecision 纯函数）：同版本→admin.update.alreadyCurrent 提示并 return@launch（不 POST /v1/admin/update、不装/不重启）；降级→distinct 提示跳过；不同/未知→原流程；双表同键 + AdminPollTest 4 用例在册"
+else
+  fail "#143 远程更新同版本幂等缺:$missing"
+fi
+
+# ---------- #144 user-todo-20261222 R9 用户消息进入对话区即注册 entryId（已发送未响应也可编辑/回退，D1） ----------
+#   口径（LANE-user-message-rewind-edit D1-D5 + USER-MESSAGE-ENTRY-RESEARCH §4.4/§5/§6）：
+#   ① Api.kt：`user_message` 帧 additive `entryId` → confirmUserEcho/mergeUserEcho 可选 entryId 立即写进
+#      现有/新 user 行（旧调用默认 null 兼容）；ChatMessage.live 标记实时行；纯函数 needsLiveUserEntryIds /
+#      planLiveUserEntryIds（按 trim 正文 + 从后往前把最新 history user 的 entryId 配回 live 无 id 行，
+#      不覆盖已有 id / 不给历史或队列伪造）；
+#   ② ViewModel.kt：EVENT_USER_MESSAGE 取 `e.optStringOrNull("entryId")` 传给 confirm/merge；settled 收口与
+#      点击编辑/回退前按需拉最新一页 history（limit=HISTORY_PAGE）对账（有 id 零请求）；
+#      D1：startEditMessage / rewindToEntry / editAndResend 流式中先 abortAndAwaitSettled（abort 端点 → 轮询等
+#      非 streaming）再开编辑器 / 发 `/tree`，abort 失败用 rewind.confirmBusy 诚实提示；
+#   ③ RewindPoints.kt：RewindConfirmAction 去 BLOCKED（{DISABLED, CONFIRM}）+ RewindConfirmPlan.abortFirst；
+#      EditResendMode 去 DISABLED + EditResendPlan.abortFirst（流式不再死拒）；
+#   ④ 阴控（已由 UserEntryIdTest 钉住，删传递/删 abort 等待/不配 live/覆盖已有 id/伪造历史 必红）：
+#      删 confirm/merge 的 entryId 实参或 applyEvent 不读 entryId、rewindToEntry/editAndResend 去掉
+#      abortAndAwaitSettled 或把它挪到 /tree 之后、abortAndAwaitSettled 不打 abort 端点或不轮询 streaming
+#      ⇒ UserEntryIdTest 必红；planLiveUserEntryIds 不配 live 行/覆盖已有 id/给 live=false 配
+#      ⇒ UserEntryIdTest 必红。
+missing=""
+API144="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+VM144="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+RWP144="$REPO/app/src/main/java/dev/pi/hub/RewindPoints.kt"
+UEI144="$HUB_TESTS/UserEntryIdTest.kt"
+# ① Api.kt：entryId additive 写进 user 行 + 降级对账纯函数
+for need144 in 'internal fun echoEntryId(' 'internal fun needsLiveUserEntryIds(' 'internal fun planLiveUserEntryIds(' \
+               'val live: Boolean = false,' 'entryId = echoEntryId(entryId) ?: msg.entryId' \
+               'entryId: String? = null,'; do
+  grep -qF "$need144" "$API144" || missing="$missing Api.kt 缺 $need144"
+done
+# mergeUserEcho 新增行写 entryId 且标 live（旧服务端降级对账只认 live）
+MERGE144=$(awk '/^internal fun mergeUserEcho\(/{b=1} b{print} b && /^}$/{exit}' "$API144")
+[ -n "$MERGE144" ] || missing="$missing 抽不到 mergeUserEcho 函数体"
+grep -qF 'entryId = echoEntryId(entryId),' <<< "$MERGE144" || missing="$missing mergeUserEcho 新增行没写 entryId"
+grep -qF 'live = true,' <<< "$MERGE144" || missing="$missing mergeUserEcho 新增行没标 live"
+# ② RewindPoints.kt：D1 不再 blocked，改标 abortFirst
+for need144 in 'internal enum class RewindConfirmAction { DISABLED, CONFIRM }' \
+               'val abortFirst: Boolean = false,' 'abortFirst = streaming,'; do
+  grep -qF "$need144" "$RWP144" || missing="$missing RewindPoints.kt 缺 $need144"
+done
+# ③ ViewModel.kt：user_message 帧 entryId → confirm/merge；settled/点击前按需对账；D1 abort→settled→/tree
+VM_USERMSG144=$(awk '/ProtocolConst.EVENT_USER_MESSAGE ->/{b=1} b{print} b && /ProtocolConst.EVENT_ASSISTANT_START ->/{exit}' "$VM144")
+[ -n "$VM_USERMSG144" ] || missing="$missing 抽不到 applyEvent 的 EVENT_USER_MESSAGE 分支"
+grep -qF 'val entryId = e.optStringOrNull("entryId")' <<< "$VM_USERMSG144" || missing="$missing EVENT_USER_MESSAGE 没读帧里的 entryId"
+grep -qF 'confirmUserEcho(old, text, echo.tsMs, sentAttachments, evAttachments, entryId)' <<< "$VM_USERMSG144" || missing="$missing confirmUserEcho 没收到帧里 entryId"
+grep -qF 'mergeUserEcho(before, text, nextKey.incrementAndGet(), sentAttachments, evAttachments, entryId)' <<< "$VM_USERMSG144" || missing="$missing mergeUserEcho 没收到帧里 entryId"
+grep -qF 'private suspend fun reconcileLiveUserEntryIds(): Int {' "$VM144" || missing="$missing ViewModel 缺 reconcileLiveUserEntryIds"
+REC144=$(awk '/private suspend fun reconcileLiveUserEntryIds\(\): Int \{/{b=1} b{print} b && /^    }$/{exit}' "$VM144")
+grep -qF 'if (!needsLiveUserEntryIds(_state.value.messages)) return 0' <<< "$REC144" || missing="$missing 对账没先按 needsLiveUserEntryIds 短路（有 id 仍拉）"
+grep -qF 'historyPage(id, limit = HISTORY_PAGE)' <<< "$REC144" || missing="$missing 对账没拉最新一页（limit=HISTORY_PAGE）"
+grep -qF 'planLiveUserEntryIds(cur.messages, page.messages)' <<< "$REC144" || missing="$missing 对账没走 planLiveUserEntryIds 纯函数"
+for bad144 in 'queueSteering' 'queueFollowUp' 'queueItems' 'queuedAttachments' 'sentAttachments'; do
+  grep -qF "$bad144" <<< "$REC144" && missing="$missing 对账动了 $bad144（队列/附件另账）"
+done
+grep -qF 'if (needsLiveUserEntryIds(_state.value.messages)) {' "$VM144" || missing="$missing settled 收口没按需对账"
+grep -qF 'private suspend fun abortAndAwaitSettled(id: String): Boolean {' "$VM144" || missing="$missing ViewModel 缺 abortAndAwaitSettled"
+ABRT144=$(awk '/private suspend fun abortAndAwaitSettled\(id: String\): Boolean \{/{b=1} b{print} b && /^    }$/{exit}' "$VM144")
+grep -qF 'ensureApi().abort(id)' <<< "$ABRT144" || missing="$missing abortAndAwaitSettled 没打 abort 端点"
+grep -qF 'while (_state.value.streaming)' <<< "$ABRT144" || missing="$missing abortAndAwaitSettled 没等非 streaming/settled"
+RW144=$(awk '/^    fun rewindToEntry\(/{b=1} b{print} b && /^    }$/{exit}' "$VM144" 2>/dev/null)
+pos_abort144=$(grep -bo 'abortAndAwaitSettled(id)' <<< "$RW144" | head -1 | cut -d: -f1)
+pos_tree144=$(grep -bo 'runNativeCommand(id, rewindCommandText(target))' <<< "$RW144" | head -1 | cut -d: -f1)
+if [ -z "$pos_abort144" ] || [ -z "$pos_tree144" ] || [ "$pos_abort144" -ge "$pos_tree144" ]; then
+  missing="$missing rewindToEntry 的 abort 等待不在 /tree 之前（D1）"
+fi
+ED144=$(vm_fn_body editAndResend)
+pos_abort144e=$(grep -bo 'abortAndAwaitSettled(id)' <<< "$ED144" | head -1 | cut -d: -f1)
+pos_tree144e=$(grep -bo 'runNativeCommand(id, editRewindCommand(targetEntryId))' <<< "$ED144" | head -1 | cut -d: -f1)
+if [ -z "$pos_abort144e" ] || [ -z "$pos_tree144e" ] || [ "$pos_abort144e" -ge "$pos_tree144e" ]; then
+  missing="$missing editAndResend 的 abort 等待不在 /tree 之前（D1）"
+fi
+SE144=$(awk '/^    fun startEditMessage\(msg: ChatMessage\)/{b=1} b{print} b && /^    }$/{exit}' "$VM144" 2>/dev/null)
+grep -qF 'abortAndAwaitSettled(' <<< "$SE144" || missing="$missing startEditMessage 流式中没先 abort"
+grep -qF 'reconcileLiveUserEntryIds()' <<< "$SE144" || missing="$missing startEditMessage 没按需对账"
+grep -qF 'rewind.confirmBusy' <<< "$SE144" || missing="$missing startEditMessage abort 失败没诚实提示"
+grep -qF 'internal enum class EditResendMode { REWIND, NOT_SUPPORTED }' "$VM144" || missing="$missing EditResendMode 仍带 DISABLED（流式死拒未去）"
+grep -qF 'abortFirst = streaming && !rewound' "$VM144" || missing="$missing editResendPlan 没在流式下标 abortFirst"
+# ④ 单测在册（正控 + 阴控）
+if [ -f "$UEI144" ]; then
+  n_uei144=$(grep -c '@Test' "$UEI144")
+  [ "${n_uei144:-0}" -ge 15 ] || missing="$missing UserEntryIdTest @Test=$n_uei144<15"
+  for t144 in 'confirmUserEcho 写入事件 entryId' 'mergeUserEcho 新增行与重复帧都写 entryId' \
+              'VM 源码锚点：user_message 的 entryId 传进 confirm 与 merge' \
+              'planLiveUserEntryIds 按 trim 正文把最新 history user 的 entryId 配回 live 无 id 行' \
+              'planLiveUserEntryIds 同文本多条按新配新倒序消费' \
+              'planLiveUserEntryIds 不覆盖已有 id、不给非 live 的历史行补' \
+              'planLiveUserEntryIds 空文本纯附件不配对且没配上返回原实例' \
+              'needsLiveUserEntryIds 只在 live 无 id 的 user 行才请求' \
+              '历史尾条没有 assistant 的 user 行保留 entryId' \
+              '无响应的 live user 行带 entryId 后可编辑可回退' \
+              'D1：流式中回退先 abort 等 settled 再 tree' \
+              'D1：流式中开始编辑先 abort 等 settled 再开编辑器' \
+              '正常响应队列 attach 不回归'; do
+    grep -qF "$t144" "$UEI144" || missing="$missing UserEntryIdTest 缺「$t144」用例"
+  done
+else
+  missing="$missing 缺 UserEntryIdTest.kt"
+fi
+grep -qF 'rewindConfirmPlan 全部状态与文案键同 web（D1：流式走 abortFirst，不再 blocked）' "$HUB_TESTS/RewindPointsTest.kt" || missing="$missing RewindPointsTest 没把流式拒绝改为 abortFirst"
+if [ -z "$missing" ]; then
+  pass "#144 user-todo-20261222 R9 用户消息即注册 entryId（已发未响应也可编辑/回退 + D1 abort→settled→/tree）：Api.kt confirmUserEcho/mergeUserEcho 可选 entryId 写进 user 行（旧调用默认 null 兼容）+ ChatMessage.live + needsLiveUserEntryIds/planLiveUserEntryIds 降级对账纯函数（不覆盖已有 id/不伪造历史/不碰队列）；VM EVENT_USER_MESSAGE 读 additive entryId、settled 与点击前按需拉最新一页 history（有 id 零请求）、startEditMessage/rewindToEntry/editAndResend 流式中 abortAndAwaitSettled 后再 /tree（abort 失败 rewind.confirmBusy 诚实提示）；RewindPoints 去 BLOCKED + abortFirst、EditResendMode 去 DISABLED + EditResendPlan.abortFirst；UserEntryIdTest $n_uei144 条正控+阴控"
+else
+  fail "#144 用户消息 entryId/回退编辑 D1 缺:$missing"
 fi
 
 rm -f "$UI_ALL"

@@ -369,15 +369,18 @@ class RewindPointsTest {
     /* ---------- confirmPlan / command / preview ---------- */
 
     @Test
-    fun `rewindConfirmPlan 全部状态与文案键同 web`() {
+    fun `rewindConfirmPlan 全部状态与文案键同 web（D1：流式走 abortFirst，不再 blocked）`() {
+        // D1（R9）：流式中不再死拒 —— 给 CONFIRM + abortFirst，由 VM 先 abort 等 settled 再 /tree
         val busy = rewindConfirmPlan(streaming = true, readOnly = false, hasEntry = true)
-        assertEquals(RewindConfirmAction.BLOCKED, busy.action)
-        assertEquals("rewind.confirmBusy", busy.messageKey)
+        assertEquals(RewindConfirmAction.CONFIRM, busy.action)
+        assertTrue("流式中应标 abortFirst（先 abort 再 /tree）", busy.abortFirst)
         assertFalse(busy.warn)
+        assertNull(busy.messageKey)
 
         val ro = rewindConfirmPlan(streaming = false, readOnly = true, hasEntry = true)
         assertEquals(RewindConfirmAction.DISABLED, ro.action)
         assertEquals("rewind.confirmReadOnly", ro.messageKey)
+        assertFalse(ro.abortFirst)
 
         val noEntry = rewindConfirmPlan(streaming = false, readOnly = false, hasEntry = false)
         assertEquals(RewindConfirmAction.DISABLED, noEntry.action)
@@ -386,6 +389,7 @@ class RewindPointsTest {
         val plain = rewindConfirmPlan(streaming = false, readOnly = false, hasEntry = true)
         assertEquals(RewindConfirmAction.CONFIRM, plain.action)
         assertFalse(plain.warn)
+        assertFalse("非流式不需 abort", plain.abortFirst)
         assertNull(plain.messageKey)
 
         val warn = rewindConfirmPlan(
@@ -400,10 +404,14 @@ class RewindPointsTest {
             "空串 warning 不算警告",
             rewindConfirmPlan(streaming = false, readOnly = false, hasEntry = true, warning = " ").warn,
         )
-        // streaming 压过 readOnly / hasEntry（先判阻断）
+        // 只读 / 缺 entry 仍优先于流式（只读会话不该先去 abort）
         assertEquals(
-            RewindConfirmAction.BLOCKED,
+            RewindConfirmAction.DISABLED,
             rewindConfirmPlan(streaming = true, readOnly = true, hasEntry = false).action,
+        )
+        assertEquals(
+            RewindConfirmAction.DISABLED,
+            rewindConfirmPlan(streaming = true, readOnly = false, hasEntry = false).action,
         )
     }
 

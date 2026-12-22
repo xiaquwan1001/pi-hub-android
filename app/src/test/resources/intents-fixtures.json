@@ -3213,6 +3213,104 @@
       ]
     },
     {
+      "id": "share-card-basic",
+      "domain": "share-card",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "text": "简单说：这是一次代码评审",
+        "date": "2026-12-22"
+      },
+      "expected": {
+        "text": "简单说：这是一次代码评审",
+        "date": "2026-12-22",
+        "truncated": false
+      }
+    },
+    {
+      "id": "share-card-normalize",
+      "domain": "share-card",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "text": "  第一行  \r\n第二行 \r第三行\t\n\n",
+        "date": " 2026-12-22 "
+      },
+      "expected": {
+        "text": "第一行\n第二行\n第三行",
+        "date": "2026-12-22",
+        "truncated": false
+      }
+    },
+    {
+      "id": "share-card-empty",
+      "domain": "share-card",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "text": "  \n\t ",
+        "date": "2026-12-22"
+      },
+      "expected": null
+    },
+    {
+      "id": "share-card-truncate",
+      "domain": "share-card",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "text": "abcdefgh",
+        "date": "2026-12-22",
+        "maxChars": 5
+      },
+      "expected": {
+        "text": "abcde…",
+        "date": "2026-12-22",
+        "truncated": true
+      }
+    },
+    {
+      "id": "share-card-layout",
+      "domain": "share-card",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "layout"
+      },
+      "expected": {
+        "width": 340,
+        "outerPadding": 12,
+        "padding": 24,
+        "radius": 18,
+        "logoHeight": 22,
+        "quoteSize": 72,
+        "bodyFontSize": 16,
+        "bodyLineHeight": 26,
+        "dateFontSize": 13,
+        "disclaimerFontSize": 11,
+        "sectionGap": 18,
+        "dividerGap": 14,
+        "maxTextChars": 1200,
+        "scale": 3,
+        "background": "#101116",
+        "cardBackground": "#1c1d23",
+        "fg": "#f2f3f6",
+        "fgDim": "#9a9ba3",
+        "accent": "#4d6cff",
+        "brand": "π pi-hub"
+      }
+    },
+    {
       "id": "share-turn-assistant",
       "domain": "share-turn",
       "sides": [

@@ -74,6 +74,30 @@ internal fun updatePollStep(
 }
 
 /**
+ * R8：远程更新服务端前的版本闸门结果：
+ * - [Update]：目标版本确实更高（或无法确认）⇒ 正常 POST `/v1/admin/update`；
+ * - [AlreadyCurrent]：目标版本 == 当前版本 ⇒ 不调用安装/重启，直接返回并提示「已是当前版本/无需更新」；
+ * - [Downgrade]：目标版本低于当前版本 ⇒ 不降级，给出与同版本不同的提示；
+ * - [Unknown]：缺 current/latest（旧服务端或上游失败）⇒ 不阻断，照旧流程尝试（失败由服务端/轮询报）。
+ */
+internal enum class ServerUpdateAction { Update, AlreadyCurrent, Downgrade, Unknown }
+
+/**
+ * R8：版本比较闸门（纯函数，便于单测）。`compareVersions` 忽略 `v` 前缀并识别预发布。
+ * 同版本必须走 [ServerUpdateAction.AlreadyCurrent]，不得当成普通更新去重装。
+ */
+internal fun serverUpdateDecision(current: String?, latest: String?): ServerUpdateAction {
+    val cur = current?.trim()?.takeIf { it.isNotEmpty() } ?: return ServerUpdateAction.Unknown
+    val lat = latest?.trim()?.takeIf { it.isNotEmpty() } ?: return ServerUpdateAction.Unknown
+    val cmp = compareVersions(lat, cur)
+    return when {
+        cmp == 0 -> ServerUpdateAction.AlreadyCurrent
+        cmp < 0 -> ServerUpdateAction.Downgrade
+        else -> ServerUpdateAction.Update
+    }
+}
+
+/**
  * `/v1/admin/…` 失败 → 运维卡上的一行中文：
  * - 404 = 旧服务端（这些路由是 0.13.0 才有的）；
  * - 403 `self_update_disabled` 等服务端错误：把服务端给的 `hint`（主机上要执行的命令）带出来；

@@ -215,6 +215,48 @@ class AdminPollTest {
         assertEquals(listOf("新条目"), notice.items)
     }
 
+    /* ------------------------- R8：远程更新同版本幂等闸门 ------------------------- */
+
+    @Test
+    fun serverUpdateDecisionSameVersionIsAlreadyCurrent() {
+        // 同版本：目标 == 当前 ⇒ 直接返回提示，不触发安装/重启（不得落 Update）。
+        assertEquals(ServerUpdateAction.AlreadyCurrent, serverUpdateDecision("0.73.0", "0.73.0"))
+        assertEquals(ServerUpdateAction.AlreadyCurrent, serverUpdateDecision("v0.73.0", "0.73.0"))
+        assertFalse(serverUpdateDecision("0.73.0", "0.73.0") == ServerUpdateAction.Update)
+    }
+
+    @Test
+    fun serverUpdateDecisionDistinguishesUpdateDowngradeAndUnknown() {
+        assertEquals(ServerUpdateAction.Update, serverUpdateDecision("0.73.0", "0.74.0"))
+        // 降级（当前比远端最新还新）不叫「已是当前版本」：单独一类，不触发降级安装。
+        assertEquals(ServerUpdateAction.Downgrade, serverUpdateDecision("0.74.0", "0.73.0"))
+        // 缺 current/latest（旧服务端或上游失败）：不冒充同版本，交回既有流程/失败处理。
+        assertEquals(ServerUpdateAction.Unknown, serverUpdateDecision(null, "0.74.0"))
+        assertEquals(ServerUpdateAction.Unknown, serverUpdateDecision("0.73.0", null))
+        assertEquals(ServerUpdateAction.Unknown, serverUpdateDecision("  ", ""))
+    }
+
+    @Test
+    fun serverUpdateDecisionTreatsPrereleaseAsDifferentVersion() {
+        assertEquals(ServerUpdateAction.Update, serverUpdateDecision("0.73.0-rc1", "0.73.0"))
+        assertEquals(ServerUpdateAction.Downgrade, serverUpdateDecision("0.73.0", "0.73.0-rc1"))
+        assertEquals(ServerUpdateAction.AlreadyCurrent, serverUpdateDecision("0.73.0-rc1", "0.73.0-rc1"))
+    }
+
+    @Test
+    fun adminUpdateAlreadyCurrentNoticeIsBilingualSameKey() {
+        val zh = Strings.t("admin.update.alreadyCurrent", "version" to "0.73.0")
+        assertTrue("中文应明确已是当前版本/无需更新: $zh", zh.contains("已是当前版本") && zh.contains("无需更新") && zh.contains("0.73.0"))
+        val en = Strings.tAt(LOCALE_MODE_EN, "admin.update.alreadyCurrent", "version" to "0.73.0")
+        assertTrue("英文同键应有明确提示: $en", en.contains("Already on the current version") && en.contains("no update needed"))
+        assertFalse("英文档不得漏中文: $en", en.contains("已是当前版本"))
+        // 降级提示与同版本提示必须区分（不同 key + 不同文案）。
+        val zhDown = Strings.t("admin.update.downgradeSkipped", "current" to "0.74.0", "latest" to "0.73.0")
+        assertTrue(zhDown.contains("已跳过更新") && zhDown != zh)
+        val enDown = Strings.tAt(LOCALE_MODE_EN, "admin.update.downgradeSkipped", "current" to "0.74.0", "latest" to "0.73.0")
+        assertTrue(enDown.contains("update skipped") && enDown != en)
+    }
+
     @Test
     fun serverUpdateNoticeDoesNotFabricateWithoutInfo() {
         // 阴控：无 info / 无 notes 时不编造版本、不编造条目。

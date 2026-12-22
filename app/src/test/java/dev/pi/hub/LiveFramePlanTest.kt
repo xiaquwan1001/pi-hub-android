@@ -294,4 +294,88 @@ class LiveFramePlanTest {
         assertNull(liveFrameTypeOf("heartbeat"))
         assertNull(liveFrameTypeOf(""))
     }
+
+    // ---------- R5：意外终止/错误收尾（空正文终态也新建行 + 字段透传） ----------
+
+    @Test
+    fun `R5 空正文 error 的 assistant_message 也新建行并带 errorMessage`() {
+        val plan = planLiveFrame(
+            listOf(user(1)),
+            LiveFrame(
+                type = LiveFrameType.AssistantMessage,
+                turnIndex = 3, messageIndex = 1,
+                text = "", thinking = "",
+                stopReason = "error", errorMessage = "502 Bad Gateway",
+                streaming = false,
+            ),
+            key,
+        )
+        assertEquals(LiveOutcome.Added, plan.outcome)
+        assertEquals(2, plan.messages.size)
+        val created = plan.messages.last()
+        assertEquals("assistant", created.role)
+        assertEquals("", created.text)
+        assertEquals("error", created.stopReason)
+        assertEquals("502 Bad Gateway", created.errorMessage)
+    }
+
+    @Test
+    fun `R5 空正文 aborted 也新建；正常 stop 空正文不新建（阴性对照）`() {
+        val aborted = planLiveFrame(
+            listOf(user(1)),
+            LiveFrame(
+                type = LiveFrameType.AssistantMessage,
+                turnIndex = 3, messageIndex = 1,
+                stopReason = "aborted", errorMessage = "Operation aborted",
+                streaming = false,
+            ),
+            key,
+        )
+        assertEquals(LiveOutcome.Added, aborted.outcome)
+        assertEquals("aborted", aborted.messages.last().stopReason)
+        assertEquals("Operation aborted", aborted.messages.last().errorMessage)
+        val normalEmpty = planLiveFrame(
+            listOf(user(1)),
+            LiveFrame(type = LiveFrameType.AssistantMessage, turnIndex = 3, messageIndex = 2, stopReason = "stop", streaming = false),
+            key,
+        )
+        assertEquals("正常 stop 空正文不能凭空造行", LiveOutcome.Unchanged, normalEmpty.outcome)
+    }
+
+    @Test
+    fun `R5 同身份条目被补上 stopReason 与 errorMessage`() {
+        val existing = listOf(user(1), assistant(2, "", turnIndex = 3, messageIndex = 1, streaming = true))
+        val plan = planLiveFrame(
+            existing,
+            LiveFrame(
+                type = LiveFrameType.AssistantMessage,
+                turnIndex = 3, messageIndex = 1,
+                stopReason = "error", errorMessage = "401 Unauthorized",
+                streaming = false,
+            ),
+            key,
+        )
+        assertEquals(LiveOutcome.Updated, plan.outcome)
+        assertEquals(2, plan.messages.size)
+        assertEquals("error", plan.messages[1].stopReason)
+        assertEquals("401 Unauthorized", plan.messages[1].errorMessage)
+        assertEquals(false, plan.messages[1].streaming)
+    }
+
+    @Test
+    fun `R5 阴性控制_删掉空正文终态特判必红`() {
+        fun keepsEmptyTerminal(frame: LiveFrame, messages: List<ChatMessage>): Boolean =
+            planLiveFrame(messages, frame, key).messages.any { it.role == "assistant" && it.errorMessage == frame.errorMessage }
+        val frame = LiveFrame(
+            type = LiveFrameType.AssistantMessage,
+            turnIndex = 4, messageIndex = 1,
+            stopReason = "error", errorMessage = "429 Too Many Requests",
+            streaming = false,
+        )
+        assertTrue("新实现：空正文终态必须新建行", keepsEmptyTerminal(frame, listOf(user(1))))
+        // 坏样本 = 旧实现的空正文早退判据（无终态特判）：同一判据必为假。
+        fun oldKeeps(frame: LiveFrame, messages: List<ChatMessage>): Boolean =
+            (frame.text.isNotBlank() || frame.thinking.isNotBlank()) && keepsEmptyTerminal(frame, messages)
+        assertTrue("坏样本：旧判据对空正文终态不产出", !oldKeeps(frame, listOf(user(1))))
+    }
 }

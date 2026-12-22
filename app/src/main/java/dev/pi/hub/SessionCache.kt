@@ -28,6 +28,9 @@ internal data class CachedSession(
         get() = raw.firstOrNull()?.let { rawEntryId(it) }
 }
 
+/** 会话缓存根目录名（下面再按主机分一层，见 [cacheHostDirName]；删主机清目录也认这一个名字）。 */
+internal const val HISTORY_CACHE_DIR_NAME = "history-cache"
+
 /**
  * 会话历史的本地缓存（`filesDir/history-cache/<cacheHostDirName(hostId)>/<sessionId>.json`）。
  *
@@ -43,10 +46,10 @@ internal data class CachedSession(
  * 所有方法都是阻塞 IO，调用方必须在 `Dispatchers.IO` 上跑。
  */
 internal class SessionCache(context: Context, hostId: String) {
-    private val dir = File(File(context.filesDir, HISTORY_CACHE_DIR), cacheHostDirName(hostId))
+    private val dir = File(File(context.filesDir, HISTORY_CACHE_DIR_NAME), cacheHostDirName(hostId))
 
     /** 单主机时代的扁平目录（`history-cache/<id>.json`）：只给 [migrateLegacyFlat] 读，读写一律走 [dir]。 */
-    private val legacyDir = File(context.filesDir, HISTORY_CACHE_DIR)
+    private val legacyDir = File(context.filesDir, HISTORY_CACHE_DIR_NAME)
 
     fun fileFor(id: String): File = File(dir, cacheFileName(id))
 
@@ -214,9 +217,6 @@ internal class SessionCache(context: Context, hostId: String) {
             ?: emptyList()
 
     private companion object {
-        /** 缓存根目录名（下面再按主机分一层，见 [cacheHostDirName]）。 */
-        const val HISTORY_CACHE_DIR = "history-cache"
-
         const val CACHE_VERSION = 1
 
         /** 单会话缓存上限（原始消息条数）：再长就只留最近这些，并把 `hasMore` 置真。 */

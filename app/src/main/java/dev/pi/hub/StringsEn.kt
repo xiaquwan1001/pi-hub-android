@@ -34,7 +34,7 @@ internal val EN: Map<String, String> = mapOf(
 
     // ---------- message selection ----------
     "message.selectText" to "Select text",
-    "message.selectText.hint" to "Long-press or drag to select text; use system copy, search, translate, etc.",
+    "message.selectText.hint" to "Long-press or drag to select text; use the bar to copy, select all, or share an excerpt card.",
     "message.copySelection" to "Copy selection",
     "message.shareSelection" to "Share selection",
     "message.processSelection" to "System actions",
@@ -258,6 +258,8 @@ internal val EN: Map<String, String> = mapOf(
     "admin.poll.restartTimeout" to "Restart timed out: the new process never became ready (run `pi-hub status` on the computer)",
     "admin.poll.restarting" to "Restarting… ({sec}s elapsed)",
     "admin.poll.updateDone" to "Update complete",
+    "admin.update.alreadyCurrent" to "Already on the current version (v{version}); no update needed",
+    "admin.update.downgradeSkipped" to "Current version v{current} is newer than latest v{latest}; update skipped",
     "admin.poll.updateFailed" to "Update failed: ",
     "admin.poll.updateTimeout" to "Update timed out: npm install took over 10 minutes (see CONFIG_DIR/update.log)",
     "admin.poll.updating" to "Updating… ({sec}s elapsed)",
@@ -571,7 +573,6 @@ internal val EN: Map<String, String> = mapOf(
     "vm.workspaceOther" to "Other",
     "vm.processGroupTitle" to "Process · {reasoning} reasoning turns, {tools} tool calls",
     "vm.editResendNoEntryHint" to "This message cannot be edited in place (old sessions have no entryId)",
-    "vm.editResendStreamingHint" to "Generating: stop first, then edit and send",
     "vm.forkAnchorTruncatedHint" to "History is not fully loaded, so the fork point cannot be located: load earlier history first (or edit-and-send from this message)",
     "vm.forkAnchorMissingHint" to "There is no later prompt in this turn to use as a fork anchor",
     // ---------- tutorial ----------
@@ -1222,4 +1223,22 @@ internal val EN: Map<String, String> = mapOf(
     "rewind.menuHereAria" to "Long-press to rewind here",
     "rewind.menuOpenPicker" to "Rewind to any point…",
     "rewind.menuEditBefore" to "Rewind to before and edit",
+    // ---------- shareCard (B-37: excerpt image share card; same keys/values as web i18n/share-card.*.js) ----------
+    "shareCard.title" to "Share image",
+    "shareCard.copy" to "Copy",
+    "shareCard.selectAll" to "Select all",
+    "shareCard.share" to "Share",
+    "shareCard.saveImage" to "Save image",
+    "shareCard.excerptDate" to "Excerpted {date}",
+    "shareCard.disclaimer" to "AI-generated, for reference only",
+    "shareCard.saved" to "Image saved",
+    "shareCard.saveFailed" to "Failed to save image: {message}",
+    "shareCard.shareFailed" to "Share failed: {message}",
+    "shareCard.barAria" to "Text selection actions",
+    "ui.terminationAborted" to "Aborted: {message}",
+    "ui.terminationAbortedNoMessage" to "Aborted (possibly Esc or cancelled)",
+    "ui.terminationError" to "Interrupted: {message}",
+    "ui.terminationErrorNoMessage" to "Interrupted (no error details)",
+    "ui.terminationLength" to "Output reached the length limit; the reply was truncated",
+    "ui.terminationLengthDetail" to "Output reached the length limit: {message}",
 )

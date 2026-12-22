@@ -95,7 +95,8 @@ class ProtocolPathsTest {
         // 契约 endpoints[].id 全量（82 条，按契约顺序；契约增删端点时生成物与这里同步更新；
         // dispatch-r13 新增 global-events；78→79；automation-boundaries-r1 新增 usage；79→80；
         // queue-reorder-r1 新增 session-queue-get / session-queue-move；80→82；
-        // session-ops-panel-r1 Phase 1 新增 admin-diagnostics；82→83（drawer-toolbar-parity-r1 实测补齐）。
+        // session-ops-panel-r1 Phase 1 新增 admin-diagnostics；82→83（drawer-toolbar-parity-r1 实测补齐）；
+        // user-todo-20261222 boot-gui-hub 新增 ops-boot-list-get/put 与 workspaces-boot-inbox-get/put。
         val contractIds = listOf(
             "health",
             "web-login",
@@ -126,6 +127,10 @@ class ProtocolPathsTest {
             "sessions-create",
             "workspaces",
             "workspaces-inactive",
+            "ops-boot-list-get",
+            "ops-boot-list-put",
+            "workspaces-boot-inbox-get",
+            "workspaces-boot-inbox-put",
             "usage",
             "session-inactive",
             "subagents",

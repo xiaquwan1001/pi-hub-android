@@ -354,4 +354,50 @@ class ProcessGroupTest {
         assertTrue("第二段应各自获得一次自动展开（组级闩锁）", autoExpand(second[1]))
         assertEquals(setOf(processGroupKey(u.key, 0), processGroupKey(u.key, 1)), shown)
     }
+
+    // ---------- R5：终态问题空正文 assistant 独立成条（不折进 Process） ----------
+
+    @Test
+    fun `R5 空正文 error assistant 保持 Single 不折进 Process`() {
+        val u = msg("user", "问一句")
+        val err = ChatMessage(
+            key = ++key, role = "assistant", text = "",
+            stopReason = "error", errorMessage = "401 Unauthorized: invalid api key",
+        )
+        val items = buildDisplayItems(listOf(u, err), streaming = false)
+        assertTrue("终态空正文不得被折进过程组", process(items).isEmpty())
+        assertEquals(listOf(u.key, err.key), singles(items).map { it.key })
+        assertEquals("401 Unauthorized: invalid api key", singles(items).last().errorMessage)
+    }
+
+    @Test
+    fun `R5 tool-only 轮次 + 终态承接行：tool 进组、承接行独立成条`() {
+        val u = msg("user", "跑个命令")
+        val call = msg("tool", toolName = "bash", toolDone = true)
+        val terminal = ChatMessage(
+            key = ++key, role = "assistant", text = "",
+            stopReason = "aborted", errorMessage = "Operation aborted",
+        )
+        val items = buildDisplayItems(listOf(u, call, terminal), streaming = false)
+        val groups = process(items)
+        assertEquals(1, groups.size)
+        assertEquals(listOf(call.key), groups[0].messages.map { it.key })
+        assertTrue("承接行不得进过程组", groups[0].messages.none { it.key == terminal.key })
+        assertEquals(listOf(u.key, terminal.key), singles(items).map { it.key })
+    }
+
+    @Test
+    fun `R5 阴性控制_旧实现把终态空正文折进过程组会被判据判红`() {
+        fun terminalIsSingle(messages: List<ChatMessage>): Boolean {
+            val terminal = messages.last()
+            val items = buildDisplayItems(messages, streaming = false)
+            return singles(items).any { it.key == terminal.key } && process(items).none { g -> g.messages.any { it.key == terminal.key } }
+        }
+        val u = ChatMessage(key = 1L, role = "user", text = "q")
+        val call = ChatMessage(key = 2L, role = "tool", toolName = "bash", toolDone = true)
+        val err = ChatMessage(key = 3L, role = "assistant", text = "", stopReason = "error", errorMessage = "502")
+        assertTrue("新实现：tool-only 轮次里的终态空正文应独立成条", terminalIsSingle(listOf(u, call, err)))
+        // 坏样本 = 旧实现（无终态特判）：tool 后的空正文 assistant 折进 Process，同一判据必红。
+        assertFalse("坏样本：旧实现折进组时判据必红", terminalIsSingle(listOf(u, call, err.copy(stopReason = null, errorMessage = null))))
+    }
 }

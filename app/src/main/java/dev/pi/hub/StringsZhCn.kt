@@ -34,7 +34,7 @@ internal val ZH_CN: Map<String, String> = mapOf(
 
     // ---------- message selection ----------
     "message.selectText" to "选择文本",
-    "message.selectText.hint" to "长按或拖动选择文本，可使用系统复制、搜索、翻译等操作",
+    "message.selectText.hint" to "长按或拖动选择文本，可用浮条复制、全选或分享摘录卡片",
     "message.copySelection" to "复制选中",
     "message.shareSelection" to "分享选中",
     "message.processSelection" to "系统处理",
@@ -258,6 +258,8 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "admin.poll.restartTimeout" to "重启超时：没等到新进程就绪（在电脑上 `pi-hub status` 看看）",
     "admin.poll.restarting" to "重启中…（已等待 {sec} 秒）",
     "admin.poll.updateDone" to "更新完成",
+    "admin.update.alreadyCurrent" to "已是当前版本（v{version}），无需更新",
+    "admin.update.downgradeSkipped" to "当前版本 v{current} 已新于最新版 v{latest}，已跳过更新",
     "admin.poll.updateFailed" to "更新失败：",
     "admin.poll.updateTimeout" to "更新超时：npm 安装超过 10 分钟（看 CONFIG_DIR/update.log）",
     "admin.poll.updating" to "更新中…（已等待 {sec} 秒）",
@@ -571,7 +573,6 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "vm.workspaceOther" to "其他",
     "vm.processGroupTitle" to "过程 · 思考 {reasoning} 轮、调用工具 {tools} 次",
     "vm.editResendNoEntryHint" to "这条消息不支持原地编辑（老会话没有 entryId）",
-    "vm.editResendStreamingHint" to "正在生成中，先停止再编辑发送",
     "vm.forkAnchorTruncatedHint" to "历史未完整加载，无法定位分叉点：先加载更早的历史（或从这条消息编辑发送）",
     "vm.forkAnchorMissingHint" to "这一轮后面没有可作分叉锚点的提问",
     // ---------- tutorial ----------
@@ -1222,4 +1223,22 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "rewind.menuHereAria" to "长按可回退到此处",
     "rewind.menuOpenPicker" to "回退到任意点位…",
     "rewind.menuEditBefore" to "回到提问前并编辑",
+    // ---------- shareCard（B-37：摘录图片分享卡片；与网页 i18n/share-card.*.js 同键同值） ----------
+    "shareCard.title" to "分享图片",
+    "shareCard.copy" to "复制",
+    "shareCard.selectAll" to "全选",
+    "shareCard.share" to "分享",
+    "shareCard.saveImage" to "保存图片",
+    "shareCard.excerptDate" to "摘录于 {date}",
+    "shareCard.disclaimer" to "回答由 AI 生成，仅供参考",
+    "shareCard.saved" to "已保存图片",
+    "shareCard.saveFailed" to "保存图片失败：{message}",
+    "shareCard.shareFailed" to "分享失败：{message}",
+    "shareCard.barAria" to "文本选择操作",
+    "ui.terminationAborted" to "已中止：{message}",
+    "ui.terminationAbortedNoMessage" to "已中止（可能是误触 Esc 或被取消）",
+    "ui.terminationError" to "意外中断：{message}",
+    "ui.terminationErrorNoMessage" to "意外中断（未返回错误详情）",
+    "ui.terminationLength" to "输出达到长度上限，回答已截断",
+    "ui.terminationLengthDetail" to "输出达到长度上限：{message}",
 )

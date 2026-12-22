@@ -330,8 +330,13 @@ data class UiState(
     val hostAddresses: List<String> = emptyList(),
     /** 默认端口：像改 IP 一样能单独配（http 地址没写端口就用它；https 的 443 不动）。 */
     val defaultPort: String = "6768",
-    /** 最近一次全部测速的结果（F1）：空 = 还没测过；设置页据此显示延迟徽标。 */
+    /** 激活主机的最近一次测速结果（F1/R7）：等于 [probesByHost] 里当前主机的表，空 = 还没测过。 */
     val addressProbes: List<AddressProbe> = emptyList(),
+    /**
+     * R7：按 `(hostId, address)` 保存的测速结果（hostId → 按规范化地址合并后的结果表）。
+     * 唯一真源：详情页、切地址、刷新/重进都读它，不再让 `hostDetail.probes` 与 `addressProbes` 各存一份旧值。
+     */
+    val probesByHost: Map<String, List<AddressProbe>> = emptyMap(),
     val probingAddresses: Boolean = false,
     /** 自动选最快地址（F1）；关掉后只在当前地址不可达时回退。 */
     val autoAddress: Boolean = true,
@@ -523,9 +528,42 @@ data class ActiveSettingsState(
 /** B-23 首运引导已关闭标记（与 [Prefs] 同一份 `pi-hub` 文件）：置 true 后不再弹（R-6）。 */
 private const val FIRST_RUN_DISMISSED_KEY = "firstRunDismissed"
 
+/**
+ * 切主机时要写进 [UiState] 的「按主机持久化」快照（R6）：全部来自 `Prefs` 的 scoped 键
+ * （唯一落点 `HostPrefs.kt`）。切主机时整份重读，本地记忆/置顶/分组/已读不再跨主机串。
+ */
+private data class HostScopeSnapshot(
+    val recentCwds: List<String>,
+    val activeCwd: String,
+    val pinnedSessions: List<String>,
+    val pinnedWorkspaces: List<String>,
+    val workspaceGroups: List<WorkspaceGroupEntry>,
+    val collapsedWorkspaces: Set<String>,
+    val readAt: Map<String, Long>,
+    val processFoldedSessions: Set<String>,
+    val pendingModel: String,
+) {
+    companion object {
+        fun read(prefs: Prefs): HostScopeSnapshot = HostScopeSnapshot(
+            recentCwds = prefs.recentCwds,
+            activeCwd = prefs.activeCwd,
+            pinnedSessions = prefs.pinnedSessions,
+            pinnedWorkspaces = prefs.pinnedWorkspaces,
+            workspaceGroups = prefs.workspaceGroups,
+            collapsedWorkspaces = prefs.collapsedWorkspaces,
+            readAt = prefs.readAt,
+            processFoldedSessions = prefs.processFolded,
+            pendingModel = prefs.pendingModel,
+        )
+    }
+}
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
-    /** I-4 会话级折叠偏好的落盘（与 [Prefs] 同一份 `pi-hub` 文件，键 [PROCESS_FOLDED_KEY]）。 */
+    /**
+     * 只给**全局**键用的裸 prefs 句柄（B-23 首运引导 `firstRunDismissed`）。I-4 的
+     * `processFolded` 已按主机分域（R6），读写一律走 [Prefs.processFolded]（落点是 `HostPrefs.kt`）。
+     */
     private val foldPrefs = app.getSharedPreferences("pi-hub", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(
         UiState(
@@ -568,7 +606,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             cacheRetentionDays = prefs.cacheRetentionDays,
             unreadClearDays = prefs.unreadClearDays,
             readAt = prefs.readAt,
-            processFoldedSessions = parseProcessFolded(foldPrefs.getString(PROCESS_FOLDED_KEY, "")),
+            processFoldedSessions = prefs.processFolded,
             firstRunDismissed = foldPrefs.getBoolean(FIRST_RUN_DISMISSED_KEY, false),
         )
     )
@@ -973,9 +1011,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (list.isEmpty()) return
         prefs.hostAddresses = list
         _state.update {
+            val filtered = it.addressProbes.filterNot { p -> normalizeBaseUrl(p.url) == old }
             it.copy(
                 hostAddresses = list,
-                addressProbes = it.addressProbes.filterNot { p -> normalizeBaseUrl(p.url) == old },
+                addressProbes = filtered,
+                probesByHost = removeHostAddressProbes(it.probesByHost, it.activeHostId, listOf(old)),
             )
         }
         if (wasActive) applyEffectiveAddress(new)
@@ -1011,7 +1051,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.hostAddresses = list
         val changed = newBase != oldBase
         _state.update {
-            it.copy(defaultPort = port, hostAddresses = list, addressProbes = emptyList())
+            it.copy(
+                defaultPort = port,
+                hostAddresses = list,
+                addressProbes = emptyList(),
+                probesByHost = if (it.activeHostId.isBlank()) it.probesByHost else it.probesByHost - it.activeHostId,
+            )
         }
         if (changed) applyEffectiveAddress(newBase)
     }
@@ -1027,6 +1072,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 hostAddresses = list,
                 addressProbes = it.addressProbes.filterNot { p -> normalizeBaseUrl(p.url) == url },
+                probesByHost = removeHostAddressProbes(it.probesByHost, it.activeHostId, listOf(url)),
             )
         }
         if (normalizeBaseUrl(prefs.baseUrl) == url) selectHostAddress(list.first())
@@ -1045,19 +1091,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 断开当前 SSE → 清空当前会话视图 → 重拉列表与模型。
      *
      * **不 abort 远端会话**：切走只是不再订阅，主机上那一轮该跑还是跑（切回来按 history/SSE 接上）。
+     *
+     * R6（user-todo-20261222）：所有「来自/关于某台主机」的持久化与内存态都在这里按 hostId 重建 ——
+     * 持久化侧经 `Prefs` 的 scoped 键重读（[HostScopeSnapshot]，落点 `HostPrefs.kt`），内存派生字段
+     * 整批归零/重载并登记在 `HostSwitch.kt#HOST_SCOPED_RESETS`（源码门 `HostSwitchTest` 逐条阴性控制）；
+     * 在途请求靠世代号 `hostEpoch` 与 [rebuildForHost] 的 cancel/seq 作废。
      */
     fun selectHost(id: String) {
         val host = prefs.hosts.firstOrNull { it.id == id } ?: return
         if (id == _state.value.activeHostId) return
+        // 切走之前先把上一台的草稿去抖落盘（否则最后一次输入还停在 300ms 窗口里，切回来就丢了）。
+        // 只在旧激活主机仍留在名单里时 flush（REVIEW P1）：deleteHost 删掉激活主机后再无条件写会把
+        // 被删主机的草稿表落到幸存主机（activeHostProfile() 失效退第一台）的 scope 上，覆盖它的草稿。
+        draftsSaveJob?.cancel()
+        draftsSaveJob = null
+        if (shouldFlushDraftsOnHostSwitch(_state.value.activeHostId, prefs.hosts)) {
+            prefs.drafts = _drafts.value
+        }
         prefs.activeHost = id
         // 在途的旧主机响应（connect / 会话列表 / 模型表）从这一代起作废（P2-10）。
         hostEpoch += 1
-        // 工作目录按主机作用域（复核 P1-2）：A 的工作区路径在 B 上不存在，建会话会 400；
-        // 草稿键 `draftKeyOf(currentId, activeCwd, cwd)` 也会把 A 的草稿画进 B 的输入框。
-        // recentCwds 是整个 App 的最近列表（跨主机仍有参考价值），不动。
-        prefs.activeCwd = ""
-        // 待生效模型同理（复核 P2-3）：不清 prefs 的话重启后上一台选的模型会复活到新主机首会话。
-        prefs.pendingModel = ""
         // api 必须丢掉：它缓存了旧主机的地址与凭据（ensureApi 只按 HubConfig 相等复用）。
         api = null
         invalidateQueueOps()
@@ -1077,13 +1130,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 列表轮询的节流时间戳也归零：新主机是「全部没见过」，不能因为上一台 5 s 内刚拉过就跳过首拉。
         lastSessionsFetchAt = 0L
         lastQuietFullFetchAt = 0L
+        // 统一重建（R6 D8）：作废/取消在途（目录联想、搜索补拉、下载、草稿去抖保存）+ 重载本机草稿
+        // + 读出本机的按主机持久化快照（recentCwds / activeCwd / 置顶 / 分组 / 折叠 / 已读 / 过程折叠 / pendingModel）。
+        val scope = rebuildForHost(id)
         _state.update {
             it.copy(
                 activeHostId = id,
                 baseUrl = host.baseUrl,
                 cwd = host.cwd,
                 // 地址表跟着主机走（P1-1）：这里读的是**这台**的 `addresses.<id>`，不再拿全局表。
-                activeCwd = "",
+                activeCwd = scope.activeCwd,
                 token = prefs.token,
                 hostAddresses = addHostAddress(prefs.hostAddresses, host.baseUrl),
                 configured = prefs.hasConfig() || prefs.hosts.isNotEmpty(),
@@ -1091,6 +1147,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 currentTitle = "",
                 messages = emptyList(),
                 peekNote = "",
+                // 快速开始的最近工作目录按主机（R6 D1）：重读本机的 recentCwds，A 的路径不再出现在 B 这里。
+                recentCwds = scope.recentCwds,
+                // 置顶 / 分组 / 折叠 / 已读 / 过程折叠 / 待生效模型同样按主机（R6）：从本机的 scoped 键重读。
+                pinnedSessions = scope.pinnedSessions,
+                pinnedWorkspaces = scope.pinnedWorkspaces,
+                workspaceGroups = scope.workspaceGroups,
+                collapsedWorkspaces = scope.collapsedWorkspaces,
+                readAt = scope.readAt,
+                processFoldedSessions = scope.processFoldedSessions,
+                // 主机派生缓存 / 联想 / 弹层整批归零（R6，清单见 HostSwitch.kt#HOST_SCOPED_RESETS）。
+                home = null,
+                pathListing = PathListing(),
+                models = emptyList(),
+                thinkingLevel = "medium",
+                thinkingLevels = listOf("off", "low", "medium", "high"),
+                commands = emptyList(),
+                plugins = null,
+                pluginsError = null,
+                reachSuggestions = null,
+                reachLoading = false,
+                reachError = null,
+                reachNextStep = null,
+                reachListen = null,
+                addressPrefill = "",
+                firstRunReach = null,
+                adminStatus = null,
+                adminError = null,
+                adminLoading = false,
+                adminProgress = null,
+                adminNotice = null,
+                adminNoticeError = false,
+                adminForHost = null,
+                serverUpdateNotice = null,
+                sessionEntries = null,
+                rewindPicker = null,
+                rewindConfirm = null,
+                marks = emptyList(),
+                marksTruncated = false,
+                sharePreview = null,
+                sharePreviewPath = null,
+                shareFile = null,
+                exporting = false,
+                downloadJob = null,
+                showFileBrowser = false,
+                fileList = null,
+                fileListLoading = false,
+                fileListError = null,
+                fileBrowserRoot = null,
+                fileSheet = null,
                 // 队列也是会话级（queue-reorder-r1）：切主机清空旧主机队列与挂起的改序确认。
                 queueSteering = emptyList(),
                 queueFollowUp = emptyList(),
@@ -1108,8 +1213,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 statusText = null,
                 error = null,
                 warnBanner = null,
-                // 测速结果属于上一台主机：切走就作废，免得新主机的地址行挂着 A 的延迟徽标。
-                addressProbes = emptyList(),
+                // 测速结果按主机各自保存（R7）：切到哪台就读哪台自己的表（别的台的不会串过来）。
+                addressProbes = hostProbes(it.probesByHost, id),
                 probingAddresses = false,
                 // 上一台的在途列表从这一代起作废（P2-a）：新主机的刷新由下面 refreshSessions 起，
                 // 没有令牌时它会早退，这里必须显式归位，否则抽屉永远转圈。
@@ -1144,7 +1249,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 turnSelection = false,
                 selectedTurnKeys = emptySet(),
                 expandedWorkspace = null,
-                pendingModel = "",
+                // 待生效模型按主机（R6）：重读本机存的 pendingModel，不再把上一台选的模型带过来。
+                pendingModel = scope.pendingModel,
                 sessionModel = null,
                 // 配对按主机作用域：这台没配对过就显示「未配对」，不是上一台的状态。
                 pairingState = if (prefs.deviceToken.isNotBlank()) PairingState.Paired else PairingState.Idle,
@@ -1160,6 +1266,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshCacheStats()
     }
 
+    /**
+     * 切主机统一重建（R6 D8）：作废/取消所有在途的「主机派生」私有状态，重载本机草稿，返回要写进
+     * [UiState] 的按主机持久化快照（[HostScopeSnapshot]）。
+     *
+     * 调用时序：必须在 `prefs.activeHost = id` 之后调 —— 下面每个 `prefs.*` 读的都是**新主机**的
+     * scoped 键。**不**在这里写 `_state`：字段归零/重载留在 `selectHost` 的 `copy(...)` 里，源码门
+     * `HostSwitch.kt#HOST_SCOPED_RESETS` 才核得到（`HostSwitchTest` 逐条删改必红）。
+     */
+    private fun rebuildForHost(id: String): HostScopeSnapshot {
+        // 输入框联想的在途请求与结果作废（R6）：A 的目录列举不许落到 B 的 pathListing。
+        pathListingJob?.cancel()
+        pathListingJob = null
+        pathListingSeq += 1
+        // 抽屉搜索补拉同理（query/progress/链号都属于上一台）。
+        searchBackfillJob?.cancel()
+        searchBackfillJob = null
+        searchBackfillQuery = ""
+        searchBackfillProgress = initialSearchBackfill("")
+        searchBackfillChain += 1
+        // 命令表 5 min 缓存按主机失效（R6）：B 上不能沿用 A 的 slash 候选。
+        commandsAt = 0L
+        // 下载任务属于上一台的会话：断掉，别让它把旧文件路径写进新主机的 state。
+        downloadJobFlow?.cancel()
+        downloadJobFlow = null
+        // 草稿内存权威按主机重载（R6）：先取消 300ms 去抖保存，否则上一台的草稿会被写进新主机的键。
+        draftsSaveJob?.cancel()
+        draftsSaveJob = null
+        _drafts.value = prefs.drafts
+        // 会话级内存索引（id 只在单台主机内有意义）：切主机整批作废。
+        sentAttachments = emptyMap()
+        queuedAttachments = emptyMap()
+        pendingOrderRanks.clear()
+        return HostScopeSnapshot.read(prefs)
+    }
+
     /** 拉一次模型表（模型弹层 / 切主机用）：不依赖当前会话，无会话也能拉。 */
     fun refreshModels() {
         if (!prefs.hasConfig()) return
@@ -1170,7 +1311,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } ?: return@launch
             // 旧主机的模型表不能盖到新主机上（P2-10）。
             if (epoch != hostEpoch) return@launch
-            if (models.isNotEmpty()) _state.update { it.copy(models = models) }
+            // R6：成功拿到就照写**哪怕空表** —— B 上没有模型时不能留着上一台的模型表（旧写法只在
+            // non-empty 时覆盖，B 拉空/删光模型后 A 的模型会一直挂在底栏弹层里）。
+            _state.update { it.copy(models = models) }
         }
     }
 
@@ -1231,12 +1374,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val wasActive = id == prefs.activeHost
         if (wasActive) hostEpoch += 1
         prefs.hosts = list.filterNot { it.id == id }
-        prefs.clearHostSecrets(id)
+        // R6：删一台主机 = 清掉它在本机的**全部**数据（唯一入口）：凭据 + 该 hostId 的所有 scoped prefs 键
+        // （工作区/最近路径/置顶/分组/折叠/草稿/已读/过程折叠/pendingModel…）+ 按主机分的磁盘缓存目录。
+        // legacy 全局键与别的台一律不动；删掉的 hostId 不会留给以后新加的主机复用。
+        prefs.clearHostData(id)
+        // P2：删主机连**内存残留**一起清（REVIEW）—— 被删 hostId 的草稿与附件键（`s@<id>:` / `n@<id>:`）丢干净；
+        // prefs 与磁盘缓存已经由 clearHostData + clearHostCacheDirs 处理。
+        _drafts.value = withoutHostDraftKeys(_drafts.value, id)
+        _state.update {
+            it.copy(attachmentsByKey = withoutHostDraftKeys(it.attachmentsByKey, id)).rekeyAttachments()
+        }
+        clearHostCacheDirs(id)
         // 删掉的正好是运维状态/配对徽标的归属那台：不清的话会以「别人的状态」留在 UiState 里
         // （adminProgress 残留会让另一台的「重启/更新」被永久禁用），徽标也会留个没有主机的 id。
         _state.update {
             val owned = it.adminForHost == id
             it.copy(
+                // P2（R7）：被删主机的测速结果也随主机一起丢（内存唯一真源 probesByHost 不留孤儿键）。
+                probesByHost = it.probesByHost - id,
                 hostPairedAt = it.hostPairedAt - id,
                 adminForHost = if (owned) null else it.adminForHost,
                 adminProgress = if (owned) null else it.adminProgress,
@@ -1254,11 +1409,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 与 selectHost 同口径（P2-b）：不清的话重连后 connect 会把旧路径写回 state.activeCwd。
             prefs.activeCwd = ""
             api = null
+            invalidateQueueOps()
             stopSse()
             stopGlobalSse()
             stopLeaseLoop()
+            stopSubagentPoll()
             clearUiRequests()
             resetPendingDeltas()
+            // 与 selectHost 同一套主机派生复位（R6）：在途列举/搜索/命令缓存/草稿一并作废。
+            pathListingJob?.cancel()
+            pathListingJob = null
+            pathListingSeq += 1
+            searchBackfillJob?.cancel()
+            searchBackfillJob = null
+            searchBackfillQuery = ""
+            searchBackfillProgress = initialSearchBackfill("")
+            searchBackfillChain += 1
+            commandsAt = 0L
+            draftsSaveJob?.cancel()
+            draftsSaveJob = null
+            _drafts.value = emptyMap()
+            lastSeq = 0L
+            liveEpoch = null
+            sessionRaw = ArrayList()
+            olderKeyFloor = OLDER_KEY_BASE
+            oldestOverGate.clear()
+            lastSessionsFetchAt = 0L
+            lastQuietFullFetchAt = 0L
+            sentAttachments = emptyMap()
+            queuedAttachments = emptyMap()
+            pendingOrderRanks.clear()
             _state.update {
                 it.copy(
                     configured = false,
@@ -1285,10 +1465,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     hostDetail = null,
                     pendingModel = "",
                     sessionModel = null,
+                    // 主机派生状态全部归零（R6）：最后一台删掉后任何旧主机的记忆/联想/缓存都不能留在界面上。
+                    recentCwds = emptyList(),
+                    pinnedSessions = emptyList(),
+                    pinnedWorkspaces = emptyList(),
+                    workspaceGroups = emptyList(),
+                    collapsedWorkspaces = emptySet(),
+                    readAt = emptyMap(),
+                    processFoldedSessions = emptySet(),
+                    home = null,
+                    pathListing = PathListing(),
+                    models = emptyList(),
+                    thinkingLevel = "medium",
+                    thinkingLevels = listOf("off", "low", "medium", "high"),
+                    commands = emptyList(),
+                    plugins = null,
+                    pluginsError = null,
+                    reachSuggestions = null,
+                    reachLoading = false,
+                    reachError = null,
+                    reachNextStep = null,
+                    reachListen = null,
+                    addressPrefill = "",
+                    firstRunReach = null,
+                    probesByHost = emptyMap(),
+                    addressProbes = emptyList(),
+                    adminStatus = null,
+                    adminError = null,
+                    adminLoading = false,
+                    adminProgress = null,
+                    adminNotice = null,
+                    adminNoticeError = false,
+                    adminForHost = null,
+                    serverUpdateNotice = null,
+                    sessionEntries = null,
+                    rewindPicker = null,
+                    rewindConfirm = null,
+                    marks = emptyList(),
+                    marksTruncated = false,
+                    sharePreview = null,
+                    sharePreviewPath = null,
+                    shareFile = null,
+                    exporting = false,
+                    downloadJob = null,
+                    showFileBrowser = false,
+                    fileList = null,
+                    fileListLoading = false,
+                    fileListError = null,
+                    fileBrowserRoot = null,
+                    fileSheet = null,
+                    serverOk = false,
                     pairingState = PairingState.Idle,
                     deviceId = "",
                     pairedAt = 0L,
-                    serverOk = false,
                 ).rekeyAttachments()
             }
             return
@@ -1298,6 +1527,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             selectHost(nextActive)
         } else {
             _state.update { it.copy(hosts = prefs.hosts, activeHostId = prefs.activeHost) }
+        }
+    }
+
+    /** 删主机时清掉它按主机分的磁盘缓存目录（会话历史缓存 + 图片缓存，R6 D7 / G8）；失败不影响删主机。 */
+    private fun clearHostCacheDirs(hostId: String) {
+        val app = getApplication<Application>()
+        val dirs = hostCacheDirPaths(app.filesDir, app.cacheDir, hostId)
+        viewModelScope.launch(Dispatchers.IO) {
+            dirs.forEach { dir -> runCatching { dir.deleteRecursively() } }
         }
     }
 
@@ -1325,7 +1563,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val probes = runCatching { probeAddresses(urls, prefs.config().token) }
                 .getOrDefault(emptyList())
             if (epoch != hostEpoch) return@launch
-            _state.update { it.copy(probingAddresses = false, addressProbes = probes) }
+            _state.update { st ->
+                val byHost = mergeHostProbes(st.probesByHost, st.activeHostId, probes)
+                val merged = hostProbes(byHost, st.activeHostId)
+                st.copy(
+                    probingAddresses = false,
+                    probesByHost = byHost,
+                    addressProbes = merged,
+                )
+            }
             refreshOpenHostDetail()
             if (probes.isEmpty()) return@launch
             val picked = pickAddress(probes, prefs.baseUrl, prefs.autoAddress)
@@ -1684,8 +1930,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             baseUrl = normalizeBaseUrl(host.baseUrl),
             cwd = host.cwd,
             addresses = prefs.hostAddressesOf(host.id).ifEmpty { listOf(normalizeBaseUrl(host.baseUrl)) },
-            probes = if (isActive) _state.value.addressProbes else emptyList(),
-            probing = if (isActive) _state.value.probingAddresses else false,
+            // R7：每台主机按地址合并的最新结果（重进/切地址/刷新都读同一份，不再丢回旧的 addressProbes）。
+            probes = hostProbes(_state.value.probesByHost, host.id),
+            probing = if (isActive) _state.value.probingAddresses else (_state.value.hostDetail?.takeIf { it.hostId == host.id }?.probing == true),
             pairedAt = prefs.hostPairedAtOf(host.id),
             deviceId = prefs.hostDeviceIdOf(host.id),
             deviceName = prefs.hostDeviceNameOf(host.id),
@@ -1759,10 +2006,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(
                     hostAddresses = list,
                     addressProbes = it.addressProbes.filterNot { p -> normalizeBaseUrl(p.url) == from },
+                    probesByHost = removeHostAddressProbes(it.probesByHost, it.activeHostId, listOf(from)),
                 )
             }
             if (wasEffective) applyEffectiveAddress(to)
         } else {
+            _state.update { it.copy(probesByHost = removeHostAddressProbes(it.probesByHost, id, listOf(from))) }
             if (wasEffective) updateHostProfile(host.copy(baseUrl = to))
         }
         refreshOpenHostDetail()
@@ -1783,16 +2032,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(
                     hostAddresses = list,
                     addressProbes = it.addressProbes.filterNot { p -> normalizeBaseUrl(p.url) == url },
+                    probesByHost = removeHostAddressProbes(it.probesByHost, it.activeHostId, listOf(url)),
                 )
             }
             if (wasEffective) selectHostAddress(list.first())
         } else {
+            _state.update { it.copy(probesByHost = removeHostAddressProbes(it.probesByHost, id, listOf(url))) }
             if (wasEffective) updateHostProfile(host.copy(baseUrl = list.first()))
         }
         refreshOpenHostDetail()
     }
 
-    /** 详情页「全部测速」：只跑这一台的地址表，结果只写 [HostDetailState.probes]（不切生效地址）。 */
+    /** 详情页「全部测速」：只跑这一台的地址表，结果按 (hostId,address) 合并写回唯一真源（不切生效地址）。 */
     fun probeDetailAddresses() {
         val id = _state.value.settingsHostId ?: return
         if (_state.value.hostDetail?.probing == true) return
@@ -1800,11 +2051,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (urls.isEmpty()) return
         val token = prefs.configFor(id).token
         viewModelScope.launch {
-            _state.update { it.copy(hostDetail = it.hostDetail?.copy(probing = true)) }
+            _state.update {
+                it.copy(hostDetail = it.hostDetail?.takeIf { d -> d.hostId == id }?.copy(probing = true) ?: it.hostDetail)
+            }
             val probes = runCatching { probeAddresses(urls, token) }.getOrDefault(emptyList())
             // 串台防线：在途期间关了详情/换了目标主机 ⇒ 整轮丢弃（不写到别人家的详头上）
             if (_state.value.settingsHostId != id) return@launch
-            _state.update { it.copy(hostDetail = it.hostDetail?.copy(probing = false, probes = probes)) }
+            _state.update { st ->
+                // R7：按 (hostId,address) 合并写回 probesByHost（唯一真源）；激活主机同步 addressProbes，
+                // 详情页快照也写合并后的该主机表 —— 切地址/刷新/重进都读同一份，不串旧值。
+                val byHost = mergeHostProbes(st.probesByHost, id, probes)
+                val merged = hostProbes(byHost, id)
+                st.copy(
+                    probesByHost = byHost,
+                    addressProbes = if (id == st.activeHostId) merged else st.addressProbes,
+                    hostDetail = st.hostDetail?.takeIf { d -> d.hostId == id }?.copy(probing = false, probes = merged) ?: st.hostDetail,
+                )
+            }
         }
     }
 
@@ -2331,6 +2594,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     adminError = null,
                     adminForHost = hostId,
                 )
+            }
+            // R8：先问目标主机 `/v1/update`（current=服务端正在跑的版本，latest=远端最新），
+            // 同版本 / 降级直接返回并提示，不 POST `/v1/admin/update`（不触发安装命令与重启）。
+            val targetInfo = withContext(Dispatchers.IO) {
+                runCatching { target.update(_state.value.appInfo.versionName.ifBlank { null }) }.getOrNull()
+            }
+            if (_state.value.adminForHost != hostId) return@launch
+            val serverChannel = targetInfo?.takeIf { it.error.isNullOrBlank() }?.server
+            when (serverUpdateDecision(serverChannel?.current, serverChannel?.latest)) {
+                ServerUpdateAction.AlreadyCurrent -> {
+                    val current = serverChannel?.current?.trim().orEmpty()
+                    _state.update {
+                        it.copy(
+                            adminProgress = null,
+                            adminNotice = Strings.t("admin.update.alreadyCurrent", "version" to current),
+                            adminNoticeError = false,
+                        )
+                    }
+                    return@launch
+                }
+                ServerUpdateAction.Downgrade -> {
+                    _state.update {
+                        it.copy(
+                            adminProgress = null,
+                            adminNotice = Strings.t(
+                                "admin.update.downgradeSkipped",
+                                "current" to serverChannel?.current?.trim().orEmpty(),
+                                "latest" to serverChannel?.latest?.trim().orEmpty(),
+                            ),
+                            adminNoticeError = false,
+                        )
+                    }
+                    return@launch
+                }
+                ServerUpdateAction.Update, ServerUpdateAction.Unknown -> Unit
             }
             val posted = withContext(Dispatchers.IO) {
                 runCatching {
@@ -3735,7 +4033,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 请求二次确认（长按「回退到此处」/ 选择器点选共用）：先过纯判据 [rewindConfirmPlan]，
-     * blocked/disabled 只给提示不弹层；可确认就落 `UiState.rewindConfirm` 交给 `RewindConfirmDialog`。
+     * disabled 只给提示不弹层；可确认就落 `UiState.rewindConfirm` 交给 `RewindConfirmDialog`。
+     * 流式中（D1）也给确认层，只是 `plan.abortFirst=true` —— 确认后由 [rewindToEntry] 先 abort 再 `/tree`。
      */
     fun requestRewindConfirm(entryId: String?, warning: String? = null) {
         val target = entryId?.trim().orEmpty()
@@ -3760,10 +4059,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 长按/右键「回到此处」直达入口（assistant 行、过程块（思考/工具调用）与已进入对话的系统通知共用）：
      * 入口统一过 [rewindHereEntryId]；无 entryId（旧会话 / 流式中尚未落盘的 live 行）⇒ [rewindConfirmPlan] 给 `rewind.confirmNoEntry`。
+     * R9：旧服务端 live user 行还没带回 entryId 时，先按需拉最新一页 history 对账（[reconcileLiveUserEntryIds]），
+     * 配上了就用新锚点；仍配不上（真老会话/非 live 行）照旧 `rewind.confirmNoEntry` 诚实提示，不编造。
      * 确认后走 [confirmRewindEntry] → [rewindToEntry]（同会话 `/tree <entryId>`，不 fork/不自动 send）。
      */
     fun startRewindHere(msg: ChatMessage) {
-        requestRewindConfirm(rewindHereEntryId(msg.entryId))
+        val anchored = rewindHereEntryId(msg.entryId)
+        if (anchored != null) {
+            requestRewindConfirm(anchored)
+            return
+        }
+        viewModelScope.launch {
+            reconcileLiveUserEntryIds()
+            val refreshed = _state.value.messages.firstOrNull { it.key == msg.key } ?: msg
+            requestRewindConfirm(rewindHereEntryId(refreshed.entryId))
+        }
     }
 
     /** 确认弹层的「回退」：关确认层并执行 [rewindToEntry]。 */
@@ -3777,7 +4087,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 在**同一会话**原地换叶 → 重载 `/history` → [applyHistory] + [saveCache]。
      *
      * 口径：不 fork、不 `openSession`、不自动 send（纯回退）；失败不吞（`rewind.failed` + hint/message，
-     * 不谎报换叶失败）；流式中被 [rewindConfirmPlan] 拦下（`rewind.confirmBusy`）。
+     * 不谎报换叶失败）；流式中（D1）先 [abortAndAwaitSettled]（abort 端点 → 等非 streaming），
+     * abort 失败/等不到 settled 就用 `rewind.confirmBusy` 诚实提示并**不**发 `/tree`。
      */
     fun rewindToEntry(entryId: String?) {
         val target = entryId?.trim().orEmpty()
@@ -3808,6 +4119,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         viewModelScope.launch {
+            // D1：流式中先 abort 当前 run、等至非 streaming/settled，再发 /tree（不再死拒）；
+            // abort 失败/等不到 settled ⇒ 诚实提示（rewind.confirmBusy），不假装已停下。
+            if (plan.abortFirst && !abortAndAwaitSettled(id)) {
+                _state.update {
+                    it.copy(
+                        statusText = null,
+                        warnBanner = Strings.t("rewind.confirmBusy"),
+                        warnLevel = BannerLevel.WARN,
+                    )
+                }
+                return@launch
+            }
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     withTimeoutOrNull(REWIND_TIMEOUT_MS) {
@@ -4652,6 +4975,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             attachments = sentMeta,
             pending = true,
             sentAtMs = System.currentTimeMillis(),
+            live = true,
         )
         _state.update {
             it.copy(
@@ -5550,14 +5874,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** slash 候选：启动/进入会话时拉一次，5 min 内不重复拉；失败静默（不弹横幅）。 */
+    /**
+     * slash 候选：启动/进入会话时拉一次，5 min 内不重复拉；失败静默（不弹横幅）。
+     * R6：缓存时间戳 `commandsAt` 随主机作废（`rebuildForHost` 归零），回包还要过 `hostEpoch` 世代校验 ——
+     * 上一台的在途命令表不许盖到新主机（否则 B 上会冒出 A 的 slash 命令）。
+     */
     private fun refreshCommands() {
         if (!prefs.hasConfig()) return
         if (commandsAt > 0 && System.currentTimeMillis() - commandsAt < 5 * 60 * 1000L) return
+        val epoch = hostEpoch
         viewModelScope.launch {
             val list = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().commands() }.getOrNull()
             } ?: return@launch
+            if (epoch != hostEpoch) return@launch
             commandsAt = System.currentTimeMillis()
             _state.update { it.copy(commands = list) }
         }
@@ -6123,6 +6453,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (type) {
             ProtocolConst.EVENT_USER_MESSAGE -> {
                 val text = e.optString("text")
+                // R9：协议 additive `entryId`（`user_message` 带 id）—— 带到就立即写进确认/新增的 user 行；
+                // 旧服务端没这个字段 ⇒ null，走 [reconcileLiveUserEntryIds] 按需对账（不伪造锚点）。
+                val entryId = e.optStringOrNull("entryId")
                 // 协议 additive `attachments[]`（attachment-cross-client-visibility-r1 方案 A）：
                 // 纯图消息可能 text="" 但带附件；只有空文本且无附件才真的丢弃。
                 val evAttachments = attachmentsFromJsonArray(e.optJSONArray("attachments"))
@@ -6143,10 +6476,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 乐观气泡只剩正文、回显带 `[附件] /path`，整串比必不相等 ⇒ 同一条消息两条气泡（r13 #4）。
                 val after: List<ChatMessage> = if (echo is UserEchoPlan.Confirm) {
                     val old = before[echo.index]
-                    val confirmed = confirmUserEcho(old, text, echo.tsMs, sentAttachments, evAttachments)
+                    val confirmed = confirmUserEcho(old, text, echo.tsMs, sentAttachments, evAttachments, entryId)
                     if (confirmed == old) before else before.toMutableList().also { it[echo.index] = confirmed }
                 } else {
-                    mergeUserEcho(before, text, nextKey.incrementAndGet(), sentAttachments, evAttachments)
+                    mergeUserEcho(before, text, nextKey.incrementAndGet(), sentAttachments, evAttachments, entryId)
                 }
                 if (after !== before) {
                     // userEchoTick：让列表无条件拍回底部（见 UiState 注释；插队那句没有乐观气泡）
@@ -6374,6 +6707,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 noteSessionActivity(id)
                 refreshSessions()
                 refreshStats(id)
+                // R9：旧服务端 `user_message` 帧不带 entryId ⇒ 轮收口（含 abort）后按需拉最新一页 history 对账；
+                // 已带 entryId / 没 live 无 id 行 ⇒ 零请求（[needsLiveUserEntryIds]）。
+                if (needsLiveUserEntryIds(_state.value.messages)) {
+                    viewModelScope.launch { reconcileLiveUserEntryIds() }
+                }
             }
 
             // 一轮结束（pi 的 turn_end）：与 settled 同口径 —— 前台看完了，抽屉上不再算未读。
@@ -6760,14 +7098,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 长按消息菜单里的「编辑并发送」入口：给了 entryId 的 user 消息才开内联编辑器。
-     * 生成中（streaming）不开，只给一句提示（排队语义不适用于同会话换叶，见 PLAN ui-r11 §2 F1）。
+     * D1（R9）：生成中不再死拒 —— 先 abort 当前 run、等至非 streaming/settled 后立刻开编辑器
+     * （abort 失败/超时用 `rewind.confirmBusy` 诚实提示）；非流式且已带 entryId ⇒ 无需刷新直接开。
+     * 旧服务端 live user 行帧里没带 entryId 时先按需拉最新一页 history 对账（[reconcileLiveUserEntryIds]），
+     * 仍无锚点（真老会话 / 非 user 行）照旧给 `vm.editResendNoEntryHint`，不编造。
      */
     fun startEditMessage(msg: ChatMessage) {
-        val plan = editResendPlan(msg.role, msg.entryId, _state.value.streaming, rewound = false)
-        if (plan.mode == EditResendMode.REWIND) {
+        if (!_state.value.streaming && msg.role == "user" && !msg.entryId.isNullOrBlank()) {
             _state.update { it.copy(editingMessageKey = msg.key, error = null) }
-        } else {
+            return
+        }
+        if (msg.role != "user") {
+            val plan = editResendPlan(msg.role, msg.entryId, _state.value.streaming, rewound = false)
             _state.update { it.copy(warnBanner = plan.hint, warnLevel = BannerLevel.WARN) }
+            return
+        }
+        viewModelScope.launch {
+            // D1：生成中先 abort 当前 run、等 settled；失败/超时就地诚实提示，不开一个站不住的编辑器。
+            if (_state.value.streaming) {
+                val id = _state.value.currentId
+                if (id == null || !abortAndAwaitSettled(id)) {
+                    _state.update {
+                        it.copy(warnBanner = Strings.t("rewind.confirmBusy"), warnLevel = BannerLevel.WARN)
+                    }
+                    return@launch
+                }
+            }
+            // R9：旧服务端还没把 entryId 带回来 ⇒ 按需对账（已有 id 零请求）
+            reconcileLiveUserEntryIds()
+            val refreshed = _state.value.messages.firstOrNull { it.key == msg.key } ?: msg
+            val plan = editResendPlan(refreshed.role, refreshed.entryId, _state.value.streaming, rewound = false)
+            if (plan.mode == EditResendMode.REWIND) {
+                _state.update { it.copy(editingMessageKey = refreshed.key, error = null) }
+            } else {
+                _state.update { it.copy(warnBanner = plan.hint, warnLevel = BannerLevel.WARN) }
+            }
         }
     }
 
@@ -6819,6 +7184,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val targetEntryId = entryId?.trim().orEmpty()
         _state.update { it.copy(editingMessageKey = null, statusText = Strings.t("vm.rewinding"), warnBanner = null) }
         viewModelScope.launch {
+            // D1：提交时仍在生成中 ⇒ 先 abort 当前 run、等至非 streaming/settled 再发 /tree；
+            // abort 失败/等超时就把文本放回输入框并诚实提示（不往还在跑的轮次上发 /tree）。
+            if (plan.abortFirst && !abortAndAwaitSettled(id)) {
+                setDraft(draftKeyBefore, typed)
+                restorePendingAttachments(editPending)
+                _state.update {
+                    it.copy(
+                        statusText = null,
+                        warnBanner = Strings.t("rewind.confirmBusy"),
+                        warnLevel = BannerLevel.WARN,
+                    )
+                }
+                return@launch
+            }
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     withTimeoutOrNull(EDIT_REWIND_TIMEOUT_MS) {
@@ -6908,14 +7287,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val seq = ++pathListingSeq
+        // R6：目录列举结果属于某台主机 —— 世代号进函数时记下，切主机/删主机后旧回包一律丢弃
+        // （否则 A 在途的 entries 会落进 B 的 pathListing，联想出 B 上不存在的子目录）。
+        val epoch = hostEpoch
         _state.update { it.copy(pathListing = PathListing(dir = dir, loading = true)) }
         // 连打输入框：取消上一个待发的请求，只留最后一次（否则一长串请求排队，候选区一直转圈）。
         pathListingJob?.cancel()
         pathListingJob = viewModelScope.launch {
             delay(PATH_LISTING_DEBOUNCE_MS)
             val result = withContext(Dispatchers.IO) { runCatching { ensureApi().listWorkspace(dir) } }
-            // 极少数晚到的响应：seq 已经变了就不落盘。
-            if (seq != pathListingSeq) return@launch
+            // 极少数晚到的响应：seq 变了（又敲了新输入）或换了主机（hostEpoch 变了）都不落盘。
+            if (seq != pathListingSeq || epoch != hostEpoch) return@launch
             result.onSuccess { obj ->
                 val arr = obj.optJSONArray("entries")
                 val entries = if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { i ->
@@ -6970,8 +7352,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /* -------------------- 附件按草稿键隔离（ui-r16 R6） -------------------- */
 
-    /** 当前草稿键：草稿与附件共用这一个口径（纯函数见 [draftKeyOf]）。 */
-    private fun draftKeyOf(st: UiState): String = draftKeyOf(st.currentId, st.activeCwd, prefs.cwd)
+    /** 当前草稿键：草稿与附件共用这一个口径（纯函数见 [draftKeyOf]）；**带激活主机维度**（R6 D6）。 */
+    private fun draftKeyOf(st: UiState): String = draftKeyOf(st.activeHostId, st.currentId, st.activeCwd, prefs.cwd)
 
     /** 当前键的附件。**不要读 [UiState.attachments]**：那是给 Compose 的视图字段，可能落后一拍。 */
     private fun UiState.pendingAttachments(): List<PendingAttachment> =
@@ -6989,7 +7371,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 共用；正看着其中某个键时视图一起清空。
      */
     private fun UiState.dropAttachmentsOfSessions(ids: Collection<String>): UiState {
-        val map = ids.fold(attachmentsByKey) { acc, id -> dropAttachmentsKey(acc, draftKeyOf(id, "", "")) }
+        val host = activeHostId
+        val map = ids.fold(attachmentsByKey) { acc, id -> dropAttachmentsKey(acc, draftKeyOf(host, id, "", "")) }
         return copy(attachmentsByKey = map, attachments = attachmentsFor(map, draftKeyOf(this)))
     }
 
@@ -7204,10 +7587,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // 每次打开先清空上上次的结果：失败时不能接着显示旧列表（错误优先于旧数据）。
         _state.update { it.copy(plugins = null, pluginsError = null) }
+        // R6：插件三段信息属于某台主机（已安装插件 / hub 已加载 / 接入点）—— 回包按世代丢弃。
+        val epoch = hostEpoch
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { Pair(ensureApi().plugins(), ensureApi().models()) }
             }
+            if (epoch != hostEpoch) return@launch
             result.onSuccess { (info, models) ->
                 _state.update {
                     it.copy(
@@ -7658,6 +8044,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         text = text,
         delta = delta,
         thinking = thinking,
+        stopReason = e.stringOrNull("stopReason"),
+        errorMessage = e.stringOrNull("errorMessage"),
         streaming = streaming,
     )
 
@@ -7686,6 +8074,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+    }
+
+    /**
+     * 旧服务端降级对账（R9，对齐 web `actions.js#reconcileLiveEntryIds`）：
+     * 拉**最新一页** history（`limit=HISTORY_PAGE`，不是全量）→ [planLiveUserEntryIds] 把 entryId 配回
+     * live 且仍无 id 的 user 行。有 id / 没 live 无 id 行的会话零请求（[needsLiveUserEntryIds]）；
+     * 失败静默 0（保留「缺 entryId ⇒ 诚实提示」的降级，不编造锚点，也不动队列/附件）。
+     */
+    private suspend fun reconcileLiveUserEntryIds(): Int {
+        val id = _state.value.currentId ?: return 0
+        if (!needsLiveUserEntryIds(_state.value.messages)) return 0
+        val epoch = hostEpoch
+        val page = withContext(Dispatchers.IO) {
+            runCatching { ensureApi().historyPage(id, limit = HISTORY_PAGE) }
+        }.getOrNull() ?: return 0
+        if (epoch != hostEpoch || _state.value.currentId != id) return 0
+        var filled = 0
+        _state.update { cur ->
+            if (cur.currentId != id) return@update cur
+            val next = planLiveUserEntryIds(cur.messages, page.messages)
+            if (next === cur.messages) return@update cur
+            filled = next.indices.count { i -> next[i].entryId != cur.messages[i].entryId }
+            cur.copy(messages = next)
+        }
+        return filled
+    }
+
+    /**
+     * D1（2026-12-22 父会话裁定）：流式中回退/编辑先 `POST /abort`，再等至非 streaming（SSE `settled`
+     * 或本地已收尾）。返回 false = abort 请求失败（且仍在流式）/ 等不到 settled / 中途切了主机或会话 ——
+     * 调用方必须给诚实提示，绝不能继续发 `/tree`。
+     */
+    private suspend fun abortAndAwaitSettled(id: String): Boolean {
+        val epoch = hostEpoch
+        val res = withContext(Dispatchers.IO) { runCatching { ensureApi().abort(id) } }
+        // abort 请求失败但已经不在流式（settled 帧先到）⇒ 还是可以继续
+        if (res.isFailure && _state.value.streaming) return false
+        val deadline = System.currentTimeMillis() + REWIND_ABORT_SETTLE_TIMEOUT_MS
+        while (_state.value.streaming) {
+            if (epoch != hostEpoch || _state.value.currentId != id) return false
+            if (System.currentTimeMillis() >= deadline) return false
+            delay(REWIND_ABORT_POLL_MS)
+        }
+        return epoch == hostEpoch && _state.value.currentId == id
     }
 
     private companion object {
@@ -7722,12 +8154,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val EDIT_REWIND_TIMEOUT_MS = 30_000L
         /** 「回退到任意点位」`/tree` 的本地兜底：超时给明确失败提示，不把状态栏永远挂着。 */
         const val REWIND_TIMEOUT_MS = 30_000L
+        /** D1：流式中回退/编辑先 abort，等 settled 的上限与轮询间隔（超时就诚实提示，不假称已停）。 */
+        const val REWIND_ABORT_SETTLE_TIMEOUT_MS = 10_000L
+        const val REWIND_ABORT_POLL_MS = 50L
     }
 }
 
-/** 「编辑并发送」不能做时的提示：无 entryId 的老会话 / 正在生成中。 */
+/** 「编辑并发送」不能做时的提示：无 entryId 的老会话 / 非 user 行。 */
 internal val EDIT_RESEND_NO_ENTRY_HINT: String get() = Strings.t("vm.editResendNoEntryHint")
-internal val EDIT_RESEND_STREAMING_HINT: String get() = Strings.t("vm.editResendStreamingHint")
 
 /**
  * 「分叉」拿不到可信锚点时的提示（PLAN `fork-anchor-r1` §1：`userIndex` 只在历史完整时可信）。
@@ -7739,22 +8173,27 @@ internal val FORK_ANCHOR_TRUNCATED_HINT: String get() = Strings.t("vm.forkAnchor
 internal val FORK_ANCHOR_MISSING_HINT: String get() = Strings.t("vm.forkAnchorMissingHint")
 
 /**
- * r11 F1「编辑并发送」的三种去向（hub-rewind-tree-r1 起改为同会话原地换叶）：
- * [REWIND] = 可以编辑（`/tree <entryId>` 回到这条提问前再重发）；[NOT_SUPPORTED] = 只能给提示；
- * [DISABLED] = 生成中禁用。
+ * r11 F1「编辑并发送」的两种去向（hub-rewind-tree-r1 起改为同会话原地换叶）：
+ * [REWIND] = 可以编辑（`/tree <entryId>` 回到这条提问前再重发）；[NOT_SUPPORTED] = 只能给提示。
+ * 流式中不再归为第三种「禁用」（D1/R9）：由 [EditResendPlan.abortFirst] 标识先 abort 再继续。
  */
-internal enum class EditResendMode { REWIND, NOT_SUPPORTED, DISABLED }
+internal enum class EditResendMode { REWIND, NOT_SUPPORTED }
 
-/** [needRewind] = 这条编辑还没回滚过（false = 已经在目标叶上，直接发送）；[hint] 只在不能编辑时给。 */
+/**
+ * [needRewind] = 这条编辑还没回滚过（false = 已经在目标叶上，直接发送）；[hint] 只在不能编辑时给；
+ * [abortFirst]（D1/R9）= 点击/提交时会话还在流式，先 abort 当前 run、等 settled 再开编辑器/发 `/tree`。
+ */
 internal data class EditResendPlan(
     val mode: EditResendMode,
     val needRewind: Boolean,
     val hint: String? = null,
+    val abortFirst: Boolean = false,
 )
 
 /**
  * 长按菜单/内联编辑器能不能走「`/tree <entryId>` 同会话换叶再发送」：只对 user 消息且带 entryId 成立。
- * 生成中一律禁用（回滚会与正在跑的这轮抢同一个会话）；老会话的 live 消息没有 entryId，只能提示。
+ * 流式中（D1）不再死拒：带 entryId 的 user 行给 REWIND + `abortFirst=true`（客户端先 abort 等 settled）；
+ * 老会话的 live 消息没有 entryId，只能提示。
  */
 internal fun editResendPlan(
     role: String?,
@@ -7762,11 +8201,10 @@ internal fun editResendPlan(
     streaming: Boolean,
     rewound: Boolean,
 ): EditResendPlan {
-    if (streaming) return EditResendPlan(EditResendMode.DISABLED, needRewind = false, hint = EDIT_RESEND_STREAMING_HINT)
     if (role != "user" || entryId.isNullOrBlank()) {
         return EditResendPlan(EditResendMode.NOT_SUPPORTED, needRewind = false, hint = EDIT_RESEND_NO_ENTRY_HINT)
     }
-    return EditResendPlan(EditResendMode.REWIND, needRewind = !rewound)
+    return EditResendPlan(EditResendMode.REWIND, needRewind = !rewound, abortFirst = streaming && !rewound)
 }
 
 /**
@@ -8026,6 +8464,11 @@ internal fun buildDisplayItems(messages: List<ChatMessage>, streaming: Boolean):
         when {
             // 工具调用 / 工具输出：折叠进当前「过程」组
             msg.role == "tool" || msg.role == "toolResult" -> pending += msg
+            // R5：终态问题（error/aborted/length）的空正文 assistant 独立成条，不折进过程组（否则终止条被折叠隐藏）
+            msg.role == "assistant" && msg.text.isBlank() && hasTerminationNotice(msg) -> {
+                flush()
+                out += DisplayItem.Single(msg)
+            }
             // 正文还空着的 assistant（含正在写的尾条）：思考流式可见，仍折在组里
             msg.role == "assistant" && msg.text.isBlank() -> pending += msg
             // 正文非空但带思考（mobile-r12 F5「主选」）：**思考进组**，正文单独成条。
@@ -8067,6 +8510,35 @@ internal const val PENDING_ASSISTANT_KEY = Long.MIN_VALUE
  */
 internal fun processLabel(group: ProcessGroup): String =
     Strings.t("vm.processGroupTitle", "reasoning" to group.reasoningCount, "tools" to group.toolCount)
+
+/**
+ * 消息终止/错误收尾提示文案（R5；纯函数，单测 `ProcessGroupTest` / `StringsTest`）。
+ * 与 web `model-blocks.js#terminationNotice` 同口径：`aborted` / `error` / `length`，
+ * `errorMessage` 原文逐字保留不截断；正常 stop/旧数据 ⇒ null（不打扰）。
+ */
+internal fun terminationNoticeText(message: ChatMessage): String? {
+    val detail = message.errorMessage?.trim().orEmpty()
+    val stop = message.stopReason.orEmpty()
+    return when {
+        stop == "aborted" ->
+            if (detail.isNotEmpty()) Strings.t("ui.terminationAborted", "message" to detail)
+            else Strings.t("ui.terminationAbortedNoMessage")
+        stop == "length" || stop == "max_tokens" ->
+            if (detail.isNotEmpty()) Strings.t("ui.terminationLengthDetail", "message" to detail)
+            else Strings.t("ui.terminationLength")
+        stop == "error" || detail.isNotEmpty() ->
+            if (detail.isNotEmpty()) Strings.t("ui.terminationError", "message" to detail)
+            else Strings.t("ui.terminationErrorNoMessage")
+        else -> null
+    }
+}
+
+/** 终止条是否该用错误色（error/length/仅 errorMessage）；aborted 用次要色。 */
+internal fun terminationNoticeIsError(message: ChatMessage): Boolean {
+    val stop = message.stopReason.orEmpty()
+    return stop == "error" || stop == "length" || stop == "max_tokens" ||
+        (!message.errorMessage.isNullOrBlank() && stop != "aborted")
+}
 
 /**
  * 组头文案（纯函数，单测 `DisplayKeyTest`）。

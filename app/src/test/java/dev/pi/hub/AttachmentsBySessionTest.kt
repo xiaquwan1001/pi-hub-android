@@ -15,8 +15,8 @@ import org.junit.Test
  */
 class AttachmentsBySessionTest {
 
-    private val keyA = draftKeyOf("aaa", "/w/proj", "/w/proj")
-    private val keyB = draftKeyOf("bbb", "/w/proj", "/w/proj")
+    private val keyA = draftKeyOf("host-a", "aaa", "/w/proj", "/w/proj")
+    private val keyB = draftKeyOf("host-a", "bbb", "/w/proj", "/w/proj")
 
     private fun image(name: String = "a.jpg") = AttachmentCandidate(isImage = true, size = 1024, name = name)
     private fun file(name: String = "a.pdf") = AttachmentCandidate(isImage = false, size = 1024, name = name)
@@ -45,7 +45,7 @@ class AttachmentsBySessionTest {
         assertEquals(emptyList<String>(), attachmentsFor(after, keyA))
         assertEquals(listOf("b1"), attachmentsFor(after, keyB))
         // 删会话用的键与写会话用的键同源（`s:<id>`）
-        assertEquals(keyA, draftKeyOf("aaa", "", ""))
+        assertEquals(keyA, draftKeyOf("host-a", "aaa", "", ""))
     }
 
     @Test
@@ -61,15 +61,15 @@ class AttachmentsBySessionTest {
     @Test
     fun `新会话窗口按工作区键共享附件，换工作区不串`() {
         // currentId == null：键跟着工作区走，与 activeCwd 是不是刚从 fallback 补上都无关
-        val w1 = draftKeyOf(null, "/w/a", "/w/def")
-        assertEquals(w1, draftKeyOf(null, "/w/a", "/w/other"))
-        val w2 = draftKeyOf(null, "/w/b", "/w/def")
+        val w1 = draftKeyOf("host-a", null, "/w/a", "/w/def")
+        assertEquals(w1, draftKeyOf("host-a", null, "/w/a", "/w/other"))
+        val w2 = draftKeyOf("host-a", null, "/w/b", "/w/def")
         val map = withAttachments(emptyMap(), w1, listOf("x"))
         assertEquals(listOf("x"), attachmentsFor(map, w1))
         assertEquals(emptyList<String>(), attachmentsFor(map, w2))
         // 有了会话 id 就不再共享：同一个项目的两个会话各存一份
-        val s1 = draftKeyOf("s1", "/w/a", "/w/def")
-        val s2 = draftKeyOf("s2", "/w/a", "/w/def")
+        val s1 = draftKeyOf("host-a", "s1", "/w/a", "/w/def")
+        val s2 = draftKeyOf("host-a", "s2", "/w/a", "/w/def")
         assertEquals(emptyList<String>(), attachmentsFor(map, s1))
         assertFalse(s1 == s2)
     }

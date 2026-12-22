@@ -71,21 +71,26 @@ data class RewindPoint(
     val expectedLeaf: String? = null,
 )
 
-/** 确认判据（与 web `rewindConfirmPlan` 同状态同键）：blocked / disabled / confirm。 */
-internal enum class RewindConfirmAction { BLOCKED, DISABLED, CONFIRM }
+/** 确认判据（R9 D1 起流式中不再死拒：`CONFIRM` + `abortFirst`，客户端先 abort 等 settled 再 `/tree`）。 */
+internal enum class RewindConfirmAction { DISABLED, CONFIRM }
 
 internal data class RewindConfirmPlan(
     val action: RewindConfirmAction,
     /** 只有 `action == CONFIRM` 时为 true（有 dangling toolCall 警告，确认文案要拼接 `confirmWarnBody`）。 */
     val warn: Boolean = false,
-    /** blocked/disabled 时的提示键（`rewind.confirmBusy` / `rewind.confirmReadOnly` / `rewind.confirmNoEntry`）。 */
+    /** disabled 时的提示键（`rewind.confirmReadOnly` / `rewind.confirmNoEntry`）。 */
     val messageKey: String? = null,
+    /**
+     * D1（2026-12-22 父会话裁定）：流式中点击回退时先 abort 当前 run、等至非 streaming/settled 后
+     * 立即执行 `/tree`（不再用 `rewind.confirmBusy` 死拒；abort 失败才给诚实提示）。
+     */
+    val abortFirst: Boolean = false,
 )
 
 /**
  * 「能不能回退」判据（纯函数）：
- * 流式中 ⇒ blocked（`rewind.confirmBusy`）；只读 ⇒ disabled（`rewind.confirmReadOnly`）；
- * 没有可定位 entry ⇒ disabled（`rewind.confirmNoEntry`）；其余 ⇒ confirm（有 warning 时 `warn=true`）。
+ * 只读 ⇒ disabled（`rewind.confirmReadOnly`）；没有可定位 entry ⇒ disabled（`rewind.confirmNoEntry`）；
+ * 其余 ⇒ confirm（有 warning 时 `warn=true`）——**流式中也给 confirm**，只是 `abortFirst=true`（D1）。
  * user 选择器点也统一 confirm（气泡 ✎ 仍走既有行内编辑，不进本函数）。
  */
 internal fun rewindConfirmPlan(
@@ -95,10 +100,13 @@ internal fun rewindConfirmPlan(
     warning: String? = null,
 ): RewindConfirmPlan =
     when {
-        streaming -> RewindConfirmPlan(RewindConfirmAction.BLOCKED, messageKey = "rewind.confirmBusy")
         readOnly -> RewindConfirmPlan(RewindConfirmAction.DISABLED, messageKey = "rewind.confirmReadOnly")
         !hasEntry -> RewindConfirmPlan(RewindConfirmAction.DISABLED, messageKey = "rewind.confirmNoEntry")
-        else -> RewindConfirmPlan(RewindConfirmAction.CONFIRM, warn = !warning.isNullOrBlank())
+        else -> RewindConfirmPlan(
+            RewindConfirmAction.CONFIRM,
+            warn = !warning.isNullOrBlank(),
+            abortFirst = streaming,
+        )
     }
 
 /**

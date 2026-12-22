@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 e48e12f936af75cb680720a9d404e9d01b48d3c0268f89e493fe521767c45140）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 7775ec7f63e1e153b096ee9a18082708f663e8972f3c504ff06ae2a8c8c78896）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -85,7 +85,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（129 条）。 */
+    /** 契约 errors[].code（134 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -215,10 +215,15 @@ object ProtocolGenerated {
         "operator_required",
         "unknown_bridge_request",
         "invalid_bridge_answer",
-        "insecure_bridge_transport"
+        "insecure_bridge_transport",
+        "invalid_boot_content",
+        "workspace_not_found",
+        "boot_read_failed",
+        "boot_write_failed",
+        "boot_validator_unavailable"
     )
 
-    /** 契约 endpoints[].id → path 模板（84 条，按契约顺序；`:name` 占位符）。 */
+    /** 契约 endpoints[].id → path 模板（88 条，按契约顺序；`:name` 占位符）。 */
     val ENDPOINT_PATHS: Map<String, String> = mapOf(
         "health" to "/v1/health",
         "web-login" to "/v1/web/login",
@@ -249,6 +254,10 @@ object ProtocolGenerated {
         "sessions-create" to "/v1/sessions",
         "workspaces" to "/v1/workspaces",
         "workspaces-inactive" to "/v1/workspaces/inactive",
+        "ops-boot-list-get" to "/v1/ops/boot-list",
+        "ops-boot-list-put" to "/v1/ops/boot-list",
+        "workspaces-boot-inbox-get" to "/v1/workspaces/boot-inbox",
+        "workspaces-boot-inbox-put" to "/v1/workspaces/boot-inbox",
         "usage" to "/v1/usage",
         "session-inactive" to "/v1/sessions/:id/inactive",
         "subagents" to "/v1/subagents",
@@ -318,6 +327,7 @@ object ProtocolGenerated {
             ProtoField(name = "thinking", type = "string", required = true, nullable = false),
             ProtoField(name = "ts", type = "string", required = true, nullable = false),
             ProtoField(name = "stopReason", type = "string", required = false, nullable = true),
+            ProtoField(name = "errorMessage", type = "string", required = false, nullable = true),
             ProtoField(name = "usage", type = "object", required = true, nullable = true, fields = listOf(
                     ProtoField(name = "input", type = "integer", required = false, nullable = false),
                     ProtoField(name = "output", type = "integer", required = false, nullable = false),
@@ -724,7 +734,8 @@ object ProtocolGenerated {
                         ProtoField(name = "name", type = "string", required = true, nullable = false),
                         ProtoField(name = "path", type = "string", required = true, nullable = false),
                         ProtoField(name = "mimeType", type = "string", required = false, nullable = false)
-                    )))
+                    ))),
+            ProtoField(name = "entryId", type = "string", required = false, nullable = true)
         )
     )
 
@@ -1110,7 +1121,8 @@ object ProtocolGenerated {
                             ProtoField(name = "model", type = "string", required = true, nullable = true),
                             ProtoField(name = "provider", type = "string", required = true, nullable = true),
                             ProtoField(name = "durationMs", type = "number", required = true, nullable = true),
-                            ProtoField(name = "stopReason", type = "string", required = true, nullable = true)
+                            ProtoField(name = "stopReason", type = "string", required = true, nullable = true),
+                            ProtoField(name = "errorMessage", type = "string", required = false, nullable = true)
                         ))),
                 ProtoField(name = "hasMore", type = "boolean", required = true, nullable = false),
                 ProtoField(name = "total", type = "integer", required = true, nullable = false),

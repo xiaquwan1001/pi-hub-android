@@ -145,6 +145,7 @@ class WorkspaceHostScopeTest {
 
     private fun apiSource(): String = repoFile("app/src/main/java/dev/pi/hub/Api.kt").readText()
     private fun viewModelSource(): String = repoFile("app/src/main/java/dev/pi/hub/ViewModel.kt").readText()
+    private fun hostPrefsSource(): String = repoFile("app/src/main/java/dev/pi/hub/HostPrefs.kt").readText()
 
     /** 从 Gradle 单测的工作目录（模块目录 `app/` 或仓库根）往上找仓库内文件（同 HostSwitchTest 的做法）。 */
     private fun repoFile(rel: String): File {
@@ -177,12 +178,25 @@ class WorkspaceHostScopeTest {
                 source.contains("p.getString(\"$base\"") || source.contains("p.getStringSet(\"$base\""),
             )
         }
-        // 读侧 helper：两者都必须带 shouldReadLegacy + 键存在性判定（contains 而不是空串）。
-        for ((helper, until) in listOf("scopedLines" to "scopedPathSet", "scopedPathSet" to "hostScopedLong")) {
-            val body = functionBody(source, helper, until)
-            assertTrue("$helper 抽不到（prefs 分域读侧丢了）", body.isNotBlank())
-            assertTrue("$helper 缺 shouldReadLegacy 回落判定", body.contains("PrefsKeys.shouldReadLegacy("))
-            assertTrue("$helper 的判空要用键存在性（删光工作区不许回落 legacy）", body.contains("p.contains("))
+        // 读侧 helper 委托到统一落点 HostPrefs.kt（user-todo-20261222 R6 收口）：Api.kt 里只剩薄委托。
+        assertTrue(
+            "scopedLines 没委托给 HostScopedPrefs（按主机分域的唯一落点丢了）",
+            source.contains("private fun scopedLines(base: String): List<String> = scoped.lines(base)"),
+        )
+        assertTrue(
+            "scopedPathSet 没委托给 HostScopedPrefs",
+            source.contains("private fun scopedPathSet(base: String): Set<String> = scoped.pathSet(base)"),
+        )
+        // 统一落点的读侧：raw / pathSet 都必须带 shouldReadLegacy + 键存在性判定（contains 而不是空串）。
+        val hostPrefs = hostPrefsSource()
+        for ((helper, until) in listOf("raw" to "string", "pathSet" to "putPathSet")) {
+            val body = functionBody(hostPrefs, helper, until)
+            assertTrue("HostScopedPrefs.$helper 抽不到（prefs 分域读侧丢了）", body.isNotBlank())
+            assertTrue("HostScopedPrefs.$helper 缺 shouldReadLegacy 回落判定", body.contains("PrefsKeys.shouldReadLegacy("))
+            assertTrue(
+                "HostScopedPrefs.$helper 的判空要用键存在性（删光工作区不许回落 legacy）",
+                body.contains("kv.contains("),
+            )
         }
         // getter 接线：属性 getter 必须调用 helper，不能直读 prefs。
         assertTrue(source.contains("get() = scopedLines(\"workspaces\")"))

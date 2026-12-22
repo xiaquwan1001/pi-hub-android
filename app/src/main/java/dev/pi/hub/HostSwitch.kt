@@ -33,6 +33,68 @@ internal val HOST_SCOPED_RESETS: List<String> = listOf(
     "sessionsLoading = false",
     // peek-mode-r1：只读提示是「上一台那份会话」的结论（切换主机后 session id 不再同一含义）
     "peekNote = \"\"",
+    // ---- user-todo-20261222 R6：按主机持久化状态（从本机 scoped 键重读，不再沿用上一台） ----
+    // 快速开始的最近工作目录（用户 2026-12-22 反馈的直接根因：A 的路径出现在 B 的 chip/联想里）
+    "recentCwds = scope.recentCwds",
+    // 当前工作目录：每台各自记住，切回来不丢也不串
+    "activeCwd = scope.activeCwd",
+    // 置顶 / 分组 / 折叠（含主机绝对路径或主机内会话 id）
+    "pinnedSessions = scope.pinnedSessions",
+    "pinnedWorkspaces = scope.pinnedWorkspaces",
+    "workspaceGroups = scope.workspaceGroups",
+    "collapsedWorkspaces = scope.collapsedWorkspaces",
+    // 已读时间戳 / 过程折叠（按会话 id，跨主机会撞到别的会话上）
+    "readAt = scope.readAt",
+    "processFoldedSessions = scope.processFoldedSessions",
+    // 无会话时选的模型（每台主机自己的）
+    "pendingModel = scope.pendingModel",
+    // ---- user-todo-20261222 R6：主机派生内存态（R6 补进清单，以前每台都漏） ----
+    // 主机 home：A 的 /home/x 会把 B 的 `~` 展开猜错
+    "home = null",
+    // 目录列举结果/在途联想（A 的 entries 会补全出 B 上不存在的子目录）
+    "pathListing = PathListing()",
+    // 模型表 / thinking 档（B 拉空/失败时不能留 A 的）
+    "models = emptyList()",
+    "thinkingLevel = \"medium\"",
+    // slash 命令表（5 min 缓存由 rebuildForHost 的 commandsAt=0 一并作废）
+    "commands = emptyList()",
+    // 插件三段信息（主机已安装 / hub 已加载 / 接入点）
+    "plugins = null",
+    "pluginsError = null",
+    // 「智能推荐连接地址」与本机首运引导（都来自某台主机的 /v1/reach）
+    "reachSuggestions = null",
+    "reachLoading = false",
+    "reachError = null",
+    "reachNextStep = null",
+    "reachListen = null",
+    "addressPrefill = \"\"",
+    "firstRunReach = null",
+    // 服务端运维状态（adminForHost 归属某台；切走不能把 A 的进度画在 B 上）
+    "adminStatus = null",
+    "adminError = null",
+    "adminLoading = false",
+    "adminProgress = null",
+    "adminNotice = null",
+    "adminForHost = null",
+    // 只读历史 / 回退点位 / 会话刻度（会话 id 只在单台主机内有意义）
+    "sessionEntries = null",
+    "rewindPicker = null",
+    "rewindConfirm = null",
+    "marks = emptyList()",
+    "marksTruncated = false",
+    // 导出/分享产物（上一台会话的）
+    "sharePreview = null",
+    "sharePreviewPath = null",
+    "shareFile = null",
+    "exporting = false",
+    // 文件浏览/下载面板（列举的是上一台主机的目录）
+    "downloadJob = null",
+    "showFileBrowser = false",
+    "fileList = null",
+    "fileListLoading = false",
+    "fileListError = null",
+    "fileBrowserRoot = null",
+    "fileSheet = null",
 )
 
 /** `fun selectHost(` 的函数体（切到下一个 4 空格缩进的顶层成员为止）；找不到返回 null。 */

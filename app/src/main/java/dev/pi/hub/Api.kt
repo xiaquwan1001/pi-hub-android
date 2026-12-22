@@ -190,12 +190,21 @@ data class ChatMessage(
     /** 消息时刻（ms）：乐观气泡记本机发送时刻，被回显确认时换成服务端 `ts`；0 = 未知。 */
     val sentAtMs: Long = 0L,
     /**
+     * 这条 user 行来自本机**实时流**（乐观气泡 / SSE `user_message` 追加），不是历史加载来的。
+     * R9 旧服务端降级对账（[planLiveUserEntryIds]）只给 live 行补锚点，历史行不动（不伪造）。
+     */
+    val live: Boolean = false,
+    /**
      * 服务端给的消息身份（`pi-session.mjs` / `attached-session.mjs` / `sessions-index.mjs` 同一把 key：
      * `turnIndex` 按 user 记录推进、`messageIndex` 按 assistant 记录推进）。实时帧与历史同一口径，
      * [planLiveFrame] 据此认出「同一段正文」而不重复建 item（Null = 老服务端没给/不编造）。
      */
     val turnIndex: Int? = null,
     val messageIndex: Int? = null,
+    /** 服务端停止原因（`stopReason`: aborted/error/length/stop…）；null = 旧服务端/未知。 */
+    val stopReason: String? = null,
+    /** 上游错误原文（`errorMessage` additive）：原样展示不截断；null = 无/旧服务端。 */
+    val errorMessage: String? = null,
 )
 
 data class Workspace(
@@ -2644,6 +2653,35 @@ class Prefs(context: Context) {
     private val p: SharedPreferences = context.getSharedPreferences("pi-hub", Context.MODE_PRIVATE)
     /** 令牌类敏感值走 Keystore 加密（同一份 prefs 文件，键名不变）。 */
     private val secrets = SecretStore(context)
+    /**
+     * 获得共享的用户数据块（[ScopedKv] 的最小适配）：`HostScopedPrefs` 只认这 7 个方法，
+     * 所以纯逻辑能在 JVM 单测里用内存假块跑（见 `HostPrefsIsolationTest`）。
+     */
+    private val kv = object : ScopedKv {
+        override fun contains(key: String): Boolean = p.contains(key)
+        override fun getString(key: String): String = p.getString(key, "") ?: ""
+        override fun putString(key: String, value: String) {
+            p.edit().putString(key, value).apply()
+        }
+        override fun getStringSet(key: String): Set<String> = p.getStringSet(key, emptySet())?.toSet() ?: emptySet()
+        override fun putStringSet(key: String, value: Set<String>) {
+            p.edit().putStringSet(key, value).apply()
+        }
+        override fun allKeys(): Set<String> = p.all.keys.toSet()
+        override fun remove(key: String) {
+            p.edit().remove(key).apply()
+        }
+    }
+    /**
+     * 统一按主机分域层（user-todo-20261222 R6，唯一落点 [HostScopedPrefs]）：所有 [PrefScope.HOST]
+     * 键（最近路径/草稿/置顶/分组/已读/过程折叠/pendingModel/工作区…）都只能经它读写，不再直接摸 p。
+     */
+    private val scoped = HostScopedPrefs(
+        kv = kv,
+        hostId = { activeHostIdOrNull() },
+        hostCount = { hosts.size },
+        firstHostId = { hosts.firstOrNull()?.id },
+    )
 
     init {
         // 单主机时代 → 主机档案（PLAN r13 C4）：在 ViewModel 读 configured/baseUrl 之前跑完。
@@ -2770,45 +2808,11 @@ class Prefs(context: Context) {
         return p.getString(base, "") ?: ""
     }
 
-    /**
-     * 按主机分域的多行路径键（dispatch-r11 H1）：`<base>.<hostId>`，值 `\n` 分隔（同 `workspaces`/`knownCwds` 旧格式）。
-     *
-     * 读侧只在「本主机这条键**不存在**」+「总共只有一台主机」时回落 legacy 全局键（[PrefsKeys.shouldReadLegacy]）；
-     * 判空用 [SharedPreferences.contains] 而不是「值是否为空串」——用户删光工作区时写的就是空串，
-     * 按值判空会把 legacy 里那份老数据回落回来，删掉的工作区又复活（`workspaceDeletePlan` 的语义会被打破）。
-     */
-    private fun scopedLines(base: String): List<String> {
-        val (hostId, hostCount) = hostScope()
-        val scopedKey = PrefsKeys.scoped(base, hostId)
-        // H1 复核 P1：首个主机在首次读取时把 legacy 全局键搬一份过来（幂等；legacy 不删）。
-        // 不搬的话，加第二台主机后 `shouldReadLegacy` 不再回落 ⇒ 第一台的老工作区/knownCwds 永久看不到。
-        if (!p.contains(scopedKey) && p.contains(base) &&
-            PrefsKeys.shouldMigrateLegacy(hostId, hostId != null && hostId == hosts.firstOrNull()?.id, false, true)
-        ) {
-            p.edit().putString(scopedKey, p.getString(base, "") ?: "").apply()
-        }
-        val scoped = p.getString(scopedKey, "") ?: ""
-        val raw = if (PrefsKeys.shouldReadLegacy(hostId, !p.contains(scopedKey), hostCount)) {
-            p.getString(base, "") ?: ""
-        } else {
-            scoped
-        }
-        return raw.split("\n").filter { it.isNotBlank() }
-    }
+    /** 按主机分域的多行路径键（dispatch-r11 H1）：薄委托到 [HostScopedPrefs.lines]（唯一落点在 HostPrefs.kt）。 */
+    private fun scopedLines(base: String): List<String> = scoped.lines(base)
 
-    /** 同 [scopedLines]，`StringSet` 版（`hiddenWorkspaces`）。写法与 [scopedLines] 对齐，不依赖 `toSet()` 的细节。 */
-    private fun scopedPathSet(base: String): Set<String> {
-        val (hostId, hostCount) = hostScope()
-        val scopedKey = PrefsKeys.scoped(base, hostId)
-        // 同 [scopedLines] 的迁移（P1）：这里搬的是 StringSet 形态，不能拿 getString 探。
-        if (!p.contains(scopedKey) && p.contains(base) &&
-            PrefsKeys.shouldMigrateLegacy(hostId, hostId != null && hostId == hosts.firstOrNull()?.id, false, true)
-        ) {
-            p.edit().putStringSet(scopedKey, p.getStringSet(base, emptySet()) ?: emptySet()).apply()
-        }
-        val legacy = PrefsKeys.shouldReadLegacy(hostId, !p.contains(scopedKey), hostCount)
-        return (p.getStringSet(if (legacy) base else scopedKey, emptySet()) ?: emptySet()).toSet()
-    }
+    /** 同 [scopedLines]，`StringSet` 版（`hiddenWorkspaces` / `collapsedWorkspaces`）：委托 [HostScopedPrefs.pathSet]。 */
+    private fun scopedPathSet(base: String): Set<String> = scoped.pathSet(base)
 
     /** 同 [hostScopedString]，Long 版：0 视为「该主机没这个值」⇒ 单主机时回落 legacy。 */
     private fun hostScopedLong(hostId: String, base: String): Long {
@@ -2905,9 +2909,13 @@ class Prefs(context: Context) {
     var autoRead: Boolean
         get() = p.getBoolean("autoRead", false)
         set(v) = p.edit().putBoolean("autoRead", v).apply()
+    /**
+     * 激活主机当前选用的工作目录（**按主机分域**，R6）：每台各自记住，切走再切回来不丢；
+     * 没选过 ⇒ 回落到该主机档案的 `cwd`（`cwd` 也按主机）。
+     */
     var activeCwd: String
-        get() = p.getString("activeCwd", cwd) ?: cwd
-        set(v) = p.edit().putString("activeCwd", v).apply()
+        get() = scoped.raw("activeCwd")?.takeIf { it.isNotBlank() } ?: cwd
+        set(v) = scoped.putString("activeCwd", v)
     /** 用户保存的工作区路径（按主机分域：键 `workspaces.<hostId>`；见 [scopedLines]）。 */
     var workspaces: List<String>
         get() = scopedLines("workspaces")
@@ -2926,30 +2934,34 @@ class Prefs(context: Context) {
         get() = scopedLines("knownCwds")
         set(v) = p.edit().putString(identityKey("knownCwds"), v.distinct().take(24).joinToString("\n")).apply()
 
-    /** 最近使用过的工作目录（主界面「工作目录」下拉，最近使用倒序，上限 8）。 */
+    /**
+     * 最近使用过的工作目录（主界面「工作目录」下拉，最近使用倒序，上限 8）。
+     * **按主机分域**（R6 D1）：路径属于某台主机（`/home/x` 在另一台上通常不存在），跨主机「参考价值」
+     * 只会误导用户（2026-12-22 用户反馈的快速开始串台根因）。旧全局键一次性迁给首个主机。
+     */
     var recentCwds: List<String>
-        get() = p.getString("recentCwds", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
-        set(v) = p.edit().putString("recentCwds", v.distinct().take(8).joinToString("\n")).apply()
+        get() = scoped.lines("recentCwds")
+        set(v) = scoped.putLines("recentCwds", v.distinct().take(8))
 
-    /** 固定会话 id（有序：顺序 = 抽屉里的置顶顺序，PLAN pin-reorder-r1 §1.1）。 */
+    /** 固定会话 id（有序：顺序 = 抽屉里的置顶顺序，PLAN pin-reorder-r1 §1.1）；**按主机**（会话 id 只在单台内有意义）。 */
     var pinnedSessions: List<String>
-        get() = parsePinned(p.getString("pinnedSessions", "") ?: "")
-        set(v) = p.edit().putString("pinnedSessions", serializePinned(v)).apply()
+        get() = parsePinned(scoped.string("pinnedSessions"))
+        set(v) = scoped.putString("pinnedSessions", serializePinned(v))
 
-    /** 固定工作区 canonical path（有序；与 `canonicalWorkspacePath()` 同口径）。 */
+    /** 固定工作区 canonical path（有序；与 `canonicalWorkspacePath()` 同口径）；**按主机**（路径属于某台主机）。 */
     var pinnedWorkspaces: List<String>
-        get() = parsePinned(p.getString("pinnedWorkspaces", "") ?: "")
-        set(v) = p.edit().putString("pinnedWorkspaces", serializePinned(v)).apply()
+        get() = parsePinned(scoped.string("pinnedWorkspaces"))
+        set(v) = scoped.putString("pinnedWorkspaces", serializePinned(v))
 
-    /** 工作区自定义分组（workspace-groups-r1，X19）：本地偏好 JSON，与 web `pihub.workspaceGroups` 同口径。 */
+    /** 工作区自定义分组（workspace-groups-r1，X19）：本地偏好 JSON；**按主机**（组里存的是主机绝对路径）。 */
     var workspaceGroups: List<WorkspaceGroupEntry>
-        get() = parseWorkspaceGroups(p.getString("workspaceGroups", "") ?: "")
-        set(v) = p.edit().putString("workspaceGroups", serializeWorkspaceGroups(v)).apply()
+        get() = parseWorkspaceGroups(scoped.string("workspaceGroups"))
+        set(v) = scoped.putString("workspaceGroups", serializeWorkspaceGroups(v))
 
-    /** 侧边栏折叠的工作区路径。 */
+    /** 侧边栏折叠的工作区路径；**按主机**（折叠的是某台的路径）。 */
     var collapsedWorkspaces: Set<String>
-        get() = p.getStringSet("collapsedWorkspaces", emptySet())?.toSet() ?: emptySet()
-        set(v) = p.edit().putStringSet("collapsedWorkspaces", v.toSet()).apply()
+        get() = scoped.pathSet("collapsedWorkspaces")
+        set(v) = scoped.putPathSet("collapsedWorkspaces", v.toSet())
 
     /**
      * 抽屉工作区排序档（ui-r18 T3）：`recent` / `interaction` / `size`，坏值/缺失回落默认 interaction
@@ -2959,15 +2971,33 @@ class Prefs(context: Context) {
         get() = workspaceSortModeOf(p.getString("drawerSortMode", null)).id
         set(v) = p.edit().putString("drawerSortMode", workspaceSortModeOf(v).id).apply()
 
-    /** 输入框草稿（按会话 / 工作区隔离，见 [draftKeyOf]）：key → 正文。 */
+    /**
+     * 输入框草稿（按主机 + 会话 / 工作区隔离，见 [draftKeyOf]）：key → 正文。
+     * 存储键 `drafts.<hostId>`；legacy 全局 `drafts` 键（旧的无主机键形）在首个主机首次读取时
+     * **改写成带 hostId 的键**后搬过来（R6 D5；legacy 保留只读、不再写）。多主机时 legacy 不回落。
+     */
     var drafts: Map<String, String>
-        get() = decodeDrafts(p.getString("drafts", "") ?: "")
-        set(v) = p.edit().putString("drafts", encodeDrafts(v)).apply()
+        get() {
+            val hostId = activeHostIdOrNull()
+            val raw = scoped.raw("drafts") { legacy ->
+                encodeDrafts(migrateDraftKeysForHost(decodeDrafts(legacy), hostId))
+            } ?: ""
+            return decodeDrafts(raw)
+        }
+        set(v) = scoped.putString("drafts", encodeDrafts(v))
 
-    /** 会话已读时间戳（会话 id → epoch millis，见 [encodeReadAt]）：抽屉的「完成未读」绿点判定用。 */
+    /** 会话已读时间戳（会话 id → epoch millis，见 [encodeReadAt]）：抽屉的「完成未读」绿点判定用；**按主机**。 */
     var readAt: Map<String, Long>
-        get() = decodeReadAt(p.getString("readAt", "") ?: "")
-        set(v) = p.edit().putString("readAt", encodeReadAt(v)).apply()
+        get() = decodeReadAt(scoped.string("readAt"))
+        set(v) = scoped.putString("readAt", encodeReadAt(v))
+
+    /**
+     * 「收起全部过程」的会话 id 集合（意图 I-4，协议键 [PROCESS_FOLDED_KEY]）：**按主机**（R6）——
+     * 会话 id 只在单台主机内有意义；编码/解析沿用 `ProcessFold.kt` 的纯函数。
+     */
+    var processFolded: Set<String>
+        get() = parseProcessFolded(scoped.string(PROCESS_FOLDED_KEY))
+        set(v) = scoped.putString(PROCESS_FOLDED_KEY, encodeProcessFolded(v))
 
     /** 定期清理会话未读的间隔天数（0 = 不自动清理；只认 0/1/7/30）。 */
     var unreadClearDays: Int
@@ -3146,6 +3176,23 @@ class Prefs(context: Context) {
     }
 
     /**
+     * 删一台主机时清掉它的**全部**按主机数据（R6，唯一入口，`deleteHost` 只调这里）：
+     * - [clearHostSecrets]：令牌 / 设备令牌 / 地址表 / 身份三键 / TLS 指纹；
+     * - 该 hostId 的**所有** scoped prefs 键（`<base>.<hostId>`：工作区 / 最近路径 / 置顶 / 分组 / 折叠 /
+     *   草稿 / 已读 / 过程折叠 / activeCwd / pendingModel …，[hostScopedKeysOf] 收口，不再逐键列名单）；
+     * - legacy 全局键与别的台一律不动（回退旧 APK 仍可用）。磁盘缓存目录由 `deleteHost` 按
+     *   [hostCacheDirPaths] 一并删除。
+     */
+    fun clearHostData(id: String) {
+        if (id.isBlank()) return
+        clearHostSecrets(id)
+        scoped.clearHost(id)
+    }
+
+    /** 激活主机的 scope id（空串 = 没有主机）；图片缓存等按主机分目录的地方用它。 */
+    fun activeHostScopeId(): String = activeHostProfile()?.id.orEmpty()
+
+    /**
      * 清一台主机的身份三键（R13-1）与 TLS 指纹（tls-pinning-r1）；键形与 [identityKey] 一致（`<base>.<hostId>`）。
      * 只动这台主机的 scoped 键：legacy `<base>` 不删（回退旧 APK 仍可用）。
      * 解除配对与删主机都走这里，所以指纹跟着配对凭据一起消失（不会再钉一台已忘记的主机）。
@@ -3161,7 +3208,8 @@ class Prefs(context: Context) {
 
     /** 删到 0 台主机时清掉 legacy 镜像，`hasConfig()` 立刻回落成「首次连接页」。 */
     fun clearLegacyConnection() {
-        p.edit().remove("baseUrl").remove("token").apply()
+        // legacy 键的清理：无主机时 `PrefsKeys.scoped("token", null)` 就是 legacy `token` 键本身。
+        p.edit().remove("baseUrl").remove(PrefsKeys.scoped("token", null)).apply()
         secrets.write(SecretStore.DEFAULT_KEY, "")
     }
 
@@ -3254,8 +3302,8 @@ class Prefs(context: Context) {
      * 跨启动保留，用户选完模型先去开工作目录/重启 App 也不会丢。
      */
     var pendingModel: String
-        get() = p.getString("pendingModel", "") ?: ""
-        set(v) = p.edit().putString("pendingModel", v.trim()).apply()
+        get() = scoped.string("pendingModel")
+        set(v) = scoped.putString("pendingModel", v.trim())
 
     private companion object {
         const val DEFAULT_CACHE_RETENTION_DAYS = 7
@@ -3506,6 +3554,8 @@ internal fun attachUserAttachments(
  * 附件回填），不追加第二条；文本整串相等时也照旧丢掉（没有附件的普通消息就是这条路）。
  * 正文键不同（两条不同的发言）⇒ 照常追加，绝不误并。
  * [attachments] 是事件/历史里的服务端结构化附件清单（默认空 = 兼容旧帧，仍从尾注推断）。
+ * [entryId] 是 `user_message` 帧的 additive `entryId`（R9）：带到时立即写进确认/新增的 user 行，
+ * 旧服务端（帧里没这个字段）默认 null ⇒ 行为与旧版一字不差。
  */
 internal fun mergeUserEcho(
     messages: List<ChatMessage>,
@@ -3513,12 +3563,13 @@ internal fun mergeUserEcho(
     newKey: Long,
     index: Map<String, List<MessageAttachment>> = emptyMap(),
     attachments: List<MessageAttachment> = emptyList(),
+    entryId: String? = null,
 ): List<ChatMessage> {
     val last = messages.lastOrNull()
     if (last != null && last.role == "user" &&
         (last.text == text || attachmentBodyKey(last.text) == attachmentBodyKey(text))
     ) {
-        val merged = confirmUserEcho(last, text, index = index, attachments = attachments)
+        val merged = confirmUserEcho(last, text, index = index, attachments = attachments, entryId = entryId)
         // 重复帧（内容一字未变）原样返回：调用方据此不再发一次状态更新
         return if (merged == last) messages else messages.dropLast(1) + merged
     }
@@ -3527,7 +3578,12 @@ internal fun mergeUserEcho(
     val merged = mergeUserAttachments(index[incomingKey].orEmpty(), remote)
     // 尾注剥掉后的展示正文；没有附件时原样展示（普通消息一个字都不改）
     val display = if (merged.isEmpty()) text else incomingKey
-    return messages + ChatMessage(newKey, "user", display, attachments = merged)
+    return messages + ChatMessage(
+        newKey, "user", display,
+        entryId = echoEntryId(entryId),
+        attachments = merged,
+        live = true,
+    )
 }
 
 /**
@@ -3537,6 +3593,7 @@ internal fun mergeUserEcho(
  * `user_message` 的两条命中路径共用这一处口径：[planUserEcho] 确认「刚发出去那条」，
  * [mergeUserEcho] 升级「最后一条」（排队发送没有乐观气泡，靠它按正文键并回去）。
  * 附件合并以**本地 uri 优先**（乐观气泡的缩略图不丢），服务端 `attachments[]`（或旧尾注）只补 hubPath。
+ * [entryId]（R9 additive）：带到就把锚点写进这条 user 行；没带（旧服务端）保留原值不抹。
  */
 internal fun confirmUserEcho(
     msg: ChatMessage,
@@ -3544,6 +3601,7 @@ internal fun confirmUserEcho(
     tsMs: Long = 0L,
     index: Map<String, List<MessageAttachment>> = emptyMap(),
     attachments: List<MessageAttachment> = emptyList(),
+    entryId: String? = null,
 ): ChatMessage {
     val incomingKey = attachmentBodyKey(text)
     val remote = attachments.ifEmpty { attachmentsFromEchoTail(text) }
@@ -3552,6 +3610,7 @@ internal fun confirmUserEcho(
     val display = if (merged.isEmpty()) text else incomingKey
     return msg.copy(
         text = display,
+        entryId = echoEntryId(entryId) ?: msg.entryId,
         attachments = merged,
         pending = false,
         // 解析不出的 ts（旧服务端/本地时钟）保留原值，别把时刻清成 0
@@ -3617,6 +3676,58 @@ internal fun planUserEcho(
     return UserEchoPlan.Append
 }
 
+/** `user_message` 帧里的 `entryId`（R9 additive）：trim 后非空才算；缺省/空白/旧服务端 ⇒ null。 */
+internal fun echoEntryId(entryId: String?): String? =
+    entryId?.trim()?.takeIf { it.isNotEmpty() }
+
+/**
+ * 这条消息列表里还有没有「live 但没 entryId」的 user 行（R9 旧服务端降级对账的**唯一**请求判据）。
+ * true 才去拉最新一页 history 对账；全带 entryId / 纯历史会话（`live=false`）⇒ false（零请求，避免每轮重拉）。
+ */
+internal fun needsLiveUserEntryIds(messages: List<ChatMessage>): Boolean =
+    messages.any { it.role == "user" && it.live && it.entryId.isNullOrBlank() }
+
+/**
+ * 旧服务端（`user_message` 帧不带 `entryId`）的降级对账（纯函数，R9；对齐 web `rewind-pending.js#planLiveEntryIds`）：
+ * 把 `/history` 最新一页（已解析的 [history]，含 `entryId` 的 user 行）按「trim 后的正文键相同」从后往前
+ * 配回 **live 且仍无 id** 的 user 行（同文本多条按「新配新」倒序消费，顺序不乱）。
+ *
+ * - 纯 Kotlin（不依赖 org.json）⇒ JVM 单测可直接跑；JSON 解析在调用方（`historyPage` 已解好）。
+ * - 只配 `live == true` 的行：历史加载来的老会话行（`live=false`）不补 —— 缺 id 是会话文件本身没有，不伪造；
+ * - 已有 `entryId` 的行与历史消息不参与（`used` 先收全部既有 id，不覆盖既有锚点）；
+ * - 正文键为空（纯附件消息）不配对（空文本会互相误配，宁可如实保持无锚点）；
+ * - 不碰队列/附件/其它 role；没配上时原样返回同一个 list 实例（调用方据此跳过状态更新）。
+ */
+internal fun planLiveUserEntryIds(
+    messages: List<ChatMessage>,
+    history: List<ChatMessage>,
+): List<ChatMessage> {
+    if (messages.isEmpty() || history.isEmpty()) return messages
+    val users = history.filter { it.role == "user" }
+    if (users.isEmpty()) return messages
+    val used = HashSet<String>()
+    for (m in messages) echoEntryId(m.entryId)?.let { used += it }
+    val out = messages.toMutableList()
+    var changed = false
+    for (i in messages.indices.reversed()) {
+        val msg = messages[i]
+        if (msg.role != "user" || !msg.live || !msg.entryId.isNullOrBlank()) continue
+        val key = attachmentBodyKey(msg.text).trim()
+        if (key.isEmpty()) continue
+        for (j in users.indices.reversed()) {
+            val hm = users[j]
+            val id = echoEntryId(hm.entryId) ?: continue
+            if (id in used) continue
+            if (attachmentBodyKey(hm.text).trim() != key) continue
+            used += id
+            out[i] = msg.copy(entryId = id)
+            changed = true
+            break
+        }
+    }
+    return if (changed) out else messages
+}
+
 /**
  * 一条历史 assistant 消息解析后的保序块（服务端 `blocks` 的已解码形态）。
  * `type`: "text" | "thinking" | "toolCall"；thinking 的正文复用 [text] 键（与服务端投影同口径）。
@@ -3679,8 +3790,21 @@ internal fun historyAssistantRows(
         }
     }
     flushAssistant()
+    // R5：空正文的 error/aborted 终态行不能丢（91% 错误记录 content 为空）；tool-only 则在末尾追加承接行，
+    // 把所属 assistant 的 stopReason/errorMessage 带到界面。旧数据（无终态字段）不多造空行。
+    if (rows.none { it.role == "assistant" } && hasTerminationNotice(assistant)) {
+        rows += assistant.copy(key = key++, text = "", reasoning = "")
+    }
     return rows to key
 }
+
+/** 终态停止原因（R5）：aborted/error/length 等需要向用户展示收尾提示的值。 */
+internal fun isTerminationStop(stopReason: String?): Boolean =
+    stopReason == "aborted" || stopReason == "error" || stopReason == "length" || stopReason == "max_tokens"
+
+/** 这条消息是否有需要展示的终止/错误收尾（stopReason 命中或带非空 errorMessage；旧数据 false）。 */
+internal fun hasTerminationNotice(message: ChatMessage): Boolean =
+    isTerminationStop(message.stopReason) || !message.errorMessage.isNullOrBlank()
 
 /**
  * 无 `blocks` 的旧服务端/旧夹具：把 text/thinking 放在前、toolCalls 放在后的旧字段装成保序块。
@@ -3808,6 +3932,7 @@ internal fun parseHistoryMessages(raw: List<String>, keyStart: Long = 1L): List<
                     entryId = entryId, usage = usage, model = model,
                     provider = provider, durationMs = durationMs,
                     turnIndex = m.optIntOrNull("turnIndex"), messageIndex = m.optIntOrNull("messageIndex"),
+                    stopReason = m.optStringOrNull("stopReason"), errorMessage = m.optStringOrNull("errorMessage"),
                 )
                 val (rows, nextKey) = historyAssistantRows(key, blocks, template)
                 out += rows

@@ -6,6 +6,62 @@ package dev.pi.hub
  */
 data class AddressProbe(val url: String, val latencyMs: Long?, val reachable: Boolean)
 
+/** R7：测速结果的缓存键 = 规范化地址（`http://x/` 与 `http://x` 必须算同一条，不能各存一份旧值）。 */
+internal fun probeUrlKey(url: String): String = normalizeBaseUrl(url)
+
+/**
+ * R7：把一轮新测速结果按地址合并到已有结果上（不整体覆盖）。
+ *
+ * - `fresh` 里的地址**覆盖**同地址旧值（哪怕旧值更「快」或不同可达性，绝不留旧延迟）；
+ * - 本轮没测到的地址（比如只测了部分/另一台主机）保留原值，不清别的地址；
+ * - 两边都按 [probeUrlKey] 归一后去重，同一地址只留一条结果；空地址丢弃。
+ * 返回 LinkedHashMap 的插入序：已有地址原位更新，新地址追加在末尾（UI 按地址查，不依赖顺序）。
+ */
+internal fun mergeAddressProbes(existing: List<AddressProbe>, fresh: List<AddressProbe>): List<AddressProbe> {
+    val byKey = LinkedHashMap<String, AddressProbe>()
+    for (p in existing) {
+        val key = probeUrlKey(p.url)
+        if (key.isNotBlank()) byKey[key] = p
+    }
+    for (p in fresh) {
+        val key = probeUrlKey(p.url)
+        if (key.isNotBlank()) byKey[key] = p
+    }
+    return byKey.values.toList()
+}
+
+/**
+ * R7：按 `(hostId, address)` 更新测速结果表（`hostId → 该主机按地址合并后的结果`）。
+ * hostId 空 = 还没有主机配置，不落任何键（不制造无主缓存）。
+ */
+internal fun mergeHostProbes(
+    existing: Map<String, List<AddressProbe>>,
+    hostId: String,
+    fresh: List<AddressProbe>,
+): Map<String, List<AddressProbe>> {
+    if (hostId.isBlank()) return existing
+    val merged = mergeAddressProbes(existing[hostId].orEmpty(), fresh)
+    return existing + (hostId to merged)
+}
+
+/** 取某台主机的测速结果表（缺失 = 空表）；详情页/切地址/重进都走这一处。 */
+internal fun hostProbes(existing: Map<String, List<AddressProbe>>, hostId: String): List<AddressProbe> =
+    existing[hostId].orEmpty()
+
+/** R7：地址被编辑/删除后，从该主机结果表里摘掉旧地址键（不碰其他地址与其他主机）。 */
+internal fun removeHostAddressProbes(
+    existing: Map<String, List<AddressProbe>>,
+    hostId: String,
+    urls: Collection<String>,
+): Map<String, List<AddressProbe>> {
+    if (hostId.isBlank() || urls.isEmpty()) return existing
+    val current = existing[hostId] ?: return existing
+    val drop = urls.map { probeUrlKey(it) }.toSet()
+    val kept = current.filterNot { probeUrlKey(it.url) in drop }
+    if (kept.size == current.size) return existing
+    return if (kept.isEmpty()) existing - hostId else existing + (hostId to kept)
+}
+
 /**
  * 多地址选路（PLAN ui-r10 F1）：
  * - `auto=true`：可达集合里取最快；但 `current` 可达且不慢于最快地址的 1.5 倍时**保留 current**

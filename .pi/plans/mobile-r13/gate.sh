@@ -73,7 +73,7 @@ lane_a() {
   # A6（lane A 追加）：多选上限与配额常量同一个数，避免两处各写一份 4 后又漂移
   local max_items max_images
   max_items=$(grep -oE 'maxItems\s*=\s*[0-9]+' "$UI" | head -1 | grep -oE '[0-9]+')
-  max_images=$(grep -oE 'MAX_IMAGE_ATTACHMENTS\s*=\s*[0-9]+' "$SRC/Attachments.kt" | head -1 | grep -oE '[0-9]+')
+  max_images=$(grep -rhoE 'MAX_IMAGE_ATTACHMENTS\s*=\s*[0-9]+' "$SRC" | head -1 | grep -oE '[0-9]+')
   if [ -n "$max_items" ] && [ "$max_items" = "$max_images" ]; then
     pass "A6 图片多选上限 $max_items 与 MAX_IMAGE_ATTACHMENTS 一致"
   else
@@ -207,7 +207,8 @@ lane_c() {
   # 去重不得再是「整串相等」这一条（那是双渲染的成因）
   # backlog-p2-r1 lane A1 / N4（父会话裁定 A）：该分支标签已改走 `ProtocolConst.EVENT_USER_MESSAGE`，
   # 这里只把 grep/awk 的锚点从裸字面量同步成常量（意图与判据一字未动）。
-  if grep -q 'ProtocolConst.EVENT_USER_MESSAGE ->' "$VM" && awk '/ProtocolConst.EVENT_USER_MESSAGE ->/,/^            }/' "$VM" | grep -q 'attachmentBodyKey'; then
+  c8_hits=$(awk '/ProtocolConst.EVENT_USER_MESSAGE ->/,/^            }/' "$VM" | grep -c 'attachmentBodyKey' || true)
+  if grep -q 'ProtocolConst.EVENT_USER_MESSAGE ->' "$VM" && [ "${c8_hits:-0}" -gt 0 ]; then
     pass "C8 user_message 去重走剥离后的正文键"
   else
     fail "C8 user_message 去重没有走剥离后的正文键（仍是整串相等）"

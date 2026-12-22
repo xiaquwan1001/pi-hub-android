@@ -151,6 +151,79 @@ class HistoryBlocksTest {
         assertEquals(2L, nextKey)
     }
 
+    // ---------- R5：消息意外终止/错误收尾（空正文 error/aborted 也产出终态行） ----------
+
+    @Test
+    fun `R5 空正文 error 也产出终态行（errorMessage 原文保留）`() {
+        val template = ChatMessage(
+            key = 0L, role = "assistant", entryId = "e-err",
+            turnIndex = 1, messageIndex = 2,
+            stopReason = "error", errorMessage = "401 Unauthorized: invalid api key",
+        )
+        val (out, nextKey) = rows(listOf<HistoryBlock>(), keyStart = 7L, template = template)
+        assertEquals(listOf("assistant"), out.map { it.role })
+        assertEquals(7L, out[0].key)
+        assertEquals("", out[0].text)
+        assertEquals("error", out[0].stopReason)
+        assertEquals("401 Unauthorized: invalid api key", out[0].errorMessage)
+        assertEquals("e-err", out[0].entryId)
+        assertEquals(8L, nextKey)
+    }
+
+    @Test
+    fun `R5 tool-only 末尾追加承接行（aborted 空正文）`() {
+        val template = ChatMessage(
+            key = 0L, role = "assistant", entryId = "e-ab",
+            stopReason = "aborted", errorMessage = "Operation aborted",
+        )
+        val (out, nextKey) = rows(
+            listOf(HistoryBlock("toolCall", toolId = "t1", toolName = "bash")),
+            keyStart = 3L,
+            template = template,
+        )
+        assertEquals(listOf("tool", "assistant"), out.map { it.role })
+        assertEquals(3L, out[0].key)
+        assertEquals(4L, out[1].key)
+        assertEquals("", out[1].text)
+        assertEquals("aborted", out[1].stopReason)
+        assertEquals("Operation aborted", out[1].errorMessage)
+        assertEquals("e-ab", out[1].entryId)
+        assertEquals(5L, nextKey)
+    }
+
+    @Test
+    fun `R5 正文已有 assistant 时不追加第二条`() {
+        val template = ChatMessage(
+            key = 0L, role = "assistant",
+            stopReason = "error", errorMessage = "502 Bad Gateway",
+        )
+        val (out, nextKey) = rows(listOf(HistoryBlock("text", text = "半句正文")), keyStart = 2L, template = template)
+        assertEquals(listOf("assistant"), out.map { it.role })
+        assertEquals("半句正文", out[0].text)
+        assertEquals("502 Bad Gateway", out[0].errorMessage)
+        assertEquals(3L, nextKey)
+    }
+
+    @Test
+    fun `R5 正常 stop 空块不造空行（旧数据兼容）`() {
+        val normal = rows(listOf<HistoryBlock>(), template = assistant().copy(stopReason = "stop"))
+        assertTrue("正常 stop 的空块不应被过滤成错误行", normal.first.isEmpty())
+        val legacy = rows(listOf<HistoryBlock>(), template = assistant())
+        assertTrue("缺 stopReason/errorMessage 的旧数据不应多造空行", legacy.first.isEmpty())
+    }
+
+    @Test
+    fun `R5 阴性控制_删掉空正文终态特判必红`() {
+        fun hasTerminalRow(rows: List<ChatMessage>): Boolean =
+            rows.any { it.role == "assistant" && it.errorMessage == "502" }
+        val template = ChatMessage(key = 0L, role = "assistant", stopReason = "error", errorMessage = "502")
+        val good = historyAssistantRows(5L, listOf<HistoryBlock>(), template).first
+        assertTrue("新实现：空正文 error 必须产出终态行", hasTerminalRow(good))
+        // 坏样本 = 删掉空正文终态特判的旧实现（不追加承接行）：同一判据必为假。
+        val bad = historyAssistantRows(5L, listOf<HistoryBlock>(), ChatMessage(key = 0L, role = "assistant")).first
+        assertFalse("坏样本：旧实现不产出终态行时判据必为假", hasTerminalRow(bad))
+    }
+
     // ---------- 源码接线 + 阴性控制（parseHistoryMessages 依赖 org.json，JVM 侧走变异断言） ----------
 
     private fun repoFile(rel: String): File {
@@ -196,5 +269,32 @@ class HistoryBlocksTest {
         // 变异 c：旧形状不走 legacyHistoryBlocks（顺序口径没有可测出口）⇒ 谓词必红。
         val mutatedLegacy = body.replace("legacyHistoryBlocks(", "rawLegacy(")
         assertFalse("不走 legacyHistoryBlocks 时应判红", parseWiringPresent(mutatedLegacy))
+    }
+
+    @Test
+    fun `源码锚点：parseHistoryMessages 读取 stopReason 与 errorMessage（含变异阴控）`() {
+        val body = parseBody()
+        fun readsTermFields(text: String): Boolean =
+            text.contains("stopReason = m.optStringOrNull(\"stopReason\")") &&
+                text.contains("errorMessage = m.optStringOrNull(\"errorMessage\")")
+        assertTrue("parseHistoryMessages 应把 stopReason/errorMessage 读进 assistant template", readsTermFields(body))
+        val dropped = body.replace("errorMessage = m.optStringOrNull(\"errorMessage\")", "errorMessage = null")
+        assertFalse("不读 errorMessage 的坏样本必红", readsTermFields(dropped))
+    }
+
+    @Test
+    fun `源码锚点：Ui 在正文条件外渲染终止条（含变异阴控）`() {
+        val ui = repoFile("app/src/main/java/dev/pi/hub/Ui.kt").readText()
+        val start = ui.indexOf("\"assistant\" -> Column(")
+        require(start >= 0) { "Ui.kt 找不到 assistant 分支" }
+        val end = ui.indexOf("\"tool\", \"toolResult\" ->", start)
+        val body = ui.substring(start, if (end > start) end else ui.length)
+        fun rendersTerm(text: String): Boolean {
+            val at = text.indexOf("val termNotice = terminationNoticeText(view)")
+            return at >= 0 && at > text.indexOf("if (view.text.isNotBlank() || view.streaming || selected)")
+        }
+        assertTrue("Ui assistant 分支应在正文条件外渲染 terminationNoticeText", rendersTerm(body))
+        val mutated = body.replace("val termNotice = terminationNoticeText(view)", "val termNotice = null as String?")
+        assertFalse("去掉终止条渲染的坏样本必红", rendersTerm(mutated))
     }
 }

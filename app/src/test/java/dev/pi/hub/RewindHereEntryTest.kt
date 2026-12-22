@@ -103,13 +103,13 @@ class RewindHereEntryTest {
         assertEquals("rewind.confirmNoEntry", missing.messageKey)
         val blank = rewindConfirmPlan(streaming = false, readOnly = false, hasEntry = rewindHereEntryId(" ") != null)
         assertEquals("rewind.confirmNoEntry", blank.messageKey)
-        // 有锚点 ⇒ 二次确认；流式中/只读仍优先拦住
+        // 有锚点 ⇒ 二次确认（D1：流式中也给确认，只是 abortFirst=true；只读仍 priority 拦住）
         val ok = rewindConfirmPlan(streaming = false, readOnly = false, hasEntry = rewindHereEntryId("a3") != null)
         assertEquals(RewindConfirmAction.CONFIRM, ok.action)
-        assertEquals(
-            RewindConfirmAction.BLOCKED,
-            rewindConfirmPlan(streaming = true, readOnly = false, hasEntry = true).action,
-        )
+        assertFalse(ok.abortFirst)
+        val busy = rewindConfirmPlan(streaming = true, readOnly = false, hasEntry = true)
+        assertEquals(RewindConfirmAction.CONFIRM, busy.action)
+        assertTrue("D1：流式中不复拒，改标 abortFirst", busy.abortFirst)
         assertEquals(
             RewindConfirmAction.DISABLED,
             rewindConfirmPlan(streaming = false, readOnly = true, hasEntry = true).action,
@@ -310,8 +310,8 @@ class RewindHereEntryTest {
         assertTrue("startRewindHere 应走 requestRewindConfirm（统一判据+二次确认）", slice.contains("requestRewindConfirm("))
         // 阴控：跳过纯判据直接 requestRewindConfirm(msg.entryId)（旧实现）⇒ 必红
         val mutated = vm.replace(
-            "requestRewindConfirm(rewindHereEntryId(msg.entryId))",
-            "requestRewindConfirm(msg.entryId)",
+            "rewindHereEntryId(msg.entryId)",
+            "msg.entryId",
         )
         val mutatedSlice = memberFunBody(mutated, "fun startRewindHere(")
         assertFalse("不过 rewindHereEntryId 必红", mutatedSlice.contains("rewindHereEntryId(msg.entryId)"))

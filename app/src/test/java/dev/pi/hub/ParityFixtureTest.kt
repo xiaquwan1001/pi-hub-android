@@ -558,6 +558,38 @@ class ParityFixtureTest {
             )
         }
         // B-36：附件多选入列计划（共享夹具 `attach-plan.json`，同输入同 `{accepted,rejected,error}`）。
+        // B-37：摘录图片分享卡片（同一模型/排版常量；op=layout 验排版规范，其余验摘录归一/截断）。
+        "share-card" -> {
+            if (input["op"] == "layout") {
+                val l = shareCardLayout()
+                linkedMapOf(
+                    "width" to l.width,
+                    "outerPadding" to l.outerPadding,
+                    "padding" to l.padding,
+                    "radius" to l.radius,
+                    "logoHeight" to l.logoHeight,
+                    "quoteSize" to l.quoteSize,
+                    "bodyFontSize" to l.bodyFontSize,
+                    "bodyLineHeight" to l.bodyLineHeight,
+                    "dateFontSize" to l.dateFontSize,
+                    "disclaimerFontSize" to l.disclaimerFontSize,
+                    "sectionGap" to l.sectionGap,
+                    "dividerGap" to l.dividerGap,
+                    "maxTextChars" to l.maxTextChars,
+                    "scale" to l.scale,
+                    "background" to l.background,
+                    "cardBackground" to l.cardBackground,
+                    "fg" to l.fg,
+                    "fgDim" to l.fgDim,
+                    "accent" to l.accent,
+                    "brand" to l.brand,
+                )
+            } else {
+                val maxChars = input.intOrNull("maxChars") ?: SHARE_CARD_MAX_CHARS
+                val model = shareCardModel(input.str("text"), input["date"] as? String ?: "", maxChars)
+                model?.let { linkedMapOf("text" to it.text, "date" to it.date, "truncated" to it.truncated) }
+            }
+        }
         "attach-plan" -> {
             val candidates = (input["candidates"] as? List<*> ?: emptyList<Any?>()).map { raw ->
                 val m = raw.asObj()
