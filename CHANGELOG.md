@@ -1,5 +1,12 @@
 # 变更记录（pi-hub-android）
 
+## v0.62.0 — 2026-12-22（versionCode 98）
+
+- **主机详情模型与网关配置面板**：新增 `PiConfig.kt`/`PiConfigPanel.kt`，展示并写回原生 pi 网关 URL/key（脱敏摘要、留空保持/显式清除、支持新建 `custom.*` provider、OAuth 仅信息占位）；状态按 hostId 隔离，key 仅 `remember` 不落盘。
+- **新会话顶部标题**：显示当前工作区名（`workspaceName(cwd)`）。
+- **测试/门**：`:app:testDebugUnitTest` 1433 tests / 0 failed；`check-ui.sh` fails=0；`check-i18n --android`、`protocol-check`、`platform-layer-check` PASS。
+
+
 ## v0.61.0 — 2026-12-22（versionCode 97）
 
 **按主机隔离 + 测速/更新幂等 + entryId 即时编辑/回退 + 意外终止展示 + B-37 内联选择与摘录图片卡片**
