@@ -76,6 +76,16 @@ internal val HOST_SCOPED_RESETS: List<String> = listOf(
     "adminProgress = null",
     "adminNotice = null",
     "adminForHost = null",
+    // 模型与网关配置（client-pi-config-r1；归属某台主机，切换后旧主机的摘要/错误/提示不能留在新主机上）
+    "piConfigHostId = null",
+    "piConfig = null",
+    "piConfigLoading = false",
+    "piConfigSaving = false",
+    "piConfigError = null",
+    "piConfigForbidden = false",
+    "piConfigNotice = null",
+    "piConfigNoticeError = false",
+    "piConfigSavedTick = 0",
     // 只读历史 / 回退点位 / 会话刻度（会话 id 只在单台主机内有意义）
     "sessionEntries = null",
     "rewindPicker = null",

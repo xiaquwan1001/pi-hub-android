@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "7775ec7f63e1e153b096ee9a18082708f663e8972f3c504ff06ae2a8c8c78896",
+  "sha256": "e920b5c6dba143d3c66eddff6a6845409207ab178918683595bcb602b6921a64",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -1388,6 +1388,54 @@
       "body": {
         "error": "路径不在允许范围",
         "code": "path_not_allowed"
+      }
+    },
+    {
+      "path": "errors/pi_config_conflict.json",
+      "http": 409,
+      "body": {
+        "error": "pi config rev mismatch",
+        "code": "pi_config_conflict"
+      }
+    },
+    {
+      "path": "errors/pi_config_corrupt.json",
+      "http": 409,
+      "body": {
+        "error": "models.json is not valid JSON",
+        "code": "pi_config_corrupt"
+      }
+    },
+    {
+      "path": "errors/pi_config_invalid.json",
+      "http": 400,
+      "body": {
+        "error": "invalid pi gateway config: baseUrl must be http/https without credentials",
+        "code": "pi_config_invalid"
+      }
+    },
+    {
+      "path": "errors/pi_config_read_failed.json",
+      "http": 500,
+      "body": {
+        "error": "cannot read pi model config: EACCES",
+        "code": "pi_config_read_failed"
+      }
+    },
+    {
+      "path": "errors/pi_config_write_failed.json",
+      "http": 500,
+      "body": {
+        "error": "cannot write models.json: EACCES",
+        "code": "pi_config_write_failed"
+      }
+    },
+    {
+      "path": "errors/pi_provider_not_found.json",
+      "http": 404,
+      "body": {
+        "error": "unknown pi provider: notcustom (only custom.* providers can be created)",
+        "code": "pi_provider_not_found"
       }
     },
     {

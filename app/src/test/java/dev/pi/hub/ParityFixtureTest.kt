@@ -610,6 +610,15 @@ class ParityFixtureTest {
                 "error" to plan.error,
             )
         }
+        // B-38：原生 pi 模型/网关配置（同 web `pi-config`：op=summary 验脱敏摘要，op=request 验网关请求校验）。
+        "pi-config" -> {
+            val op = (input["op"] as? String) ?: "summary"
+            when (op) {
+                "summary" -> piConfigSummary(input["payload"]).toMap()
+                "request" -> buildGatewayRequest(input["payload"]).toMap()
+                else -> throw IllegalArgumentException("安卓 pi-config 无 op $op")
+            }
+        }
         else -> throw IllegalArgumentException("安卓无域 $domain 的对应纯函数")
     }
 

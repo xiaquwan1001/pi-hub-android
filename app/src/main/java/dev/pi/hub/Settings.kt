@@ -238,11 +238,11 @@ private fun SecureWindow(enabled: Boolean) {
 /* ============================ 构件（每族只有一套） ============================ */
 
 /** 说明文字的强调档位：字号唯一 12sp，层级靠颜色而不是字号（审计 P1-9）。 */
-private enum class HintTone { Secondary, Body, Primary, Success, Warn, Danger }
+internal enum class HintTone { Secondary, Body, Primary, Success, Warn, Danger }
 
 /** 说明文字的唯一实现：12sp / 17sp 行高 / 无额外缩进；强调请传 [tone]。 */
 @Composable
-private fun HintText(
+internal fun HintText(
     text: String,
     modifier: Modifier = Modifier,
     tone: HintTone = HintTone.Secondary,
@@ -268,7 +268,7 @@ private fun HintText(
 
 /** 分组标签（唯一实现）：与内容同一条 20dp 内容线，下面留 8dp。 */
 @Composable
-private fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String) {
     Text(
         text,
         fontSize = 13.sp,
@@ -279,7 +279,7 @@ private fun SectionLabel(text: String) {
 
 /** 主按钮（唯一实现）：48dp 最小高 + 14dp 圆角 + 16sp；页底全宽，行内用 weight 分配。 */
 @Composable
-private fun PrimaryButton(
+internal fun PrimaryButton(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
@@ -322,7 +322,7 @@ private fun SecondaryButton(
 
 /** 文本次按钮（唯一实现）：13sp + 48dp 点按区；[secondary] = 次级色（取消 / 收起这类）。 */
 @Composable
-private fun PiTextButton(
+internal fun PiTextButton(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
@@ -427,7 +427,7 @@ private fun PiTextField(
  * 现在输入框独占整行 + [maxLines] 允许折行，按钮另起一行由调用方渲染。
  */
 @Composable
-private fun PiFieldRow(
+internal fun PiFieldRow(
     label: String?,
     value: String,
     onChange: (String) -> Unit,
@@ -460,7 +460,7 @@ private fun PiFieldRow(
 
 /** 可点整行（唯一实现，也是全文件唯一 `clickable` 的手写处）：最小高 48dp + 12dp 圆角。 */
 @Composable
-private fun PiClickableRow(
+internal fun PiClickableRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     background: Color = Color.Transparent,
@@ -526,7 +526,7 @@ private fun NavRow(
 
 /** 分组卡（唯一实现）：1dp 描边 + 14dp 圆角 + 卡内 14dp、行距 8dp。 */
 @Composable
-private fun PiCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun PiCard(content: @Composable ColumnScope.() -> Unit) {
     val c = LocalPiColors.current
     Surface(
         color = c.surface,
@@ -1192,6 +1192,10 @@ private fun HostSettingsPage(
                 hostId = hostId,
                 st = st.activeSettings.takeIf { it.hostId == hostId } ?: ActiveSettingsState(hostId = hostId),
             )
+            Spacer(Modifier.height(SettingsDimens.GapSection))
+
+            // ---------- ⑤c 模型与网关（client-pi-config-r1）：主机维度，非激活主机也走自己的 configFor(hostId) ----------
+            PiConfigSection(vm = vm, st = st, hostId = hostId)
         }
     }
     // 进页拉一次**这台**主机的运维状态（旧服务端 404 → 状态卡提示升级 hub）。
@@ -1432,7 +1436,7 @@ private fun ReachSuggestionSection(
 }
 
 @Composable
-private fun Badge(text: String, color: Color) {
+internal fun Badge(text: String, color: Color) {
     Text(
         text,
         fontSize = 12.sp,

@@ -771,6 +771,25 @@ private fun httpError(code: Int, raw: String): HubHttpException {
     return HubHttpException(code, msg, name, hint, data)
 }
 
+/** `org.json` 值 → 纯 Kotlin Map/List（[PiConfig.kt] 的纯函数不吃 `org.json`，JVM 单测可直接喂夹具）。 */
+private fun jsonPlainOf(value: Any?): Any? = when (value) {
+    null, JSONObject.NULL -> null
+    is JSONObject -> {
+        val out = LinkedHashMap<String, Any?>()
+        val keys = value.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            out[key] = jsonPlainOf(value.opt(key))
+        }
+        out
+    }
+    is JSONArray -> (0 until value.length()).map { jsonPlainOf(value.opt(it)) }
+    else -> value
+}
+
+/** 原生 pi 模型/网关配置端点响应 → [PiConfigView]（复用共享脱敏/归一规则）。 */
+internal fun piConfigViewFromJson(obj: JSONObject): PiConfigView = piConfigViewOf(jsonPlainOf(obj))
+
 class HubApi(@Volatile var cfg: HubConfig) {
     // readTimeout 不能是 0（无限）：服务端挂住/链路半开时 execute() 会永久阻塞（A2-P0-3）。
     private val http = OkHttpClient.Builder()
@@ -1238,6 +1257,20 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * `inactive=true` = 回收槽位（只停进程不删文件、不发 session_deleted）；`false` = 取消标记（不 spawn）。
      * 400 `invalid_inactive` / 404 `session_not_found` 由 [HubHttpException] 带出。
      */
+    /**
+     * `GET /v1/pi/model-config`（client-pi-config-r1）：原生 pi 模型/网关脱敏摘要 + `rev`。
+     * 403（operator 门）/ 409（`pi_config_corrupt`）等由 [HubHttpException] 带出，调用方给文案。
+     */
+    fun piModelConfig(): PiConfigView =
+        piConfigViewFromJson(execute(req(ProtocolPaths.path("pi-model-config-get"))))
+
+    /**
+     * `PUT /v1/pi/model-config/gateway`：写某 provider 的网关 URL/API key（`body` 由纯函数
+     * [buildGatewayRequest] 校验后构造）。200 回同 GET 脱敏摘要 + 新 `rev`。
+     */
+    fun piGatewayPut(body: JSONObject): PiConfigView =
+        piConfigViewFromJson(execute(req(ProtocolPaths.path("pi-model-config-gateway-put"), "PUT", body)))
+
     fun sessionInactive(id: String, inactive: Boolean): SessionInactiveResult {
         val body = JSONObject().put("inactive", inactive)
         val obj = execute(req(ProtocolPaths.path("session-inactive", "id" to id), "POST", body))

@@ -13,6 +13,7 @@ FileDownload.kt | 下载落盘：MediaStore/FileProvider/Intent 打开系统下�
 ImageViewer.kt | 图片查看页：Compose 渲染 + Intent 外跳
 MainActivity.kt | Android 入口 Activity：setContent + viewModel 装配（L3 平台壳）
 Markdown.kt | Markdown 渲染：Compose 文本/布局节点（渲染层）
+PiConfigPanel.kt | 模型与网关面板：Compose 渲染层（状态机/校验全在纯 Kotlin PiConfig.kt；本文件只渲染与转发点击）
 SecretStore.kt | 密钥保险箱：Android Keystore + SharedPreferences（L3 合法平台绑定）
 SelectableText.kt | 文本选择/复制：SelectionContainer/TextToolbar/ClipboardManager（内联选择浮条 + 复制/全选/分享）
 ShareCardRender.kt | 摘录分享卡片渲染：Compose 预览弹层 + Canvas/StaticLayout 生成 Bitmap + FileProvider/MediaStore 分享/保存 PNG

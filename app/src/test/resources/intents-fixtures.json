@@ -2318,6 +2318,364 @@
       ]
     },
     {
+      "id": "pi-config-summary-ready",
+      "domain": "pi-config",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "summary",
+        "payload": {
+          "ok": true,
+          "rev": "sha256:abc",
+          "defaults": {
+            "provider": " custom.ustc-pool ",
+            "model": " ustc-dsf "
+          },
+          "providers": [
+            {
+              "id": "custom.ustc-pool",
+              "name": "ustc pool",
+              "kind": "custom",
+              "baseUrl": " http://127.0.0.1:4000 ",
+              "api": " openai-completions ",
+              "modelsCount": 5,
+              "key": {
+                "configured": true,
+                "source": "auth",
+                "key": "fixture-key-not-plaintext"
+              },
+              "auth": {
+                "kind": "api_key",
+                "ready": true
+              },
+              "writable": true
+            }
+          ],
+          "warnings": [
+            " warn one ",
+            "",
+            42
+          ]
+        }
+      },
+      "expected": {
+        "available": true,
+        "errorKey": null,
+        "defaults": {
+          "provider": "custom.ustc-pool",
+          "model": "ustc-dsf"
+        },
+        "rows": [
+          {
+            "id": "custom.ustc-pool",
+            "name": "ustc pool",
+            "kind": "custom",
+            "baseUrl": "http://127.0.0.1:4000",
+            "api": "openai-completions",
+            "modelsCount": 5,
+            "keyState": "configured",
+            "keySource": "auth",
+            "keyLabelKey": "piConfig.keyConfigured",
+            "authKind": "api_key",
+            "authReady": true,
+            "writable": true
+          }
+        ],
+        "warnings": [
+          "warn one"
+        ]
+      }
+    },
+    {
+      "id": "pi-config-summary-no-key",
+      "domain": "pi-config",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "summary",
+        "payload": {
+          "ok": true,
+          "defaults": {
+            "provider": 123,
+            "model": null
+          },
+          "providers": [
+            {
+              "id": "openai",
+              "name": "OpenAI",
+              "kind": "builtin",
+              "baseUrl": "https://api.openai.com",
+              "api": "openai-responses",
+              "modelsCount": 3,
+              "key": {
+                "configured": false,
+                "source": "none"
+              },
+              "auth": {
+                "kind": "none",
+                "ready": false
+              },
+              "writable": true
+            },
+            {
+              "id": "custom.no-name",
+              "kind": "weird",
+              "modelsCount": "2",
+              "key": {
+                "configured": "yes",
+                "source": "bogus"
+              },
+              "writable": false
+            }
+          ],
+          "warnings": []
+        }
+      },
+      "expected": {
+        "available": true,
+        "errorKey": null,
+        "defaults": {
+          "provider": "",
+          "model": ""
+        },
+        "rows": [
+          {
+            "id": "openai",
+            "name": "OpenAI",
+            "kind": "builtin",
+            "baseUrl": "https://api.openai.com",
+            "api": "openai-responses",
+            "modelsCount": 3,
+            "keyState": "missing",
+            "keySource": "none",
+            "keyLabelKey": "piConfig.keyMissing",
+            "authKind": "none",
+            "authReady": false,
+            "writable": true
+          },
+          {
+            "id": "custom.no-name",
+            "name": "custom.no-name",
+            "kind": "custom",
+            "baseUrl": "",
+            "api": "",
+            "modelsCount": 2,
+            "keyState": "unknown",
+            "keySource": "none",
+            "keyLabelKey": "piConfig.keyUnknown",
+            "authKind": "none",
+            "authReady": false,
+            "writable": false
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "id": "pi-config-summary-invalid",
+      "domain": "pi-config",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "summary",
+        "payload": {
+          "ok": false,
+          "providers": []
+        }
+      },
+      "expected": {
+        "available": false,
+        "errorKey": "piConfig.unavailable",
+        "defaults": {
+          "provider": "",
+          "model": ""
+        },
+        "rows": [],
+        "warnings": []
+      }
+    },
+    {
+      "id": "pi-config-form-keep-key",
+      "domain": "pi-config",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "request",
+        "payload": {
+          "rev": " rev1 ",
+          "provider": " custom.ustc-pool ",
+          "baseUrl": " http://127.0.0.1:4000 ",
+          "apiKey": "",
+          "clearKey": false,
+          "api": "",
+          "models": null
+        }
+      },
+      "expected": {
+        "ok": true,
+        "request": {
+          "rev": "rev1",
+          "provider": "custom.ustc-pool",
+          "baseUrl": "http://127.0.0.1:4000"
+        },
+        "errors": []
+      }
+    },
+    {
+      "id": "pi-config-form-clear-key",
+      "domain": "pi-config",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "request",
+        "payload": {
+          "rev": "rev1",
+          "provider": "custom.a",
+          "baseUrl": "https://gw.example",
+          "clearKey": true
+        }
+      },
+      "expected": {
+        "ok": true,
+        "request": {
+          "rev": "rev1",
+          "provider": "custom.a",
+          "baseUrl": "https://gw.example",
+          "clearKey": true
+        },
+        "errors": []
+      }
+    },
+    {
+      "id": "pi-config-form-bad-url",
+      "domain": "pi-config",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "request",
+        "payload": {
+          "rev": "r",
+          "provider": "custom.a",
+          "baseUrl": "http://user:pass@example.com"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "request": null,
+        "errors": [
+          "piConfig.errUrl"
+        ]
+      }
+    },
+    {
+      "id": "pi-config-form-conflict",
+      "domain": "pi-config",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "request",
+        "payload": {
+          "rev": "r",
+          "provider": "custom.a",
+          "baseUrl": "https://gw.example",
+          "apiKey": "fixture-key-not-plaintext",
+          "clearKey": true
+        }
+      },
+      "expected": {
+        "ok": false,
+        "request": null,
+        "errors": [
+          "piConfig.errKeyClearConflict"
+        ]
+      }
+    },
+    {
+      "id": "pi-config-form-bad-models",
+      "domain": "pi-config",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "request",
+        "payload": {
+          "rev": "r",
+          "provider": "custom.a",
+          "baseUrl": "https://gw.example",
+          "models": []
+        }
+      },
+      "expected": {
+        "ok": false,
+        "request": null,
+        "errors": [
+          "piConfig.errModels"
+        ]
+      }
+    },
+    {
+      "id": "pi-config-form-bad-api-whitespace",
+      "domain": "pi-config",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "request",
+        "payload": {
+          "rev": "r",
+          "provider": "custom.a",
+          "baseUrl": "https://gw.example",
+          "api": "   "
+        }
+      },
+      "expected": {
+        "ok": false,
+        "request": null,
+        "errors": [
+          "piConfig.errApi"
+        ]
+      }
+    },
+    {
+      "id": "pi-config-form-bad-url-empty-userinfo",
+      "domain": "pi-config",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "request",
+        "payload": {
+          "rev": "r",
+          "provider": "custom.a",
+          "baseUrl": "http://@example.com"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "request": null,
+        "errors": [
+          "piConfig.errUrl"
+        ]
+      }
+    },
+    {
       "id": "plugins-view-legacy-true",
       "domain": "plugins-view",
       "sides": [

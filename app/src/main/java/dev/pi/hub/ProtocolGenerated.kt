@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 7775ec7f63e1e153b096ee9a18082708f663e8972f3c504ff06ae2a8c8c78896）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 e920b5c6dba143d3c66eddff6a6845409207ab178918683595bcb602b6921a64）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -85,7 +85,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（134 条）。 */
+    /** 契约 errors[].code（140 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -220,10 +220,16 @@ object ProtocolGenerated {
         "workspace_not_found",
         "boot_read_failed",
         "boot_write_failed",
-        "boot_validator_unavailable"
+        "boot_validator_unavailable",
+        "pi_config_invalid",
+        "pi_provider_not_found",
+        "pi_config_conflict",
+        "pi_config_corrupt",
+        "pi_config_read_failed",
+        "pi_config_write_failed"
     )
 
-    /** 契约 endpoints[].id → path 模板（88 条，按契约顺序；`:name` 占位符）。 */
+    /** 契约 endpoints[].id → path 模板（90 条，按契约顺序；`:name` 占位符）。 */
     val ENDPOINT_PATHS: Map<String, String> = mapOf(
         "health" to "/v1/health",
         "web-login" to "/v1/web/login",
@@ -258,6 +264,8 @@ object ProtocolGenerated {
         "ops-boot-list-put" to "/v1/ops/boot-list",
         "workspaces-boot-inbox-get" to "/v1/workspaces/boot-inbox",
         "workspaces-boot-inbox-put" to "/v1/workspaces/boot-inbox",
+        "pi-model-config-get" to "/v1/pi/model-config",
+        "pi-model-config-gateway-put" to "/v1/pi/model-config/gateway",
         "usage" to "/v1/usage",
         "session-inactive" to "/v1/sessions/:id/inactive",
         "subagents" to "/v1/subagents",

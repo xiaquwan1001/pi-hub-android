@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -317,6 +318,19 @@ data class UiState(
     val hostPairedAt: Map<String, Long> = emptyMap(),
     /** 当前 [adminStatus] / [adminProgress] 属于哪台主机（null = 没拉过 / 没在跑）；拦串台用。 */
     val adminForHost: String? = null,
+    /** 模型与网关配置（client-pi-config-r1）归属哪台主机（null = 没拉过）；回调写状态前比对，防串台。 */
+    val piConfigHostId: String? = null,
+    /** 这台主机的脱敏摘要 + rev（不含任何 key 明文；key 输入只在组合期本地状态里）。 */
+    val piConfig: PiConfigView? = null,
+    val piConfigLoading: Boolean = false,
+    val piConfigSaving: Boolean = false,
+    val piConfigError: String? = null,
+    /** 403 = 非 operator：UI 只显示授权引导，不显示编辑控件。 */
+    val piConfigForbidden: Boolean = false,
+    val piConfigNotice: String? = null,
+    val piConfigNoticeError: Boolean = false,
+    /** 保存成功一次 +1：详情页据此清空本地 key 输入框。 */
+    val piConfigSavedTick: Int = 0,
     /** 「关于」是设置页的二级页：showAbout 压栈在 showSettings 之上，关掉要回设置页而不是聊天页。 */
     val showAbout: Boolean = false,
     /** 「使用教程」与「关于」同级：同样是设置页的二级页，关掉回设置页。 */
@@ -1179,6 +1193,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 adminNotice = null,
                 adminNoticeError = false,
                 adminForHost = null,
+                piConfigHostId = null,
+                piConfig = null,
+                piConfigLoading = false,
+                piConfigSaving = false,
+                piConfigError = null,
+                piConfigForbidden = false,
+                piConfigNotice = null,
+                piConfigNoticeError = false,
+                piConfigSavedTick = 0,
                 serverUpdateNotice = null,
                 sessionEntries = null,
                 rewindPicker = null,
@@ -1389,6 +1412,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // （adminProgress 残留会让另一台的「重启/更新」被永久禁用），徽标也会留个没有主机的 id。
         _state.update {
             val owned = it.adminForHost == id
+            val piOwned = it.piConfigHostId == id
             it.copy(
                 // P2（R7）：被删主机的测速结果也随主机一起丢（内存唯一真源 probesByHost 不留孤儿键）。
                 probesByHost = it.probesByHost - id,
@@ -1398,6 +1422,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 adminNotice = if (owned) null else it.adminNotice,
                 adminNoticeError = if (owned) false else it.adminNoticeError,
                 serverUpdateNotice = if (owned) null else it.serverUpdateNotice,
+                piConfigHostId = if (piOwned) null else it.piConfigHostId,
+                piConfig = if (piOwned) null else it.piConfig,
+                piConfigLoading = if (piOwned) false else it.piConfigLoading,
+                piConfigSaving = if (piOwned) false else it.piConfigSaving,
+                piConfigError = if (piOwned) null else it.piConfigError,
+                piConfigForbidden = if (piOwned) false else it.piConfigForbidden,
+                piConfigNotice = if (piOwned) null else it.piConfigNotice,
+                piConfigNoticeError = if (piOwned) false else it.piConfigNoticeError,
+                piConfigSavedTick = if (piOwned) 0 else it.piConfigSavedTick,
             )
         }
         // 删的正是正在看的那台：退回主机列表（详情已经没有数据源）
@@ -1497,6 +1530,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     adminNotice = null,
                     adminNoticeError = false,
                     adminForHost = null,
+                    piConfigHostId = null,
+                    piConfig = null,
+                    piConfigLoading = false,
+                    piConfigSaving = false,
+                    piConfigError = null,
+                    piConfigForbidden = false,
+                    piConfigNotice = null,
+                    piConfigNoticeError = false,
+                    piConfigSavedTick = 0,
                     serverUpdateNotice = null,
                     sessionEntries = null,
                     rewindPicker = null,
@@ -2704,6 +2746,148 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearAdminProgress() {
         _state.update { it.copy(adminProgress = null) }
+    }
+
+    /* ------------------ 模型与网关配置（client-pi-config-r1，按主机） ------------------ */
+
+    /**
+     * 拉这台主机的 `GET /v1/pi/model-config`（脱敏摘要 + rev）。
+     * 串台防线：异步回包写状态前比对 hostEpoch 与 [UiState.piConfigHostId]；403 置
+     * [UiState.piConfigForbidden] 让 UI 显示授权引导且不显示编辑控件；旧服务端 404 给升级文案。
+     */
+    fun loadPiConfigFor(hostId: String, force: Boolean = false) {
+        if (prefs.hosts.none { it.id == hostId }) return
+        if (hostId == _state.value.activeHostId && !prefs.hasConfig()) {
+            _state.update { state ->
+                val same = state.piConfigHostId == hostId
+                state.copy(
+                    piConfigHostId = hostId,
+                    piConfig = if (same) state.piConfig else null,
+                    piConfigLoading = false,
+                    piConfigSaving = if (same) state.piConfigSaving else false,
+                    piConfigError = Strings.t("vm.noServerConfig"),
+                    piConfigForbidden = false,
+                    piConfigNotice = if (same) state.piConfigNotice else null,
+                    piConfigNoticeError = if (same) state.piConfigNoticeError else false,
+                )
+            }
+            return
+        }
+        if (!force && _state.value.piConfigLoading && _state.value.piConfigHostId == hostId) return
+        val epoch = hostEpoch
+        _state.update { state ->
+            val same = state.piConfigHostId == hostId
+            state.copy(
+                piConfigHostId = hostId,
+                piConfig = if (same) state.piConfig else null,
+                piConfigLoading = true,
+                piConfigSaving = if (same) state.piConfigSaving else false,
+                piConfigError = null,
+                piConfigForbidden = false,
+                piConfigNotice = if (same) state.piConfigNotice else null,
+                piConfigNoticeError = if (same) state.piConfigNoticeError else false,
+            )
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { apiFor(hostId).piModelConfig() } }
+            if (epoch != hostEpoch) return@launch
+            if (_state.value.piConfigHostId != hostId) return@launch
+            result.onSuccess { view ->
+                _state.update { state ->
+                    if (state.piConfigHostId != hostId) state
+                    else state.copy(
+                        piConfigLoading = false,
+                        piConfig = view,
+                        piConfigError = null,
+                        piConfigForbidden = false,
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { state ->
+                    if (state.piConfigHostId != hostId) state
+                    else state.copy(
+                        piConfigLoading = false,
+                        piConfig = null,
+                        piConfigError = piConfigErrorText(err),
+                        piConfigForbidden = (err as? HubHttpException)?.code == 403,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 保存这台主机的网关配置（`PUT /v1/pi/model-config/gateway`）。
+     * [request] 是纯函数 [buildGatewayRequest] 校验后的请求体（含 rev；apiKey 只在本次请求内存里）。
+     * 成功后直接用响应里的脱敏摘要 + 新 rev 刷新状态，并 +1 [UiState.piConfigSavedTick] 让 UI 清空 key 输入。
+     */
+    fun savePiGatewayFor(hostId: String, request: Map<String, Any?>) {
+        if (prefs.hosts.none { it.id == hostId }) return
+        if (_state.value.piConfigHostId != hostId) return
+        if (_state.value.piConfigSaving && _state.value.piConfigHostId == hostId) return
+        val epoch = hostEpoch
+        val target = apiFor(hostId)
+        val body = piGatewayBodyOf(request)
+        _state.update { state ->
+            if (state.piConfigHostId != hostId) state
+            else state.copy(
+                piConfigSaving = true,
+                piConfigError = null,
+                piConfigNotice = null,
+                piConfigNoticeError = false,
+            )
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { target.piGatewayPut(body) } }
+            if (epoch != hostEpoch) return@launch
+            if (_state.value.piConfigHostId != hostId) return@launch
+            result.onSuccess { view ->
+                _state.update { state ->
+                    if (state.piConfigHostId != hostId) state
+                    else state.copy(
+                        piConfigSaving = false,
+                        piConfig = view,
+                        piConfigError = null,
+                        piConfigForbidden = false,
+                        piConfigNotice = Strings.t("piConfig.saved", "provider" to (request["provider"] as? String ?: "")),
+                        piConfigNoticeError = false,
+                        piConfigSavedTick = state.piConfigSavedTick + 1,
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { state ->
+                    if (state.piConfigHostId != hostId) state
+                    else state.copy(
+                        piConfigSaving = false,
+                        piConfigError = piConfigErrorText(err),
+                        piConfigForbidden = (err as? HubHttpException)?.code == 403,
+                        piConfigNotice = null,
+                        piConfigNoticeError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    /** 纯校验后的请求 Map → JSON body（只带出现过的键；不含日志/落盘）。 */
+    private fun piGatewayBodyOf(request: Map<String, Any?>): JSONObject {
+        val body = JSONObject()
+        body.put("rev", request["rev"] as? String ?: "")
+        body.put("provider", request["provider"] as? String ?: "")
+        body.put("baseUrl", request["baseUrl"] as? String ?: "")
+        (request["apiKey"] as? String)?.let { body.put("apiKey", it) }
+        if (request["clearKey"] == true) body.put("clearKey", true)
+        (request["api"] as? String)?.let { body.put("api", it) }
+        val models = request["models"] as? List<*>
+        if (models != null) {
+            val arr = JSONArray()
+            for (raw in models) {
+                val id = ((raw as? Map<*, *>)?.get("id") as? String).orEmpty()
+                arr.put(JSONObject().put("id", id))
+            }
+            body.put("models", arr)
+        }
+        return body
     }
 
     /* ------------------ 活跃数量控制通道（dispatch-r12 U2，按主机） ------------------ */

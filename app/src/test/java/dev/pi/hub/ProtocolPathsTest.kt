@@ -96,7 +96,8 @@ class ProtocolPathsTest {
         // dispatch-r13 新增 global-events；78→79；automation-boundaries-r1 新增 usage；79→80；
         // queue-reorder-r1 新增 session-queue-get / session-queue-move；80→82；
         // session-ops-panel-r1 Phase 1 新增 admin-diagnostics；82→83（drawer-toolbar-parity-r1 实测补齐）；
-        // user-todo-20261222 boot-gui-hub 新增 ops-boot-list-get/put 与 workspaces-boot-inbox-get/put。
+        // user-todo-20261222 boot-gui-hub 新增 ops-boot-list-get/put 与 workspaces-boot-inbox-get/put；
+        // client-pi-config-r1 新增 pi-model-config-get / pi-model-config-gateway-put。
         val contractIds = listOf(
             "health",
             "web-login",
@@ -131,6 +132,8 @@ class ProtocolPathsTest {
             "ops-boot-list-put",
             "workspaces-boot-inbox-get",
             "workspaces-boot-inbox-put",
+            "pi-model-config-get",
+            "pi-model-config-gateway-put",
             "usage",
             "session-inactive",
             "subagents",
