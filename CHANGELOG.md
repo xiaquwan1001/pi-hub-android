@@ -1,5 +1,18 @@
 # 变更记录（pi-hub-android）
 
+## v0.61.0 — 2026-12-22（versionCode 97）
+
+**按主机隔离 + 测速/更新幂等 + entryId 即时编辑/回退 + 意外终止展示 + B-37 内联选择与摘录图片卡片**
+
+- **按主机隔离（R6）**：新增 `HostPrefs.kt`（`PREF_SCOPE_TABLE`/`HostScopedPrefs`/`clearHost`），recentCwds/activeCwd/pinned*/workspaceGroups/collapsed/drafts/readAt/processFolded/pendingModel 全部按 `<base>.<hostId>`；`selectHost` 统一 `rebuildForHost` + `HOST_SCOPED_RESETS` 归零；`deleteHost` 清 prefs/磁盘缓存/内存草稿与附件；`HubImageStore` 按 host 分目录；新增 `HostPrefsIsolationTest`/`HostScopeTableTest`。
+- **测速唯一真源（R7）**：`AddressPick.kt` 纯函数 + `UiState.probesByHost` 按 `(hostId, normalized address)` 合并写回；删改地址/切主机/删主机清对应键（P2 补 `deleteHost` 清 `probesByHost` 与零台分支复位）；`AddressProbesTest` 7 条正/阴控。
+- **远程更新幂等（R8）**：`AdminPoll.kt#serverUpdateDecision`（Update/AlreadyCurrent/Downgrade/Unknown）；`updateHubFor` 同版本提示并跳过 `adminUpdate`，降级提示跳过；`AdminPollTest` 覆盖。
+- **entryId 即时编辑/回退（R9）**：`Api.kt` confirm/merge 写可选 `entryId` + `planLiveUserEntryIds` 旧服务端对账；流式中编辑/回退 `abortAndAwaitSettled` 后再 `/tree`/重发（`RewindPoints`/`EditResendPlan` abortFirst）；`UserEntryIdTest` 17 条。
+- **意外终止/错误收尾（R5）**：`ChatMessage`/`LiveFramePlan`/`Ui`/`ProcessGroup` 透传空正文终态/`errorMessage`，`ui.termination*` 双表；`HistoryBlocksTest`/`LiveFramePlanTest`/`ProcessGroupTest`/`StringsTest` 补正/阴控。
+- **B-37 内联选择 + 摘录图片分享卡片**：`SelectableText.kt` 改 `SelectionContainer` + 自定义浮条（复制/全选/分享；分享读选区后恢复原剪贴板，失败不分享旧剪贴板）；`ShareCard.kt`/`ShareCardRender.kt` Canvas+StaticLayout 深色引用卡片 PNG（FileProvider 分享/MediaStore 保存，底部预览弹层）；`shareCard.*` 双表 11 键与 web 同值；`ShareCardTest` 5 条 + 夹具 `share-card-*`。
+- **测试/门**：`:app:testDebugUnitTest` 127 suites / 1419 tests / 0 fail；`check-ui.sh` PASS；`check-i18n --android --strict-zero` PASS；`scripts/gate.sh --fast` FAIL=0（白名单补登记 `ShareCardRender.kt`/`DialogScroll.kt`，A6 常量化跨纯文件校验）。
+
+
 > 一个 tag = 一个可安装版本；`v*` tag 会触发 CI 出**签名 release APK** 并挂到 GitHub Release
 > （资产名 `pi-hub-android-<tag>-release.apk`，见 `.github/workflows/ci.yml`）。
 > `versionCode` 单调递增、`versionName` 与 tag 同名（去掉 `v`）——两者都在 `app/build.gradle.kts` 里。
