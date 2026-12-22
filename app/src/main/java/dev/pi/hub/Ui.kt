@@ -46,9 +46,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountTree
@@ -159,12 +159,12 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.focus.FocusRequester
@@ -177,14 +177,14 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -5725,6 +5725,9 @@ private fun DrawerContent(
     // 保留 F3「一开就刷新」的新鲜度，去掉的是「刷新把用户位置冲掉」。
     val rowsNow = rememberUpdatedState(rows)
     val loadingNow = rememberUpdatedState(st.sessionsLoading)
+    // R3（user-todo-20261222-r2）：顶栏（π 圆标 / Pi / 状态点 / ⋮ 设置）随滚动方向收起与唤回。
+    // 判据是纯函数（DrawerTopBar.kt），这里只存折叠态；不在组合期读滚动元数据（同 H4' 口径）。
+    var topBarScroll by remember { mutableStateOf(DrawerTopBarCollapse()) }
     LaunchedEffect(open) {
         if (!open) {
             val info = listState.layoutInfo.visibleItemsInfo.firstOrNull()
@@ -5737,6 +5740,8 @@ private fun DrawerContent(
             }
             return@LaunchedEffect
         }
+        // 每次打开抽屉先让顶栏展开（按锚点恢复是程序滚动，不是用户往下滚）。
+        topBarScroll = DrawerTopBarCollapse()
         val saved = anchor ?: return@LaunchedEffect
         // 等本次打开的 force 刷新 + 顺序提交落地（行序列与已测量行数一致且不在加载），最多 ~1.5 s。
         var frames = 0
@@ -5748,6 +5753,12 @@ private fun DrawerContent(
         if (listState.isScrollInProgress) return@LaunchedEffect
         val target = planDrawerRestore(rowsNow.value.map { it.key }, saved.key, saved.index)
         runCatching { listState.scrollToItem(target, saved.offset) }
+        // 恢复完按当前位置重新定锚：恢复到的位置不算「下滚」，顶栏仍展开；之后用户再下滚才收起。
+        topBarScroll = DrawerTopBarCollapse(
+            collapsed = false,
+            anchorIndex = listState.firstVisibleItemIndex,
+            anchorOffset = listState.firstVisibleItemScrollOffset,
+        )
     }
     // r9 P2-12-2：上下文菜单挂在 Popup 上不感知滚动；列表一动就销毁，免得菜单漂在错位置
     // （网页在 pointerdown/blur/Escape/滚动/resize 五条件下都会关菜单）。
@@ -5756,6 +5767,19 @@ private fun DrawerContent(
     LaunchedEffect(Unit) {
         snapshotFlow { listState.isScrollInProgress }
             .collect { scrolling -> if (scrolling) onListScroll() }
+    }
+    // R3：只在用户真在滚动（isScrollInProgress）时推进顶栏折叠态 —— 行重排/恢复/搜索回顶的
+    // 程序滚动不误触顶栏；推进本身在协程里做（snapshotFlow），组合期不做滚动推理、不重组列表。
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+            Triple(
+                listState.isScrollInProgress,
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+            )
+        }.collect { (scrolling, index, offset) ->
+            if (scrolling) topBarScroll = stepDrawerTopBarCollapse(topBarScroll, index, offset)
+        }
     }
     // 点状态点开详情弹窗（点整行仍进设置页）。
     var showServerStatus by remember { mutableStateOf(false) }
@@ -5779,6 +5803,13 @@ private fun DrawerContent(
             }
         }
     }
+    // R3：顶栏显示判据；搜索态（输入框展开或有检索词）与多选工具条期间强制显示（⋮ 设置/状态点仍可达）。
+    val selectionBarVisible = selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size)
+    val topBarVisible = drawerTopBarVisible(
+        topBarScroll,
+        searchActive = searchState.open || searching,
+        selecting = selectionBarVisible,
+    )
     // 抽屉底部的「服务器设置」行必须贴住导航条上沿，不多留一条空带：
     // 旧版为了绕开这台机器（HUAWEI ELS-AN00）窗口/无障碍边界把最后一行「切掉」的现象，
     // 在这里硬加了 48dp 底边距 —— 真机上是「底栏悬空」，还白吃 48dp 列表高度（用户反馈）。
@@ -5788,43 +5819,46 @@ private fun DrawerContent(
     // Column 的 bottomNavInset/footer 贴底口径，也不占列表布局）。
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().bottomNavInset()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(26.dp).clip(CircleShape).background(c.primary),
-                contentAlignment = Alignment.Center,
+        // R3：往下滚时顶栏（π 圆标 / Pi / 状态点 / ⋮ 设置）随高度收拢隐藏；上滑或回顶则重新展开。
+        AnimatedVisibility(visible = topBarVisible) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("π", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            }
-            Spacer(Modifier.width(9.dp))
-            Text("Pi", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
-            if (!selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size)) {
-                // settings-dot-r1（用户 2026-12-13 15:53）：连接状态点从 ⋮ 菜单里搬出来，常驻顶栏；
-                // 点它 = 看服务器状态详情（原菜单第二项的能力不丢）。
-                Spacer(Modifier.width(6.dp))
                 Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable { showServerStatus = true }
-                        .semantics { contentDescription = Strings.t("ui.serverStatus") },
+                    Modifier.size(26.dp).clip(CircleShape).background(c.primary),
                     contentAlignment = Alignment.Center,
                 ) {
+                    Text("π", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+                Spacer(Modifier.width(9.dp))
+                Text("Pi", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
+                if (!selectionBarVisible) {
+                    // settings-dot-r1（用户 2026-12-13 15:53）：连接状态点从 ⋮ 菜单里搬出来，常驻顶栏；
+                    // 点它 = 看服务器状态详情（原菜单第二项的能力不丢）。
+                    Spacer(Modifier.width(6.dp))
                     Box(
                         Modifier
-                            .size(10.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(statusColor),
-                    )
+                            .clickable { showServerStatus = true }
+                            .semantics { contentDescription = Strings.t("ui.serverStatus") },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(statusColor),
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    // settings-dot-r1：⋮ 直接进服务器设置，不再先展开两项菜单（省一次展开）。
+                    DrawerOverflowMenu(onSettings = onSettings)
                 }
-                Spacer(Modifier.weight(1f))
-                // settings-dot-r1：⋮ 直接进服务器设置，不再先展开两项菜单（省一次展开）。
-                DrawerOverflowMenu(onSettings = onSettings)
             }
         }
-        if (selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size)) {
+        if (selectionBarVisible) {
             SelectionToolbar(
                 countLabel = t("ui.selectedCount", "n" to st.selectedSessionIds.size),
                 onSelectAll = { onSelectAllSessions(groups.flatMap { it.sessions }.map { s -> s.id }) },
@@ -6706,8 +6740,8 @@ private fun buildWorkspaceGroups(
 /**
  * 工作区自定义分组切换条（workspace-groups-r1 / web-group-ux-r1 / android-group-menu R2）：
  * 全部 / 自定义组 + 「新建分组」；单击只选中，已有组气泡长按 ≥400ms 弹锚定菜单，重命名走原地内联编辑。
-@OptIn(ExperimentalFoundationApi::class)
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WorkspaceGroupTabsRow(
     st: UiState,
@@ -6728,11 +6762,11 @@ private fun WorkspaceGroupTabsRow(
     val tabs = remember(st.workspaceGroups, workspacePaths) { workspaceGroupTabs(st.workspaceGroups, workspacePaths) }
     val current = resolveGroupTab(st.workspaceGroups, activeTab)
     val activeHere = activeWorkspaceGroupTab(st.workspaceGroups, canonicalWorkspacePath(st.activeCwd, st.home))
+    val pillShape = RoundedCornerShape(999.dp)
     var menuGroupId by remember { mutableStateOf<String?>(null) }
     var menuAnchor by remember { mutableStateOf(IntOffset.Zero) }
     var editingId by remember { mutableStateOf<String?>(null) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
-    val pillShape = RoundedCornerShape(999.dp)
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -6811,6 +6845,7 @@ private fun WorkspaceGroupTabsRow(
         ) {
             Text(t("drawer.groupCreate"), fontSize = 12.sp, color = c.secondary)
         }
+    }
     val menuGroup = menuGroupId?.let { id -> st.workspaceGroups.firstOrNull { it.id == id } }
     if (menuGroup != null) {
         val index = st.workspaceGroups.indexOf(menuGroup)
@@ -6847,7 +6882,6 @@ private fun WorkspaceGroupTabsRow(
                 },
             )
         }
-    }
     }
 }
 
@@ -6940,10 +6974,10 @@ private fun GroupManageDialog(
                     TextButton(
                         onClick = {
                             vm.newWorkspaceGroupWithPaths(newName, pickedDirs) { id ->
+                                newName = ""
                                 pickedDirs = emptyList()
                                 onCreated(id)
                                 onDismiss()
-                                newName = ""
                             }
                         },
                         enabled = newName.isNotBlank(),
@@ -8567,6 +8601,7 @@ private fun sessionContentActions(vm: AppViewModel, id: String): List<SheetActio
         "usage" to SheetAction(label = t("usage.title")) { vm.showUsage() },
     )
     return ids.mapNotNull { actionId -> all.firstOrNull { it.first == actionId }?.second }
+}
 
 /**
  * android-group-menu R2：已有分组气泡的就地重命名输入框（紧贴气泡内，不弹中心对话帧）。
@@ -8620,5 +8655,4 @@ private fun WorkspaceGroupInlineRenameField(
             .semantics { contentDescription = renameAria },
     )
     BackHandler { keyboard?.hide(); onCancel() }
-}
 }
