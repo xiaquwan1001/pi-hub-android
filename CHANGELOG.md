@@ -1,5 +1,11 @@
 # 变更记录（pi-hub-android）
 
+## v0.63.0 — 2026-12-22（versionCode 99）
+
+- **分组交互统一（R2）**：已有分组气泡单击只选中、长按（≥400ms）弹锚定菜单（重命名/上移/下移/删除，首末项边界禁用），重命名改为气泡内联输入（Enter 提交、Esc 取消）；新建分组弹层只保留新建表单（名称 + 多目录选择）。
+- **抽屉顶栏随滚收起（R3）**：新增 `DrawerTopBar.kt` 纯函数（下滚 ≥48px 收起、上滑/回顶唤回、抖动阈值不闪烁、搜索与多选态强制显示）；`Ui.kt#DrawerContent` 经 `snapshotFlow` 推进并用 `AnimatedVisibility` 包裹顶栏。
+- **测试/门**：`:app:testDebugUnitTest` 全绿；`check-ui.sh` fails=0；`gate.sh --fast` PASS；`check-i18n --android --strict-zero` PASS。
+
 ## v0.62.0 — 2026-12-22（versionCode 98）
 
 - **主机详情模型与网关配置面板**：新增 `PiConfig.kt`/`PiConfigPanel.kt`，展示并写回原生 pi 网关 URL/key（脱敏摘要、留空保持/显式清除、支持新建 `custom.*` provider、OAuth 仅信息占位）；状态按 hostId 隔离，key 仅 `remember` 不落盘。
