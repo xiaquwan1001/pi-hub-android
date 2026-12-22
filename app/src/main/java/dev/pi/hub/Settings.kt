@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -102,6 +103,10 @@ import androidx.compose.ui.unit.sp
  * 第二层主机列表（选主机）与设置首页 / 显示 / 数据与缓存 / 关于都不设，可以真机截图报障
  * （ui-r16 R3 用户原话：只需要主机详情/配对页是隐私页，选主机页与设置首页放开）。
  *
+ * 设置首页底部只显示项目仓库地址（[PI_HUB_REPO_URL]，可用系统浏览器打开）；版本号只在「关于」里。
+ * 主机切换提到首页分类行之间（[SettingsHostSwitcher]）；插件管理并入主机详情的服务端运维段；
+ * 全局插件页已删，模型网关配置单独成「模型网关」分类（[ModelGatewaySettingsPage]）。
+ *
  * 布局契约（crossalign-r1 A1，审计 `SETTINGS-AUDIT.md` 的 5 个 P0 / 9 个 P1）：
  *  1. 页边距唯一 [SettingsDimens.PageMargin]（20dp）；滚动容器内只有骨架这一层水平 padding。
  *  2. 文字左边缘只有三条：内容线 20dp、卡内内容线 34dp（20+14）、地址行文本线 44dp（20+16+8）。
@@ -112,12 +117,15 @@ import androidx.compose.ui.unit.sp
  *  5. 说明文字永远在控件下方整行（不与控件同行）；动态标题 `maxLines = 1` + 省略号。
  */
 
-/** 四类的路由 id（放 `UiState.settingsSection`，null = 设置首页）。 */
+/** 五类的路由 id（放 `UiState.settingsSection`，null = 设置首页）。 */
 internal const val SETTINGS_SECTION_CONNECTION = "connection"
 internal const val SETTINGS_SECTION_DISPLAY = "display"
 internal const val SETTINGS_SECTION_DATA = "data"
-internal const val SETTINGS_SECTION_PLUGINS = "plugins"
+internal const val SETTINGS_SECTION_GATEWAY = "gateway"
 internal const val SETTINGS_SECTION_ABOUT = "about"
+
+/** 设置首页底部的 GitHub 仓库地址（可点击打开；版本号只在「关于」里展示）。 */
+internal const val PI_HUB_REPO_URL = "https://github.com/xiaquwan1001/pi-hub"
 
 /**
  * 设置页唯一的尺寸刻度（crossalign-r1 A1 §1.4）。
@@ -167,9 +175,8 @@ internal val SETTINGS_CATEGORIES: List<SettingsCategory> = listOf(
     SettingsCategory(SETTINGS_SECTION_CONNECTION, "settings.category.connection", "settings.category.connection.subtitle"),
     SettingsCategory(SETTINGS_SECTION_DISPLAY, "settings.category.display", "settings.category.display.subtitle"),
     SettingsCategory(SETTINGS_SECTION_DATA, "settings.category.data", "settings.category.data.subtitle"),
-    // dispatch-r5 A1（DUAL-CLIENT-ALIGN #A2）：全局插件信息（三段只读：主机 / hub / 客户端）
-    // 从会话级「＋」面板搬到这一页；副标题刻意不重复三段标题原文（关键词只认插件页正文）。
-    SettingsCategory(SETTINGS_SECTION_PLUGINS, "settings.category.plugins", "settings.category.plugins.subtitle"),
+    // 模型网关从主机详情独立成设置分类（只配置当前激活主机的模型与网关）。
+    SettingsCategory(SETTINGS_SECTION_GATEWAY, "settings.category.gateway", "settings.category.gateway.subtitle"),
     SettingsCategory(SETTINGS_SECTION_ABOUT, "settings.category.about", "settings.category.about.subtitle"),
 )
 
@@ -212,7 +219,7 @@ fun SettingsScreen(vm: AppViewModel, st: UiState, addressPrefill: String = st.ad
         SETTINGS_SECTION_CONNECTION -> ConnectionSettingsPage(vm, st, addressPrefill)
         SETTINGS_SECTION_DISPLAY -> DisplaySettingsPage(vm, st)
         SETTINGS_SECTION_DATA -> DataSettingsPage(vm, st)
-        SETTINGS_SECTION_PLUGINS -> PluginsSettingsPage(vm, st)
+        SETTINGS_SECTION_GATEWAY -> ModelGatewaySettingsPage(vm, st)
         SETTINGS_SECTION_ABOUT -> AboutSettingsPage(vm, st)
         else -> SettingsHomePage(vm, st)
     }
@@ -596,6 +603,7 @@ private fun SettingsHomePage(vm: AppViewModel, st: UiState) {
     // B-15（U9 逐项）：分类顺序与标题的唯一真源 = SettingsRegistry.kt#settingsSections(locale)；
     // SETTINGS_CATEGORIES 只补每类副标题键（与注册表同 id/同 titleKey，逐项注册表由 settingsItemRegistry 对账）。
     val sections = settingsSections(LocalStrings.current)
+    val uriHandler = LocalUriHandler.current
     SettingsPage(title = t("settings.title"), onBack = { vm.closeSettings() }) {
         sections.forEach { section ->
             val cat = SETTINGS_CATEGORIES.firstOrNull { it.id == section.id }
@@ -607,9 +615,68 @@ private fun SettingsHomePage(vm: AppViewModel, st: UiState) {
                 onClick = { vm.openSettingsSection(section.id) },
             )
             HorizontalDivider(color = c.outline.copy(alpha = 0.6f))
+            // 主机切换上提一级：紧跟在「连接与配对」分类行之后（显示、数据、网关、关于之前）。
+            if (section.id == SETTINGS_SECTION_CONNECTION) {
+                Spacer(Modifier.height(SettingsDimens.GapSection))
+                SettingsHostSwitcher(vm, st)
+                Spacer(Modifier.height(SettingsDimens.GapSection))
+            }
         }
         Spacer(Modifier.height(SettingsDimens.GapSection))
-        HintText("Pi Hub v${st.appInfo.versionName} (code ${st.appInfo.versionCode})")
+        // 版本号只在「关于」里展示；设置首页底部只留可点的 GitHub 仓库地址。
+        PiTextButton(
+            text = PI_HUB_REPO_URL,
+            onClick = { runCatching { uriHandler.openUri(PI_HUB_REPO_URL) } },
+            secondary = true,
+        )
+    }
+}
+
+/**
+ * 设置首页的主机切换区（「连接与配对」分类行之后、显示分类行之前）：
+ * 只列已保存主机（[UiState.hosts]），卡片样式/状态与 [HostsSection] 一致：
+ * 整卡进主机详情（[AppViewModel.openHostSettings]），非当前主机带「使用」（[AppViewModel.selectHost]），
+ * 当前主机带徽标；空列表给提示。
+ */
+@Composable
+private fun SettingsHostSwitcher(vm: AppViewModel, st: UiState) {
+    val c = LocalPiColors.current
+    SectionLabel(t("settings.hosts.title"))
+    if (st.hosts.isEmpty()) {
+        HintText(t("settings.hosts.empty"), tone = HintTone.Warn)
+        return
+    }
+    st.hosts.forEach { host ->
+        val active = host.id == st.activeHostId
+        val pairedAt = st.hostPairedAt[host.id] ?: 0L
+        PiCard {
+            PiClickableRow(onClick = { vm.openHostSettings(host.id) }) {
+                Icon(
+                    if (active) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = if (active) t("settings.hosts.currentHost") else t("settings.hosts.notInUse"),
+                    tint = if (active) c.success else c.secondary,
+                    modifier = Modifier.size(SettingsDimens.IconSlot),
+                )
+                Spacer(Modifier.width(SettingsDimens.GapRow))
+                Column(Modifier.weight(1f)) {
+                    Text(host.label, fontSize = 14.sp, color = c.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        host.baseUrl,
+                        fontSize = 12.sp,
+                        color = c.secondary,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (active) Badge(t("settings.hosts.currentTag"), c.success)
+                        if (pairedAt > 0) Badge(t("settings.hosts.pairedTag"), c.primary) else Badge(t("settings.hosts.unpairedTag"), c.secondary)
+                    }
+                }
+                if (!active) PiTextButton(text = t("settings.hosts.use"), onClick = { vm.selectHost(host.id) })
+            }
+        }
+        Spacer(Modifier.height(SettingsDimens.GapInner))
     }
 }
 
@@ -1184,6 +1251,10 @@ private fun HostSettingsPage(
             }
             Spacer(Modifier.height(SettingsDimens.GapSection))
 
+            // ---------- ⑤a 插件管理（主机内服务端运维）：查看已安装 + 搜索/安装/删除都作用在这台主机 ----------
+            HostPluginsSection(vm, st, hostId)
+            Spacer(Modifier.height(SettingsDimens.GapSection))
+
             // ---------- ⑤b 活跃会话（dispatch-r12 U1/U2）：活跃 N/M + maxLive 上限 + 回收槽位 ----------
             // 不新增设置首页分类（五分类冻结），作为本主机详情的既有机能段；旧服务端 404 只降级隐藏不崩。
             SectionLabel(t("settings.hostDetail.liveSessions"))
@@ -1193,9 +1264,6 @@ private fun HostSettingsPage(
                 st = st.activeSettings.takeIf { it.hostId == hostId } ?: ActiveSettingsState(hostId = hostId),
             )
             Spacer(Modifier.height(SettingsDimens.GapSection))
-
-            // ---------- ⑤c 模型与网关（client-pi-config-r1）：主机维度，非激活主机也走自己的 configFor(hostId) ----------
-            PiConfigSection(vm = vm, st = st, hostId = hostId)
         }
     }
     // 进页拉一次**这台**主机的运维状态（旧服务端 404 → 状态卡提示升级 hub）。
@@ -1650,45 +1718,209 @@ private fun UnreadCleanupSection(
     HintText(t("settings.unreadCleanup.hint"))
 }
 
-/* ---------------------------- 5 插件（全局） ---------------------------- */
+/* ---------------------- 5 插件管理（主机内服务端运维） ---------------------- */
 
 /**
- * 设置 → 插件（dispatch-r5 lane A1 / DUAL-CLIENT-ALIGN #A2）：**全局**三段只读语义 ——
- * ① 主机已安装 ② 本机 hub 已加载 ③ 客户端接入点。
+ * 主机详情 → 插件管理（[HostSettingsPage] ⑤a）：三段只读（复用 [PluginsBody]）+ 搜索安装 + 可删来源删除。
  *
- * 从会话级「＋」面板弹层原样搬来（只有宿主页面变了）：数据源仍是 `st.plugins` / `st.pluginsError`，
- * 刷新时机仍是「进这一页就 `refreshExtensions()`」，三段标题、空态文案、旧服务端标注一字未改。
- * 为什么搬：这三段是全局主机状态、不是本会话内容（用户 2026-12-13 17:58 口径）；会话级「＋」面板
- * 只留本会话可做的事（插件注入的斜杠命令，见 `Ui.kt#ComposerPluginSheet`）。
+ * 数据源按主机隔离（[UiState.pluginsHostId] / `plugins` / `pluginsError` / `pluginsLoading`）；
+ * 进页先 `refreshExtensions(hostId)`；搜索/安装/删除都带 hostId 走 [AppViewModel] 的 hostEpoch 校验，
+ * 确认框在渲染层（安装/删除都先弹 AlertDialog，确认文案含 source）。
  */
 @Composable
-private fun PluginsSettingsPage(vm: AppViewModel, st: UiState) {
+private fun HostPluginsSection(vm: AppViewModel, st: UiState, hostId: String) {
     val c = LocalPiColors.current
-    val info = st.plugins
-    val err = st.pluginsError
-    // 与旧弹层同一时机：每次进来先刷一次（失败时 state 里只有错误，不复用上一次的旧列表）。
-    LaunchedEffect(Unit) { vm.refreshExtensions() }
-    SettingsPage(title = t("settings.category.plugins"), onBack = { vm.closeSettingsSection() }) {
-        when {
-            // 错误优先：拉取失败时绝不能接着显示上一次的旧列表（A4 P0-4）。
-            err != null -> {
-                Text(err, fontSize = 13.sp, color = c.danger)
-                Spacer(Modifier.height(SettingsDimens.GapRow))
-                HintText(t("settings.plugins.scopeHint"))
+    val forHost = st.pluginsHostId == hostId
+    val info = if (forHost) st.plugins else null
+    val err = if (forHost) st.pluginsError else null
+    var query by rememberSaveable(hostId) { mutableStateOf("") }
+    var searched by rememberSaveable(hostId) { mutableStateOf(false) }
+    var pendingInstallSource by rememberSaveable(hostId) { mutableStateOf<String?>(null) }
+    var pendingRemoveSource by rememberSaveable(hostId) { mutableStateOf<String?>(null) }
+
+    // 进这台主机的详情就拉它的 /v1/plugins（按 hostId，非激活主机不借激活主机 api）。
+    LaunchedEffect(hostId) { vm.refreshExtensions(hostId) }
+
+    SectionLabel(t("settings.hostDetail.plugins"))
+    HintText(t("settings.hostDetail.plugins.hint"))
+    when {
+        // 错误优先：拉取失败时绝不能接着显示上一次的旧列表（A4 P0-4）。
+        err != null -> {
+            Text(err, fontSize = 13.sp, color = c.danger)
+            Spacer(Modifier.height(SettingsDimens.GapRow))
+            HintText(t("settings.plugins.scopeHint"))
+        }
+        info != null -> PluginsBody(
+            info = info,
+            onRemove = { source -> pendingRemoveSource = source },
+            actionBusy = st.pluginActionBusy,
+        )
+        else -> {
+            Text(t("settings.plugins.loading"), fontSize = 13.sp, color = c.secondary)
+            Spacer(Modifier.height(SettingsDimens.GapInner))
+            Text(t("settings.plugins.stuckHint"), fontSize = 11.sp, color = c.secondary)
+        }
+    }
+    Spacer(Modifier.height(SettingsDimens.GapSection))
+
+    // ---------- 添加插件：搜索 + 结果 + 确认安装 ----------
+    PluginSectionTitle(t("settings.plugins.addTitle"))
+    PiFieldRow(
+        label = null,
+        value = query,
+        onChange = {
+            query = it
+            if (it.isBlank()) {
+                searched = false
+                vm.pluginClearSearch(hostId)
             }
-            info != null -> PluginsBody(info)
-            else -> {
-                Text(t("settings.plugins.loading"), fontSize = 13.sp, color = c.secondary)
-                Spacer(Modifier.height(SettingsDimens.GapInner))
-                Text(t("settings.plugins.stuckHint"), fontSize = 11.sp, color = c.secondary)
+        },
+        placeholder = t("settings.plugins.searchPlaceholder"),
+    )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        PiTextButton(
+            text = if (st.pluginSearchLoading) t("settings.plugins.searching") else t("settings.plugins.search"),
+            onClick = {
+                searched = true
+                vm.pluginSearch(hostId, query)
+            },
+            enabled = query.trim().isNotEmpty() && !st.pluginSearchLoading && !st.pluginActionBusy,
+        )
+    }
+    HintText(t("settings.plugins.searchHint"))
+    if (st.pluginSearchLoading) {
+        HintText(t("settings.plugins.searching"))
+    }
+    st.pluginSearchError?.let { HintText(it, tone = HintTone.Danger) }
+    if (searched && !st.pluginSearchLoading && st.pluginSearchError == null && st.pluginSearchResults.isEmpty()) {
+        HintText(t("settings.plugins.searchEmpty"))
+    }
+    st.pluginSearchResults.forEach { result ->
+        Spacer(Modifier.height(SettingsDimens.GapInner))
+        PiCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            result.name,
+                            fontSize = 13.sp,
+                            color = c.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        val kindLabel = pluginKindLabelKey(result.kind)?.let { t(it) } ?: result.kind
+                        if (kindLabel.isNotBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(kindLabel, fontSize = 10.sp, color = c.secondary)
+                        }
+                        result.version?.takeIf { it.isNotBlank() }?.let { version ->
+                            Spacer(Modifier.width(6.dp))
+                            Text(version, fontSize = 10.sp, color = c.secondary)
+                        }
+                    }
+                    Text(
+                        result.source,
+                        fontSize = 10.sp,
+                        color = c.secondary,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    result.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                        Text(desc, fontSize = 11.sp, color = c.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Spacer(Modifier.width(SettingsDimens.GapRow))
+                PiTextButton(
+                    text = t("settings.plugins.install"),
+                    onClick = { pendingInstallSource = result.source },
+                    enabled = !st.pluginActionBusy && !st.pluginSearchLoading,
+                )
             }
         }
     }
+
+    // ---------- 操作进行中 / 结果提示 ----------
+    if (st.pluginActionBusy) {
+        Spacer(Modifier.height(SettingsDimens.GapRow))
+        HintText(t("settings.plugins.busy"), tone = HintTone.Body)
+    }
+    if (st.pluginActionNotice != null || st.pluginActionError != null) {
+        Spacer(Modifier.height(SettingsDimens.GapRow))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                st.pluginActionNotice?.let { HintText(it, tone = HintTone.Success) }
+                st.pluginActionError?.let { HintText(it, tone = HintTone.Danger) }
+            }
+            PiTextButton(
+                text = t("common.close"),
+                onClick = { vm.pluginClearActionNotice(hostId) },
+                secondary = true,
+            )
+        }
+    }
+
+    // ---------- 二次确认对话框（安装 / 删除） ----------
+    val installSource = pendingInstallSource
+    if (installSource != null) {
+        AlertDialog(
+            onDismissRequest = { if (!st.pluginActionBusy) pendingInstallSource = null },
+            title = { Text(t("settings.plugins.confirmInstallTitle")) },
+            text = { Text(t("settings.plugins.confirmInstallText", "source" to installSource)) },
+            confirmButton = {
+                PiTextButton(
+                    text = t("settings.plugins.install"),
+                    onClick = {
+                        pendingInstallSource = null
+                        vm.pluginInstall(hostId, installSource)
+                    },
+                    enabled = !st.pluginActionBusy,
+                )
+            },
+            dismissButton = {
+                PiTextButton(
+                    text = t("settings.hostDetail.cancel"),
+                    onClick = { pendingInstallSource = null },
+                    secondary = true,
+                )
+            },
+        )
+    }
+    val removeSource = pendingRemoveSource
+    if (removeSource != null) {
+        AlertDialog(
+            onDismissRequest = { if (!st.pluginActionBusy) pendingRemoveSource = null },
+            title = { Text(t("settings.plugins.confirmRemoveTitle")) },
+            text = { Text(t("settings.plugins.confirmRemoveText", "source" to removeSource)) },
+            confirmButton = {
+                PiTextButton(
+                    text = t("settings.plugins.remove"),
+                    onClick = {
+                        pendingRemoveSource = null
+                        vm.pluginRemove(hostId, removeSource)
+                    },
+                    enabled = !st.pluginActionBusy,
+                )
+            },
+            dismissButton = {
+                PiTextButton(
+                    text = t("settings.hostDetail.cancel"),
+                    onClick = { pendingRemoveSource = null },
+                    secondary = true,
+                )
+            },
+        )
+    }
 }
 
-/** 插件页三段的正文（原 `Ui.kt#PluginsBody`，只换了宿主；文案与降级分支一字未改）。 */
+/** 插件三段的正文（原 `Ui.kt#PluginsBody`，只换了宿主；文案与降级分支一字未改）。 */
 @Composable
-private fun PluginsBody(info: PluginsInfo) {
+private fun PluginsBody(
+    info: PluginsInfo,
+    onRemove: ((String) -> Unit)? = null,
+    actionBusy: Boolean = false,
+) {
     val c = LocalPiColors.current
     // B-16（U3=A）：legacy / 空段 / 旧服务端未知三个判据只认纯函数 pluginsView（渲染层不自己判，A14）。
     val view = pluginsView(info)
@@ -1721,7 +1953,28 @@ private fun PluginsBody(info: PluginsInfo) {
                             )
                             Spacer(Modifier.height(SettingsDimens.GapInner))
                         }
-                        (host.settingsPackages + host.extensions + host.npmPackages + host.localPackages).forEach { e ->
+                        // settingsPackages 里可删来源（npm:/git:/https://github.com）带「删除」按钮；其余只读。
+                        host.settingsPackages.forEach { e ->
+                            val src = e.source
+                            val removable = onRemove != null && pluginRemovableSource(src)
+                            PluginRow(
+                                name = e.name,
+                                kind = e.kind,
+                                detail = e.detail,
+                                bad = !e.exists,
+                                action = if (removable) {
+                                    {
+                                        PiTextButton(
+                                            text = t("settings.plugins.remove"),
+                                            onClick = { onRemove?.invoke(src.orEmpty()) },
+                                            enabled = !actionBusy,
+                                            secondary = true,
+                                        )
+                                    }
+                                } else null,
+                            )
+                        }
+                        (host.extensions + host.npmPackages + host.localPackages).forEach { e ->
                             PluginRow(name = e.name, kind = e.kind, detail = e.detail, bad = !e.exists)
                         }
                         if (host.truncated) {
@@ -1797,7 +2050,13 @@ private fun PluginSectionTitle(text: String) {
 }
 
 @Composable
-private fun PluginRow(name: String, kind: String, detail: String?, bad: Boolean) {
+private fun PluginRow(
+    name: String,
+    kind: String,
+    detail: String?,
+    bad: Boolean,
+    action: (@Composable () -> Unit)? = null,
+) {
     val c = LocalPiColors.current
     Row(
         Modifier.fillMaxWidth().padding(vertical = 3.dp),
@@ -1821,6 +2080,31 @@ private fun PluginRow(name: String, kind: String, detail: String?, bad: Boolean)
             if (!detail.isNullOrBlank()) {
                 Text(detail, fontSize = 10.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }
+        if (action != null) {
+            Spacer(Modifier.width(SettingsDimens.GapRow))
+            action()
+        }
+    }
+}
+
+/* ------------------- 5b 模型网关（设置分类：当前主机） ------------------- */
+
+/**
+ * 设置 → 模型网关（[SETTINGS_SECTION_GATEWAY]）：只配置当前激活主机的模型与网关。
+ * 无激活主机时给提示；有则先显示主机名，再复用 [PiConfigSection]（按 hostId 独立拉自己的摘要）。
+ */
+@Composable
+private fun ModelGatewaySettingsPage(vm: AppViewModel, st: UiState) {
+    val hostId = st.activeHostId
+    SettingsPage(title = t("settings.category.gateway"), onBack = { vm.closeSettingsSection() }) {
+        if (hostId.isBlank()) {
+            HintText(t("settings.gateway.noHost"), tone = HintTone.Warn)
+        } else {
+            val hostLabel = st.hosts.firstOrNull { it.id == hostId }?.label ?: hostId
+            HintText(t("settings.gateway.currentHost", "host" to hostLabel), tone = HintTone.Body)
+            Spacer(Modifier.height(SettingsDimens.GapSection))
+            PiConfigSection(vm, st, hostId = st.activeHostId)
         }
     }
 }

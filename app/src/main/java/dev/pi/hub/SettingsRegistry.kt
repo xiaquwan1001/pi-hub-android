@@ -17,12 +17,12 @@ internal data class SettingsSection(val id: String, val titleKey: String, val ti
  */
 internal data class SettingsItem(val id: String, val web: Boolean, val android: Boolean)
 
-/** 唯一有序设置分类表（id → 标题键）：连接与配对 → 显示 → 数据与缓存 → 插件 → 关于与教程。 */
+/** 唯一有序设置分类表（id → 标题键）：连接与配对 → 显示 → 数据与缓存 → 模型网关 → 关于与教程。 */
 internal val SETTINGS_SECTION_TABLE: List<Pair<String, String>> = listOf(
     "connection" to "settings.category.connection",
     "display" to "settings.category.display",
     "data" to "settings.category.data",
-    "plugins" to "settings.category.plugins",
+    "gateway" to "settings.category.gateway",
     "about" to "settings.category.about",
 )
 

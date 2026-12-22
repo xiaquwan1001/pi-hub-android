@@ -96,4 +96,86 @@ class PluginsTest {
         assertEquals(false, view.legacy)
         assertTrue(view.sections.all { it.empty })
     }
+
+    // ---------- 插件管理：可删来源判据（pluginRemovableSource） ----------
+
+    @Test
+    fun `pluginRemovableSource 正控：npm git 与 GitHub https 开头可删`() {
+        assertTrue(pluginRemovableSource("npm:pi-xxx"))
+        assertTrue(pluginRemovableSource("npm:@scope/pkg"))
+        assertTrue(pluginRemovableSource("git:github.com/owner/repo"))
+        assertTrue(pluginRemovableSource("https://github.com/xiaquwan1001/pi-hub"))
+        assertTrue(pluginRemovableSource("  NPM:pi-upper  "))
+        assertFalse("git 主机不在服务端白名单内不可删", pluginRemovableSource("git:https://example.com/x.git"))
+        assertFalse("gitlab 不在服务端白名单内不可删", pluginRemovableSource("git:gitlab.com/owner/repo"))
+    }
+
+    @Test
+    fun `pluginRemovableSource 阴控：空值 本地路径 http 与别的前缀都不可删`() {
+        assertFalse(pluginRemovableSource(null))
+        assertFalse(pluginRemovableSource(""))
+        assertFalse(pluginRemovableSource("   "))
+        assertFalse(pluginRemovableSource("file:/tmp/local-plugin"))
+        assertFalse(pluginRemovableSource("/home/me/.pi/agent/settings/foo.json"))
+        assertFalse(pluginRemovableSource("http://github.com/x/y"))
+        assertFalse(pluginRemovableSource("https://gitlab.com/x/y"))
+        assertFalse(pluginRemovableSource("settings"))
+    }
+
+    // ---------- 插件管理：错误码 → i18n 键 / 来源分类 / 搜索结果归一 ----------
+
+    @Test
+    fun `pluginErrorKey 覆盖 operator busy notFound 400 与三个 5xx 失败码`() {
+        assertEquals("settings.plugins.errOperator", pluginErrorKey(403, "operator_required"))
+        assertEquals("settings.plugins.errOperator", pluginErrorKey(null, "operator_required"))
+        assertEquals("settings.plugins.errBusy", pluginErrorKey(409, "plugin_operation_busy"))
+        assertEquals("settings.plugins.errNotFound", pluginErrorKey(404, "plugin_not_installed"))
+        assertEquals("error.client.oldServer404", pluginErrorKey(404, "no_route"))
+        assertEquals("error.client.oldServer404", pluginErrorKey(404, null))
+        assertEquals("settings.plugins.errSource", pluginErrorKey(400, "invalid_plugin_source"))
+        assertEquals("settings.plugins.errSource", pluginErrorKey(400, "invalid_plugin_query"))
+        assertEquals("settings.plugins.errSearch", pluginErrorKey(502, "plugin_search_failed"))
+        assertEquals("settings.plugins.errInstall", pluginErrorKey(500, "plugin_install_failed"))
+        assertEquals("settings.plugins.errRemove", pluginErrorKey(500, "plugin_remove_failed"))
+        assertNull(pluginErrorKey(418, "teapot"))
+    }
+
+    @Test
+    fun `pluginKindLabelKey 把 npm 与 git github 映到两表文案键`() {
+        assertEquals("settings.plugins.kind.npm", pluginKindLabelKey("npm"))
+        assertEquals("settings.plugins.kind.github", pluginKindLabelKey("git"))
+        assertEquals("settings.plugins.kind.github", pluginKindLabelKey(" GitHub "))
+        assertNull(pluginKindLabelKey("local"))
+        assertNull(pluginKindLabelKey(null))
+        assertTrue(ZH_CN.getValue("settings.plugins.kind.npm").isNotBlank())
+        assertTrue(EN.getValue("settings.plugins.kind.github").isNotBlank())
+    }
+
+    @Test
+    fun `pluginSearchResultOf 丢弃空 source 并归一 name version description`() {
+        assertNull(pluginSearchResultOf(source = null, name = "x", kind = "npm"))
+        assertNull(pluginSearchResultOf(source = "   ", name = "x", kind = "npm"))
+        val full = pluginSearchResultOf(
+            source = "  npm:pi-demo  ",
+            name = "  Demo  ",
+            kind = "  npm ",
+            version = " 1.2.3 ",
+            description = "  hello  ",
+        )
+        assertEquals(
+            PluginSearchResult("npm:pi-demo", "Demo", "npm", "1.2.3", "hello"),
+            full,
+        )
+        val sparse = pluginSearchResultOf(
+            source = "git:https://example.com/x.git",
+            name = "  ",
+            kind = "git",
+            version = "  ",
+            description = "",
+        )
+        assertEquals(
+            PluginSearchResult("git:https://example.com/x.git", "git:https://example.com/x.git", "git", null, null),
+            sparse,
+        )
+    }
 }

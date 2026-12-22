@@ -283,6 +283,17 @@ data class UiState(
     /** `/v1/plugins` 的结果（null = 没拉/失败）；三段：主机已安装 / hub 已加载 / 客户端接入点。 */
     val plugins: PluginsInfo? = null,
     val pluginsError: String? = null,
+    /** 插件列表与插件管理归属哪台主机（null = 没拉过）；回调写状态前比对，防串台。 */
+    val pluginsHostId: String? = null,
+    val pluginsLoading: Boolean = false,
+    /** 插件搜索结果（`GET /v1/plugins/search`）与搜索态。 */
+    val pluginSearchResults: List<PluginSearchResult> = emptyList(),
+    val pluginSearchLoading: Boolean = false,
+    val pluginSearchError: String? = null,
+    /** 插件安装/删除的在途态与结果提示（单飞：忙时 UI 禁用按钮）。 */
+    val pluginActionBusy: Boolean = false,
+    val pluginActionNotice: String? = null,
+    val pluginActionError: String? = null,
     /**
      * 输入区待发附件，**按草稿键隔离**（ui-r16 R6）：键与草稿同源（[draftKeyOf]），切会话/切主机
      * 跟着换一份，新会话窗口按工作区共享。这张表是唯一真源（读写走 [attachmentsFor] /
@@ -691,6 +702,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 盖掉新主机的会话/模型。只做这一个校验（不重构网络层）。
      */
     private var hostEpoch = 0
+    /** 插件搜索/操作的请求序号（后发制人；旧响应丢弃）。 */
+    private var pluginSearchSeq = 0
+    private var pluginActionSeq = 0
     private var flushJob: Job? = null
     /** 流式正文草稿：MessageList 里的流式气泡单独订阅，其余 UI 不跟着变。 */
     private val _draft = MutableStateFlow<StreamDraft?>(null)
@@ -1195,6 +1209,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 commands = emptyList(),
                 plugins = null,
                 pluginsError = null,
+                pluginsHostId = null,
+                pluginsLoading = false,
+                pluginSearchResults = emptyList(),
+                pluginSearchLoading = false,
+                pluginSearchError = null,
+                pluginActionBusy = false,
+                pluginActionNotice = null,
+                pluginActionError = null,
                 reachSuggestions = null,
                 reachLoading = false,
                 reachError = null,
@@ -1429,10 +1451,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             val owned = it.adminForHost == id
             val piOwned = it.piConfigHostId == id
+            val pluginsOwned = it.pluginsHostId == id
             it.copy(
                 // P2（R7）：被删主机的测速结果也随主机一起丢（内存唯一真源 probesByHost 不留孤儿键）。
                 probesByHost = it.probesByHost - id,
                 hostPairedAt = it.hostPairedAt - id,
+                pluginsHostId = if (pluginsOwned) null else it.pluginsHostId,
+                plugins = if (pluginsOwned) null else it.plugins,
+                pluginsError = if (pluginsOwned) null else it.pluginsError,
+                pluginsLoading = if (pluginsOwned) false else it.pluginsLoading,
+                pluginSearchResults = if (pluginsOwned) emptyList() else it.pluginSearchResults,
+                pluginSearchLoading = if (pluginsOwned) false else it.pluginSearchLoading,
+                pluginSearchError = if (pluginsOwned) null else it.pluginSearchError,
+                pluginActionBusy = if (pluginsOwned) false else it.pluginActionBusy,
+                pluginActionNotice = if (pluginsOwned) null else it.pluginActionNotice,
+                pluginActionError = if (pluginsOwned) null else it.pluginActionError,
                 adminForHost = if (owned) null else it.adminForHost,
                 adminProgress = if (owned) null else it.adminProgress,
                 adminNotice = if (owned) null else it.adminNotice,
@@ -1530,6 +1563,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     commands = emptyList(),
                     plugins = null,
                     pluginsError = null,
+                    pluginsHostId = null,
+                    pluginsLoading = false,
+                    pluginSearchResults = emptyList(),
+                    pluginSearchLoading = false,
+                    pluginSearchError = null,
+                    pluginActionBusy = false,
+                    pluginActionNotice = null,
+                    pluginActionError = null,
                     reachSuggestions = null,
                     reachLoading = false,
                     reachError = null,
@@ -7987,32 +8028,232 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 底栏「插件」弹层：拉 `/v1/plugins`（主机已安装 + hub 已加载 + 接入点），再补拉模型表。 */
-    fun refreshExtensions() {
-        if (!prefs.hasConfig()) {
+    /**
+     * 拉某台主机的 `/v1/plugins`（主机已安装 + hub 已加载 + 接入点）；激活主机再补拉模型表。
+     * [hostId] 缺省 = 当前激活主机（模型弹层沿用无参调用）。
+     */
+    fun refreshExtensions(hostId: String = _state.value.activeHostId) {
+        if ((hostId.isNotBlank() && prefs.hosts.none { it.id == hostId }) ||
+            (hostId == _state.value.activeHostId && !prefs.hasConfig())) {
             // 没有连接参数就不发请求：不静默返回，否则弹层会停在上一次的旧列表上（A4 P0-3）。
-            _state.update { it.copy(plugins = null, pluginsError = Strings.t("vm.noServerConfig")) }
+            _state.update {
+                it.copy(
+                    plugins = null,
+                    pluginsError = Strings.t("vm.noServerConfig"),
+                    pluginsLoading = false,
+                    pluginsHostId = hostId.ifBlank { it.pluginsHostId },
+                )
+            }
             return
         }
+        val sameHost = _state.value.pluginsHostId == hostId
         // 每次打开先清空上上次的结果：失败时不能接着显示旧列表（错误优先于旧数据）。
-        _state.update { it.copy(plugins = null, pluginsError = null) }
+        _state.update {
+            it.copy(
+                pluginsHostId = hostId,
+                pluginsLoading = true,
+                plugins = null,
+                pluginsError = null,
+                // 切主机才清搜索/操作提示；同一台刷新保留安装/删除提示。
+                pluginSearchResults = if (sameHost) it.pluginSearchResults else emptyList(),
+                pluginSearchLoading = if (sameHost) it.pluginSearchLoading else false,
+                pluginSearchError = if (sameHost) it.pluginSearchError else null,
+                pluginActionBusy = if (sameHost) it.pluginActionBusy else false,
+                pluginActionNotice = if (sameHost) it.pluginActionNotice else null,
+                pluginActionError = if (sameHost) it.pluginActionError else null,
+            )
+        }
         // R6：插件三段信息属于某台主机（已安装插件 / hub 已加载 / 接入点）—— 回包按世代丢弃。
         val epoch = hostEpoch
+        val activeHost = hostId == _state.value.activeHostId
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { Pair(ensureApi().plugins(), ensureApi().models()) }
+                runCatching {
+                    val api = apiFor(hostId)
+                    Pair(api.plugins(), if (activeHost) api.models() else emptyList())
+                }
             }
             if (epoch != hostEpoch) return@launch
+            if (_state.value.pluginsHostId != hostId) return@launch
             result.onSuccess { (info, models) ->
                 _state.update {
-                    it.copy(
+                    if (it.pluginsHostId != hostId) it else it.copy(
                         plugins = info,
                         pluginsError = null,
-                        models = models.ifEmpty { it.models },
+                        pluginsLoading = false,
+                        // 非激活主机的插件页不能覆盖当前主机的模型表。
+                        models = if (hostId == it.activeHostId) models.ifEmpty { it.models } else it.models,
                     )
                 }
             }.onFailure { err ->
-                _state.update { it.copy(pluginsError = err.message ?: Strings.t("vm.pluginsLoadFailed")) }
+                _state.update {
+                    if (it.pluginsHostId != hostId) it else it.copy(
+                        pluginsLoading = false,
+                        plugins = null,
+                        pluginsError = err.message ?: Strings.t("vm.pluginsLoadFailed"),
+                    )
+                }
+            }
+        }
+    }
+
+    /** 插件操作/搜索错误 → 本地化文案（403 / 409 / 404 / 400 / 5xx / 网络）。 */
+    private fun pluginErrorText(err: Throwable, fallbackKey: String): String {
+        val http = err as? HubHttpException
+        if (http != null) {
+            val key = pluginErrorKey(http.code, http.errorCode)
+            if (key != null) return Strings.t(key)
+            if (http.code in 500..599) return Strings.t(fallbackKey)
+            return http.hint ?: http.message ?: Strings.t(fallbackKey)
+        }
+        if (err is java.io.IOException) return Strings.t("settings.plugins.errNetwork")
+        return err.message ?: Strings.t(fallbackKey)
+    }
+
+    /** 在 [hostId] 上搜索插件（`GET /v1/plugins/search?q=`）；结果只落到这台主机的插件页。 */
+    fun pluginSearch(hostId: String, query: String) {
+        val q = query.trim()
+        if (q.isEmpty() || prefs.hosts.none { it.id == hostId }) return
+        if (hostId == _state.value.activeHostId && !prefs.hasConfig()) {
+            _state.update {
+                it.copy(
+                    pluginsHostId = hostId,
+                    pluginSearchLoading = false,
+                    pluginSearchResults = emptyList(),
+                    pluginSearchError = Strings.t("vm.noServerConfig"),
+                )
+            }
+            return
+        }
+        pluginSearchSeq += 1
+        val seq = pluginSearchSeq
+        val epoch = hostEpoch
+        _state.update {
+            val same = it.pluginsHostId == hostId
+            it.copy(
+                pluginsHostId = hostId,
+                pluginSearchLoading = true,
+                pluginSearchError = null,
+                pluginSearchResults = emptyList(),
+                pluginActionBusy = if (same) it.pluginActionBusy else false,
+                pluginActionNotice = if (same) it.pluginActionNotice else null,
+                pluginActionError = if (same) it.pluginActionError else null,
+            )
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { apiFor(hostId).pluginSearch(q) } }
+            if (epoch != hostEpoch) return@launch
+            if (_state.value.pluginsHostId != hostId || seq != pluginSearchSeq) return@launch
+            result.onSuccess { results ->
+                _state.update {
+                    if (it.pluginsHostId != hostId || seq != pluginSearchSeq) it else it.copy(
+                        pluginSearchLoading = false,
+                        pluginSearchResults = results,
+                        pluginSearchError = null,
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    if (it.pluginsHostId != hostId || seq != pluginSearchSeq) it else it.copy(
+                        pluginSearchLoading = false,
+                        pluginSearchResults = emptyList(),
+                        pluginSearchError = pluginErrorText(err, "settings.plugins.errSearch"),
+                    )
+                }
+            }
+        }
+    }
+
+    /** 清掉这台主机的搜索结果与搜索错误（输入框清空时调）。 */
+    fun pluginClearSearch(hostId: String) {
+        if (_state.value.pluginsHostId != hostId) return
+        pluginSearchSeq += 1
+        _state.update {
+            if (it.pluginsHostId != hostId) it else it.copy(
+                pluginSearchResults = emptyList(),
+                pluginSearchLoading = false,
+                pluginSearchError = null,
+            )
+        }
+    }
+
+    /** 清掉这台主机的插件操作提示/错误（关闭提示时调）。 */
+    fun pluginClearActionNotice(hostId: String) {
+        if (_state.value.pluginsHostId != hostId) return
+        _state.update {
+            if (it.pluginsHostId != hostId) it else it.copy(
+                pluginActionNotice = null,
+                pluginActionError = null,
+            )
+        }
+    }
+
+    /** 在 [hostId] 上安装插件（确认框在 UI 侧）；成功后刷新这台主机的 `/v1/plugins`。 */
+    fun pluginInstall(hostId: String, source: String) = runPluginAction(hostId, source, install = true)
+
+    /** 在 [hostId] 上删除插件（确认框在 UI 侧）；成功后刷新这台主机的 `/v1/plugins`。 */
+    fun pluginRemove(hostId: String, source: String) = runPluginAction(hostId, source, install = false)
+
+    /** 安装/删除共用的单飞动作：hostEpoch + pluginsHostId + 请求序号三重防串台。 */
+    private fun runPluginAction(hostId: String, source: String, install: Boolean) {
+        val src = source.trim()
+        if (src.isEmpty() || prefs.hosts.none { it.id == hostId }) return
+        if (hostId == _state.value.activeHostId && !prefs.hasConfig()) {
+            _state.update {
+                it.copy(
+                    pluginsHostId = hostId,
+                    pluginActionBusy = false,
+                    pluginActionNotice = null,
+                    pluginActionError = Strings.t("vm.noServerConfig"),
+                )
+            }
+            return
+        }
+        if (_state.value.pluginActionBusy && _state.value.pluginsHostId == hostId) return
+        pluginActionSeq += 1
+        val seq = pluginActionSeq
+        val epoch = hostEpoch
+        val fallbackKey = if (install) "settings.plugins.errInstall" else "settings.plugins.errRemove"
+        _state.update {
+            val same = it.pluginsHostId == hostId
+            it.copy(
+                pluginsHostId = hostId,
+                pluginActionBusy = true,
+                pluginActionNotice = null,
+                pluginActionError = null,
+                pluginSearchResults = if (same) it.pluginSearchResults else emptyList(),
+                pluginSearchLoading = if (same) it.pluginSearchLoading else false,
+                pluginSearchError = if (same) it.pluginSearchError else null,
+            )
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val api = apiFor(hostId)
+                    if (install) api.pluginInstall(src) else api.pluginRemove(src)
+                }
+            }
+            if (epoch != hostEpoch) return@launch
+            if (_state.value.pluginsHostId != hostId || seq != pluginActionSeq) return@launch
+            result.onSuccess {
+                _state.update {
+                    if (it.pluginsHostId != hostId || seq != pluginActionSeq) it else it.copy(
+                        pluginActionBusy = false,
+                        pluginActionError = null,
+                        pluginActionNotice = Strings.t(
+                            if (install) "settings.plugins.actionInstalled" else "settings.plugins.actionRemoved",
+                            "source" to src,
+                        ),
+                    )
+                }
+                refreshExtensions(hostId)
+            }.onFailure { err ->
+                _state.update {
+                    if (it.pluginsHostId != hostId || seq != pluginActionSeq) it else it.copy(
+                        pluginActionBusy = false,
+                        pluginActionError = pluginErrorText(err, fallbackKey),
+                    )
+                }
             }
         }
     }

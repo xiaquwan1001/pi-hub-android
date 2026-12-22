@@ -61,6 +61,15 @@ internal val HOST_SCOPED_RESETS: List<String> = listOf(
     // 插件三段信息（主机已安装 / hub 已加载 / 接入点）
     "plugins = null",
     "pluginsError = null",
+    // 插件管理（搜索 / 安装 / 删除）同样归属某台主机：切走不能把 A 的列表与提示留在 B 上
+    "pluginsHostId = null",
+    "pluginsLoading = false",
+    "pluginSearchResults = emptyList()",
+    "pluginSearchLoading = false",
+    "pluginSearchError = null",
+    "pluginActionBusy = false",
+    "pluginActionNotice = null",
+    "pluginActionError = null",
     // 「智能推荐连接地址」与本机首运引导（都来自某台主机的 /v1/reach）
     "reachSuggestions = null",
     "reachLoading = false",

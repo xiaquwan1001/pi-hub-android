@@ -3485,7 +3485,7 @@
         "connection",
         "display",
         "data",
-        "plugins",
+        "gateway",
         "about"
       ]
     },
@@ -3504,7 +3504,7 @@
         "连接与配对",
         "显示",
         "数据与缓存",
-        "插件",
+        "模型网关",
         "关于与教程"
       ]
     },
@@ -3523,7 +3523,7 @@
         "Connection & pairing",
         "Display",
         "Data & cache",
-        "Plugins",
+        "Model gateway",
         "About & tutorial"
       ]
     },

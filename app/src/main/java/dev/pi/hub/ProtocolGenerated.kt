@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 e920b5c6dba143d3c66eddff6a6845409207ab178918683595bcb602b6921a64）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 06255c92c7c2b4da09faa24b418e29398593a0c496c8f6f14eff4355563a4588）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -85,7 +85,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（140 条）。 */
+    /** 契约 errors[].code（147 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -226,10 +226,17 @@ object ProtocolGenerated {
         "pi_config_conflict",
         "pi_config_corrupt",
         "pi_config_read_failed",
-        "pi_config_write_failed"
+        "pi_config_write_failed",
+        "invalid_plugin_query",
+        "invalid_plugin_source",
+        "plugin_not_installed",
+        "plugin_operation_busy",
+        "plugin_search_failed",
+        "plugin_install_failed",
+        "plugin_remove_failed"
     )
 
-    /** 契约 endpoints[].id → path 模板（90 条，按契约顺序；`:name` 占位符）。 */
+    /** 契约 endpoints[].id → path 模板（93 条，按契约顺序；`:name` 占位符）。 */
     val ENDPOINT_PATHS: Map<String, String> = mapOf(
         "health" to "/v1/health",
         "web-login" to "/v1/web/login",
@@ -256,6 +263,9 @@ object ProtocolGenerated {
         "models" to "/v1/models",
         "extensions" to "/v1/extensions",
         "plugins" to "/v1/plugins",
+        "plugins-search" to "/v1/plugins/search",
+        "plugins-install" to "/v1/plugins/install",
+        "plugins-remove" to "/v1/plugins/remove",
         "sessions-list" to "/v1/sessions",
         "sessions-create" to "/v1/sessions",
         "workspaces" to "/v1/workspaces",

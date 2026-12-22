@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "e920b5c6dba143d3c66eddff6a6845409207ab178918683595bcb602b6921a64",
+  "sha256": "06255c92c7c2b4da09faa24b418e29398593a0c496c8f6f14eff4355563a4588",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -1111,6 +1111,22 @@
       }
     },
     {
+      "path": "errors/invalid_plugin_query.json",
+      "http": 400,
+      "body": {
+        "error": "invalid plugin query",
+        "code": "invalid_plugin_query"
+      }
+    },
+    {
+      "path": "errors/invalid_plugin_source.json",
+      "http": 400,
+      "body": {
+        "error": "invalid plugin source",
+        "code": "invalid_plugin_source"
+      }
+    },
+    {
       "path": "errors/invalid_public_key.json",
       "http": 400,
       "body": {
@@ -1444,6 +1460,46 @@
       "body": {
         "error": "pi 的标准输入已关闭",
         "code": "pi_stdin_closed"
+      }
+    },
+    {
+      "path": "errors/plugin_install_failed.json",
+      "http": 500,
+      "body": {
+        "error": "plugin install failed: exit 1",
+        "code": "plugin_install_failed"
+      }
+    },
+    {
+      "path": "errors/plugin_not_installed.json",
+      "http": 404,
+      "body": {
+        "error": "plugin not installed: npm:pi-missing",
+        "code": "plugin_not_installed"
+      }
+    },
+    {
+      "path": "errors/plugin_operation_busy.json",
+      "http": 409,
+      "body": {
+        "error": "another plugin operation is in progress",
+        "code": "plugin_operation_busy"
+      }
+    },
+    {
+      "path": "errors/plugin_remove_failed.json",
+      "http": 500,
+      "body": {
+        "error": "plugin remove failed: exit 1",
+        "code": "plugin_remove_failed"
+      }
+    },
+    {
+      "path": "errors/plugin_search_failed.json",
+      "http": 502,
+      "body": {
+        "error": "plugin search failed: exit 1",
+        "code": "plugin_search_failed"
       }
     },
     {

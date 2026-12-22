@@ -17,7 +17,7 @@ class SettingsRegistryTest {
     @Test
     fun `settings-sections-order：五段顺序固定`() {
         assertEquals(
-            listOf("connection", "display", "data", "plugins", "about"),
+            listOf("connection", "display", "data", "gateway", "about"),
             settingsSections("zh-CN").map { it.id },
         )
     }
@@ -25,7 +25,7 @@ class SettingsRegistryTest {
     @Test
     fun `settings-sections-zh：中文标题逐字`() {
         assertEquals(
-            listOf("连接与配对", "显示", "数据与缓存", "插件", "关于与教程"),
+            listOf("连接与配对", "显示", "数据与缓存", "模型网关", "关于与教程"),
             settingsSections("zh-CN").map { it.title },
         )
     }
@@ -33,7 +33,7 @@ class SettingsRegistryTest {
     @Test
     fun `settings-sections-en：英文标题逐字（随 locale 变）`() {
         assertEquals(
-            listOf("Connection & pairing", "Display", "Data & cache", "Plugins", "About & tutorial"),
+            listOf("Connection & pairing", "Display", "Data & cache", "Model gateway", "About & tutorial"),
             settingsSections("en").map { it.title },
         )
     }
@@ -53,10 +53,11 @@ class SettingsRegistryTest {
     }
 
     @Test
-    fun `坏样本 bad-settings-sections-missing-language：缺 plugins 段或少一段必须红`() {
+    fun `坏样本 bad-settings-sections-missing-language：缺 gateway 段或少一段必须红`() {
         val bad = listOf("connection", "display", "data", "about")
         assertFalse(settingsSections("zh-CN").map { it.id } == bad)
-        assertTrue(settingsSections("zh-CN").any { it.id == "plugins" })
+        assertTrue(settingsSections("zh-CN").any { it.id == "gateway" })
+        assertFalse("旧 plugins 分类不得再在设置首页", settingsSections("zh-CN").any { it.id == "plugins" })
     }
 
     @Test
@@ -72,7 +73,7 @@ class SettingsRegistryTest {
                 "settings.category.connection",
                 "settings.category.display",
                 "settings.category.data",
-                "settings.category.plugins",
+                "settings.category.gateway",
                 "settings.category.about",
             ),
             settingsSections("zh-CN").map { it.titleKey },

@@ -2964,47 +2964,39 @@ else
   fail "#74 子代理视图内就地切换缺:$missing"
 fi
 
-# ---------- #75 dispatch-r5 lane A1：插件语义归位（全局三段搬进 设置 → 插件） ----------
-#     口径（DUAL-CLIENT-ALIGN #A2，用户 2026-12-13 17:58）：主机已安装 / hub 已加载 / 客户端接入点是
-#     **全局**信息，不是本会话内容 ⇒ 宿主页面从会话级「＋」面板换成 设置 → 插件；
-#     文案、空态、旧服务端标注、数据源（st.plugins/st.pluginsError）与刷新时机（进页即 refreshExtensions）都不变。
-#     阴性控制：删掉「插件」分类 / 删掉插件页（或把三段从 PluginsBody 拿掉）⇒ 必红。
-#     取函数体（不改全文件 grep）：`PluginsBody` 才是三段的正文，`PluginsSettingsPage` 只负责路由与刷新。
-PLUGINS_PAGE75=$(awk '/^private fun PluginsSettingsPage\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT" 2>/dev/null)
+# ---------- #75 插件管理归位：设置首页删「插件」分类，三段+搜索/安装/删除并入主机详情服务端运维 ----------
+#     2026-12-23 用户改版：插件栏目合并到主机内的服务端运维；旧全局插件二级页删除；
+#     `PluginsBody` 三段正文/旧服务端/空态文案保留，宿主改为 HostPluginsSection（按 hostId 拉取）。
+HOST_PLUGINS75=$(awk '/^private fun HostPluginsSection\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT" 2>/dev/null)
 PLUGINS_BODY75=$(awk '/^private fun PluginsBody\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT" 2>/dev/null)
 PLUGINS_BODY75_CODE=$(printf '%s\n' "$PLUGINS_BODY75" | grep -v '^[[:space:]]*//' | grep -v '^[[:space:]]*\*')
 missing=""
-grep -qF 'internal const val SETTINGS_SECTION_PLUGINS = "plugins"' "$SETTINGS_KT" || missing="$missing 缺「插件」分类路由 id"
-grep -qF 'SettingsCategory(SETTINGS_SECTION_PLUGINS, "settings.category.plugins"' <<< "$CATS" || missing="$missing SETTINGS_CATEGORIES 里没有「插件」分类"
-grep -qF '"settings.category.plugins" to "插件"' "$STRINGS_ZH_KT" || missing="$missing 「插件」分类 zh-CN 基准文案被改写"
-grep -qF 'SETTINGS_SECTION_PLUGINS -> PluginsSettingsPage(vm, st)' "$SETTINGS_KT" || missing="$missing SettingsScreen 没把「插件」分类接到插件页"
-[ -n "$PLUGINS_PAGE75" ] || missing="$missing 抽不到 PluginsSettingsPage 函数体（插件二级页不存在）"
+grep -qF 'SettingsCategory(SETTINGS_SECTION_GATEWAY, "settings.category.gateway"' <<< "$CATS" || missing="$missing SETTINGS_CATEGORIES 里没有「模型网关」分类"
+grep -qF 'SETTINGS_SECTION_PLUGINS' "$SETTINGS_KT" && missing="$missing 旧「插件」分类路由常量仍残留"
+grep -qF 'private fun PluginsSettingsPage(' "$SETTINGS_KT" && missing="$missing 旧插件二级页仍存在（应并入主机详情）"
+[ -n "$HOST_PLUGINS75" ] || missing="$missing 抽不到 HostPluginsSection 函数体"
 [ -n "$PLUGINS_BODY75" ] || missing="$missing 抽不到 PluginsBody 函数体（三段正文不存在）"
-grep -qF 'SettingsPage(title = t("settings.category.plugins")' <<< "$PLUGINS_PAGE75" || missing="$missing 插件二级页标题不是「插件」键"
-grep -qF 'vm.refreshExtensions()' <<< "$PLUGINS_PAGE75" || missing="$missing 进插件页没刷 /v1/plugins（刷新时机变了）"
-grep -qF 'PluginsBody(info)' <<< "$PLUGINS_PAGE75" || missing="$missing 插件页没渲染三段正文（PluginsBody）"
-grep -qF 'st.plugins' <<< "$PLUGINS_PAGE75" || missing="$missing 插件页没吃 st.plugins（数据源变了）"
-grep -qF 'st.pluginsError' <<< "$PLUGINS_PAGE75" || missing="$missing 插件页没吃 st.pluginsError（错误优先丢了）"
-# 三段标题必须在 PluginsBody 的**代码行**里（注释里写着不算）
+grep -qF 'LaunchedEffect(hostId) { vm.refreshExtensions(hostId) }' <<< "$HOST_PLUGINS75" || missing="$missing 主机插件段没按 hostId 刷新（刷新时机/隔离丢了）"
+grep -qF 'PluginsBody(' <<< "$HOST_PLUGINS75" || missing="$missing 主机插件段没渲染三段正文（PluginsBody）"
+grep -qF 'vm.pluginSearch(hostId, query)' <<< "$HOST_PLUGINS75" || missing="$missing 主机插件段没接插件搜索"
+grep -qF 'vm.pluginInstall(hostId, installSource)' <<< "$HOST_PLUGINS75" || missing="$missing 主机插件段没接确认安装"
+grep -qF 'vm.pluginRemove(hostId, removeSource)' <<< "$HOST_PLUGINS75" || missing="$missing 主机插件段没接确认删除"
+grep -qF 'HostPluginsSection(vm, st, hostId)' "$SETTINGS_KT" || missing="$missing HostSettingsPage 没接 HostPluginsSection"
 for t in 'PluginSectionTitle(t("settings.plugins.hostInstalled"))' 'PluginSectionTitle(t("settings.plugins.hubLoaded"))' 'PluginSectionTitle(t("settings.plugins.clientPoints"))'; do
-  grep -qF "$t" <<< "$PLUGINS_BODY75_CODE" || missing="$missing 插件页缺段 $t"
+  grep -qF "$t" <<< "$PLUGINS_BODY75_CODE" || missing="$missing 插件三段正文缺段 $t"
 done
-# 文案/空态/旧服务端标注一字不改（逐句比对原文）
 for k75 in 'settings.plugins.oldServer' 'settings.plugins.hubEmpty' 'settings.plugins.hostEmpty' 'settings.plugins.unknownOldServer' 'settings.plugins.notDeclared'; do
-  grep -qF "\"$k75\"" <<< "$PLUGINS_BODY75_CODE" || missing="$missing 插件页文案未走键 $k75"
+  grep -qF "\"$k75\"" <<< "$PLUGINS_BODY75_CODE" || missing="$missing 插件三段正文文案未走键 $k75"
 done
-grep -qF '旧服务端：没有 /v1/plugins，主机侧插件无法浏览（只能看 hub 已加载）。' "$STRINGS_ZH_KT" ||
-  missing="$missing 旧服务端标注被改写"
-grep -qF 'hub 没加载任何扩展（启动参数里没有 -e）；这不等于主机上没装插件。' "$STRINGS_ZH_KT" ||
-  missing="$missing ② 空态文案被改写"
-grep -qF '主机未配置 pi 包或扩展（~/.pi/agent 下没有 settings 包/npm 包/本地包）。' "$STRINGS_ZH_KT" ||
-  missing="$missing ① 空态文案被改写"
+grep -qF '旧服务端：没有 /v1/plugins，主机侧插件无法浏览（只能看 hub 已加载）。' "$STRINGS_ZH_KT" || missing="$missing 旧服务端标注被改写"
+grep -qF 'hub 没加载任何扩展（启动参数里没有 -e）；这不等于主机上没装插件。' "$STRINGS_ZH_KT" || missing="$missing ② 空态文案被改写"
+grep -qF '主机未配置 pi 包或扩展（~/.pi/agent 下没有 settings 包/npm 包/本地包）。' "$STRINGS_ZH_KT" || missing="$missing ① 空态文案被改写"
 grep -qF '未知（旧服务端）' "$STRINGS_ZH_KT" || missing="$missing ① 旧服务端空态被改写"
 grep -qF '服务端未声明接入点。' "$STRINGS_ZH_KT" || missing="$missing ③ 空态文案被改写"
 if [ -z "$missing" ]; then
-  pass "#75 插件语义归位（全局三段在 设置 → 插件：分类/路由/进页即刷新 + 三段标题与空态/旧服务端标注逐句未改）"
+  pass "#75 插件管理归位：设置首页移除旧「插件」分类/二级页；三段正文+搜索/安装/删除并入 HostSettingsPage 的 HostPluginsSection（按 hostId 刷新/确认安装/确认删除；旧服务端与空态文案保留）"
 else
-  fail "#75 插件语义归位缺:$missing"
+  fail "#75 插件管理归位缺:$missing"
 fi
 
 # ---------- #76 dispatch-r5 lane A1：＋ 面板「插件」行只留本会话可做的事 ----------
@@ -7844,6 +7836,60 @@ if [ -z "$missing" ]; then
   pass "#146 2026-12-23 用户补单二：队列 followUp 残留（queue-shadow lastQueueRemoved/deliveryTextMatches/kind + hold 冲刷 + QueueOps hints/resetVersion + ViewModel syncQueueSnapshot）+ 抽屉顶栏抽搐（余量门槛/底部 clamp/settle/headerLevel 状态机 + 单测）+ 会话旧缓存（ReplayPlan 首连回放 + historyScopeSeq/cacheWriteMutex + 服务端 historyTreeCache 竞态 + 正/阴控）"
 else
   fail "#146 用户补单二缺:$missing"
+fi
+
+# ---------- #147 2026-12-23 用户设置页改版：底部仓库地址 + 主机切换上提 + 插件并入主机运维 + 模型网关独立分类 ----------
+#   ① 设置首页底部改显示可点 GitHub 仓库地址（PI_HUB_REPO_URL + LocalUriHandler），不再显示版本号；
+#   ② 主机切换上提一级：SettingsHomePage 分类行之间插 SettingsHostSwitcher（主机卡片/使用/当前徽标，空态）；
+#   ③ 插件栏目合并进主机详情服务端运维：Settings 分类删 plugins、旧 PluginsSettingsPage 删除；
+#      HostPluginsSection 按 hostId refreshExtensions + 搜索/确认安装/确认删除 + PluginsBody 三段只读；
+#      服务端 plugins-search（npm view/npm search + GitHub ls-remote）/plugins-install/plugins-remove 协议与实现；
+#   ④ 模型网关移出主机详情：新增 gateway 分类 + ModelGatewaySettingsPage 复用 PiConfigSection(activeHostId)；
+#   ⑤ 双端：web model-settings 分类同步 + plugin-admin 面板消费新端点；SettingsLayoutTest/PluginsTest/SettingsRegistryTest 在册。
+missing=""
+SERVER147="$REPO/../pi-hub-server"
+PROTO147="$REPO/../pi-hub-protocol"
+WEB147="$REPO/../pi-hub-web"
+grep -qF 'internal const val PI_HUB_REPO_URL = "https://github.com/xiaquwan1001/pi-hub"' "$SETTINGS_KT" || missing="$missing Settings.kt 缺仓库地址常量"
+for s147 in 'LocalUriHandler.current' 'uriHandler.openUri(PI_HUB_REPO_URL)' 'SettingsHostSwitcher(vm, st)' \
+             'vm.openHostSettings(host.id)' 'vm.selectHost(host.id)' 'internal const val SETTINGS_SECTION_GATEWAY = "gateway"' \
+             'SETTINGS_SECTION_GATEWAY -> ModelGatewaySettingsPage(vm, st)' 'private fun ModelGatewaySettingsPage(' \
+             'PiConfigSection(vm, st, hostId = st.activeHostId)' 'HostPluginsSection(vm, st, hostId)' \
+             'LaunchedEffect(hostId) { vm.refreshExtensions(hostId) }' 'vm.pluginSearch(hostId, query)' \
+             'vm.pluginInstall(hostId, installSource)' 'vm.pluginRemove(hostId, removeSource)' \
+             'private fun SettingsHostSwitcher(' 'private fun HostPluginsSection('; do
+  grep -qF "$s147" "$SETTINGS_KT" || missing="$missing Settings.kt 缺 $s147"
+done
+grep -qF 'SETTINGS_SECTION_PLUGINS' "$SETTINGS_KT" && missing="$missing 旧插件分类仍存在"
+grep -qF 'private fun PluginsSettingsPage(' "$SETTINGS_KT" && missing="$missing 旧插件二级页仍存在"
+for s147 in 'pluginSearch(' 'pluginInstall(' 'pluginRemove(' 'PluginSearchResult' 'source' 'HostPluginEntry'; do
+  grep -qF "$s147" "$API146" || missing="$missing Api.kt 缺 $s147"
+done
+for s147 in 'pluginRemovableSource(' 'pluginErrorKey(' 'pluginSearchResultOf('; do
+  grep -qF "$s147" "$REPO/app/src/main/java/dev/pi/hub/Plugins.kt" || missing="$missing Plugins.kt 缺 $s147"
+done
+for k147 in 'settings.category.gateway' 'settings.category.gateway.subtitle' 'settings.hostDetail.plugins' 'settings.plugins.addTitle' 'settings.plugins.confirmInstallText' 'settings.plugins.confirmRemoveText' 'settings.gateway.noHost'; do
+  grep -qF "\"$k147\" to" "$STRINGS_ZH_KT" || missing="$missing zh 缺 $k147"
+  grep -qF "\"$k147\" to" "$STRINGS_EN_KT" || missing="$missing en 缺 $k147"
+done
+for t147 in '设置分类五类顺序为 connection display data gateway about' '仓库地址常量与设置首页底部可点链接' \
+             '设置首页在连接与配对行后插入 SettingsHostSwitcher' 'SettingsScreen 路由 gateway 到 ModelGatewaySettingsPage 并复用 PiConfigSection' \
+             'HostSettingsPage 接入 HostPluginsSection 且移除 PiConfigSection' 'HostPluginsSection 按主机刷 plugins 并有搜索安装删除接线'; do
+  grep -qF "$t147" "$HUB_TESTS/SettingsLayoutTest.kt" || missing="$missing SettingsLayoutTest 缺「$t147」"
+done
+[ -f "$PROTO147/endpoints.json" ] && for id147 in '"id": "plugins-search"' '"id": "plugins-install"' '"id": "plugins-remove"'; do
+  grep -qF "$id147" "$PROTO147/endpoints.json" || missing="$missing protocol 缺 $id147"
+done
+for s147 in 'npm view' 'npm search' 'git ls-remote' '["install", source]' '["remove", target]' 'normalizePluginSource' 'createPluginOps'; do
+  grep -qF "$s147" "$SERVER147/src/plugin-ops.mjs" 2>/dev/null || missing="$missing plugin-ops.mjs 缺 $s147"
+done
+[ -f "$SERVER147/test/plugin-ops.mjs" ] || missing="$missing 缺 server test/plugin-ops.mjs"
+[ -f "$WEB147/plugin-admin.js" ] || missing="$missing 缺 web plugin-admin.js"
+grep -qF '"gateway"' "$WEB147/model-settings.js" || missing="$missing web model-settings 缺 gateway 分类"
+if [ -z "$missing" ]; then
+  pass "#147 2026-12-23 用户设置页改版：设置首页底部 GitHub 仓库地址可点 + 主机切换区上提至分类行之间 + 插件管理并入主机详情服务端运维（搜索/确认安装/确认删除，hostId 隔离）+ 模型网关独立分类；双端协议 plugins-search/install/remove + 服务端 plugin-ops + web plugin-admin + SettingsLayoutTest 正/阴控"
+else
+  fail "#147 设置页改版缺:$missing"
 fi
 
 rm -f "$UI_ALL"

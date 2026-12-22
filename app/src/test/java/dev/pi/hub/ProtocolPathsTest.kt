@@ -98,6 +98,7 @@ class ProtocolPathsTest {
         // session-ops-panel-r1 Phase 1 新增 admin-diagnostics；82→83（drawer-toolbar-parity-r1 实测补齐）；
         // user-todo-20261222 boot-gui-hub 新增 ops-boot-list-get/put 与 workspaces-boot-inbox-get/put；
         // client-pi-config-r1 新增 pi-model-config-get / pi-model-config-gateway-put。
+        // android-settings-plugins-r1 新增 plugins-search / plugins-install / plugins-remove。
         val contractIds = listOf(
             "health",
             "web-login",
@@ -124,6 +125,9 @@ class ProtocolPathsTest {
             "models",
             "extensions",
             "plugins",
+            "plugins-search",
+            "plugins-install",
+            "plugins-remove",
             "sessions-list",
             "sessions-create",
             "workspaces",

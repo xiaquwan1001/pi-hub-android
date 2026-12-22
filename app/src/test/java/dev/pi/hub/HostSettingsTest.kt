@@ -63,21 +63,23 @@ class HostSettingsTest {
 
     @Test
     fun `SETTINGS_CATEGORIES 恰五项且顺序是从连上到看更新`() {
-        // dispatch-r5 §3a（父会话已授权扩域）：设置首页新增全局「插件」分类 —— 主机已安装 / hub 已加载 /
-        // 客户端接入点这三段从会话级「＋」面板搬到那一页。四类主机/显示/数据/关于的顺序与原值不变。
+        // 设置页改版：旧全局「插件」分类并入主机详情的插件管理；模型网关从主机详情独立成「模型网关」分类。
+        // 五类顺序固定：connection → display → data → gateway → about。
         assertEquals(5, SETTINGS_CATEGORIES.size)
         assertEquals(
             listOf(
                 SETTINGS_SECTION_CONNECTION,
                 SETTINGS_SECTION_DISPLAY,
                 SETTINGS_SECTION_DATA,
-                SETTINGS_SECTION_PLUGINS,
+                SETTINGS_SECTION_GATEWAY,
                 SETTINGS_SECTION_ABOUT,
             ),
             SETTINGS_CATEGORIES.map { it.id },
         )
         // i18n-r1：分类标题/副标题是 Strings 键，zh-CN 取值与今天逐字一致。
         assertEquals("连接与配对", ZH_CN.getValue(SETTINGS_CATEGORIES.first().titleKey))
+        assertEquals("模型网关", ZH_CN.getValue("settings.category.gateway"))
+        assertEquals("当前主机的模型与网关配置", ZH_CN.getValue("settings.category.gateway.subtitle"))
         assertEquals("关于与教程", ZH_CN.getValue(SETTINGS_CATEGORIES.last().titleKey))
     }
 

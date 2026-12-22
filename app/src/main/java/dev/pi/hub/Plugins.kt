@@ -24,6 +24,62 @@ internal data class PluginsView(
     val sections: List<PluginsViewSection>,
 )
 
+/**
+ * 主机已安装的 settings 包条目是否允许从客户端删除（服务端 `plugins-remove` 只认外部来源）。
+ * 可删来源：`npm:` / `git:github.com/` / `https://github.com/` 开头（与服务端 normalizePluginSource 白名单同口径）；
+ * 本地路径、其他 git 主机、空值等一律不可删。
+ */
+internal fun pluginRemovableSource(source: String?): Boolean {
+    val s = source?.trim().orEmpty()
+    if (s.isEmpty()) return false
+    return s.startsWith("npm:", ignoreCase = true) ||
+        s.startsWith("git:github.com/", ignoreCase = true) ||
+        s.startsWith("https://github.com/", ignoreCase = true)
+}
+
+/** 插件搜索结果的来源分类（npm / GitHub）→ i18n 键；未知类型返回 null（调用方回退显示原值）。 */
+internal fun pluginKindLabelKey(kind: String?): String? = when (kind?.trim()?.lowercase()) {
+    "npm" -> "settings.plugins.kind.npm"
+    "git", "github" -> "settings.plugins.kind.github"
+    else -> null
+}
+
+/** 插件操作/搜索的 HTTP 错误码 → 文案键（null = 交给调用方用兜底键或服务端消息）。 */
+internal fun pluginErrorKey(httpCode: Int?, errorCode: String?): String? = when {
+    httpCode == 403 || errorCode == "operator_required" -> "settings.plugins.errOperator"
+    httpCode == 409 || errorCode == "plugin_operation_busy" -> "settings.plugins.errBusy"
+    errorCode == "no_route" -> "error.client.oldServer404"
+    httpCode == 404 && errorCode != "plugin_not_installed" -> "error.client.oldServer404"
+    httpCode == 404 || errorCode == "plugin_not_installed" -> "settings.plugins.errNotFound"
+    httpCode == 400 || errorCode == "invalid_plugin_source" || errorCode == "invalid_plugin_query" -> "settings.plugins.errSource"
+    errorCode == "plugin_search_failed" -> "settings.plugins.errSearch"
+    errorCode == "plugin_install_failed" -> "settings.plugins.errInstall"
+    errorCode == "plugin_remove_failed" -> "settings.plugins.errRemove"
+    else -> null
+}
+
+/**
+ * 单条插件搜索结果的纯归一（`GET /v1/plugins/search` 的 `results[]`）：空 source 丢弃（null），
+ * name 空时退回 source，version/description 去空白后空串算 null。
+ */
+internal fun pluginSearchResultOf(
+    source: String?,
+    name: String?,
+    kind: String?,
+    version: String? = null,
+    description: String? = null,
+): PluginSearchResult? {
+    val src = source?.trim().orEmpty()
+    if (src.isEmpty()) return null
+    return PluginSearchResult(
+        source = src,
+        name = name?.trim().orEmpty().ifEmpty { src },
+        kind = kind?.trim().orEmpty(),
+        version = version?.trim()?.takeIf { it.isNotEmpty() },
+        description = description?.trim()?.takeIf { it.isNotEmpty() },
+    )
+}
+
 /** 三段唯一顺序与标题键（主机已安装 → 本机 hub 已加载 → 客户端接入点）。 */
 internal val PLUGINS_SECTION_TABLE: List<Pair<String, String>> = listOf(
     "host" to "settings.plugins.hostInstalled",

@@ -618,6 +618,18 @@ data class AdminStatus(
     val liveSessions: List<LiveSessionInfo> = emptyList(),
 )
 
+/**
+ * 插件搜索的一条结果（`GET /v1/plugins/search?q=...` 的 `results[]`）。
+ * [source] = 插件源（`npm:...` / `git:...` / `https://github.com/...`），安装/删除都按它定位。
+ */
+data class PluginSearchResult(
+    val source: String,
+    val name: String,
+    val kind: String,
+    val version: String? = null,
+    val description: String? = null,
+)
+
 /** 主机侧插件条目（`/v1/plugins` 的 host 段）：只读展示 name + kind。 */
 data class HostPluginEntry(
     val name: String,
@@ -626,6 +638,8 @@ data class HostPluginEntry(
     /** 附加信息（版本、scope、路径），可空。 */
     val detail: String? = null,
     val exists: Boolean = true,
+    /** 插件源（settings 包的 `source` 字段，可空）；可删除判定见 [pluginRemovableSource]。 */
+    val source: String? = null,
 )
 
 /** `GET /v1/plugins` 的 host 段：主机上「AI 装过」的插件（只读，绝不写入）。 */
@@ -2043,6 +2057,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                     kind = Strings.t("plugin.kind.settings"),
                     detail = e.optStringOrNull("scope"),
                     exists = e.optBoolean("exists", true),
+                    source = source.ifBlank { null },
                 )
             }
         }
@@ -2107,6 +2122,37 @@ class HubApi(@Volatile var cfg: HubConfig) {
             clientIntegrationPoints = points,
         )
     }
+
+    /**
+     * `GET /v1/plugins/search?q=...`（插件管理：在这台主机的服务端搜索可安装插件）。
+     * 旧服务端没有这个路由 → 404 [HubHttpException]，由调用方按错误文案提示。
+     */
+    fun pluginSearch(query: String): List<PluginSearchResult> {
+        val path = ProtocolPaths.path("plugins-search") + "?q=" + URLEncoder.encode(query, "UTF-8")
+        val obj = execute(req(path))
+        val arr = obj.optJSONArray("results") ?: JSONArray()
+        val out = ArrayList<PluginSearchResult>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val item = pluginSearchResultOf(
+                source = o.optStringOrNull("source"),
+                name = o.optStringOrNull("name"),
+                kind = o.optStringOrNull("kind"),
+                version = o.optStringOrNull("version"),
+                description = o.optStringOrNull("description"),
+            ) ?: continue
+            out += item
+        }
+        return out
+    }
+
+    /** `POST /v1/plugins/install`：在这台主机上安装插件（body `{"source": source}`）。 */
+    fun pluginInstall(source: String): JSONObject =
+        execute(req(ProtocolPaths.path("plugins-install"), "POST", JSONObject().put("source", source)))
+
+    /** `POST /v1/plugins/remove`：在这台主机上删除插件（body `{"source": source}`）。 */
+    fun pluginRemove(source: String): JSONObject =
+        execute(req(ProtocolPaths.path("plugins-remove"), "POST", JSONObject().put("source", source)))
 
     /**
      * 阻塞读取 SSE。边界（回放 → 实时）的权威帧是 data `{"type":"live"}`（契约 C-CONN §2）；
