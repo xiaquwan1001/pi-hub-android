@@ -130,6 +130,126 @@ class DrawerTopBarCollapseTest {
         assertTrue(drawerTopBarVisible(negative, searchActive = false, selecting = false))
     }
 
+    @Test
+    fun `滚到底部触发顶栏折叠时不因自身布局变化反向展开`() {
+        val reserve = 400
+        // 长列表里正常下滚收起
+        val folded = stepDrawerTopBarCollapse(
+            DrawerTopBarCollapse(),
+            1,
+            100,
+            scrollRoomPx = 3000,
+            collapseRoomReservePx = reserve,
+        )
+        assertTrue(folded.collapsed)
+        // 折叠撑大 viewport，列表在底部被 clamp 往回跳（首可见位置退回 (0,140)），仍在底部 room=0
+        val clamped = stepDrawerTopBarCollapse(folded, 0, 140, scrollRoomPx = 0, collapseRoomReservePx = reserve)
+        assertTrue("底部 clamp 是布局反馈，不是上滑：顶栏不许反向展开", clamped.collapsed)
+        assertEquals(0, clamped.anchorIndex)
+        assertEquals(140, clamped.anchorOffset)
+        // 随后小幅上滑 47px（<48）仍保持折叠
+        val smallUp = stepDrawerTopBarCollapse(clamped, 0, 93, scrollRoomPx = 47, collapseRoomReservePx = reserve)
+        assertTrue(smallUp.collapsed)
+        // 真正上滑 ≥48px 且已离开底部（room>0）⇒ 唤回
+        val recovered = stepDrawerTopBarCollapse(clamped, 0, 92, scrollRoomPx = 48, collapseRoomReservePx = reserve)
+        assertFalse(recovered.collapsed)
+        assertEquals(0, recovered.anchorIndex)
+        assertEquals(92, recovered.anchorOffset)
+    }
+
+    @Test
+    fun `接近底部余量不足时不折叠 避免折叠自身触发布局反馈`() {
+        val reserve = 400
+        // 下滚 100px 但离底部只剩 100px（不足以吸收收起高度）⇒ 不许收起，只重新定锚
+        val blocked = stepDrawerTopBarCollapse(
+            DrawerTopBarCollapse(),
+            1,
+            100,
+            scrollRoomPx = 100,
+            collapseRoomReservePx = reserve,
+        )
+        assertFalse("余量不足时收起会把位置 clamp 回去，必须保持展开", blocked.collapsed)
+        assertEquals(1, blocked.anchorIndex)
+        assertEquals(100, blocked.anchorOffset)
+        // 余量足够（长列表）时同一位置正常收起
+        val ok = stepDrawerTopBarCollapse(
+            DrawerTopBarCollapse(),
+            1,
+            100,
+            scrollRoomPx = 5000,
+            collapseRoomReservePx = reserve,
+        )
+        assertTrue(ok.collapsed)
+        // 分档顶栏同一门槛：余量不足不降档，充足才降档，回顶照旧展开
+        assertEquals(0, stepDrawerHeaderLevel(0, 1, 0, scrollRoomPx = 100, collapseRoomReservePx = reserve))
+        assertEquals(0, stepDrawerHeaderLevel(0, 3, 0, scrollRoomPx = 100, collapseRoomReservePx = reserve))
+        assertEquals(1, stepDrawerHeaderLevel(0, 1, 0, scrollRoomPx = 5000, collapseRoomReservePx = reserve))
+        assertEquals(2, stepDrawerHeaderLevel(1, 3, 0, scrollRoomPx = 5000, collapseRoomReservePx = reserve))
+        assertEquals(0, stepDrawerHeaderLevel(2, 0, 10, scrollRoomPx = 0, collapseRoomReservePx = reserve))
+    }
+
+    @Test
+    fun `小幅抖动不抽搐 底部布局反馈来回跳也保持折叠态`() {
+        val reserve = 400
+        val folded = stepDrawerTopBarCollapse(
+            DrawerTopBarCollapse(),
+            1,
+            60,
+            scrollRoomPx = 3000,
+            collapseRoomReservePx = reserve,
+        )
+        assertTrue(folded.collapsed)
+        // 来回抖 ±20px（均 < 48）交替 12 次：折叠态与定锚点都原样
+        var state = folded
+        repeat(12) { i ->
+            val offset = if (i % 2 == 0) 80 else 40
+            val room = if (i % 2 == 0) 2980 else 3020
+            state = stepDrawerTopBarCollapse(state, 1, offset, scrollRoomPx = room, collapseRoomReservePx = reserve)
+            assertEquals("第 $i 次抖动不该改折叠态/定锚点", folded, state)
+        }
+        // 底部 clamp 反馈反复出现（room=0 位置往回跳）也不展开
+        var bottom = DrawerTopBarCollapse(collapsed = true, anchorIndex = 1, anchorOffset = 120)
+        repeat(5) { i ->
+            bottom = stepDrawerTopBarCollapse(bottom, 0, 80, scrollRoomPx = 0, collapseRoomReservePx = reserve)
+            assertTrue("第 $i 次底部 clamp 不该展开", bottom.collapsed)
+            bottom = stepDrawerTopBarCollapse(bottom, 0, 40, scrollRoomPx = 0, collapseRoomReservePx = reserve)
+            assertTrue("第 $i 次底部 clamp 后仍不该展开", bottom.collapsed)
+        }
+    }
+
+    @Test
+    fun `可达滚动余量 计算与边界`() {
+        // 下面还有条目 ⇒ 余量无限
+        assertEquals(Int.MAX_VALUE, drawerScrollRoomForwardPx(1, 10, 0, 100, 1000, 30))
+        // 最后一条可见：视口 1000，底部 padding 30，最后一条底 900 ⇒ 余量 70
+        assertEquals(70, drawerScrollRoomForwardPx(9, 10, 500, 400, 1000, 30))
+        // 已到底（最后一条底 970）⇒ 0
+        assertEquals(0, drawerScrollRoomForwardPx(9, 10, 500, 470, 1000, 30))
+        // 超出也 clamp 到 0；空列表 / 未测量视口返回 0（保守，不让折叠触发）
+        assertEquals(0, drawerScrollRoomForwardPx(9, 10, 500, 500, 1000, 30))
+        assertEquals(0, drawerScrollRoomForwardPx(-1, 0, 0, 0, 1000, 30))
+        assertEquals(0, drawerScrollRoomForwardPx(0, 1, 0, 100, 0, 30))
+    }
+
+    @Test
+    fun `非滚动落点只定锚或回顶展开 不按位移改折叠态`() {
+        val collapsed = DrawerTopBarCollapse(collapsed = true, anchorIndex = 3, anchorOffset = 50)
+        // 手势结束停在半路/底部：保持折叠，锚点落到当前位置
+        val settled = settleDrawerTopBarCollapse(collapsed, 2, 90)
+        assertTrue(settled.collapsed)
+        assertEquals(2, settled.anchorIndex)
+        assertEquals(90, settled.anchorOffset)
+        // 回到顶部：展开并归零
+        assertEquals(DrawerTopBarCollapse(), settleDrawerTopBarCollapse(collapsed, 0, 10))
+        // 展开态停在半路也保持展开（锚点跟随，后续下滚仍需 ≥48 才收起）
+        val expanded = settleDrawerTopBarCollapse(DrawerTopBarCollapse(), 1, 20)
+        assertFalse(expanded.collapsed)
+        assertEquals(1, expanded.anchorIndex)
+        assertEquals(20, expanded.anchorOffset)
+        assertFalse(stepDrawerTopBarCollapse(expanded, 1, 67, scrollRoomPx = 3000, collapseRoomReservePx = 400).collapsed)
+        assertTrue(stepDrawerTopBarCollapse(expanded, 1, 68, scrollRoomPx = 3000, collapseRoomReservePx = 400).collapsed)
+    }
+
     // ---------- 纯函数：阴控 ----------
 
     @Test
@@ -162,31 +282,77 @@ class DrawerTopBarCollapseTest {
         assertTrue("删掉上滑唤回的坏实现仍收起（应被抓红）", badUp.collapsed)
     }
 
+    @Test
+    fun `阴性控制 忽略余量门槛或把底部 clamp 当上滑必红`() {
+        val reserve = 400
+        val goodBlocked = stepDrawerTopBarCollapse(
+            DrawerTopBarCollapse(),
+            1,
+            100,
+            scrollRoomPx = 100,
+            collapseRoomReservePx = reserve,
+        )
+        val badNoRoomGuard = { state: DrawerTopBarCollapse, index: Int, offset: Int ->
+            state.copy(collapsed = true, anchorIndex = index, anchorOffset = offset)
+        }
+        assertFalse("余量不足必须保持展开", goodBlocked.collapsed)
+        assertTrue("忽略余量门槛的坏实现会收起（应被抓红）", badNoRoomGuard(goodBlocked, 1, 100).collapsed)
+        // 底部 clamp 当上滑的坏实现
+        val folded = DrawerTopBarCollapse(collapsed = true, anchorIndex = 1, anchorOffset = 100)
+        val goodClamped = stepDrawerTopBarCollapse(folded, 0, 140, scrollRoomPx = 0, collapseRoomReservePx = reserve)
+        val badClampAsUp = { state: DrawerTopBarCollapse ->
+            state.copy(collapsed = false, anchorIndex = 0, anchorOffset = 140)
+        }
+        assertTrue("底部 clamp 不许展开", goodClamped.collapsed)
+        assertFalse("把 clamp 当上滑的坏实现会展开（应被抓红）", badClampAsUp(folded).collapsed)
+        // headerLevel 忽略余量门槛
+        val goodHeader = stepDrawerHeaderLevel(0, 3, 0, scrollRoomPx = 100, collapseRoomReservePx = reserve)
+        assertEquals(0, goodHeader)
+        assertFalse("忽略余量门槛的档位坏实现会降到 2（应被抓红）", goodHeader == 2)
+    }
+
     // ---------- 源码锚点 + 阴控 ----------
 
-    /** DrawerTopBar.kt 纯判据四件：回顶显示 / 下滚收起 / 上滑唤回 / 阈值内保持 + 可见性判据。 */
+    /** DrawerTopBar.kt 纯判据：回顶显示 / 下滚收起 / 上滑唤回 / 阈值内保持 / 余量门槛 / 底部 clamp 排除 + 分档。 */
     private fun drawerTopBarLogicAnchored(src: String): Boolean =
         src.contains("internal const val DRAWER_TOP_BAR_COLLAPSE_THRESHOLD_PX = 48") &&
             src.contains("internal const val DRAWER_TOP_BAR_TOP_OFFSET_PX = 24") &&
+            src.contains("internal const val DRAWER_COLLAPSE_ROOM_RESERVE_DP = 220") &&
+            src.contains("internal fun drawerScrollRoomForwardPx(") &&
+            src.contains("if (lastVisibleIndex < totalItemsCount - 1) return Int.MAX_VALUE") &&
             src.contains("internal fun stepDrawerTopBarCollapse(") &&
             src.contains("if (index == 0 && offset <= DRAWER_TOP_BAR_TOP_OFFSET_PX) {") &&
             src.contains("return DrawerTopBarCollapse(collapsed = false, anchorIndex = 0, anchorOffset = 0)") &&
+            src.contains("if (room == 0 && delta < 0) {") &&
+            src.contains("state.copy(anchorIndex = index, anchorOffset = offset)") &&
             src.contains("delta >= DRAWER_TOP_BAR_COLLAPSE_THRESHOLD_PX ->") &&
+            src.contains("if (room >= reserve) {") &&
             src.contains("state.copy(collapsed = true, anchorIndex = index, anchorOffset = offset)") &&
             src.contains("delta <= -DRAWER_TOP_BAR_COLLAPSE_THRESHOLD_PX ->") &&
             src.contains("state.copy(collapsed = false, anchorIndex = index, anchorOffset = offset)") &&
             src.contains("else -> state") &&
+            src.contains("internal fun settleDrawerTopBarCollapse(") &&
+            src.contains("internal fun stepDrawerHeaderLevel(") &&
+            src.contains("if (target > current && scrollRoomPx.coerceAtLeast(0) < collapseRoomReservePx.coerceAtLeast(0)) {") &&
             src.contains("internal fun drawerTopBarVisible(") &&
             src.contains("): Boolean = !state.collapsed || searchActive || selecting")
 
-    /** Ui.kt#DrawerContent 接线：顶栏包在 AnimatedVisibility 里 + 纯判据推进 + 搜索/多选强制显示。 */
+    /** Ui.kt#DrawerContent 接线：顶栏包在 AnimatedVisibility 里 + 纯判据/余量门槛推进 + 搜索/多选强制显示。 */
     private fun uiWiresTopBarCollapse(drawer: String): Boolean {
         // 负控会把 `visible = topBarVisible` 改回常驻 `visible = true`：块锚点只认
         // `AnimatedVisibility(visible = `（drawer 内第一处即顶栏），是否接 topBarVisible 由下面谓词断。
         val header = runCatching { blockFrom(drawer, "AnimatedVisibility(visible = ") }.getOrNull() ?: return false
         return drawer.contains("AnimatedVisibility(visible = topBarVisible)") &&
             drawer.contains("var topBarScroll by remember { mutableStateOf(DrawerTopBarCollapse()) }") &&
-            drawer.contains("stepDrawerTopBarCollapse(topBarScroll, index, offset)") &&
+            drawer.contains("var headerLevel by remember { mutableIntStateOf(0) }") &&
+            drawer.contains("val collapseRoomReservePx = with(LocalDensity.current) { DRAWER_COLLAPSE_ROOM_RESERVE_DP.dp.roundToPx() }") &&
+            drawer.contains("topBarScroll = stepDrawerTopBarCollapse(topBarScroll, tick.index, tick.offset, tick.room, collapseRoomReservePx)") &&
+            drawer.contains("topBarScroll = settleDrawerTopBarCollapse(topBarScroll, tick.index, tick.offset)") &&
+            drawer.contains("headerLevel = stepDrawerHeaderLevel(headerLevel, tick.index, tick.offset, tick.room, collapseRoomReservePx)") &&
+            drawer.contains("room = drawerScrollRoomForwardPx(") &&
+            drawer.contains("lastVisibleIndex = last?.index ?: -1") &&
+            drawer.contains("afterContentPaddingPx = info.afterContentPadding") &&
+            drawer.contains(".onSizeChanged { drawerListHeightPx = it.height }") &&
             drawer.contains("listState.firstVisibleItemIndex") &&
             drawer.contains("listState.firstVisibleItemScrollOffset") &&
             drawer.contains("val selectionBarVisible = selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size)") &&
@@ -240,7 +406,25 @@ class DrawerTopBarCollapseTest {
             }.getOrDefault(false),
         )
         // c) Ui 不接纯判据（组合期直接常驻）⇒ 谓词红
-        assertFalse(uiWiresTopBarCollapse(drawer.replace("stepDrawerTopBarCollapse(topBarScroll, index, offset)", "topBarScroll")))
+        assertFalse(
+            uiWiresTopBarCollapse(
+                drawer.replace(
+                    "topBarScroll = stepDrawerTopBarCollapse(topBarScroll, tick.index, tick.offset, tick.room, collapseRoomReservePx)",
+                    "topBarScroll = topBarScroll",
+                ),
+            ),
+        )
+        // c2) Ui 不算可达余量 / 不传余量门槛 / 不测列表高度 / 不接分档状态机 ⇒ 谓词红
+        assertFalse(uiWiresTopBarCollapse(drawer.replace("room = drawerScrollRoomForwardPx(", "room = Int.MAX_VALUE, ignored = drawerScrollRoomForwardPx(")))
+        assertFalse(uiWiresTopBarCollapse(drawer.replace(".onSizeChanged { drawerListHeightPx = it.height }", "")))
+        assertFalse(
+            uiWiresTopBarCollapse(
+                drawer.replace(
+                    "headerLevel = stepDrawerHeaderLevel(headerLevel, tick.index, tick.offset, tick.room, collapseRoomReservePx)",
+                    "headerLevel = headerLevel",
+                ),
+            ),
+        )
         // d) Ui 去掉搜索/多选强制显示 ⇒ 谓词红
         assertFalse(uiWiresTopBarCollapse(drawer.replace("searchActive = searchState.open || searching,", "searchActive = false,")))
         assertFalse(uiWiresTopBarCollapse(drawer.replace("selecting = selectionBarVisible,", "selecting = false,")))
@@ -271,6 +455,33 @@ class DrawerTopBarCollapseTest {
         assertFalse(
             drawerTopBarLogicAnchored(
                 logic.replace("): Boolean = !state.collapsed || searchActive || selecting", "): Boolean = true"),
+            ),
+        )
+        // j) 纯判据删掉底部 clamp 排除（room==0 位置回跳当上滑）⇒ 谓词红
+        assertFalse(
+            drawerTopBarLogicAnchored(
+                logic.replace("if (room == 0 && delta < 0) {", "if (false) {"),
+            ),
+        )
+        // k) 纯判据忽略余量门槛（余量不足也收起）⇒ 谓词红
+        assertFalse(
+            drawerTopBarLogicAnchored(
+                logic.replace("if (room >= reserve) {", "if (true) {"),
+            ),
+        )
+        // l) 分档状态机忽略余量门槛 ⇒ 谓词红
+        assertFalse(
+            drawerTopBarLogicAnchored(
+                logic.replace(
+                    "if (target > current && scrollRoomPx.coerceAtLeast(0) < collapseRoomReservePx.coerceAtLeast(0)) {",
+                    "if (false) {",
+                ),
+            ),
+        )
+        // m) 可达余量计算改坏（最后一条也返回无限）⇒ 谓词红
+        assertFalse(
+            drawerTopBarLogicAnchored(
+                logic.replace("if (lastVisibleIndex < totalItemsCount - 1) return Int.MAX_VALUE", "if (true) return Int.MAX_VALUE"),
             ),
         )
     }

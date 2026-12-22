@@ -42,3 +42,46 @@ internal fun canonicalWorkspacePath(raw: String?, home: String?): String {
     }
     return normalizeCwd(expanded)
 }
+
+/**
+ * 路径所属的「用户 home 根」：`/home/<u>`、`/Users/<u>`、`/root` 三种形态；其余（`/srv`、`/tmp`）
+ * 返回 null。用于识别跨机器/改名后留下的**别台 home 路径**（例如 `/home/xuqianhui/Median`
+ * 出现在当前主机 home `/home/xuqianhui1001` 上）。
+ */
+internal fun homeRootOf(path: String?): String? {
+    val p = normalizeCwd(path)
+    if (p.isEmpty() || !p.startsWith("/")) return null
+    val re = Regex("^(/home/[^/]+|/Users/[^/]+|/root)(/|$)")
+    val hit = re.find(p) ?: return null
+    return hit.groupValues[1]
+}
+
+/**
+ * 是否属于「另一台机器的 home」：当前主机 home 已知，且路径本身落在某个 home 根下、但根不同。
+ * 未知 home/非 home 路径/`~/...`（由当前 home 展开）一律不算，避免误删 `/srv`、`/tmp` 等工作区。
+ */
+internal fun isForeignHomePath(path: String?, home: String?): Boolean {
+    val p = normalizeCwd(path)
+    if (p.isEmpty() || !p.startsWith("/") || p.startsWith("~")) return false
+    val homeRoot = homeRootOf(home) ?: return false
+    val pathRoot = homeRootOf(p) ?: return false
+    return pathRoot != homeRoot
+}
+
+/** 去掉属于别台 home 的缓存路径（保序；空串丢弃）。 */
+internal fun pruneForeignHomePaths(paths: List<String>?, home: String?): List<String> =
+    paths.orEmpty().map { it.trim() }.filter { it.isNotEmpty() && !isForeignHomePath(it, home) }
+
+/** Set 形态（hidden/collapsed）同口径。 */
+internal fun pruneForeignHomeSet(paths: Set<String>?, home: String?): Set<String> =
+    paths.orEmpty().map { it.trim() }.filter { it.isNotEmpty() && !isForeignHomePath(it, home) }.toSet()
+
+/** 分组里的路径同样按当前 home 裁剪；空组保留（用户自己决定是否删组），只是不再带失效路径。 */
+internal fun pruneForeignHomeGroups(
+    groups: List<WorkspaceGroupEntry>?,
+    home: String?,
+): List<WorkspaceGroupEntry> =
+    groups.orEmpty().map { group ->
+        val kept = group.paths.filterNot { isForeignHomePath(it, home) }
+        if (kept.size == group.paths.size) group else group.copy(paths = kept)
+    }

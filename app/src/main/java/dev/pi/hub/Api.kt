@@ -2119,6 +2119,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 调用方据此做静默判死；`onCallStarted` 交出 okhttp Call，判死后主动 cancel 断链。
      *
      * 这是单会话流（`session-events`）入口；读循环本身在 [readSseStream]，全局流 [globalEvents] 共用。
+     * [onReplay] 只在 `firstConnect=true` 时收到 `live` 边界之前的回放帧（seq + data 已解析）：
+     * 调用方按身份去重续接，不能整段丢弃（快照与连流之间的增量/收尾只存在于回放里）。
      */
     suspend fun events(
         id: String,
@@ -2129,6 +2131,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         onGap: (JSONObject) -> Unit = {},
         onFrame: () -> Unit = {},
         onCallStarted: (Call) -> Unit = {},
+        onReplay: (Long, JSONObject) -> Unit = { _, _ -> },
     ) = readSseStream(
         pathAndQuery = ProtocolPaths.path("session-events", "id" to id) + "?since=$since",
         firstConnect = firstConnect,
@@ -2137,6 +2140,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         onGap = onGap,
         onFrame = onFrame,
         onCallStarted = onCallStarted,
+        onReplay = onReplay,
     )
 
     /**
@@ -2172,6 +2176,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         onGap: (JSONObject) -> Unit,
         onFrame: () -> Unit,
         onCallStarted: (Call) -> Unit,
+        onReplay: ((Long, JSONObject) -> Unit)? = null,
     ) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val selfJob = coroutineContext[kotlinx.coroutines.Job]
         fun cancelled() = selfJob?.isActive == false
@@ -2203,6 +2208,10 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 }
                 val source = resp.body?.source() ?: throw IOException("empty body")
                 val parser = SseStreamParser(firstConnect)
+                // 回放帧单独回调（默认整段丢弃，保持老调用方/全局流口径）；会话首连要拿去续接。
+                parser.replaySink = if (onReplay != null) { seq, raw ->
+                    runCatching { JSONObject(raw) }.getOrNull()?.let { onReplay(seq, it) }
+                } else null
                 while (true) {
                     // 协程被取消（切会话/新建对话）时阻塞读不会自己返回：这里主动退出（A2-P0-1）
                     if (cancelled()) break
@@ -2264,6 +2273,9 @@ internal class SseStreamParser(firstConnect: Boolean) {
     private val data = StringBuilder()
     private var eventId = -1L
 
+    /** 首连回放帧的接收口（null = 边界前事件整段丢弃，默认口径）。 */
+    var replaySink: ((Long, String) -> Unit)? = null
+
     /** 喂一行（不含换行符）；帧在空行（SSE 分帧行）处结算，每行最多结算一帧。 */
     fun line(line: String): SseStreamFrame? = when {
         line.isEmpty() -> endFrame()
@@ -2303,7 +2315,12 @@ internal class SseStreamParser(firstConnect: Boolean) {
                     epoch = sseStringField(raw, "epoch")?.takeIf { it.isNotBlank() },
                 )
             }
-            else -> return if (boundarySeen) SseStreamFrame.Event(seq, raw) else null
+            else -> return if (boundarySeen) {
+                SseStreamFrame.Event(seq, raw)
+            } else {
+                replaySink?.invoke(seq, raw)
+                null
+            }
         }
     }
 }

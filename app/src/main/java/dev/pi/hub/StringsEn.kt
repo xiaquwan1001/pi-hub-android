@@ -1176,6 +1176,11 @@ internal val EN: Map<String, String> = mapOf(
     "turn.cost" to "Cost ",
 
     // ---------- user-todo-20261220-r2 (n4-android): N4 multi-select folder picker for group creation ----------
+    "cwdPicker.browse" to "Choose folder",
+    "cwdPicker.title" to "Choose workspace folder",
+    "cwdPicker.select" to "Use this folder",
+    "cwdPicker.empty" to "No subfolders",
+    "cwdPicker.loadFailed" to "Cannot read folder: {message}",
     "cwdPicker.up" to "Up",
     "cwdPicker.home" to "Home",
     "drawer.groupPickTitle" to "Choose folders for the group",

@@ -53,3 +53,20 @@ private fun normalizePickedDirs(selected: List<String>): List<String> {
     }
     return out
 }
+
+/**
+ * 单选文件夹选择器的起步目录（对齐 web cwd-picker#openCwdPicker）：
+ * 输入框已有绝对路径就用它；`~/...` 按当前 home 展开；空/相对路径用当前主机 home；都没有退回 `/`。
+ */
+internal fun folderPickerStartPath(input: String?, home: String?): String {
+    val h = home?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+    val raw = input?.trim().orEmpty()
+    if (raw.isEmpty()) return h ?: "/"
+    val expanded = resolveHomePath(raw, h)
+    if (expanded.startsWith("/")) {
+        // 输入可能是文件/子路径：先降到父目录，让列表能读取；根目录保持不变。
+        val leafCandidate = expanded.trimEnd('/').ifEmpty { "/" }
+        return if (leafCandidate == "/") "/" else leafCandidate
+    }
+    return h ?: "/"
+}

@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
@@ -103,6 +105,9 @@ private class SseSession(val id: String) {
     /** 缓冲里的增量属于哪条消息（`turnIndex/messageIndex`）：flush 补占位时用同一把身份键（P1）。 */
     var pendingTurnIndex: Int? = null
     var pendingMessageIndex: Int? = null
+
+    /** 首连 `live` 边界之前的回放帧（seq + data）：在边界处一次性消费后清空（锁同 [lock]）。 */
+    val replayFrames = ArrayList<Pair<Long, JSONObject>>()
 }
 
 /** 底栏横幅配色：notify 的 notifyType/level 与客户端本地提示共用。 */
@@ -740,6 +745,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 分页合并与写缓存都以它为准；[UiState.messages] 是它（+ 流式新增）展开后的展示行。
      */
     private var sessionRaw = ArrayList<String>()
+    /**
+     * 会话打开世代号：每次进会话/新建对话自增（切主机由 `hostEpoch` 另管）。
+     * 历史/缓存加载是异步的：只有拿着**当前世代**的那一轮才能写 `messages` / 落盘缓存，
+     * 否则快速退出又进入同一会话时，上一轮的旧缓存/旧快照会晚到并把新内容盖回旧值。
+     */
+    @Volatile
+    private var historyScopeSeq = 0L
+    /** 缓存写入串行化：按调用顺序落盘，防止大文件旧写入最后完成把新内容盖掉。 */
+    private val cacheWriteMutex = Mutex()
+    /** 当前线程正在落地首连回放帧（工具分支按 toolId 就地更新去重，不重建卡片）。 */
+    private val replayApplyFlag = ThreadLocal.withInitial { false }
     /** 更早一页的 key 上界：新一页的 key 落在 `[floor-size, floor)`，已有条目的 key 不变。 */
     private var olderKeyFloor = OLDER_KEY_BASE
     /** 正在为哪个刻度拉 `history?around=`（同一目标不重复拉，拖动会连着发很多次同一个 entryId）。 */
@@ -3454,7 +3470,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun openSessionNow(session: SessionItem) {
         // 世代号进函数时记（与 fetchAllSessions 同口径，H-1）：历史回填是一段异步写 messages，
         // 切走主机后旧主机的历史/缓存一律丢弃，不许「先刷一半旧的再换新的」。
+        // openSeq 另管「同一会话快速重进」：旧一轮的缓存/历史响应不得盖回新一轮刚刷出的最新内容。
         val epoch = hostEpoch
+        val openSeq = ++historyScopeSeq
         stopSpeaking()
         val cwd = session.cwd?.takeIf { it.isNotBlank() }
         if (cwd != null) {
@@ -3531,6 +3549,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         maybePruneCache()
         sessionRaw = ArrayList()
         olderKeyFloor = OLDER_KEY_BASE
+        loadingAroundEntry = null
         sentAttachments = emptyMap()
         viewModelScope.launch {
             // peek-mode-r1：`/v1/sessions/:id` 与历史并行拿。「能不能连 /events」必须先定下来：
@@ -3549,7 +3568,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(loadingHistory = false) }
                     return@launch
                 }
-                if (_state.value.currentId != session.id) return@launch
+                if (openSeq != historyScopeSeq || _state.value.currentId != session.id) return@launch
                 if (cached != null) {
                     // 附件索引先落地：下面的历史（缓存或网络）都要按它把附件贴回 user 气泡
                     sentAttachments = cached.attachments
@@ -3567,7 +3586,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(loadingHistory = false) }
                 return@launch
             }
-            if (_state.value.currentId != session.id) return@launch
+            if (openSeq != historyScopeSeq || _state.value.currentId != session.id) return@launch
             result.onSuccess { page ->
                 val merged = if (sessionRaw.isEmpty()) page.raw else mergeNewestPage(sessionRaw, page.raw)
                 // 合并后比最新一页更长 ⇒ 本地还握着更早的消息，可以继续往上翻
@@ -3587,7 +3606,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // （claimedLive = 本会话），就不要再把刚接上的流停掉：peek 只是打开那一刻的快照。
             // `follow` = live 或活桌面写者（attach 零 spawn）：后者不能不发，否则看不到桌面在写的内容。
             val peek = peekStateFrom(peekDeferred.await())
-            if (epoch != hostEpoch || _state.value.currentId != session.id) return@launch
+            if (epoch != hostEpoch || openSeq != historyScopeSeq || _state.value.currentId != session.id) return@launch
             if (claimedLive == session.id) return@launch
             _state.update { it.copy(peekNote = peek.note) }
             if (peek.follow) startSse(session.id) else stopSse()
@@ -3861,6 +3880,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val id = _state.value.currentId ?: return
         val st = _state.value
         if (st.loadingMoreHistory || !st.historyTruncated) return
+        val epoch = hostEpoch
+        val openSeq = historyScopeSeq
         val cursor = sessionRaw.firstOrNull()?.let { rawEntryId(it) }
         _state.update { it.copy(loadingMoreHistory = true) }
         viewModelScope.launch {
@@ -3869,7 +3890,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (cursor == null) null else ensureApi().historyPage(id, limit = HISTORY_PAGE, before = cursor)
                 }
             }
-            if (_state.value.currentId != id) return@launch
+            if (epoch != hostEpoch || openSeq != historyScopeSeq || _state.value.currentId != id) return@launch
             val page = result.getOrNull()
             val stale = (result.exceptionOrNull() as? HubHttpException)?.errorCode == "stale_history_cursor"
             when {
@@ -3913,10 +3934,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 全量重拉（老服务端 / 游标失效）：整体替换，`hasMore` 归零。 */
     private suspend fun reloadAllHistory(id: String) {
+        val epoch = hostEpoch
+        val openSeq = historyScopeSeq
         val result = withContext(Dispatchers.IO) {
             runCatching { ensureApi().historyPage(id, limit = 0) }
         }
-        if (_state.value.currentId != id) return
+        if (epoch != hostEpoch || openSeq != historyScopeSeq || _state.value.currentId != id) return
         result.onSuccess { page ->
             applyHistory(page.raw, hasMore = page.hasMore, fromCache = false)
             saveCache(id, page.raw, page.hasMore, page.total)
@@ -3954,12 +3977,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadAround(entryId: String) {
         val id = _state.value.currentId ?: return
         if (entryId.isBlank() || loadingAroundEntry == entryId) return
+        val epoch = hostEpoch
+        val openSeq = historyScopeSeq
         loadingAroundEntry = entryId
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().historyAround(id, entryId, HISTORY_PAGE) }
             }
-            if (_state.value.currentId != id) return@launch
+            if (epoch != hostEpoch || openSeq != historyScopeSeq || _state.value.currentId != id) return@launch
             loadingAroundEntry = null
             val page = result.getOrNull()
             if (page == null) {
@@ -4376,7 +4401,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /* --------------------------- 会话本地缓存 --------------------------- */
 
-    /** 写缓存（开关关掉就什么都不做）；IO 上写，写完刷新用量。附件索引一并写。 */
+    /**
+     * 写缓存（开关关掉就什么都不做）；IO 上写，写完刷新用量。附件索引一并写。
+     *
+     * 两个并发防线：① 每次调用捕获当时的会话世代（[historyScopeSeq]），旧一轮会话滞后的写入
+     * 不得把新一轮刚拉到的内容盖回旧值；② 写入串行化（[cacheWriteMutex]），避免大文件旧写入
+     * 最后完成把新内容覆盖掉。
+     */
     private fun saveCache(id: String, raw: List<String>, hasMore: Boolean, total: Int, full: Boolean = false) {
         if (!_state.value.cacheEnabled) return
         val attachments = sentAttachments
@@ -4384,13 +4415,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 全量的体积/条数门（history-reach-r1 A1）：超门**不覆盖**已有缓存（那份只有已加载页，
         // 够首屏用），绝不用一份 5MB 的正文把旧文件顶掉。
         if (full && !cacheWritable(rawPayloadBytes(raw), raw.size)) return
+        val epoch = hostEpoch
+        val openSeq = historyScopeSeq
+        val payload = ArrayList(raw)
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching { historyCache.save(id, raw, hasMore, total, attachments) }
-                // 每次写完都按 LRU 压回预算（§HistoryPaging#CACHE_LRU_MAX_BYTES）——**不只全量写**：
-                // 逐页写单份很小，但一份份累起来照样能把 32 MiB 预算超出去（P2b 复核）。
-                // 删只删「最久没打开」的，刚写完的这份（keep = id）永远不删。
-                runCatching { historyCache.pruneLru(id) }
+            cacheWriteMutex.withLock {
+                if (epoch != hostEpoch || openSeq != historyScopeSeq) return@withLock
+                withContext(Dispatchers.IO) {
+                    runCatching { historyCache.save(id, payload, hasMore, total, attachments) }
+                    // 每次写完都按 LRU 压回预算（§HistoryPaging#CACHE_LRU_MAX_BYTES）——**不只全量写**：
+                    // 逐页写单份很小，但一份份累起来照样能把 32 MiB 预算超出去（P2b 复核）。
+                    // 删只删「最久没打开」的，刚写完的这份（keep = id）永远不删。
+                    runCatching { historyCache.pruneLru(id) }
+                }
             }
             refreshCacheStats()
         }
@@ -4459,6 +4496,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         liveEpoch = null
         // peek-mode-r1：「发送即接管」标记与只读提示都属于上一个会话；新会话窗口两者都清零
         claimedLive = null
+        historyScopeSeq++
         nextKey.set(1L)
         sessionRaw = ArrayList()
         olderKeyFloor = OLDER_KEY_BASE
@@ -4620,29 +4658,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             while (isActive && _state.value.currentId == id) {
                 val apiNow = ensureApi()
                 session.lastFrameAt = System.currentTimeMillis()
+                synchronized(session.lock) { session.replayFrames.clear() }
+                // 一次连接可能连发两帧 Live（`: live` 注释 + data live）；边界/回放/游标只处理第一次。
+                var boundaryDone = false
                 try {
                     apiNow.events(
                         id = id,
                         since = since,
                         firstConnect = first,
+                        onReplay = { seq, obj ->
+                            // 首连 `live` 边界前的回放帧：不能整段丢弃（快照与连流之间的增量/收尾只在这里）。
+                            if (first) synchronized(session.lock) { session.replayFrames.add(seq to obj) }
+                        },
                         onLive = { _, nextEpoch ->
                             // 契约 C-CONN §2（`docs/PROTOCOL.md` 「命名空间」）：`live.epoch` 变了 = 服务端换了
                             // seq 命名空间（hub 重启 / 会话对象重建）⇒ 游标必须归零，不得再按旧 seq 去重。
-                            val nextSeq = planEpochReset(liveEpoch, nextEpoch, lastSeq)
-                            if (!nextEpoch.isNullOrBlank()) liveEpoch = nextEpoch
-                            if (nextSeq != lastSeq) {
-                                lastSeq = nextSeq
-                                since = nextSeq
-                                android.util.Log.w(
-                                    "pi-hub-sse",
-                                    Strings.t("vm.log.epochReset", "epoch" to liveEpoch, "since" to since),
-                                )
+                            val prevEpoch = liveEpoch
+                            val hasEpoch = !nextEpoch.isNullOrBlank()
+                            val epochChanged = hasEpoch && prevEpoch != null && nextEpoch != prevEpoch
+                            if (!boundaryDone) {
+                                boundaryDone = true
+                                if (epochChanged) resetQueueForEpoch(id)
+                                val nextSeq = planEpochReset(liveEpoch, nextEpoch, lastSeq)
+                                if (!nextEpoch.isNullOrBlank()) liveEpoch = nextEpoch
+                                if (nextSeq != lastSeq) {
+                                    lastSeq = nextSeq
+                                    since = nextSeq
+                                    android.util.Log.w(
+                                        "pi-hub-sse",
+                                        Strings.t("vm.log.epochReset", "epoch" to liveEpoch, "since" to since),
+                                    )
+                                }
+                                if (first) {
+                                    val replay = synchronized(session.lock) {
+                                        session.replayFrames.toList().also { session.replayFrames.clear() }
+                                    }
+                                    if (replay.isNotEmpty()) {
+                                        applyReplayFrames(session, replay)
+                                        val replaySeq = replay.maxOf { it.first }
+                                        if (replaySeq > lastSeq) {
+                                            lastSeq = replaySeq
+                                            since = replaySeq
+                                        }
+                                    }
+                                }
+                                // 订阅边界后拉一次权威队列快照：补齐 queue_update 丢失/首连回放被筛选/ring 滚掉/
+                                // hub 重启后 shadow version 重置的场景（旧服务端 404 静默跳过）。
+                                if (!queueMoveInFlight) syncQueueSnapshot(id)
+                                sseReady.complete(Unit)
+                                first = false
+                                // 连接真的活了：退避计数归零（契约 C-CONN §5）。
+                                fails = 0
+                                stopLeaseLoop()
+                            } else if (hasEpoch && nextEpoch != prevEpoch) {
+                                // 第二帧（data live 带 epoch）只补 epoch：首连首次观测到 epoch 时绝不能把
+                                // 刚由回放推进的 lastSeq 归零；真 epoch 变化才归零并重拉权威队列。
+                                liveEpoch = nextEpoch
+                                if (prevEpoch != null) {
+                                    lastSeq = 0L
+                                    since = 0L
+                                    resetQueueForEpoch(id)
+                                    if (!queueMoveInFlight) syncQueueSnapshot(id)
+                                    android.util.Log.w(
+                                        "pi-hub-sse",
+                                        Strings.t("vm.log.epochReset", "epoch" to liveEpoch, "since" to since),
+                                    )
+                                }
                             }
-                            sseReady.complete(Unit)
-                            first = false
-                            // 连接真的活了：退避计数归零（契约 C-CONN §5）。
-                            fails = 0
-                            stopLeaseLoop()
                         },
                         onEvent = { seq, obj ->
                             if (seq > lastSeq) lastSeq = seq
@@ -4725,6 +4807,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /**
+     * 首连回放帧落地：先由纯函数 [planReplayFrames] 按当前历史筛掉重复/旧分支帧，
+     * 再按原顺序走 [applyEvent]（replay=true ⇒ 工具按 toolId 就地更新、不重建卡片）。
+     */
+    private fun applyReplayFrames(session: SseSession, frames: List<Pair<Long, JSONObject>>) {
+        if (frames.isEmpty()) return
+        if (_state.value.currentId != session.id) return
+        val events = frames.map { (_, obj) -> replayEventOf(obj) }
+        val keep = planReplayFrames(_state.value.messages, events).toHashSet()
+        replayApplyFlag.set(true)
+        try {
+            for (i in frames.indices) {
+                if (i in keep) applyEvent(session, frames[i].second)
+            }
+        } finally {
+            replayApplyFlag.set(false)
+        }
+    }
+
+    /** 从已解析的回放帧 JSON 取参与筛选的字段（JSONObject 解析留在这里，纯逻辑单测不依赖 org.json）。 */
+    private fun replayEventOf(e: JSONObject): ReplayEvent = ReplayEvent(
+        type = e.optString("type"),
+        text = e.optString("text"),
+        delta = e.optString("delta"),
+        thinking = e.optString("thinking"),
+        turnIndex = e.intOrNull("turnIndex"),
+        messageIndex = e.intOrNull("messageIndex"),
+        entryId = e.stringOrNull("entryId"),
+    )
 
     /**
      * SSE `closed`（PLAN dispatch-r7 §2.2）：只记账 + 主动 cancel 本次 Call。
@@ -5600,6 +5712,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 queueItems = snapshot.items,
                 queueVersion = snapshot.version,
             )
+        }
+    }
+
+    /** epoch 变化（hub 重启/会话重建）时清本地队列版本基线：新 shadow version 从 1 重新计数。 */
+    private fun resetQueueForEpoch(id: String) {
+        _state.update {
+            if (it.currentId != id) it else it.copy(
+                queueSteering = emptyList(),
+                queueFollowUp = emptyList(),
+                queueItems = null,
+                queueVersion = 0,
+            )
+        }
+    }
+
+    /**
+     * 拉服务端权威队列快照并与本地合并（SSE 边界 / epoch 变化 / settled 时调）：
+     * - `known:false`（服务端影子还没观测过队列）不覆盖本地状态，避免把临时值误清空；
+     * - [resetVersion] 用于 epoch 变化（hub 重启后 shadow version 从 1 重新计数），否则仍按版本单调丢弃旧帧；
+     * - 改序/切 kind 在飞或已切走会话时丢弃本次回包。
+     */
+    private fun syncQueueSnapshot(id: String, resetVersion: Boolean = false) {
+        viewModelScope.launch {
+            val fetched = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().queueGet(id) }.getOrNull()
+            } ?: return@launch
+            if (!fetched.known) return@launch
+            if (_state.value.currentId != id || queueMoveInFlight) return@launch
+            val prevState = _state.value
+            val prev = currentQueueSnapshot(prevState)
+            val merged = applyQueueSnapshot(prev, fetched, inFlight = queueMoveInFlight, resetVersion = resetVersion)
+            if (merged.stale) return@launch
+            val next = merged.snapshot
+            if (fetched.items != null) {
+                queuedAttachments = reconcileQueuedAttachmentsInMap(queuedAttachments, id, queueRowsOf(next))
+            } else {
+                val removed = removedQueueTexts(
+                    prevState.queueSteering, prevState.queueFollowUp, next.steering, next.followUp,
+                )
+                if (removed.isNotEmpty()) queuedAttachments = dropQueuedAttachments(queuedAttachments, id, removed)
+            }
+            _state.update {
+                if (it.currentId != id) it else it.copy(
+                    queueSteering = next.steering,
+                    queueFollowUp = next.followUp,
+                    queueItems = next.items,
+                    queueVersion = next.version,
+                )
+            }
         }
     }
 
@@ -6748,11 +6909,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val args = toolArgsText(e.opt("args"))
                 val tid = e.optString("id").ifBlank { null }
                 val summary = if (args.length > 400) args.take(400) + "…" else args
-                // 重连补状态帧（replay:true、无 id、不占 seq）：同 id 的工具已存在就就地复用，
+                // 重连补状态帧 / 首连回放（replay）：同 id 的工具已存在就就地复用，
                 // 不能当新工具再插一张卡；不存在才重建。elapsedMs 只用来显示已运行时长。
-                val replay = e.optBoolean("replay")
+                val replayEvent = replayApplyFlag.get() == true || e.optBoolean("replay")
                 val elapsed = if (e.isNull("elapsedMs")) null else e.optLong("elapsedMs")
-                if (replay && tid != null) {
+                if (replayEvent && tid != null) {
                     _state.update { s ->
                         val idx = s.messages.indexOfLast { it.role == "tool" && it.toolId == tid }
                         if (idx < 0) {
@@ -6765,7 +6926,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             )
                         } else {
                             s.copy(messages = s.messages.toMutableList().also {
-                                it[idx] = it[idx].copy(toolName = name, toolDone = false, elapsedMs = elapsed)
+                                val old = it[idx]
+                                // 历史已落定的工具不被回放退回未完成态（后续 tool_end 再补齐预览）。
+                                it[idx] = if (old.toolDone) old.copy(toolName = name, elapsedMs = elapsed ?: old.elapsedMs)
+                                else old.copy(toolName = name, toolArgs = args.takeIf { it.isNotBlank() } ?: old.toolArgs, toolDone = false, elapsedMs = elapsed)
                             })
                         }
                     }
@@ -6791,14 +6955,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val tid = e.optString("id")
                 val preview = e.optString("preview")
                 if (tid.isBlank()) return
-                val replay = e.optBoolean("replay")
+                val replayEvent = replayApplyFlag.get() == true || e.optBoolean("replay")
                 val elapsed = if (e.isNull("elapsedMs")) null else e.optLong("elapsedMs")
-                if (preview.isBlank() && !replay) return
+                if (preview.isBlank() && !replayEvent) return
                 _state.update { s ->
                     val idx = s.messages.indexOfLast { it.role == "tool" && it.toolId == tid }
                     if (idx < 0) {
                         // 补状态帧：卡片不在（例如刚重连）就按 id 重建，不留空白工具卡
-                        if (!replay) return@update s
+                        if (!replayEvent) return@update s
                         s.copy(
                             messages = s.messages + ChatMessage(
                                 nextKey.incrementAndGet(), "tool",
@@ -6882,7 +7046,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         },
                     )
                 }
-                if (_state.value.autoRead) {
+                // 首连回放里的旧 settled 不触发自动朗读（否则每次打开会话都会重读旧回答）。
+                if (_state.value.autoRead && replayApplyFlag.get() != true) {
                     _state.value.messages.lastOrNull { it.role == "assistant" && it.text.isNotBlank() }
                         ?.let { startSpeaking(it) }
                 }
@@ -6896,6 +7061,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (needsLiveUserEntryIds(_state.value.messages)) {
                     viewModelScope.launch { reconcileLiveUserEntryIds() }
                 }
+                // 轮收口后对一次权威队列快照：queue_update 丢失/滞后时已投递项不会一直挂在排队面板。
+                if (!queueMoveInFlight) syncQueueSnapshot(id)
             }
 
             // 一轮结束（pi 的 turn_end）：与 settled 同口径 —— 前台看完了，抽屉上不再算未读。
@@ -6939,7 +7106,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     "compacting" -> Strings.t("vm.statusCompacting")
                     else -> null
                 }
-                _state.update { it.copy(statusText = label) }
+                // 边界后的权威状态快照带 isStreaming：补上它，避免「这一轮已在连流前结束」时
+                // 本地还停在 streaming=true（看起来像卡住）。缺该字段的实时 status 帧保持原值。
+                val streamingNow = if (e.isNull("isStreaming")) null else e.optBoolean("isStreaming")
+                _state.update { it.copy(statusText = label, streaming = streamingNow ?: it.streaming) }
             }
 
             ProtocolConst.EVENT_RETRY -> _state.update { it.copy(statusText = Strings.t("vm.statusRetrying")) }
@@ -7516,6 +7686,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 服务端 home 确认后清掉「别台 home」的缓存路径（用户 2026-12-22 反馈：同一主机档案换了机器/用户名后，
+     * `/home/xuqianhui/...` 旧路径仍留在联想与工作区里，当前主机 home 是 `/home/xuqianhui1001`）。
+     * 只删 `/home/<other>`、`/Users/<other>`、`/root` 这类明确属于另一 home 根的项；`/srv`、`/tmp`、`~/...`
+     * 与当前 home 下的路径原样保留（由 server 校验，不误删）。
+     */
+    private fun pruneForeignHomeCaches(home: String) {
+        val oldWorkspaces = prefs.workspaces
+        val prunedWorkspaces = pruneForeignHomePaths(oldWorkspaces, home)
+        if (prunedWorkspaces != oldWorkspaces) prefs.workspaces = prunedWorkspaces
+        val oldRecent = prefs.recentCwds
+        val prunedRecent = pruneForeignHomePaths(oldRecent, home)
+        if (prunedRecent != oldRecent) prefs.recentCwds = prunedRecent
+        val oldKnown = prefs.knownCwds
+        val prunedKnown = pruneForeignHomePaths(oldKnown, home)
+        if (prunedKnown != oldKnown) prefs.knownCwds = prunedKnown
+        val oldPinned = prefs.pinnedWorkspaces
+        val prunedPinned = pruneForeignHomePaths(oldPinned, home)
+        if (prunedPinned != oldPinned) prefs.pinnedWorkspaces = prunedPinned
+        val oldHidden = prefs.hiddenWorkspaces
+        val prunedHidden = pruneForeignHomeSet(oldHidden, home)
+        if (prunedHidden != oldHidden) prefs.hiddenWorkspaces = prunedHidden
+        val oldCollapsed = prefs.collapsedWorkspaces
+        val prunedCollapsed = pruneForeignHomeSet(oldCollapsed, home)
+        if (prunedCollapsed != oldCollapsed) prefs.collapsedWorkspaces = prunedCollapsed
+        val oldGroups = prefs.workspaceGroups
+        val prunedGroups = pruneForeignHomeGroups(oldGroups, home)
+        if (prunedGroups != oldGroups) prefs.workspaceGroups = prunedGroups
+        if (isForeignHomePath(prefs.activeCwd, home)) prefs.activeCwd = ""
+        if (isForeignHomePath(prefs.cwd, home)) prefs.cwd = ""
+    }
+
     /** home 优先取服务端给的，否则从已知绝对路径认 `/home/<user>`（猜不到就保持 null）。 */
     private fun refreshHome(serverHome: String? = null) {
         val st0 = _state.value
@@ -7523,12 +7725,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             st0.workspaces.map { it.path } + st0.sessions.mapNotNull { it.cwd }
         val home = guessHome(sources, serverHome ?: st0.home) ?: return
         if (home != st0.home) {
+            pruneForeignHomeCaches(home)
             // home 晚到（服务端 /v1/workspace 或从会话路径猜出）时必须重算工作区：
             // 否则早先按 home=null 生成的 `~/x` 与后来的 `/home/<user>/x` 会同时留在抽屉里（#9 重复）。
             _state.update {
                 it.copy(
                     home = home,
+                    cwd = prefs.cwd,
+                    activeCwd = prefs.activeCwd,
+                    recentCwds = prefs.recentCwds,
                     workspaces = mergeWorkspaces(it.sessions, prefs.workspaces, it.serverWorkspaces, home),
+                    workspaceGroups = prefs.workspaceGroups,
+                    pinnedWorkspaces = prefs.pinnedWorkspaces,
+                    hiddenWorkspaces = prefs.hiddenWorkspaces.map(::normalizeCwd).distinct().sorted(),
+                    collapsedWorkspaces = prefs.collapsedWorkspaces,
+                )
+            }
+        } else if (serverHome != null) {
+            // 同一 home 也可能只是缓存里有别台路径（例如升级/换机后首次连上）：server 明确给了 home 就清一遍。
+            pruneForeignHomeCaches(home)
+            _state.update {
+                it.copy(
+                    cwd = prefs.cwd,
+                    activeCwd = prefs.activeCwd,
+                    recentCwds = prefs.recentCwds,
+                    workspaces = mergeWorkspaces(it.sessions, prefs.workspaces, it.serverWorkspaces, home),
+                    workspaceGroups = prefs.workspaceGroups,
+                    pinnedWorkspaces = prefs.pinnedWorkspaces,
+                    hiddenWorkspaces = prefs.hiddenWorkspaces.map(::normalizeCwd).distinct().sorted(),
+                    collapsedWorkspaces = prefs.collapsedWorkspaces,
                 )
             }
         }
@@ -8453,7 +8678,11 @@ internal fun orderWorkspaces(
 ): List<Workspace> {
     // 归一化后再比：`/w`、`/w/`、`/w/./` 是同一个工作区（F-1）；
     // mobile-r14 #9 再把 `~/w` 用 home 展开（canonical）——否则同一目录会出现两行。
-    fun canon(raw: String?): String = canonicalWorkspacePath(raw, home)
+    fun canon(raw: String?): String {
+        val path = canonicalWorkspacePath(raw, home)
+        // 别台 home 的旧缓存（换机器/用户名变化后残留）不进入工作区候选；refreshHome 也会从 prefs 清掉。
+        return if (isForeignHomePath(path, home)) "" else path
+    }
     // hidden 也走两步：F-1 归一化（normalizeCwd）+ `~` 展开（canonical），与其它来源同口径。
     val hiddenNorm = hidden.map(::normalizeCwd).toSet().map { canonicalWorkspacePath(it, home) }.toSet()
     val savedNorm = saved.map(::canon).filter { it.isNotBlank() }

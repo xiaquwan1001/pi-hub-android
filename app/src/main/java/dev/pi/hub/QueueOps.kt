@@ -539,24 +539,31 @@ fun queueWithRows(prev: QueueSnapshot, rows: List<QueueItem>): QueueSnapshot {
  * 权威队列快照合并（version 单调，对齐 web `applyQueueSnapshot`）：
  *  - 帧带更旧 version → 丢弃（stale=true，保持当前快照）；
  *  - [inFlight]（本端有乐观操作在飞）且帧 version 不高于当前 → 丢弃（中间/旧帧不闪回）；
+ *  - [resetVersion]（epoch 变化/hub 重启 ⇒ shadow version 重置）：忽略 prev version，直接接受帧；
  *  - 旧服务端帧（无 items）保留 `items = null`（UI 隐藏新控件、走旧文本差口径）。
  */
-fun applyQueueSnapshot(prev: QueueSnapshot?, frame: QueueSnapshot, inFlight: Boolean = false): QueueSnapshotMerge {
+fun applyQueueSnapshot(
+    prev: QueueSnapshot?,
+    frame: QueueSnapshot,
+    inFlight: Boolean = false,
+    resetVersion: Boolean = false,
+): QueueSnapshotMerge {
     val prevVersion = prev?.version?.takeIf { prev.versionKnown }
     val frameVersion = frame.version.takeIf { frame.versionKnown }
-    if (prev != null && prevVersion != null && frameVersion != null) {
+    if (!resetVersion && prev != null && prevVersion != null && frameVersion != null) {
         if (frameVersion < prevVersion) return QueueSnapshotMerge(prev, true)
         if (inFlight && frameVersion <= prevVersion) return QueueSnapshotMerge(prev, true)
     }
     val hasItems = frame.items != null
     val rows = queueItemsOf(frame.steering, frame.followUp, frame.items)
-    val version = frameVersion ?: prevVersion ?: 0
+    val version = if (resetVersion) frameVersion ?: 0 else frameVersion ?: prevVersion ?: 0
+    val versionKnown = if (resetVersion) frameVersion != null else frameVersion != null || prevVersion != null
     val next = QueueSnapshot(
         steering = frame.steering,
         followUp = frame.followUp,
         items = if (hasItems) rows else null,
         version = version,
-        versionKnown = frameVersion != null || prevVersion != null,
+        versionKnown = versionKnown,
         known = frame.known,
     )
     return QueueSnapshotMerge(next, false)
@@ -646,11 +653,15 @@ data class QueueDeliveryCleanup(
     val removedTexts: List<String>,
 )
 
-/** 文本匹配：trim 后精确相等，或剥掉 `[附件]` 尾注后的正文键相等（空文本/空正文不匹配）。 */
+/**
+ * 文本匹配：trim 后精确相等，或 delivered 以「candidate + `\n\n`」开头（pi 带图时在正文后追加
+ * `\n\n<尺寸提示>`，agent-session.js:819-828），或剥掉 `[附件]` 尾注后的正文键相等（空文本/空正文不匹配）。
+ */
 private fun queueDeliveryMatches(candidate: String, deliveredRaw: String, deliveredBody: String): Boolean {
     val c = candidate.trim()
     if (c.isEmpty()) return false
     if (c == deliveredRaw) return true
+    if (deliveredRaw.startsWith("$c\n\n")) return true
     if (deliveredBody.isEmpty()) return false
     return stripQueuedAttachments(c).text.trim() == deliveredBody
 }

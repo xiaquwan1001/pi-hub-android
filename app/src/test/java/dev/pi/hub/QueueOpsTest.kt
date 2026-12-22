@@ -41,9 +41,9 @@ class QueueOpsTest {
 
     @Test
     fun `面板标题与徽标带计数`() {
-        assertEquals("排队", queuePanelLabel(0))
-        assertEquals("排队 2", queuePanelLabel(2))
-        assertEquals("排队 1", queueBadgeText(1))
+        assertEquals("队列", queuePanelLabel(0))
+        assertEquals("队列 2", queuePanelLabel(2))
+        assertEquals("队列 1", queueBadgeText(1))
     }
 
     @Test
@@ -391,6 +391,37 @@ class QueueOpsTest {
     }
 
     @Test
+    fun `快照合并：resetVersion 在 epoch 重置时接受更低 version 的帧（默认仍按 stale 丢弃）`() {
+        val prev = QueueSnapshot(
+            steering = listOf("旧"), followUp = emptyList(),
+            items = listOf(item("q1", QUEUE_KIND_STEERING, 0, "旧")),
+            version = 9, versionKnown = true,
+        )
+        val restarted = prev.copy(
+            steering = listOf("新"), followUp = emptyList(),
+            items = listOf(item("q1", QUEUE_KIND_STEERING, 0, "新")),
+            version = 1, versionKnown = true,
+        )
+        // 阴控：不传 resetVersion 时，低 version 仍按 stale 丢弃（旧行为不弱化）
+        val stale = applyQueueSnapshot(prev, restarted)
+        assertTrue(stale.stale)
+        assertEquals(prev, stale.snapshot)
+        // 正控：resetVersion=true 忽略 prev version，接受新 epoch 帧
+        val merged = applyQueueSnapshot(prev, restarted, resetVersion = true)
+        assertFalse(merged.stale)
+        assertEquals(1, merged.snapshot.version)
+        assertTrue(merged.snapshot.versionKnown)
+        assertEquals(listOf("新"), merged.snapshot.steering)
+        assertEquals(listOf("新"), merged.snapshot.items!!.map { it.text })
+        // in-flight 时 resetVersion 同样接受新 epoch 帧
+        val inFlight = applyQueueSnapshot(prev, restarted, inFlight = true, resetVersion = true)
+        assertFalse(inFlight.stale)
+        assertEquals(1, inFlight.snapshot.version)
+        // 新 epoch 之后恢复常规单调：更低 version 仍 stale
+        assertTrue(applyQueueSnapshot(merged.snapshot, restarted.copy(version = 0)).stale)
+    }
+
+    @Test
     fun `乐观快照 queueWithRows 保留 version 且归一 index`() {
         val prev = QueueSnapshot(
             steering = listOf("A", "B"), followUp = listOf("X"),
@@ -602,5 +633,31 @@ class QueueOpsTest {
         assertTrue("已投递文本必须产生 removedTexts", out.removedTexts.isNotEmpty())
         assertFalse("已投递文本不得仍留在 steering", "A" in out.steering)
         assertEquals("只删命中的那条，别的排队项不动", listOf("B"), out.followUp)
+    }
+
+    @Test
+    fun `R5 removeDeliveredQueuedText：pi 带图 hints 前缀也匹配`() {
+        val delivered = "排队原句\n\n[Image resized to 1024x768 (0.4 MB)]"
+        val out = removeDeliveredQueuedText(emptyList(), listOf("排队原句"), null, delivered)
+        assertEquals(emptyList<String>(), out.followUp)
+        assertEquals(listOf("排队原句"), out.removedTexts)
+        // items 路径同样匹配
+        val rows = rowsOf(emptyList(), listOf("x" to "排队原句"))
+        val viaItems = removeDeliveredQueuedText(emptyList(), listOf("排队原句"), rows, delivered)
+        assertTrue("items 也必须清掉已投递项", viaItems.items!!.isEmpty())
+        assertEquals(listOf("排队原句"), viaItems.removedTexts)
+        // 阴控：不是 "\n\n" 分隔的同前缀文本不得误匹配
+        val miss = removeDeliveredQueuedText(emptyList(), listOf("排队原句"), null, "排队原句扩展")
+        assertEquals(listOf("排队原句"), miss.followUp)
+        assertTrue("未命中不得产生 removedTexts", miss.removedTexts.isEmpty())
+    }
+
+    @Test
+    fun `R5 removeDeliveredQueuedText：hints 命中仍保持 steering 优先且只删一条`() {
+        val delivered = "同文\n\n[Image resized]"
+        val hit = removeDeliveredQueuedText(listOf("同文"), listOf("同文"), null, delivered)
+        assertTrue(hit.steering.isEmpty())
+        assertEquals("followUp 同文本项不被连带删掉", listOf("同文"), hit.followUp)
+        assertEquals(listOf("同文"), hit.removedTexts)
     }
 }

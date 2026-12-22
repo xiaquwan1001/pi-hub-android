@@ -7729,6 +7729,123 @@ else
   fail "#144 用户消息 entryId/回退编辑 D1 缺:$missing"
 fi
 
+# ---------- #145 2026-12-22 用户补单：别台 home 旧缓存裁剪（R10）+ 安卓远程选文件夹 + 队列按钮文案 ----------
+#   ① 用户反馈：同一主机档案换机器/用户名（/home/xuqianhui -> /home/xuqianhui1001）后旧路径仍被联想/工作区带入
+#      ⇒ WorkspacePaths.kt 纯函数 homeRootOf/isForeignHomePath/pruneForeignHomePaths/Set/Groups；
+#      ViewModel.refreshHome 收到服务端 home 后 pruneForeignHomeCaches（清 workspaces/recentCwds/knownCwds/
+#      pinnedWorkspaces/workspaceGroups/hidden/collapsed/foreign cwd/activeCwd）；orderWorkspaces 与 Ui.pathSources
+#      双保险过滤别台 home 路径；WorkspacePathsTest 新用例在册（正控 + 不误删 /srv、/tmp、~/、当前 home 路径）；
+#   ② 安卓远程浏览服务器主机目录（对齐 web #cwd-picker-modal）：PathField 增加「选择文件夹」按钮 →
+#      FolderPickerDialog（复用 vm.listPathDir/st.pathListing，/v1/workspace?path=&list=1；Up/Home/子目录逐级/
+#      选择此文件夹/空态/失败/不支持/≥40dp）；GroupDirPicker.folderPickerStartPath 纯函数；双表 5 个 cwdPicker.* 键；
+#   ③ 输入栏排队按钮文案「排队」→「队列」（避免与插队/排队模式键重名）：zh-CN queue.label/labelCount；
+#      QueueOpsTest 期望同步；StringsTest 的 composer.panel.queue（模式键）仍为「排队」不变。
+missing=""
+WP145="$REPO/app/src/main/java/dev/pi/hub/WorkspacePaths.kt"
+VM145="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+UI145="$REPO/app/src/main/java/dev/pi/hub/Ui.kt"
+GDP145="$REPO/app/src/main/java/dev/pi/hub/GroupDirPicker.kt"
+for fn145 in 'internal fun homeRootOf(' 'internal fun isForeignHomePath(' 'internal fun pruneForeignHomePaths(' \
+             'internal fun pruneForeignHomeSet(' 'internal fun pruneForeignHomeGroups('; do
+  grep -qF "$fn145" "$WP145" || missing="$missing WorkspacePaths.kt 缺 $fn145"
+done
+grep -qF 'private fun pruneForeignHomeCaches(home: String)' "$VM145" || missing="$missing ViewModel 缺 pruneForeignHomeCaches"
+grep -qF 'pruneForeignHomeCaches(home)' "$VM145" || missing="$missing refreshHome 没调用 pruneForeignHomeCaches"
+grep -qF 'isForeignHomePath(path, home)' "$VM145" || missing="$missing orderWorkspaces 没过滤别台 home 路径"
+grep -qF 'isForeignHomePath(it, st.home)' "$UI145" || missing="$missing pathSources 没过滤别台 home 路径"
+grep -qF 'internal fun folderPickerStartPath(' "$GDP145" || missing="$missing GroupDirPicker 缺 folderPickerStartPath"
+grep -qF 'private fun FolderPickerDialog(' "$UI145" || missing="$missing Ui 缺 FolderPickerDialog"
+grep -qF 'FolderPickerDialog(' "$UI145" || missing="$missing PathField 没接线 FolderPickerDialog"
+for k145 in 'cwdPicker.browse' 'cwdPicker.title' 'cwdPicker.select' 'cwdPicker.empty' 'cwdPicker.loadFailed'; do
+  grep -qF "\"$k145\" to" "$STRINGS_ZH_KT" || missing="$missing StringsZhCn 缺 $k145"
+  grep -qF "\"$k145\" to" "$STRINGS_EN_KT" || missing="$missing StringsEn 缺 $k145"
+done
+grep -qF '"cwdPicker.browse" to "选择文件夹"' "$STRINGS_ZH_KT" || missing="$missing zh 选择文件夹键值不符"
+grep -qF '"queue.label" to "队列"' "$STRINGS_ZH_KT" || missing="$missing zh queue.label 未改为队列"
+grep -qF '"queue.labelCount" to "队列 {n}"' "$STRINGS_ZH_KT" || missing="$missing zh queue.labelCount 未改为队列 {n}"
+grep -qF '"composer.panel.queue" to "排队"' "$STRINGS_ZH_KT" || missing="$missing 模式键 composer.panel.queue 不应被改"
+grep -qF 'assertEquals("队列 1", queueBadgeText(1))' "$HUB_TESTS/QueueOpsTest.kt" || missing="$missing QueueOpsTest 徽标期望未同步队列"
+for t145 in '别台 home 路径识别' '分组与集合同口径裁剪别台 home 路径' '单选文件夹选择器起步路径'; do
+  grep -qF "$t145" "$HUB_TESTS/WorkspacePathsTest.kt" || missing="$missing WorkspacePathsTest 缺「$t145」"
+done
+if [ -z "$missing" ]; then
+  pass "#145 2026-12-22 用户补单：别台 home 旧缓存裁剪（WorkspacePaths.kt 纯函数 + refreshHome prune + orderWorkspaces/pathSources 过滤 + WorkspacePathsTest 3 新增用例）+ 安卓远程文件夹选择器（PathField 选择文件夹 → FolderPickerDialog 复用 listPathDir/PathListing，Up/Home/逐级/选择/空态/失败/≥40dp，cwdPicker.* 双表 5 键）+ 排队徽标文案改「队列 / 队列 {n}」（模式键仍「排队」，QueueOpsTest 同步）"
+else
+  fail "#145 用户补单缺:$missing"
+fi
+
+# ---------- #146 2026-12-23 用户补单二：队列 followUp 残留 + 抽屉顶栏抽搐 + 会话缓存/回放旧值 ----------
+#   ① 队列 followUp 残留：服务端 queue-shadow.mjs 记录 lastQueueRemoved 守卫（同文本 steer+followUp 时
+#      user_message 不误删仍在队列的 followUp）+ deliveryTextMatches 覆盖 pi 带图 hints；recordQueueUserText 记 kind；
+#      pi-session #holdUserMessage 不丢旧 hold 的 heldRecs；安卓 QueueOps.kt 同口径 hints 匹配 + resetVersion(epoch)；
+#      ViewModel startSse/settled 拉 GET /queue 权威快照 syncQueueSnapshot（epochChanged 时 resetVersion）
+#   ② 抽屉顶栏抽搐：DrawerTopBar.kt 可达滚动余量 drawerScrollRoomForwardPx + 余量门槛 + 底部 clamp 排除 +
+#      settleDrawerTopBarCollapse + stepDrawerHeaderLevel 分档同门槛；Ui.kt DrawerContent snapshotFlow 接余量与 onSizeChanged；
+#      DrawerTopBarCollapseTest 补正控/阴控
+#   ③ 会话旧缓存：安卓首连 SSE 回放帧不再整段丢弃（ReplayPlan.kt planReplayFrames + Api.kt replaySink + ViewModel applyReplayFrames）
+#      + historyScopeSeq 世代围栏/cacheWriteMutex 串行化 + EVENT_STATUS isStreaming；服务端 historyTreeCache 在飞竞态
+#      不回填旧树（fingerprintBefore/unchanged）；ReplayPlanTest/rewind-tree R11e 正控+阴控
+missing=""
+SERVER146="$REPO/../pi-hub-server"
+DBT146="$REPO/app/src/main/java/dev/pi/hub/DrawerTopBar.kt"
+QUEUE146="$REPO/app/src/main/java/dev/pi/hub/QueueOps.kt"
+RP146="$REPO/app/src/main/java/dev/pi/hub/ReplayPlan.kt"
+VM146="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+API146="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+for s146 in 'internal const val DRAWER_COLLAPSE_ROOM_RESERVE_DP = 220' 'internal fun drawerScrollRoomForwardPx(' \
+             'internal fun settleDrawerTopBarCollapse(' 'internal fun stepDrawerHeaderLevel(' \
+             'if (room == 0 && delta < 0) {'; do
+  grep -qF "$s146" "$DBT146" || missing="$missing DrawerTopBar 缺 $s146"
+done
+for s146 in 'private data class DrawerScrollTick(' 'onSizeChanged { drawerListHeightPx = it.height }' \
+             'topBarScroll = stepDrawerTopBarCollapse(topBarScroll, tick.index, tick.offset, tick.room, collapseRoomReservePx)' \
+             'headerLevel = stepDrawerHeaderLevel(headerLevel, tick.index, tick.offset, tick.room, collapseRoomReservePx)'; do
+  grep -qF "$s146" "$UI145" || missing="$missing Ui 缺 $s146"
+done
+for s146 in 'internal data class ReplayEvent(' 'internal fun planReplayFrames(' 'private fun replayIdentityKey('; do
+  [ -f "$RP146" ] && grep -qF "$s146" "$RP146" || missing="$missing ReplayPlan 缺 $s146"
+done
+for s146 in 'var replaySink: ((Long, String) -> Unit)? = null' 'replaySink?.invoke(seq, raw)'; do
+  grep -qF "$s146" "$API146" || missing="$missing Api 缺 $s146"
+done
+for s146 in 'val epochChanged = hasEpoch && prevEpoch != null && nextEpoch != prevEpoch' \
+             'private fun resetQueueForEpoch(id: String)' \
+             'if (!queueMoveInFlight) syncQueueSnapshot(id)' \
+             'private fun syncQueueSnapshot(id: String, resetVersion: Boolean = false)' \
+             'applyReplayFrames(session, replay)' 'planReplayFrames(_state.value.messages, events)' \
+             'historyScopeSeq' 'cacheWriteMutex.withLock'; do
+  grep -qF "$s146" "$VM146" || missing="$missing ViewModel 缺 $s146"
+done
+for s146 in 'resetVersion: Boolean = false' 'deliveredRaw.startsWith("$c\n\n")' 'fun applyQueueSnapshot(' ; do
+  grep -qF "$s146" "$QUEUE146" || missing="$missing QueueOps 缺 $s146"
+done
+for t146 in '滚到底部触发顶栏折叠时不因自身布局变化反向展开' '接近底部余量不足时不折叠 避免折叠自身触发布局反馈' \
+             '阴性控制 忽略余量门槛或把底部 clamp 当上滑必红'; do
+  grep -qF "$t146" "$HUB_TESTS/DrawerTopBarCollapseTest.kt" || missing="$missing DrawerTopBarCollapseTest 缺「$t146」"
+done
+[ -f "$HUB_TESTS/ReplayPlanTest.kt" ] || missing="$missing 缺 ReplayPlanTest.kt"
+for t146 in '快照漏掉的收尾正文与工具由回放补上' '历史已有的 assistant 增量不重复追加' '解析器 replaySink 收边界前回放帧'; do
+  grep -qF "$t146" "$HUB_TESTS/ReplayPlanTest.kt" || missing="$missing ReplayPlanTest 缺「$t146」"
+done
+for t146 in 'resetVersion 在 epoch 重置时接受更低 version' 'pi 带图 hints 前缀也匹配'; do
+  grep -qF "$t146" "$HUB_TESTS/QueueOpsTest.kt" || missing="$missing QueueOpsTest 缺「$t146」"
+done
+for s146 in 'lastQueueRemoved' 'takeRecentQueueRemoved' 'deliveryTextMatches' 'recordQueueUserText(state, text, kind = null)'; do
+  grep -qF "$s146" "$SERVER146/src/queue-shadow.mjs" || missing="$missing queue-shadow 缺 $s146"
+done
+grep -qF 'while (this.pendingUserMessage) this.#releaseUserMessage' "$SERVER146/src/pi-session.mjs" || missing="$missing pi-session 缺 hold 释放"
+grep -qF 'historyTreeFingerprint(session, { activity = true } = {})' "$SERVER146/src/server.mjs" || missing="$missing server 缺 historyTreeFingerprint activity 开关"
+grep -qF 'const unchanged = historyTreeFingerprint(live, { activity: false }) === fingerprintBefore;' "$SERVER146/src/server.mjs" || missing="$missing server 缺 historyTreeCache 在飞竞态守卫"
+for t146 in '同文本 steer+followUp' '带图 hints' 'pi-session #holdUserMessage 先释放冲刷旧 hold'; do
+  grep -qF "$t146" "$SERVER146/test/queue-move.mjs" || missing="$missing queue-move 缺「$t146」"
+done
+grep -qF 'get_entries 在飞期间状态变化' "$SERVER146/test/rewind-tree.mjs" || missing="$missing rewind-tree 缺 R11e"
+if [ -z "$missing" ]; then
+  pass "#146 2026-12-23 用户补单二：队列 followUp 残留（queue-shadow lastQueueRemoved/deliveryTextMatches/kind + hold 冲刷 + QueueOps hints/resetVersion + ViewModel syncQueueSnapshot）+ 抽屉顶栏抽搐（余量门槛/底部 clamp/settle/headerLevel 状态机 + 单测）+ 会话旧缓存（ReplayPlan 首连回放 + historyScopeSeq/cacheWriteMutex + 服务端 historyTreeCache 竞态 + 正/阴控）"
+else
+  fail "#146 用户补单二缺:$missing"
+fi
+
 rm -f "$UI_ALL"
 echo "fails=$FAIL skips=$SKIP"
 [ "$FAIL" -ne 0 ] && exit 1

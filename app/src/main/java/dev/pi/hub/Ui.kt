@@ -132,6 +132,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -166,6 +167,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -5504,6 +5506,14 @@ internal fun Modifier.bottomNavInset(fallback: Dp = 48.dp): Modifier {
     return this.navigationBarsPadding().padding(bottom = if (navPx > 0) 0.dp else fallback)
 }
 
+/** 抽屉列表一帧的滚动/布局快照：滚动态 + 首可见位置 + 可达滚动余量（供纯状态机消费）。 */
+private data class DrawerScrollTick(
+    val scrolling: Boolean,
+    val index: Int,
+    val offset: Int,
+    val room: Int,
+)
+
 @Composable
 private fun DrawerContent(
     st: UiState,
@@ -5728,6 +5738,11 @@ private fun DrawerContent(
     // R3（user-todo-20261222-r2）：顶栏（π 圆标 / Pi / 状态点 / ⋮ 设置）随滚动方向收起与唤回。
     // 判据是纯函数（DrawerTopBar.kt），这里只存折叠态；不在组合期读滚动元数据（同 H4' 口径）。
     var topBarScroll by remember { mutableStateOf(DrawerTopBarCollapse()) }
+    // 0 = 顶部（三行全在）；1 = 已收起「新建工作区」；2 = 只剩常驻的搜索行。
+    // 与顶栏共用同一套「可达滚动余量」门槛，避免分档收起自身撑大 viewport 后把位置 clamp 回去。
+    var headerLevel by remember { mutableIntStateOf(0) }
+    var drawerListHeightPx by remember { mutableIntStateOf(0) }
+    val collapseRoomReservePx = with(LocalDensity.current) { DRAWER_COLLAPSE_ROOM_RESERVE_DP.dp.roundToPx() }
     LaunchedEffect(open) {
         if (!open) {
             val info = listState.layoutInfo.visibleItemsInfo.firstOrNull()
@@ -5742,6 +5757,7 @@ private fun DrawerContent(
         }
         // 每次打开抽屉先让顶栏展开（按锚点恢复是程序滚动，不是用户往下滚）。
         topBarScroll = DrawerTopBarCollapse()
+        headerLevel = 0
         val saved = anchor ?: return@LaunchedEffect
         // 等本次打开的 force 刷新 + 顺序提交落地（行序列与已测量行数一致且不在加载），最多 ~1.5 s。
         var frames = 0
@@ -5768,17 +5784,34 @@ private fun DrawerContent(
         snapshotFlow { listState.isScrollInProgress }
             .collect { scrolling -> if (scrolling) onListScroll() }
     }
-    // R3：只在用户真在滚动（isScrollInProgress）时推进顶栏折叠态 —— 行重排/恢复/搜索回顶的
+    // R3：只在用户真在滚动（isScrollInProgress）时按位移方向推进顶栏折叠态 —— 行重排/恢复/搜索回顶的
     // 程序滚动不误触顶栏；推进本身在协程里做（snapshotFlow），组合期不做滚动推理、不重组列表。
-    LaunchedEffect(Unit) {
+    // 同时每帧算「可达滚动余量」：折叠前要求余量够（避免收起自身把位置 clamp 到底 → 被当成上滑唤回），
+    // 余量 0（已在底部）时的位置回跳只重新定锚、不改折叠态；手势结束（!scrolling）只 settle 定锚点。
+    LaunchedEffect(collapseRoomReservePx) {
         snapshotFlow {
-            Triple(
-                listState.isScrollInProgress,
-                listState.firstVisibleItemIndex,
-                listState.firstVisibleItemScrollOffset,
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()
+            DrawerScrollTick(
+                scrolling = listState.isScrollInProgress,
+                index = listState.firstVisibleItemIndex,
+                offset = listState.firstVisibleItemScrollOffset,
+                room = drawerScrollRoomForwardPx(
+                    lastVisibleIndex = last?.index ?: -1,
+                    totalItemsCount = info.totalItemsCount,
+                    lastVisibleItemOffset = last?.offset ?: 0,
+                    lastVisibleItemSize = last?.size ?: 0,
+                    viewportHeightPx = drawerListHeightPx,
+                    afterContentPaddingPx = info.afterContentPadding,
+                ),
             )
-        }.collect { (scrolling, index, offset) ->
-            if (scrolling) topBarScroll = stepDrawerTopBarCollapse(topBarScroll, index, offset)
+        }.collect { tick ->
+            if (tick.scrolling) {
+                topBarScroll = stepDrawerTopBarCollapse(topBarScroll, tick.index, tick.offset, tick.room, collapseRoomReservePx)
+            } else {
+                topBarScroll = settleDrawerTopBarCollapse(topBarScroll, tick.index, tick.offset)
+            }
+            headerLevel = stepDrawerHeaderLevel(headerLevel, tick.index, tick.offset, tick.room, collapseRoomReservePx)
         }
     }
     // 点状态点开详情弹窗（点整行仍进设置页）。
@@ -5791,18 +5824,6 @@ private fun DrawerContent(
         }
     }
     val statusColor = serverStatusColor(st, c)
-    // 0 = 顶部（三行全在）；1 = 已收起「新建工作区」；2 = 只剩常驻的搜索行。
-    val headerLevel by remember {
-        derivedStateOf {
-            val index = listState.firstVisibleItemIndex
-            val offset = listState.firstVisibleItemScrollOffset
-            when {
-                index >= 3 -> 2
-                index >= 1 || offset > 24 -> 1
-                else -> 0
-            }
-        }
-    }
     // R3：顶栏显示判据；搜索态（输入框展开或有检索词）与多选工具条期间强制显示（⋮ 设置/状态点仍可达）。
     val selectionBarVisible = selectionToolbarVisible(st.sessionSelection, st.selectedSessionIds.size)
     val topBarVisible = drawerTopBarVisible(
@@ -6007,7 +6028,7 @@ private fun DrawerContent(
             val scrolledForward by remember { derivedStateOf { listState.canScrollForward } }
             Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(
-                Modifier.fillMaxSize(),
+                Modifier.fillMaxSize().onSizeChanged { drawerListHeightPx = it.height },
                 state = listState,
                 contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
             ) {
@@ -8206,7 +8227,7 @@ internal fun pathSources(st: UiState): List<String> =
     (st.serverWorkspaces.map { it.path } + listOf(st.activeCwd, st.cwd) + st.recentCwds +
         st.workspaces.map { it.path } + st.sessions.mapNotNull { it.cwd })
         .map { it.trim() }
-        .filter { it.isNotBlank() }
+        .filter { it.isNotBlank() && !isForeignHomePath(it, st.home) }
         .distinct()
 
 /**
@@ -8341,7 +8362,120 @@ private fun PathSuggestionList(
 }
 
 /**
- * 路径输入框（1c/1d）：输入即联想、点候选补完到该目录、右侧「粘贴」省掉 `/ _ -` 的键盘输入。
+ * 远程浏览服务器主机目录（对齐 web `#cwd-picker-modal`）：一层只列子目录、隐藏 `.` 开头、按名排序。
+ * 复用 `vm.listPathDir` / `st.pathListing`（`/v1/workspace?path=&list=1`）；返回按钮「选择此文件夹」
+ * 把当前目录写回路径输入框，避免用户手敲 `/home/<user>/...` 出错。
+ */
+@Composable
+private fun FolderPickerDialog(
+    home: String?,
+    listing: PathListing,
+    onRequestListing: (String) -> Unit,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    val displayHome = home ?: LocalPiHome.current
+    val currentDir = listing.dir.ifBlank { displayHome ?: "" }
+    val subdirs = remember(listing.entries) {
+        pickerSubdirs(listing.entries.map { PickerDirEntry(it.name, it.isDir) })
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("cwdPicker.title"), fontSize = 16.sp) },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (displayHome != null) {
+                    Text(t("cwdPicker.home") + " · " + displayHome, fontSize = 11.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    shortenPath(currentDir, displayHome).ifBlank { t("cwdPicker.home") },
+                    fontSize = 12.sp,
+                    color = c.onBackground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = { pathParent(currentDir).takeIf { it.isNotEmpty() }?.let { onRequestListing(it) } },
+                        enabled = pathParent(currentDir).isNotEmpty(),
+                        modifier = Modifier.heightIn(min = 40.dp),
+                    ) { Text(t("cwdPicker.up"), fontSize = 12.sp, color = c.primary) }
+                    TextButton(
+                        onClick = { onRequestListing("~") },
+                        modifier = Modifier.heightIn(min = 40.dp),
+                    ) { Text(t("cwdPicker.home"), fontSize = 12.sp, color = c.primary) }
+                }
+                HorizontalDivider(color = c.outline.copy(alpha = 0.5f))
+                when {
+                    listing.loading -> Row(
+                        Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) { CircularProgressIndicator(Modifier.size(18.dp), color = c.primary, strokeWidth = 2.dp) }
+                    listing.error != null -> Text(
+                        t("cwdPicker.loadFailed", "message" to listing.error),
+                        fontSize = 12.sp,
+                        color = c.danger,
+                    )
+                    listing.unsupported -> Text(t("ui.listingHostDisabled"), fontSize = 12.sp, color = c.secondary)
+                    subdirs.isEmpty() -> Text(t("cwdPicker.empty"), fontSize = 12.sp, color = c.secondary)
+                    else -> Column(
+                        Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
+                    ) {
+                        subdirs.forEach { entry ->
+                            val childPath = pickerJoinDir(currentDir, entry.name)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onRequestListing(childPath) }
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    entry.name,
+                                    fontSize = 13.sp,
+                                    color = c.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    Icons.Outlined.ChevronRight,
+                                    contentDescription = null,
+                                    tint = c.secondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onPick(currentDir) },
+                enabled = currentDir.isNotBlank() && listing.error == null && !listing.loading,
+                modifier = Modifier.heightIn(min = 40.dp),
+            ) { Text(t("cwdPicker.select"), color = c.primary) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 40.dp)) {
+                Text(t("common.cancel"))
+            }
+        },
+    )
+}
+
+/**
+ * 路径输入框（1c/1d）：输入即联想、点候选补完到该目录、右侧「粘贴」省掉 `/ _ -` 的键盘输入，
+ * 下方「选择文件夹」打开服务器目录浏览器（对齐 web cwd-picker）。
  * 主界面「手动输入路径」与「新建工作区」共用这一个实现。
  */
 @Composable
@@ -8355,6 +8489,7 @@ private fun PathField(
 ) {
     val c = LocalPiColors.current
     val clipboard = LocalClipboardManager.current
+    var pickerOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         OutlinedTextField(
             value = value,
@@ -8379,7 +8514,16 @@ private fun PathField(
                 }
             },
         )
-        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(
+                onClick = {
+                    pickerOpen = true
+                    onRequestListing(folderPickerStartPath(value, home))
+                },
+                modifier = Modifier.heightIn(min = 40.dp),
+            ) { Text(t("cwdPicker.browse"), fontSize = 12.sp, color = c.primary) }
+        }
+        Spacer(Modifier.height(2.dp))
         PathSuggestionList(
             query = value,
             listing = listing,
@@ -8387,6 +8531,22 @@ private fun PathField(
             onPick = { completed ->
                 onValueChange(completed)
                 onRequestListing(completed)
+            },
+        )
+    }
+    if (pickerOpen) {
+        FolderPickerDialog(
+            home = home,
+            listing = listing,
+            onRequestListing = onRequestListing,
+            onPick = { chosen ->
+                onValueChange(chosen)
+                onRequestListing(chosen)
+                pickerOpen = false
+            },
+            onDismiss = {
+                pickerOpen = false
+                onRequestListing(value)
             },
         )
     }

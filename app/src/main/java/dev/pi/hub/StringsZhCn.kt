@@ -375,8 +375,8 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "protocolPaths.duplicateParam" to "端点 {id} 的参数 :{name} 重复",
     "protocolPaths.missingParams" to "端点 {id} 缺参数：{params}",
     // ---------- queue ----------
-    "queue.label" to "排队",
-    "queue.labelCount" to "排队 {n}",
+    "queue.label" to "队列",
+    "queue.labelCount" to "队列 {n}",
     "queue.empty" to "排队中无消息",
     "queue.sheetTitle" to "排队中消息",
     // queue-reorder-r1 Stage 3：改序/切 kind/来源徽标/丢失面警告（与 web state.queue* 同口径）
@@ -1176,6 +1176,11 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "turn.cost" to "费用 ",
 
     // ---------- user-todo-20261220-r2（n4-android）：N4 分组创建多选目录（与 web 同键同值） ----------
+    "cwdPicker.browse" to "选择文件夹",
+    "cwdPicker.title" to "选择工作区文件夹",
+    "cwdPicker.select" to "选择此文件夹",
+    "cwdPicker.empty" to "没有子文件夹",
+    "cwdPicker.loadFailed" to "无法读取目录：{message}",
     "cwdPicker.up" to "上一级",
     "cwdPicker.home" to "主目录",
     "drawer.groupPickTitle" to "选择分组工作区目录",
