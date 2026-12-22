@@ -6950,11 +6950,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val args = toolArgsText(e.opt("args"))
                 val tid = e.optString("id").ifBlank { null }
                 val summary = if (args.length > 400) args.take(400) + "…" else args
-                // 重连补状态帧 / 首连回放（replay）：同 id 的工具已存在就就地复用，
-                // 不能当新工具再插一张卡；不存在才重建。elapsedMs 只用来显示已运行时长。
-                val replayEvent = replayApplyFlag.get() == true || e.optBoolean("replay")
+                // 同一 tool id 只保留一张卡：`tool_call`（声明）→ `tool_start`（执行）→ `tool_end`（完成）
+                // 以及重连回放/补状态都就地复用；以前 live tool_call/tool_start 各插一张，前一张永远
+                // 停在「完成」但没有 durationMs（用户看到的就是有的工具卡不显示用时）。
                 val elapsed = if (e.isNull("elapsedMs")) null else e.optLong("elapsedMs")
-                if (replayEvent && tid != null) {
+                if (tid != null) {
                     _state.update { s ->
                         val idx = s.messages.indexOfLast { it.role == "tool" && it.toolId == tid }
                         if (idx < 0) {
@@ -6962,15 +6962,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 messages = s.messages + ChatMessage(
                                     nextKey.incrementAndGet(), "tool",
                                     toolId = tid, toolName = name, text = summary,
-                                    toolArgs = args.takeIf { it.isNotBlank() }, elapsedMs = elapsed,
+                                    toolArgs = args.takeIf { it.isNotBlank() },
+                                    toolDone = false, elapsedMs = elapsed,
                                 )
                             )
                         } else {
                             s.copy(messages = s.messages.toMutableList().also {
                                 val old = it[idx]
-                                // 历史已落定的工具不被回放退回未完成态（后续 tool_end 再补齐预览）。
-                                it[idx] = if (old.toolDone) old.copy(toolName = name, elapsedMs = elapsed ?: old.elapsedMs)
-                                else old.copy(toolName = name, toolArgs = args.takeIf { it.isNotBlank() } ?: old.toolArgs, toolDone = false, elapsedMs = elapsed)
+                                // 已落定的工具（历史/已收到 tool_end）不被回放或迟到帧退回未完成态。
+                                it[idx] = if (old.toolDone) {
+                                    old.copy(toolName = name, elapsedMs = elapsed ?: old.elapsedMs)
+                                } else {
+                                    old.copy(
+                                        toolName = name,
+                                        toolArgs = args.takeIf { it.isNotBlank() } ?: old.toolArgs,
+                                        text = old.text.ifBlank { summary },
+                                        toolDone = false,
+                                        elapsedMs = elapsed ?: old.elapsedMs,
+                                    )
+                                }
                             })
                         }
                     }
@@ -6980,10 +6990,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         messages = it.messages + ChatMessage(
                             nextKey.incrementAndGet(), "tool",
-                            toolId = tid,
                             toolName = name,
                             toolArgs = args.takeIf { it.isNotBlank() },
-                            toolDone = e.optString("type") == ProtocolConst.EVENT_TOOL_CALL,
+                            toolDone = false,
                             text = summary,
                         )
                     )

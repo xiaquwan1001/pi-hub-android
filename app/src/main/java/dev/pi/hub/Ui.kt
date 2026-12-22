@@ -2644,6 +2644,10 @@ private fun MessageList(
     // 过程组容器（组头 + 组体）上一次测到的高度：**期望补偿量的真源**（mobile-r15 AD3）。
     // 实测组头位移只用来判断这次测量可不可信，不再兼任期望值（大组的真实位移会被视口比例阈值误判成坏值）。
     val groupHeight = remember(st.currentId) { mutableStateMapOf<Long, Int>() }
+    // 思考子行自身的位置/高度：点长思考折叠时只折这一段，并用纯函数补偿保持思考行头不动
+    //（原来点正文收起整组会走组头锚点，长思考一缩就把可视区带到会话顶端）。
+    val reasoningTopY = remember(st.currentId) { mutableStateMapOf<Long, Float>() }
+    val reasoningHeight = remember(st.currentId) { mutableStateMapOf<Long, Int>() }
     // 上一次 toggle 的补偿协程（连点两下时让它作废：latest 生效，避免两笔补偿互相踩）。
     val expandJob = remember(st.currentId) { mutableStateOf<Job?>(null) }
     /**
@@ -2758,6 +2762,70 @@ private fun MessageList(
                 )
             } finally {
                 // 只有当前这一轮才有资格放开闸：连点时新 job 已经接管，旧 job 的收尾不许把标志提前落下。
+                if (expandJob.value === job) expanding.value = false
+            }
+        }
+        expandJob.value = job
+    }
+    /**
+     * 只折叠/展开**一段思考**：不改整组展开态，锚点取思考行自身 top/height（不取可能早已滚出视口的组头）。
+     * 复用 [expandCompensation] / 探针 / 最多两笔补偿；测量坏值回滚到点击前 scrollPos。
+     */
+    fun toggleReasoning(key: Long, apply: () -> Unit) {
+        expandJob.value?.cancel()
+        var job: Job? = null
+        job = scope.launch {
+            expanding.value = true
+            val restore = currentPos()
+            suspend fun rollback() {
+                runCatching { listState.scrollToItem(restore.index, restore.offsetPx) }
+                withFrameNanos { }
+            }
+            try {
+                withTimeoutOrNull(EXPAND_ANCHOR_SETTLE_TIMEOUT_MS) {
+                    snapshotFlow { listState.isScrollInProgress }.first { !it }
+                }
+                val h0 = reasoningHeight[key]
+                val before = reasoningTopY[key]
+                apply()
+                if (h0 == null || before == null) return@launch
+                val h1 = withTimeoutOrNull(EXPAND_ANCHOR_MEASURE_TIMEOUT_MS) {
+                    snapshotFlow { reasoningHeight[key] }.first { it != null && it != h0 }
+                } ?: return@launch
+                val after = reasoningTopY[key] ?: return@launch
+                val growth = (h1 - h0).toFloat()
+                val plan = when (val p = expandCompensation(growth, expandCompensationPx(before, after))) {
+                    is ExpandCompensation.Scroll -> p.px
+                    ExpandCompensation.None -> return@launch
+                    ExpandCompensation.Rollback -> {
+                        rollback()
+                        return@launch
+                    }
+                }
+                runCatching { listState.scrollBy(1f) }
+                withFrameNanos { }
+                val probed = reasoningTopY[key] ?: return@launch
+                when (probeCompensation(probed - after)) {
+                    ProbeOutcome.Stuck -> {
+                        rollback()
+                        return@launch
+                    }
+                    is ProbeOutcome.Usable -> Unit
+                }
+                runCatching { listState.scrollBy(compensationScrollPx(plan, probed - after)) }
+                withFrameNanos { }
+                val remaining = expandCompensationPx(before, reasoningTopY[key] ?: return@launch)
+                when (val c = convergeCompensation(remaining, growth)) {
+                    ConvergeOutcome.Settled -> Unit
+                    is ConvergeOutcome.Scroll -> {
+                        runCatching { listState.scrollBy(c.px) }
+                        withFrameNanos { }
+                        val residual = expandCompensationPx(before, reasoningTopY[key] ?: return@launch)
+                        if (secondCompensationOutcome(c.px, residual) == SecondOutcome.Rollback) rollback()
+                    }
+                }
+                withFrameNanos { }
+            } finally {
                 if (expandJob.value === job) expanding.value = false
             }
         }
@@ -2964,6 +3032,11 @@ private fun MessageList(
                                 onAutoExpand = autoExpandedOnce,
                                 onHeaderTop = { y -> headerTopY[item.group.key] = y },
                                 onGroupHeight = { h -> groupHeight[item.group.key] = h },
+                                onToggleReasoning = { msgKey, apply -> toggleReasoning(msgKey, apply) },
+                                onReasoningGeometry = { msgKey, topY, height ->
+                                    reasoningTopY[msgKey] = topY
+                                    reasoningHeight[msgKey] = height
+                                },
                                 draftFlow = vm.draft,
                                 onExpand = { vm.toggleExpand(it) },
                                 onOpenFile = { vm.openFileSheet(it) },
@@ -3633,6 +3706,10 @@ private fun ProcessItem(
     onHeaderTop: (Float) -> Unit,
     /** 整个过程组容器（组头 + 组体）的高度：展开补偿的**期望值**（mobile-r15 AD3）。 */
     onGroupHeight: (Int) -> Unit,
+    /** 只折叠/展开某段思考：由 MessageList 做思考行级回锚，不收起整组。 */
+    onToggleReasoning: (Long, () -> Unit) -> Unit = { _, apply -> apply() },
+    /** 思考行的窗口 top 与高度（toggleReasoning 的锚点真源）。 */
+    onReasoningGeometry: (Long, Float, Int) -> Unit = { _, _, _ -> },
     draftFlow: StateFlow<StreamDraft?>,
     onExpand: (Long) -> Unit,
     /** 工具输出里的文件路径被点击（PLAN §2.3：「toolResult 卡下方一行小 chip」）。 */
@@ -3642,7 +3719,8 @@ private fun ProcessItem(
 ) {
     val c = LocalPiColors.current
     // 运行中自动展开过就**不再**在结束时自动折叠：正读着的过程（思考/工具输出）整段消失会让
-    // 阅读位置突然跳到别处。之后折不折只由用户点（标题行 / 思考正文 / 底部「收起过程」三处都行）。
+    // 阅读位置突然跳到别处。之后折不折只由用户点（组头 / 底部「收起过程」收起整组；
+    // 思考标签行或正文只折叠当前这段思考，不收起整组）。
     LaunchedEffect(group.key, group.active) { if (group.active) onAutoExpand(group.turnKey, group.key) }
     val expanded = resolveGroupExpanded(expandOverride, turnCollapsed, group.active, foldedAll)
     val collapse: () -> Unit = { onToggleGroup(group.key) }
@@ -3716,12 +3794,12 @@ private fun ProcessItem(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 9.dp, top = 6.dp)
+                    .padding(start = 4.dp, top = 6.dp)
                     .drawBehind {
                         val w = 2.dp.toPx()
                         drawRect(
                             color = lineColor,
-                            topLeft = Offset(-6.dp.toPx(), 0f),
+                            topLeft = Offset(-3.dp.toPx(), 0f),
                             size = androidx.compose.ui.geometry.Size(w, size.height),
                         )
                     },
@@ -3729,15 +3807,16 @@ private fun ProcessItem(
             ) {
                 group.messages.forEach { msg ->
                     when (msg.role) {
-                        // 思考行（组内子行）：标签行点 = 只折叠这段思考；正文点 = 收起整组
-                        //（读到底不用翻回组头）。正文非空的 assistant 在这里只贡献思考，正文在组外。
+                        // 思考行（组内子行）：标签行与正文点都只折叠/展开**这段**思考，不收起整组。
+                        // 正文非空的 assistant 在这里只贡献思考，正文在组外。
                         "assistant" -> if (msg.reasoning.isNotBlank()) {
                             // 思考块：entryId 就是所属 assistant message（「回到此处」landing=at）。
                             ProcessReasoning(
                                 msg,
                                 draftFlow = draftFlow,
                                 live = msg.key == liveReasoningKey,
-                                onCollapse = collapse,
+                                onToggleReasoning = { apply -> onToggleReasoning(msg.key, apply) },
+                                onReasoningGeometry = { topY, height -> onReasoningGeometry(msg.key, topY, height) },
                                 onRewindHere = { onRewindHere(msg) },
                             )
                         }
@@ -3783,7 +3862,7 @@ private fun ProcessItem(
  *
  * 手势唯一化：
  * - 点标签行 = 只折叠/展开**这段**思考（长思考默认折 3 行，先给工具卡让位）
- * - 点正文   = 收起整组（沿用 r11 的「读到底不用翻回组头」）
+ * - 点正文   = 同样只折叠/展开这段思考（不再收起整组；整组收起仍走组头/底部「收起过程」）
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -3791,7 +3870,10 @@ private fun ProcessReasoning(
     msg: ChatMessage,
     draftFlow: StateFlow<StreamDraft?>,
     live: Boolean,
-    onCollapse: () -> Unit = {},
+    /** 只折叠/展开当前思考；由 MessageList 做行级回锚，避免长文本收缩把列表跳到会话顶部。 */
+    onToggleReasoning: ((() -> Unit) -> Unit)? = null,
+    /** 思考行在窗口中的 top 与高度（回锚真源）。 */
+    onReasoningGeometry: (Float, Int) -> Unit = { _, _ -> },
     /** rewind-entry（N6 扩展）：思考块长按「回到此处」（无 entryId 时点了走 confirmNoEntry 诚实提示）。 */
     onRewindHere: (() -> Unit)? = null,
 ) {
@@ -3805,13 +3887,26 @@ private fun ProcessReasoning(
     LaunchedEffect(live) { if (live) autoShownOnce = true }
     val expanded = override ?: autoShownOnce
     val long = text.length > REASONING_COLLAPSE_CHARS
-    val toggle: () -> Unit = { override = !expanded }
-    // rewind-entry（N6 扩展）：短按行为不变（标签行折叠自己 / 正文收起整组），长按（400ms）弹「回到此处」。
+    val toggle: () -> Unit = {
+        val apply = { override = !(override ?: autoShownOnce) }
+        if (onToggleReasoning != null) onToggleReasoning(apply) else apply()
+    }
+    val startedAtMs = remember(msg.key) { System.currentTimeMillis() }
+    val liveElapsedMs = rememberLiveElapsedMs(
+        active = live && msg.durationMs == null,
+        startedAtMs = startedAtMs,
+    )
+    val took = thinkingDurationLabel(msg.durationMs, liveElapsedMs)
+    // rewind-entry（N6 扩展）：短按行为不变（标签行/正文都折叠当前思考），长按（400ms）弹「回到此处」。
     var menuOpen by remember(msg.key) { mutableStateOf(false) }
     var menuAnchor by remember(msg.key) { mutableStateOf(IntOffset.Zero) }
     val headerPress = remember(msg.key) { PressPointTracker() }
     val bodyPress = remember(msg.key) { PressPointTracker() }
-    Column(Modifier.fillMaxWidth()) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { onReasoningGeometry(it.positionInWindow().y, it.size.height) },
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -3829,15 +3924,15 @@ private fun ProcessReasoning(
                     },
                 )
                 .semantics { contentDescription = Strings.t("rewind.menuHereAria") }
-                // r13 B：与工具行**同一视觉规格** —— 同款顶端淡分隔线、8dp 左缩进、13dp 专属图标、
-                // 12sp Medium 标签、右侧 11sp 度量、14dp 折叠箭头。层级=组头卡 > 子行(8dp) > 正文(20dp)
+                // r13 B：与工具行**同一视觉规格** —— 同款顶端淡分隔线、4dp 左缩进、13dp 专属图标、
+                // 12sp Medium 标签、右侧 11sp 度量、14dp 折叠箭头。缩进收紧后正文更宽。
                 .drawBehind {
                     drawRect(
                         color = c.outline.copy(alpha = 0.5f),
                         size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()),
                     )
                 }
-                .padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 5.dp),
+                .padding(start = 4.dp, end = 0.dp, top = 7.dp, bottom = 5.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -3850,8 +3945,12 @@ private fun ProcessReasoning(
                 Spacer(Modifier.width(7.dp))
                 Text(t("ui.thinkingLabel"), fontSize = 12.sp, color = c.secondary, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.width(6.dp))
-                // 度量：比标签淡一档 —— 与工具行右侧「完成 · 850ms」同一档 11sp
+                // 度量：比标签淡一档 —— 与工具行右侧「完成 · 850ms」同一档 11sp；每条思考都显示用时
                 Text(t("ui.charCount", "n" to text.length), fontSize = 11.sp, color = c.secondary.copy(alpha = CHILD_METRIC_ALPHA))
+                if (took.isNotBlank()) {
+                    Spacer(Modifier.width(4.dp))
+                    Text("· $took", fontSize = 11.sp, color = c.secondary.copy(alpha = CHILD_METRIC_ALPHA))
+                }
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -3874,7 +3973,7 @@ private fun ProcessReasoning(
                     .clip(RoundedCornerShape(6.dp))
                     .trackPressPoint(bodyPress)
                     .combinedClickable(
-                        onClick = onCollapse,
+                        onClick = toggle,
                         onLongClick = {
                             if (onRewindHere != null) {
                                 menuAnchor = bodyPress.lastPress
@@ -3882,14 +3981,14 @@ private fun ProcessReasoning(
                             }
                         },
                     )
-                    // 与工具行展开内容**同一个文字起点**：工具行是 8dp 行缩进 + 20dp 内容缩进 = 28dp，
-                    // 思考行没有外层 8dp 包着，所以这里直接给 28dp（否则正文比工具输出左移 8dp，真机看得出不齐）
-                    .padding(start = 28.dp, end = 4.dp, top = 2.dp),
+                    // 与工具行展开内容**同一个文字起点**：工具行是 4dp 行缩进 + 10dp 内容缩进 = 14dp，
+                    // 思考行没有外层行缩进，这里给 16dp；左右收窄让长思考正文更宽。
+                    .padding(start = 16.dp, end = 0.dp, top = 2.dp),
             )
             if (long && override == null) {
                 TextButton(
                     onClick = toggle,
-                    contentPadding = PaddingValues(start = 28.dp, top = 0.dp, bottom = 0.dp),
+                    contentPadding = PaddingValues(start = 16.dp, top = 0.dp, bottom = 0.dp),
                 ) {
                     Text(t("ui.fullText"), fontSize = 11.sp, color = c.primary)
                 }
@@ -4235,8 +4334,15 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit, onRewindHere: (() ->
                     size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()),
                 )
             }
-            .padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 5.dp),
+            .padding(start = 4.dp, end = 0.dp, top = 7.dp, bottom = 5.dp),
     ) {
+        val startedAtMs = remember(msg.key) { System.currentTimeMillis() }
+        val liveElapsedMs = rememberLiveElapsedMs(
+            active = !msg.toolDone && msg.elapsedMs == null,
+            startedAtMs = startedAtMs,
+        )
+        val doneTook = toolDoneDurationLabel(msg.durationMs, msg.elapsedMs)
+        val runningElapsed = toolRunningElapsedLabel(msg.elapsedMs, liveElapsedMs)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Build, contentDescription = null, tint = c.secondary, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(7.dp))
@@ -4246,16 +4352,16 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit, onRewindHere: (() ->
                 color = c.secondary,
                 fontWeight = FontWeight.Medium,
             )
-            if (!msg.toolDone && msg.elapsedMs != null) {
-                // 重连补状态帧给的 elapsedMs：直接显示，不自己累加时钟
+            if (!msg.toolDone && runningElapsed.isNotBlank()) {
+                // 运行中显示已运行时长：重连补状态帧用 elapsedMs，实时执行用本地起点计时
                 Spacer(Modifier.width(6.dp))
-                Text(t("ui.ranFor", "elapsed" to elapsedLabel(msg.elapsedMs)), fontSize = 11.sp, color = c.secondary)
+                Text(t("ui.ranFor", "elapsed" to runningElapsed), fontSize = 11.sp, color = c.secondary)
             }
             // r9 P1-2：完成/失败与耗时在折叠态就可见（不用展开才知道跑了多久、是不是失败）。
-            // thinking-status-r1 T2：度量与箭头也紧跟标签，不再用 weight 推到行尾。
+            // thinking-status-r1 T2：度量与箭头也紧跟标签，不再用 weight 推到行尾；每条工具调用都显示用时。
             if (msg.toolDone) {
-                val took = formatDurationLabel(msg.durationMs)
-                val state = (if (msg.isError) t("subagent.state.failed") else t("subagent.tool.done")) + if (took.isBlank()) "" else " · $took"
+                val state = (if (msg.isError) t("subagent.state.failed") else t("subagent.tool.done")) +
+                    if (doneTook.isBlank()) "" else " · $doneTook"
                 Spacer(Modifier.width(6.dp))
                 Text(state, fontSize = 11.sp, color = if (msg.isError) c.danger else c.secondary)
                 Spacer(Modifier.width(4.dp))
@@ -4267,7 +4373,7 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit, onRewindHere: (() ->
         }
         if (msg.expanded && (msg.text.isNotBlank() || !msg.toolArgs.isNullOrBlank())) {
             Spacer(Modifier.height(4.dp))
-            Column(Modifier.padding(start = 20.dp)) {
+            Column(Modifier.padding(start = 10.dp)) {
                 // 展开 = 「参数 / 输出」两段（与网页 `20-tool-card-expanded.png` 同构）
                 if (!msg.toolArgs.isNullOrBlank()) {
                     Text(t("subagent.tool.args"), fontSize = 10.sp, color = c.secondary)
@@ -4299,7 +4405,7 @@ private fun ToolRow(msg: ChatMessage, onExpand: () -> Unit, onRewindHere: (() ->
                 color = c.secondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 20.dp),
+                modifier = Modifier.padding(start = 10.dp),
             )
         }
     }
@@ -4329,7 +4435,7 @@ private fun ToolResultRow(msg: ChatMessage, onExpand: () -> Unit, onRewindHere: 
                 onLongClick = { if (onRewindHere != null) menuOpen = true },
             )
             .semantics { contentDescription = Strings.t("rewind.menuHereAria") }
-            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .padding(horizontal = 2.dp, vertical = 2.dp)
     ) {
         Text(
             if (msg.expanded) t("ui.toolOutputExpand") else t("ui.toolOutputCollapse"),
@@ -4441,6 +4547,35 @@ private fun elapsedLabel(ms: Long): String {
         s < 3600 -> "${s / 60}m${(s % 60).toString().padStart(2, '0')}s"
         else -> "${s / 3600}h${((s % 3600) / 60).toString().padStart(2, '0')}m"
     }
+}
+
+/**
+ * 思考行用时：完成后用 assistant message 的 durationMs（历史/实时同字段）；
+ * 还在流式且尚无 durationMs 时用本地起点计时。未知返回空串，不编造。
+ */
+internal fun thinkingDurationLabel(durationMs: Long?, liveElapsedMs: Long?): String =
+    formatDurationLabel(durationMs).ifBlank { liveElapsedMs?.let(::elapsedLabel).orEmpty() }
+
+/** 工具完成后用时：优先 toolResult/tool_end 的 durationMs，旧数据回退 elapsedMs。 */
+internal fun toolDoneDurationLabel(durationMs: Long?, elapsedMs: Long?): String =
+    formatDurationLabel(durationMs).ifBlank { formatDurationLabel(elapsedMs) }
+
+/** 工具运行中已运行时长：服务端补状态 elapsedMs 优先，否则本地实时计时。 */
+internal fun toolRunningElapsedLabel(elapsedMs: Long?, liveElapsedMs: Long?): String =
+    (elapsedMs ?: liveElapsedMs)?.let(::elapsedLabel).orEmpty()
+
+/** 实时行计时（1s 刷新）；仅 active 时运行，结束时返回 null。 */
+@Composable
+private fun rememberLiveElapsedMs(active: Boolean, startedAtMs: Long): Long? {
+    var nowMs by remember(startedAtMs) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(active, startedAtMs) {
+        if (!active) return@LaunchedEffect
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(500)
+        }
+    }
+    return if (active) (nowMs - startedAtMs).coerceAtLeast(0L) else null
 }
 
 /**

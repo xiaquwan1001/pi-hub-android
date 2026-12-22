@@ -795,26 +795,25 @@ PROC=$(mktemp)
 trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC"' EXIT
 awk '/private fun ProcessItem\(/,/^\/\*\* 过程组里的一段思考正文/' "$UI" > "$PROC"
 missing=""
-grep -qF 'onCollapse = collapse' "$PROC" || missing="$missing 思考正文可收起"
+grep -qF 'onToggleReasoning = { apply -> onToggleReasoning(msg.key, apply) }' "$PROC" || missing="$missing 思考正文行级折叠入口"
 grep -qF '收起过程' "$PROC" || missing="$missing 底部收起入口"
 grep -qF 'fun ProcessReasoning(' "$UI" || missing="$missing ProcessReasoning"
-# 思考行（ProcessReasoning）：标签行可折叠自己 + 正文可点（收起整组）+ 长思考默认折 3 行
-#（mobile-r12 F5 主选：思考进组，组外不再有第二个折叠头，故本节从旧的 ReasoningBlock 改判到这里）
+# 思考行（ProcessReasoning）：标签行与正文都只折叠当前思考（不再收起整组）+ 长思考默认折 3 行
+#（2026-12-23 用户反馈：长思考点关闭应仅折叠当前思考，不能收起整组/跳会话顶）
 PR=$(mktemp)
 trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$PR"' EXIT
 awk '/private fun ProcessReasoning\(/,/^}/' "$UI" > "$PR"
-# rewind-entry（#134）按实装改写谓词（意图不变）：标签行/正文行从 clickable 换成 combinedClickable
-# （短按行为不变，长按弹「回到此处」）——仍钉住「标签行可折叠自己 + 正文可收起整组」。
+# rewind-entry（#134）按实装改写谓词（意图不变）：标签行/正文行 combinedClickable 长按仍弹「回到此处」。
 if grep -qF 'val toggle: () -> Unit' "$PR" \
-   && grep -A3 -F '.combinedClickable(' "$PR" | grep -qF 'onClick = toggle,' \
-   && grep -A3 -F '.combinedClickable(' "$PR" | grep -qF 'onClick = onCollapse,' \
+   && [ "$(grep -cF 'onClick = toggle,' "$PR")" -ge 2 ] \
+   && ! grep -qF 'onClick = onCollapse,' "$PR" \
    && grep -qF 'REASONING_COLLAPSE_CHARS' "$PR"; then
-  pass "25b 思考行可折叠自己 + 正文可收起整组 + 长思考折叠阈值"
+  pass "25b 思考行标签/正文都只折叠当前思考 + 长思考折叠阈值"
 else
-  fail "25b 思考行折叠/收起入口或折叠阈值缺失"
+  fail "25b 思考行折叠入口或折叠阈值缺失"
 fi
-if [ -z "$missing" ] && grep -qF 'onCollapse: () -> Unit' "$UI"; then
-  pass "25 过程折叠有三处入口（标题行 / 思考正文 / 底部「收起过程」）"
+if [ -z "$missing" ] && grep -qF 'onToggleReasoning: ((() -> Unit) -> Unit)? = null' "$UI"; then
+  pass "25 过程折叠入口（组头/底部收起整组；思考标签+正文只折叠当前思考）"
 else
   fail "25 过程折叠入口缺:$missing"
 fi
@@ -940,7 +939,7 @@ trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$PR" "$PROC31" "$RE
 awk '/private fun ProcessItem\(/,/^\/\*\*$/' "$UI" > "$PROC31"
 [ "$(grep -c 'Surface(' "$PROC31")" = "1" ] || missing="$missing 组内折叠卡数≠1"
 grep -qF 'drawBehind' "$PROC31" || missing="$missing 组体缺竖线"
-grep -qF 'padding(start = 9.dp, top = 6.dp)' "$PROC31" || missing="$missing 组体缩进"
+grep -qF 'padding(start = 4.dp, top = 6.dp)' "$PROC31" || missing="$missing 组体缩进（收紧后更宽）"
 # 2) 思考行（组内子行）：小字号 + 淡色字数（度量比标签更淡一档）
 awk '/private fun ProcessReasoning\(/,/^}/' "$UI" > "$REA31"
 grep -qF 'fontSize = 11.sp, color = c.secondary' "$REA31" || missing="$missing 思考标签字号"
@@ -948,7 +947,7 @@ grep -qF 'color = c.outline' "$REA31" || missing="$missing 思考字数未降权
 # 3) 工具卡：更深缩进 + 分隔线
 grep -qF 'private fun ToolRow(' "$UI" || missing="$missing ToolRow"
 awk '/private fun ToolRow\(/,/^}/' "$UI" > "$TOOL31"
-grep -qF 'padding(start = 8.dp' "$TOOL31" || missing="$missing 工具卡缩进"
+grep -qF 'padding(start = 4.dp, end = 0.dp, top = 7.dp, bottom = 5.dp)' "$TOOL31" || missing="$missing 工具卡缩进（收紧后更宽）"
 grep -qF 'drawBehind' "$TOOL31" || missing="$missing 工具卡分隔线"
 # 4) 纯函数：思考并入组 + 键不撞车 + 组头计数文案（process-stats-dividers-r1：跨端 X7）
 VM="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
@@ -1118,10 +1117,11 @@ grep -qF 'if (expanding.value) {' "$UI" || missing="$missing Ui:expanding 期间
 # 高度动画必须已经换成 fade（同组头 y 口径下不允许逐帧高度动画）
 grep -qE 'expandVertically|shrinkVertically' "$PROC2" && missing="$missing ProcessItem 仍有高度动画"
 grep -qF 'AnimatedVisibility(visible = expanded, enter = fadeIn(), exit = fadeOut())' "$PROC2" || missing="$missing ProcessItem 未改 fade"
-# 三处入口统一走 onToggleGroup(key)：组头点击 + 底部「收起过程」，思考正文经 collapse 同一入口
+# 整组入口统一走 onToggleGroup(key)：组头点击 + 底部「收起过程」；思考正文只折叠当前思考并做行级回锚
 n_toggle=$(grep -cF 'onToggleGroup(group.key)' "$PROC2")
 [ "${n_toggle:-0}" -ge 2 ] || missing="$missing onToggleGroup 入口=$n_toggle<2"
-grep -qF 'onCollapse = collapse' "$PROC2" || missing="$missing 思考正文未走同一入口"
+grep -qF 'onToggleReasoning = { apply -> onToggleReasoning(msg.key, apply) }' "$PROC2" || missing="$missing 思考正文未接行级折叠"
+grep -qF 'onCollapse = collapse' "$PROC2" && missing="$missing 思考正文仍收起整组"
 grep -qE 'override = !expanded|override = false' "$PROC2" && missing="$missing ProcessItem 仍有本地 override 状态"
 if [ -f "$EXPAND_TEST" ]; then
   n_exp=$(grep -c '@Test' "$EXPAND_TEST")
@@ -4330,8 +4330,8 @@ else
     missing="$missing applyEvent 的 session_deleted 分支没走 ProtocolConst.EVENT_SESSION_DELETED"
   grep -qF 'ProtocolConst.EVENT_TOOL_CALL, ProtocolConst.EVENT_TOOL_START -> {' <<< "$APPLY100" ||
     missing="$missing applyEvent 的 tool_call/tool_start 分支没走 ProtocolConst.EVENT_* 常量"
-  grep -qF '== ProtocolConst.EVENT_TOOL_CALL' <<< "$APPLY100" ||
-    missing="$missing applyEvent 的 toolDone 判据没走 ProtocolConst.EVENT_TOOL_CALL"
+  grep -qF 'it.role == "tool" && it.toolId == tid' <<< "$APPLY100" ||
+    missing="$missing applyEvent 的工具卡按同 id 复用（tool_call/tool_start/tool_end 同一张卡）"
   grep -qF 'if (type == ProtocolConst.EVENT_SESSION_ADDED) {' <<< "$APPLY100" ||
     missing="$missing applyEvent 的 session_added 全局特判没走 ProtocolConst.EVENT_SESSION_ADDED"
 fi
@@ -7890,6 +7890,41 @@ if [ -z "$missing" ]; then
   pass "#147 2026-12-23 用户设置页改版：设置首页底部 GitHub 仓库地址可点 + 主机切换区上提至分类行之间 + 插件管理并入主机详情服务端运维（搜索/确认安装/确认删除，hostId 隔离）+ 模型网关独立分类；双端协议 plugins-search/install/remove + 服务端 plugin-ops + web plugin-admin + SettingsLayoutTest 正/阴控"
 else
   fail "#147 设置页改版缺:$missing"
+fi
+
+# ---------- #148 2026-12-23 过程行改版：思考/工具正文更宽 + 每条显示用时 + 长思考只折叠当前思考 ----------
+missing=""
+UI148="$REPO/app/src/main/java/dev/pi/hub/Ui.kt"
+VM148="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+PR148=$(mktemp)
+TOOL148=$(mktemp)
+PROC148=$(mktemp)
+trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$PR" "$PROC31" "$REA31" "$TOOL31" "$PR148" "$TOOL148" "$PROC148"' EXIT
+awk '/private fun ProcessReasoning\(/,/^}/' "$UI148" > "$PR148"
+awk '/private fun ToolRow\(/,/^}/' "$UI148" > "$TOOL148"
+awk '/private fun ProcessItem\(/,/^\/\*\* 过程组里/' "$UI148" > "$PROC148"
+for s148 in '.padding(start = 16.dp, end = 0.dp, top = 2.dp)' 'val took = thinkingDurationLabel(msg.durationMs, liveElapsedMs)'              'Text("· $took"' 'onClick = toggle,'; do
+  grep -qF "$s148" "$PR148" || missing="$missing ProcessReasoning 缺 $s148"
+done
+grep -qF 'start = 28.dp' "$PR148" && missing="$missing ProcessReasoning 仍是旧 28dp 窄距"
+for s148 in 'padding(start = 4.dp, end = 0.dp, top = 7.dp, bottom = 5.dp)'              'Column(Modifier.padding(start = 10.dp))' 'modifier = Modifier.padding(start = 10.dp)'              'toolDoneDurationLabel(msg.durationMs, msg.elapsedMs)' 'toolRunningElapsedLabel(msg.elapsedMs, liveElapsedMs)'              't("ui.ranFor"'; do
+  grep -qF "$s148" "$TOOL148" || missing="$missing ToolRow 缺 $s148"
+done
+for s148 in 'val reasoningTopY = remember(st.currentId) { mutableStateMapOf<Long, Float>() }'              'val reasoningHeight = remember(st.currentId) { mutableStateMapOf<Long, Int>() }'              'fun toggleReasoning(key: Long, apply: () -> Unit)'              'snapshotFlow { reasoningHeight[key] }.first { it != null && it != h0 }'              'listState.scrollBy(compensationScrollPx(plan, probed - after))'              'internal fun thinkingDurationLabel(' 'internal fun toolDoneDurationLabel('              'internal fun toolRunningElapsedLabel(' 'private fun rememberLiveElapsedMs('; do
+  grep -qF "$s148" "$UI148" || missing="$missing Ui.kt 缺 $s148"
+done
+grep -qF 'onCollapse' "$PR148" && missing="$missing ProcessReasoning 仍有 onCollapse（整组收起）"
+grep -qF 'onCollapse = collapse' "$PROC148" && missing="$missing ProcessItem 仍把思考正文接整组收起"
+grep -qE 'expandVertically|shrinkVertically' "$PROC148" && missing="$missing ProcessItem 仍有高度动画"
+grep -qF 'toolDone = e.optString("type") == ProtocolConst.EVENT_TOOL_CALL' "$VM148" && missing="$missing ViewModel 工具卡仍按 tool_call 直接标完成"
+[ -f "$HUB_TESTS/ProcessRowLayoutTest.kt" ] || missing="$missing 缺 ProcessRowLayoutTest.kt"
+for t148 in '思考与工具调用正文左右更宽' '每条思考和工具调用都有用时标签' '点击长思考只折叠当前思考并做行级回锚'; do
+  grep -qF "$t148" "$HUB_TESTS/ProcessRowLayoutTest.kt" || missing="$missing ProcessRowLayoutTest 缺「$t148」"
+done
+if [ -z "$missing" ]; then
+  pass "#148 2026-12-23 过程行改版：思考/工具正文左右更宽（组体/行头/正文缩进收紧）+ 每条思考与工具调用显示用时（durationMs/elapsedMs/实时计时；工具同 id 不重复建卡）+ 长思考标签/正文只折叠当前思考并走行级回锚（不再收起整组/跳会话顶）"
+else
+  fail "#148 过程行改版缺:$missing"
 fi
 
 rm -f "$UI_ALL"
