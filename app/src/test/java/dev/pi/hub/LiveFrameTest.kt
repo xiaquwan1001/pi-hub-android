@@ -1,5 +1,6 @@
 package dev.pi.hub
 
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -329,6 +330,48 @@ class LiveFrameTest {
         val patch = parseLiveStatusFrame("""{"type":"session_live","id":"s1","live":true,"status":"idle"}""")!!
         val kept = applyLiveFrameToSessions(listOf(item("s1", inactive = true)), patch).single()
         assertTrue("缺 inactive 字段不得清掉既有标记", kept.inactive)
+    }
+
+    // ---------- 6b. updatedAt 内容时间守卫（2026-12-23 未读绿点复亮回归） ----------
+
+    @Test
+    fun `只读活动帧（idle done 同态，updatedAt=now）不推进行 updatedAt、不复亮绿点`() {
+        val row = item("s1", live = true, status = "idle", lastStatus = "done")
+            .copy(updatedAt = "2026-12-23T12:00:00.000Z")
+        val readAt = Instant.parse("2026-12-23T12:02:00.000Z").toEpochMilli()
+        val frame = parseLiveStatusFrame(
+            """{"type":"session_live","id":"s1","cwd":"/w","live":true,"status":"idle","lastStatus":"done","isStreaming":false,"isCompacting":false,"updatedAt":"2026-12-23T12:03:00.000Z","liveness":"inactive","parked":false}""",
+        )!!
+        val patched = applyLiveFrameToSessions(listOf(row), frame).single()
+        assertEquals("同态 idle/done 帧不得推进 updatedAt（旧实现会推成 12:03）", "2026-12-23T12:00:00.000Z", patched.updatedAt)
+        assertEquals(Instant.parse("2026-12-23T12:00:00.000Z").toEpochMilli(), patched.updatedMs)
+        assertEquals(
+            "已读（readAt=12:02）后不得变 UNREAD",
+            SessionBadge.NONE,
+            statusBadge(patched.live, patched.status, patched.lastStatus, patched.updatedMs, readAt, isNewestInWorkspace = true),
+        )
+        // live_sessions 快照同口径（打开会话/重连的对账快照也不得把已读行推成未读）
+        val snap = parseLiveStatusFrame(
+            """{"type":"live_sessions","sessions":[{"id":"s1","cwd":"/w","live":true,"status":"idle","lastStatus":"done","isStreaming":false,"isCompacting":false,"updatedAt":"2026-12-23T12:04:00.000Z","liveness":"inactive","parked":false}]}""",
+        )!!
+        val snapPatched = applyLiveFrameToSessions(listOf(row), snap).single()
+        assertEquals("同态快照也不得推进 updatedAt", "2026-12-23T12:00:00.000Z", snapPatched.updatedAt)
+    }
+
+    @Test
+    fun `真实轮次收口（running 到 done 且内容时间前进）推进 updatedAt 并点亮绿点`() {
+        val row = item("s1", live = true, status = "running", lastStatus = "running", isStreaming = true)
+            .copy(updatedAt = "2026-12-23T12:00:00.000Z")
+        val readAt = Instant.parse("2026-12-23T12:01:00.000Z").toEpochMilli()
+        val frame = parseLiveStatusFrame(
+            """{"type":"session_live","id":"s1","cwd":"/w","live":true,"status":"idle","lastStatus":"done","isStreaming":false,"isCompacting":false,"updatedAt":"2026-12-23T12:03:00.000Z","liveness":"inactive","parked":false}""",
+        )!!
+        val patched = applyLiveFrameToSessions(listOf(row), frame).single()
+        assertEquals("2026-12-23T12:03:00.000Z", patched.updatedAt)
+        assertEquals(
+            SessionBadge.UNREAD,
+            statusBadge(patched.live, patched.status, patched.lastStatus, patched.updatedMs, readAt, isNewestInWorkspace = true),
+        )
     }
 
     // ---------- 6. 会话不活跃徽标 / 错误文案 ----------

@@ -162,8 +162,36 @@ private fun normalizedPatchLiveness(patch: LiveStatusPatch): String =
         lastStatus = patch.lastStatus,
     )
 
+/** 行是否在本轮工作中（与 web `patchRowLive` 的 wasBusy 同口径）：running / streaming / compacting / active status。 */
+private fun rowBusyForContent(row: SessionItem): Boolean =
+    row.isStreaming || row.isCompacting || isActiveStatus(row.status) ||
+        row.lastStatus?.trim()?.equals("running", ignoreCase = true) == true
+
+/** 补丁是否宣称本轮在工作（同口径的 nextBusy）。 */
+private fun patchBusyForContent(patch: LiveStatusPatch): Boolean =
+    patch.live && (patch.isStreaming || patch.isCompacting || isActiveStatus(patch.status) ||
+        patch.lastStatus?.trim()?.equals("running", ignoreCase = true) == true)
+
 private fun applyLivePatchToRow(row: SessionItem, patch: LiveStatusPatch): SessionItem {
     val lv = normalizedPatchLiveness(patch)
+    // 行时间戳（updatedAt）只接受「真实轮次推进」的帧：本轮在跑（running / streaming / compacting）
+    // 或 lastStatus 从非 done 收口到 done；同态 idle/done 帧（例如只读 RPC/lease 刷过 lastActivity 的
+    // 对账帧）即使 updatedAt 更大也不写回 —— 否则刚读过（readAt 已追上）的会话会被重新推成未读绿点
+    // （2026-12-23 回归，与 web `live-status.js#patchRowLive` 同口径）。
+    val prevLastStatus = row.lastStatus?.trim()?.lowercase()
+    val nextLastStatus = (patch.lastStatus ?: row.lastStatus)?.trim()?.lowercase()
+    val acceptedContentTime = rowBusyForContent(row) || patchBusyForContent(patch) ||
+        (nextLastStatus == "done" && prevLastStatus != "done")
+    val candidateUpdatedAt = patch.updatedAt?.takeIf { it.isNotBlank() }
+    val nextUpdatedAt = if (
+        candidateUpdatedAt != null &&
+        candidateUpdatedAt > (row.updatedAt ?: "") &&
+        acceptedContentTime
+    ) {
+        candidateUpdatedAt
+    } else {
+        row.updatedAt
+    }
     return row.copy(
         live = patch.live,
         status = patch.status,
@@ -174,7 +202,7 @@ private fun applyLivePatchToRow(row: SessionItem, patch: LiveStatusPatch): Sessi
         parked = patch.live && lv == LIVENESS_PARKED,
         inactive = patch.inactive ?: row.inactive,
         cwd = patch.cwd?.takeIf { it.isNotBlank() } ?: row.cwd,
-        updatedAt = patch.updatedAt?.takeIf { it.isNotBlank() } ?: row.updatedAt,
+        updatedAt = nextUpdatedAt,
     )
 }
 

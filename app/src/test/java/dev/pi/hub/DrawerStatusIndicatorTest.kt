@@ -170,6 +170,25 @@ class DrawerStatusIndicatorTest {
     }
 
     @Test
+    fun `当前会话不挂组头绿点（currentId 排除，与 web newestUnreadIdsByWorkspace 同口径）`() {
+        val newest = item("cur", live = true, status = "idle", lastStatus = "done", updatedAt = "2026-12-16T11:00:00.000Z")
+        val readAt = mapOf("cur" to 0L)
+        val newestIds = setOf("cur")
+        // 阴控：不传 currentId（旧实现）⇒ 最新已完成未读照旧亮绿点。
+        assertEquals(WorkspaceHeaderIndicator.UNREAD, workspaceGroupIndicator(listOf(newest), readAt, newestIds))
+        // 修复后：正在看这条会话 ⇒ 不挂绿点（停留在当前会话上也点得掉）。
+        assertEquals(
+            WorkspaceHeaderIndicator.NONE,
+            workspaceGroupIndicator(listOf(newest), readAt, newestIds, currentId = "cur"),
+        )
+        // 当前看的是其它会话 ⇒ 该组最新未读照常亮绿点。
+        assertEquals(
+            WorkspaceHeaderIndicator.UNREAD,
+            workspaceGroupIndicator(listOf(newest), readAt, newestIds, currentId = "other"),
+        )
+    }
+
+    @Test
     fun `SSE patch 后组头指示器随状态重算（未读绿点 ⇒ 活跃转圈）`() {
         val done = item("x", live = false, lastStatus = "done", updatedAt = "2026-12-16T11:00:00.000Z")
         val readAt = mapOf("x" to 0L)
@@ -207,15 +226,16 @@ class DrawerStatusIndicatorTest {
 
         val header = ui.substringAfter("private fun WorkspaceHeader(").substringBefore("private fun WorkspaceSearchRow(")
         assertTrue(
-            "组头指示器必须走纯函数 workspaceGroupIndicator 且 key 含 sessions/readAt/newest",
-            header.contains("remember(sessions, readAt, newestSessionIds)") &&
-                header.contains("workspaceGroupIndicator(sessions, readAt, newestSessionIds)"),
+            "组头指示器必须走纯函数 workspaceGroupIndicator 且 key 含 sessions/readAt/newest/currentId",
+            header.contains("remember(sessions, readAt, newestSessionIds, currentId)") &&
+                header.contains("workspaceGroupIndicator(sessions, readAt, newestSessionIds, currentId)"),
         )
         assertTrue("组头活跃用蓝色转圈（c.primary）", header.contains("WorkspaceHeaderIndicator.SPINNER") && header.contains("color = c.primary"))
         assertTrue("组头未读用绿色圆点（c.success）", header.contains("WorkspaceHeaderIndicator.UNREAD") && header.contains("background(c.success)"))
 
         val drawer = ui.substringAfter("private fun DrawerContent(").substringBefore("private fun buildWorkspaceGroups(")
-        assertTrue("DrawerContent 必须把 readAt 与 newestSessionIds 传给组头", drawer.contains("readAt = st.readAt"))
+        assertTrue("DrawerContent 必须把 readAt / newestSessionIds / currentId 传给组头", drawer.contains("readAt = st.readAt"))
         assertTrue(drawer.contains("newestSessionIds = newestSessionIds"))
+        assertTrue(drawer.contains("currentId = st.currentId"))
     }
 }

@@ -6188,6 +6188,7 @@ private fun DrawerContent(
                                 sessions = row.sessions,
                                 readAt = st.readAt,
                                 newestSessionIds = newestSessionIds,
+                                currentId = st.currentId,
                                 pinned = row.pinned,
                                 collapsed = row.collapsed,
                                 onToggleCollapsed = { onToggleCollapsed(row.workspace.path) },
@@ -6574,6 +6575,8 @@ private fun WorkspaceHeader(
     readAt: Map<String, Long>,
     /** 每个工作区最新会话 id（[newestIdsByWorkspace]）：组头绿点只看「最新那一条已完成未读」。 */
     newestSessionIds: Set<String>,
+    /** 当前正在看的会话 id：与 web `newestUnreadIdsByWorkspace` 同口径，当前会话不挂组头绿点。 */
+    currentId: String? = null,
     /** 固定工作区：行尾加 📌（PLAN pin-reorder-r1 P-2）。 */
     pinned: Boolean = false,
     collapsed: Boolean,
@@ -6585,9 +6588,9 @@ private fun WorkspaceHeader(
     val c = LocalPiColors.current
     val count = sessions.size
     val press = remember { PressPointTracker() }
-    // dispatch-r12 A3：组头状态指示器随 sessions/readAt/SSE patch 重算（纯函数 workspaceGroupIndicator）。
-    val indicator = remember(sessions, readAt, newestSessionIds) {
-        workspaceGroupIndicator(sessions, readAt, newestSessionIds)
+    // dispatch-r12 A3：组头状态指示器随 sessions/readAt/currentId/SSE patch 重算（纯函数 workspaceGroupIndicator）。
+    val indicator = remember(sessions, readAt, newestSessionIds, currentId) {
+        workspaceGroupIndicator(sessions, readAt, newestSessionIds, currentId)
     }
     // A1-a：长按用触点坐标，⋮ 用组件右下角，两者弹同一个上下文菜单。
     // B-20：长按阈值只认纯函数 WorkspaceMenu.kt#rowMenuTrigger（400ms）；与 ⋮ 同一目标。
@@ -7760,11 +7763,14 @@ internal const val SESSION_STATUS_SLOT_DP = 16
  * 从组内会话算组头指示器（复用行内同一把尺子 [statusBadge] + [effectiveLiveness]）：
  * `hasActive` = 任一行 `statusBadge == SPINNER` 或有效判活 == active；
  * `hasUnread` = 任一行 `statusBadge == UNREAD`（最新一条已完成未读，基于 readAt/newestIds 现有口径）。
+ * `currentId`（与 web `newestUnreadIdsByWorkspace` 同口径）：当前正在看的会话不挂组头绿点 ——
+ * 正在看的会话不可能是「完成未读」（否则 Android 停在当前会话上也一直亮，点掉不消失）。
  */
 internal fun workspaceGroupIndicator(
     sessions: List<SessionItem>,
     readAt: Map<String, Long>,
     newestSessionIds: Set<String>,
+    currentId: String? = null,
 ): WorkspaceHeaderIndicator {
     var hasActive = false
     var hasUnread = false
@@ -7775,7 +7781,7 @@ internal fun workspaceGroupIndicator(
             lastStatus = s.lastStatus,
             updatedMs = s.updatedMs,
             readAtMs = readAt[s.id] ?: 0L,
-            isNewestInWorkspace = s.id in newestSessionIds,
+            isNewestInWorkspace = s.id in newestSessionIds && s.id != currentId,
         )
         if (badge == SessionBadge.SPINNER || effectiveLiveness(s) == LIVENESS_ACTIVE) hasActive = true
         if (badge == SessionBadge.UNREAD) hasUnread = true

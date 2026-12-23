@@ -4914,15 +4914,17 @@ if [ -z "$WGI107" ]; then missing="$missing 抽不到 workspaceGroupIndicator"; 
     missing="$missing workspaceGroupIndicator 的活跃判据没同时覆盖 statusBadge==SPINNER 与 effectiveLiveness==active"
   grep -qF 'badge == SessionBadge.UNREAD' <<< "$WGI107" ||
     missing="$missing workspaceGroupIndicator 的未读判据没复用 statusBadge==UNREAD（readAt/newest 口径）"
-  grep -qF 'isNewestInWorkspace = s.id in newestSessionIds' <<< "$WGI107" ||
-    missing="$missing workspaceGroupIndicator 没把 newestSessionIds 传给 statusBadge"
+  grep -qF 'isNewestInWorkspace = s.id in newestSessionIds && s.id != currentId' <<< "$WGI107" ||
+    missing="$missing workspaceGroupIndicator 没把 newestSessionIds 传给 statusBadge（并按 currentId 排除当前会话绿点）"
+  grep -qF 'currentId: String? = null' <<< "$WGI107" ||
+    missing="$missing workspaceGroupIndicator 缺 currentId 参数（与 web newestUnreadIdsByWorkspace 同口径）"
 fi
 HEADER107=$(awk '/^private fun WorkspaceHeader\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN")
 if [ -z "$HEADER107" ]; then missing="$missing 抽不到 WorkspaceHeader"; else
-  grep -qF 'val indicator = remember(sessions, readAt, newestSessionIds) {' <<< "$HEADER107" ||
-    missing="$missing WorkspaceHeader 的组头指示器没有按 sessions/readAt/newestSessionIds 重算（刷新/SSE patch 后陈旧）"
-  grep -qF 'workspaceGroupIndicator(sessions, readAt, newestSessionIds)' <<< "$HEADER107" ||
-    missing="$missing WorkspaceHeader 没走纯函数 workspaceGroupIndicator"
+  grep -qF 'val indicator = remember(sessions, readAt, newestSessionIds, currentId) {' <<< "$HEADER107" ||
+    missing="$missing WorkspaceHeader 的组头指示器没有按 sessions/readAt/newestSessionIds/currentId 重算（刷新/SSE patch 后陈旧）"
+  grep -qF 'workspaceGroupIndicator(sessions, readAt, newestSessionIds, currentId)' <<< "$HEADER107" ||
+    missing="$missing WorkspaceHeader 没走纯函数 workspaceGroupIndicator（含 currentId）"
   BLK107=$(awk '/Box\(Modifier.size\(SESSION_STATUS_SLOT_DP.dp\)/{b=1} b{print} b && /^        }$/{exit}' <<< "$HEADER107")
   grep -qF 'WorkspaceHeaderIndicator.SPINNER' <<< "$BLK107" || missing="$missing 组头缺活跃转圈分支"
   grep -qF 'color = c.primary' <<< "$BLK107" || missing="$missing 组头活跃转圈不是蓝色（c.primary）"
