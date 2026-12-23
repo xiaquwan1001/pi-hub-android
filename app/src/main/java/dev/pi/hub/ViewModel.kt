@@ -3280,6 +3280,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sessionCwds = st.sessions.mapNotNull { it.cwd },
             activeCwd = st.activeCwd.ifBlank { st.cwd },
             home = st.home,
+            // 断网/5xx（refreshServerWorkspaces 回 null）与旧服务端（page.supported=false）都会把
+            // 这个标志置 false ⇒ 本回不可信、跳过破坏性裁剪；可信时仍照常裁剪。
+            trusted = st.serverWorkspacesSupported,
         )
         prefs.workspaces = rec.saved
         prefs.knownCwds = rec.knownCwds
@@ -3356,6 +3359,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     st.copy(
                         sessions = list,
                         sessionOrder = nextOrder,
+                        // 搜索补拉新载入的行同步进 recentReport（否则 RECENT 档短暂落到组尾）。
+                        recentReport = commitRecentReports(st.recentReport, list, st.readAt, st.home, st.currentId).state,
                         workspaces = mergeWorkspaces(list, prefs.workspaces),
                     )
                 }
@@ -3431,6 +3436,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 st.copy(
                     sessions = list,
                     sessionOrder = nextOrder,
+                    // 组内翻页新载入的行同步进 recentReport（纯提交式：工具/进度不改顺序，仅补录新行）。
+                    recentReport = commitRecentReports(st.recentReport, list, st.readAt, st.home, st.currentId).state,
                     groupPages = st.groupPages + (
                         path to GroupPage(
                             cursor = oldestInPage ?: before,
@@ -3490,6 +3497,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 sessions = list,
+                recentReport = commitRecentReports(it.recentReport, list, it.readAt, it.home, it.currentId).state,
                 sessionsTotal = if (total > 0) total else list.size,
                 sessionsFull = list.size >= total || total == 0,
                 sessionsLoading = false,
@@ -5038,6 +5046,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     sessions = next,
                     // 顺序表也吃「集合变化」：消失的 id 由 insertNewSessions 连带 ranks 一起摘掉。
                     sessionOrder = insertNewSessions(st.sessionOrder, orderEntries(next)),
+                    // recentReport 同样按现存行清理：被删 id 从 order/ranks/seenReports 摘掉。
+                    recentReport = commitRecentReports(st.recentReport, next, st.readAt, st.home, st.currentId).state,
                     sessionsTotal = remainingSessionTotal(st.sessionsTotal),
                     recentlyAdded = st.recentlyAdded - id,
                     warnBanner = STREAM_END_TEXT_DELETED,
@@ -5076,6 +5086,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     sessions = next,
                     // 顺序表也吃「集合变化」：消失的 id 由 insertNewSessions 连带 ranks 一起摘掉。
                     sessionOrder = insertNewSessions(st.sessionOrder, orderEntries(next)),
+                    // recentReport 同样按现存行清理：被删 id 从 order/ranks/seenReports 摘掉。
+                    recentReport = commitRecentReports(st.recentReport, next, st.readAt, st.home, st.currentId).state,
                     sessionsTotal = remainingSessionTotal(st.sessionsTotal),
                     recentlyAdded = st.recentlyAdded - id,
                     warnBanner = STREAM_END_TEXT_DELETED,

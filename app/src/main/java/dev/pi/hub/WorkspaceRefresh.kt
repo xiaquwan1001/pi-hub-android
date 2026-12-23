@@ -6,6 +6,9 @@ package dev.pi.hub
  * 刷新后立刻剔除「不存在的目录」和「属于其它主机/别台 home 的旧索引」：只保留当前激活主机的
  * `/v1/workspaces` 服务端工作区、当前会话 cwd 与当前 active cwd。持久化在 prefs 的 saved/
  * knownCwds/hidden/pinned/collapsed/groups/recent 与内存态同口径裁剪，防止刷新后旧目录再出现。
+ *
+ * `trusted`（服务端工作区表是否可信：`page != null && page.supported`）为 false 时跳过破坏性裁剪，
+ * 原样保留全部索引（`removed` 为空）—— 断网/5xx/旧服务端 404 时一次刷新不得永久抹掉用户索引。
  */
 data class WorkspaceRefreshIndex(
     val saved: List<String>,
@@ -43,7 +46,21 @@ internal fun reconcileWorkspaceIndexForRefresh(
     sessionCwds: List<String>,
     activeCwd: String,
     home: String?,
+    trusted: Boolean = true,
 ): WorkspaceRefreshIndex {
+    if (!trusted) {
+        return WorkspaceRefreshIndex(
+            saved = saved,
+            knownCwds = knownCwds,
+            hidden = hidden,
+            pinned = pinned,
+            collapsed = collapsed,
+            groups = groups,
+            recent = recent,
+            activeCwd = activeCwd,
+            removed = emptyList(),
+        )
+    }
     fun canon(raw: String?): String {
         val p = canonicalWorkspacePath(raw, home)
         return if (isForeignHomePath(p, home)) "" else p

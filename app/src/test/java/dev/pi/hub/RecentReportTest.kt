@@ -216,6 +216,82 @@ class RecentReportTest {
     }
 
     @Test
+    fun `g 服务端工作区表不可信（断网或旧服务端）时刷新一条索引都不删`() {
+        val saved = listOf("/w/a", "/stale/gone", "/host-b/old")
+        val knownCwds = listOf("/stale/gone", "/w/a")
+        val hidden = setOf("/stale/gone", "/host-b/old", "/w/a")
+        val pinned = listOf("/stale/gone", "/w/b")
+        val collapsed = setOf("/host-b/old", "/w/b")
+        val groups = listOf(
+            WorkspaceGroupEntry("g1", "工作", listOf("/w/a", "/stale/gone")),
+            WorkspaceGroupEntry("g2", "别机", listOf("/host-b/old")),
+        )
+        val recent = listOf("/stale/gone", "/w/b", "/w/a")
+        val untrusted = reconcileWorkspaceIndexForRefresh(
+            saved = saved,
+            knownCwds = knownCwds,
+            hidden = hidden,
+            pinned = pinned,
+            collapsed = collapsed,
+            groups = groups,
+            recent = recent,
+            serverCwds = emptyList(),
+            sessionCwds = listOf("/w/a"),
+            activeCwd = "/w/a",
+            home = null,
+            trusted = false,
+        )
+        assertEquals(saved, untrusted.saved)
+        assertEquals(knownCwds, untrusted.knownCwds)
+        assertEquals(hidden, untrusted.hidden)
+        assertEquals(pinned, untrusted.pinned)
+        assertEquals(collapsed, untrusted.collapsed)
+        assertEquals(groups, untrusted.groups)
+        assertEquals(recent, untrusted.recent)
+        assertEquals("/w/a", untrusted.activeCwd)
+        assertTrue("不可信时不得报告任何 removed", untrusted.removed.isEmpty())
+        // 阴控：同一夹具 trusted=true 会裁掉 /stale/gone（判据有判别力）
+        val trusted = reconcileWorkspaceIndexForRefresh(
+            saved = saved,
+            knownCwds = knownCwds,
+            hidden = hidden,
+            pinned = pinned,
+            collapsed = collapsed,
+            groups = groups,
+            recent = recent,
+            serverCwds = emptyList(),
+            sessionCwds = listOf("/w/a"),
+            activeCwd = "/w/a",
+            home = null,
+            trusted = true,
+        )
+        assertFalse(trusted.saved.contains("/stale/gone"))
+    }
+
+    @Test
+    fun `h 删除会话后 recentReport 清理该 id 与所属工作区残留`() {
+        val before = RecentReportState(
+            order = listOf("a", "b"),
+            ranks = mapOf("a" to 1_000L, "b" to 2_000L),
+            workspaceOrder = listOf("/w/a", "/w/b"),
+            workspaceRanks = mapOf("/w/a" to 1_000L, "/w/b" to 2_000L),
+            seenReports = mapOf("b" to 2_000L),
+            initialized = true,
+        )
+        val after = commitRecentReports(
+            before,
+            listOf(item("a", "/w/a", 1_000)),
+            mapOf("a" to 9_999L),
+            null,
+        ).state
+        assertEquals(listOf("a"), after.order)
+        assertFalse(after.ranks.containsKey("b"))
+        assertFalse(after.seenReports.containsKey("b"))
+        assertFalse(after.workspaceOrder.contains("/w/b"))
+        assertFalse(after.workspaceRanks.containsKey("/w/b"))
+    }
+
+    @Test
     fun `f 主机隔离：他主机目录与别台 home 路径不进入当前主机列表`() {
         val rec = reconcileWorkspaceIndexForRefresh(
             saved = listOf("/home/host-a/proj", "/home/host-b/other", "/stale/gone"),
