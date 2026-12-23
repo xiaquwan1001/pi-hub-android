@@ -1,5 +1,11 @@
 # 变更记录（pi-hub-android）
 
+## v0.65.1 — 2026-12-23（versionCode 102）
+
+- **思考正文对齐**：`ProcessReasoning` 正文与「全文」按钮起点由 16dp 改为 14dp，与工具行展开内容（4dp 行缩进 + 10dp 内容缩进）同一文字起点；r13 静态门 B6 回归绿。
+- **测试/门**：`ProcessRowLayoutTest` 缩进锚点同步 14dp；`check-ui.sh` fails=0；`:app:testDebugUnitTest` 全量绿；`gate.sh --fast` FAIL=0 SKIP=0。
+
+
 ## v0.65.0 — 2026-12-23（versionCode 101）
 
 - **会话索引快捷复制**：会话行长按/⋮ 列表菜单新增「复制会话索引信息」，`SessionIndex.kt` 生成与 Web 同口径的 resume 命令 + 实际 jsonl 路径/消息数/年龄/标题/cwd/model；年龄优先文件 mtime。
