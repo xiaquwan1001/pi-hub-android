@@ -71,9 +71,11 @@ class SessionMenuTest {
         val block = listMenuBlock(source)
         val required = listOf(
             "ui.rename", "common.delete", "ui.reclaimInactive", "ui.unmarkInactive",
-            "ui.multiSelectSessions", "ui.pinSession", "ui.unpin",
+            "ui.multiSelectSessions", "ui.pinSession", "ui.unpin", "ui.copySessionInfo",
         )
-        return required.all { block.contains("t(\"$it\")") } && contentKeys.none { block.contains("t(\"$it\")") }
+        return required.all { block.contains("t(\"$it\")") } &&
+            block.contains("vm.copySessionIndexInfo(target.item.id)") &&
+            contentKeys.none { block.contains("t(\"$it\")") }
     }
 
     private fun contentMenuOrdered(source: String): Boolean {
@@ -117,6 +119,16 @@ class SessionMenuTest {
         val en = repoFile("app/src/main/java/dev/pi/hub/StringsEn.kt").readText()
         assertTrue("zh-CN 缺 ui.sessionMenu 文案", zh.contains("\"ui.sessionMenu\" to \"会话操作\""))
         assertTrue("en 缺 ui.sessionMenu 文案", en.contains("\"ui.sessionMenu\" to \"Session actions\""))
+    }
+
+    @Test
+    fun `阴性控制_删掉会话行复制会话索引信息项必红`() {
+        val source = mainSource("Ui.kt")
+        assertTrue("基线源码应含会话行复制会话索引信息项", listMenuOnly(source))
+        val line = "                SheetAction(t(\"ui.copySessionInfo\")) { vm.copySessionIndexInfo(target.item.id) },\n"
+        val mutated = source.replace(line, "")
+        assertTrue("变异应命中源码", mutated != source)
+        assertFalse("删掉复制会话索引信息项后谓词应失败", listMenuOnly(mutated))
     }
 
     @Test

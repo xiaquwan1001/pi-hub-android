@@ -388,6 +388,20 @@ data class LeaseState(val live: Boolean, val status: String?)
 data class SessionState(val live: Boolean)
 
 /**
+ * `GET /v1/sessions/:id/state` 的索引字段投影（会话行 ⋮「复制会话索引信息」用）：
+ * 只读同一份 `state` 快照（不 spawn）；`sessionFile` 是服务端主机上的绝对路径（live 未落盘可为 null）。
+ */
+data class SessionIndexState(
+    val live: Boolean,
+    val sessionFile: String? = null,
+    val cwd: String? = null,
+    val name: String? = null,
+    val firstUserText: String? = null,
+    val model: SessionIndexModel? = null,
+    val lastActivity: String? = null,
+)
+
+/**
  * `GET/POST /v1/settings` 的解析结果（dispatch-r12 U2 活跃数量控制通道）：
  * `settings.maxLive` 是落盘值（null = 没显式写，回落生效值），`effective` 是真正生效的上限与来源。
  * 旧服务端没有 `/v1/settings`（404）⇒ 调用方降级隐藏，不崩。
@@ -1717,6 +1731,37 @@ class HubApi(@Volatile var cfg: HubConfig) {
      */
     fun state(id: String): SessionState =
         SessionState(live = execute(req(ProtocolPaths.path("session-state", "id" to id))).optBoolean("live", false))
+
+    /**
+     * `GET /v1/sessions/:id/state` 的索引字段（会话行 ⋮「复制会话索引信息」）：同一个只读端点，
+     * **非 live 不 spawn**；保留 [state] 的判活语义（流结束探测只读 `live`）。
+     * `404 unknown_session` 由 [HubHttpException] 带出，调用方按失败提示。
+     */
+    fun indexState(id: String): SessionIndexState {
+        val obj = execute(req(ProtocolPaths.path("session-state", "id" to id)))
+        val state = obj.optJSONObject("state") ?: JSONObject()
+        return SessionIndexState(
+            live = obj.optBoolean("live", false),
+            sessionFile = state.optStringOrNull("sessionFile"),
+            cwd = state.optStringOrNull("cwd"),
+            name = state.optStringOrNull("name"),
+            firstUserText = state.optStringOrNull("firstUserText"),
+            model = sessionIndexModelOf(state),
+            lastActivity = state.optStringOrNull("lastActivity"),
+        )
+    }
+
+    /** `state.model` 兼容字符串与 `{provider,id}` 对象（web 口径同）；其他形状按无模型处理。 */
+    private fun sessionIndexModelOf(state: JSONObject): SessionIndexModel? =
+        when (val raw = state.opt("model")) {
+            null, JSONObject.NULL -> null
+            is String -> raw.takeIf { it.isNotEmpty() }?.let { SessionIndexModel.Text(it) }
+            is JSONObject -> SessionIndexModel.ProviderId(
+                provider = raw.optStringOrNull("provider"),
+                id = raw.optStringOrNull("id"),
+            ).takeIf { it.provider != null || it.id != null }
+            else -> null
+        }
 
     /** `POST /v1/sessions/:id/lease`：只续服务端活动时间，绝不 spawn；live=false 表示已被回收。 */
     fun lease(id: String): LeaseState {

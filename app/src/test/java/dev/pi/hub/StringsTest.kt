@@ -29,6 +29,19 @@ class StringsTest {
         Strings.missing.clear()
     }
 
+    // ---------- 会话索引复制三键（会话行 ⋮「复制会话索引信息」） ----------
+
+    @Test
+    fun `会话索引复制三键 zh-CN 与 en 都有基准文案`() {
+        assertEquals("复制会话索引信息", Strings.t("ui.copySessionInfo"))
+        assertEquals("已复制会话索引信息", Strings.t("ui.sessionInfoCopied"))
+        assertEquals("复制会话索引信息失败", Strings.t("ui.sessionInfoCopyFailed"))
+        Strings.setLocale(LOCALE_MODE_EN)
+        assertEquals("Copy session index info", Strings.t("ui.copySessionInfo"))
+        assertEquals("Session index info copied", Strings.t("ui.sessionInfoCopied"))
+        assertEquals("Failed to copy session index info", Strings.t("ui.sessionInfoCopyFailed"))
+    }
+
     // ---------- 键集合 / 值 / 占位符 ----------
 
     @Test

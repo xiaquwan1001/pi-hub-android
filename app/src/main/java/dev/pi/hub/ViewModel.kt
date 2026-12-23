@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.widget.Toast
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -5597,10 +5598,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** `/copy`：写系统剪贴板（Android 13+ 会由系统弹出复制预览）。 */
-    private fun copyToClipboard(text: String) {
-        val manager = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        manager.setPrimaryClip(ClipData.newPlainText("pi-hub", text))
+    /**
+     * 会话行 ⋮「复制会话索引信息」（对齐 web `actions.js#copySessionInfo(id)`）：
+     * 并行现拉 `/state`（sessionFile/cwd/name/firstUserText/model/lastActivity）与 `/stats`（消息数），
+     * 单个请求失败可空，缺失字段回落到列表行已有快照；文本口径 = [sessionResumeInfoText]（与 web 逐字同文）。
+     * 年龄优先取列表行 `updatedAt`（文件 mtime，与 pi TUI 列表同口径），缺失才回落 `/state.lastActivity`。
+     */
+    fun copySessionIndexInfo(id: String) {
+        if (id.isBlank()) {
+            Toast.makeText(getApplication(), Strings.t("ui.sessionInfoCopyFailed"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val row = _state.value.sessions.find { it.id == id }
+        viewModelScope.launch {
+            val stateRead = async(Dispatchers.IO) { runCatching { ensureApi().indexState(id) }.getOrNull() }
+            val statsRead = async(Dispatchers.IO) { runCatching { ensureApi().stats(id) }.getOrNull() }
+            val snap = stateRead.await()
+            val stats = statsRead.await()
+            val title = listOfNotNull(row?.name, row?.preview, snap?.name, snap?.firstUserText)
+                .firstOrNull { it.isNotBlank() }.orEmpty()
+            val text = sessionResumeInfoText(
+                SessionIndexInfo(
+                    id = id,
+                    title = title,
+                    cwd = snap?.cwd ?: row?.cwd.orEmpty(),
+                    file = snap?.sessionFile.orEmpty(),
+                    messages = stats?.totalMessages,
+                    model = snap?.model
+                        ?: row?.model?.takeIf { it.isNotBlank() }?.let { SessionIndexModel.Text(it) },
+                    updatedAt = row?.updatedAt ?: snap?.lastActivity.orEmpty(),
+                ),
+            )
+            val copied = copyToClipboard(text)
+            val message = Strings.t(if (copied) "ui.sessionInfoCopied" else "ui.sessionInfoCopyFailed")
+            Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** `/copy`：写系统剪贴板（Android 13+ 会由系统弹出复制预览）。返回是否写入成功。 */
+    private fun copyToClipboard(text: String): Boolean {
+        val manager = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        return runCatching { manager.setPrimaryClip(ClipData.newPlainText("pi-hub", text)) }.isSuccess
     }
 
     /** 图片/文档附件 → (promptText, images)。空闲发送与执行中排队发送共用，onStatus 由调用方决定是否显示。 */

@@ -1494,6 +1494,8 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     if (target.item.id in st.pinnedSessions) t("ui.unpin") else t("ui.pinSession"),
                     leadingIcon = Icons.Outlined.PushPin,
                 ) { vm.togglePinSession(target.item.id) },
+                // 会话索引信息（对齐 web 会话行 ⋮「复制会话索引信息」）：该行会话的 resume 命令 + 文件/消息数/年龄。
+                SheetAction(t("ui.copySessionInfo")) { vm.copySessionIndexInfo(target.item.id) },
             ),
             onDismiss = { sheetTarget = null },
         )
