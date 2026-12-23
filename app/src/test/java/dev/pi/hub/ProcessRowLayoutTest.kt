@@ -54,7 +54,7 @@ class ProcessRowLayoutTest {
     private fun widerLayout(src: String): Boolean {
         val pr = functionBody(src, "private fun ProcessReasoning(")
         val tool = functionBody(src, "private fun ToolRow(")
-        return pr.contains(".padding(start = 16.dp, end = 0.dp, top = 2.dp)") &&
+        return pr.contains(".padding(start = 14.dp, end = 0.dp, top = 2.dp)") &&
             !pr.contains("start = 28.dp") &&
             tool.contains(".padding(start = 4.dp, end = 0.dp, top = 7.dp, bottom = 5.dp)") &&
             tool.contains("Column(Modifier.padding(start = 10.dp))") &&
@@ -69,7 +69,7 @@ class ProcessRowLayoutTest {
         // 阴性控制：把正文缩进改回旧宽距必红
         assertFalse(
             "旧缩进仍判过（门假绿）",
-            widerLayout(ui.replace(".padding(start = 16.dp, end = 0.dp, top = 2.dp)", ".padding(start = 28.dp, end = 4.dp, top = 2.dp)")),
+            widerLayout(ui.replace(".padding(start = 14.dp, end = 0.dp, top = 2.dp)", ".padding(start = 28.dp, end = 4.dp, top = 2.dp)")),
         )
     }
 

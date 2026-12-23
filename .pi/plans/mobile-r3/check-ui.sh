@@ -7916,7 +7916,7 @@ trap 'rm -f "$INPUTBAR_DUMP" "$WS_DUMP" "$MD_TABLE" "$PROC" "$PR" "$PROC31" "$RE
 awk '/private fun ProcessReasoning\(/,/^}/' "$UI148" > "$PR148"
 awk '/private fun ToolRow\(/,/^}/' "$UI148" > "$TOOL148"
 awk '/private fun ProcessItem\(/,/^\/\*\* 过程组里/' "$UI148" > "$PROC148"
-for s148 in '.padding(start = 16.dp, end = 0.dp, top = 2.dp)' 'val took = thinkingDurationLabel(msg.durationMs, liveElapsedMs)'              'Text("· $took"' 'onClick = toggle,'; do
+for s148 in '.padding(start = 14.dp, end = 0.dp, top = 2.dp)' 'val took = thinkingDurationLabel(msg.durationMs, liveElapsedMs)'              'Text("· $took"' 'onClick = toggle,'; do
   grep -qF "$s148" "$PR148" || missing="$missing ProcessReasoning 缺 $s148"
 done
 grep -qF 'start = 28.dp' "$PR148" && missing="$missing ProcessReasoning 仍是旧 28dp 窄距"

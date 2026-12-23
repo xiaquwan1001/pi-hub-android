@@ -3984,13 +3984,13 @@ private fun ProcessReasoning(
                         },
                     )
                     // 与工具行展开内容**同一个文字起点**：工具行是 4dp 行缩进 + 10dp 内容缩进 = 14dp，
-                    // 思考行没有外层行缩进，这里给 16dp；左右收窄让长思考正文更宽。
-                    .padding(start = 16.dp, end = 0.dp, top = 2.dp),
+                    // 思考行没有外层行缩进，这里也给 14dp；左右收窄让长思考正文更宽。
+                    .padding(start = 14.dp, end = 0.dp, top = 2.dp),
             )
             if (long && override == null) {
                 TextButton(
                     onClick = toggle,
-                    contentPadding = PaddingValues(start = 16.dp, top = 0.dp, bottom = 0.dp),
+                    contentPadding = PaddingValues(start = 14.dp, top = 0.dp, bottom = 0.dp),
                 ) {
                     Text(t("ui.fullText"), fontSize = 11.sp, color = c.primary)
                 }
