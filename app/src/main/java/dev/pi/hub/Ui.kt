@@ -5746,12 +5746,12 @@ private fun DrawerContent(
         if (refreshHintArmed && !refreshSawLoading) refreshHintArmed = false
     }
     val groups = remember(
-        st.sessions, st.workspaces, st.serverWorkspaces, searchQuery, st.home, st.sessionOrder,
+        st.sessions, st.workspaces, st.serverWorkspaces, searchQuery, st.home, st.sessionOrder, st.recentReport,
         st.activeCwd, st.recentCwds, st.workspaceSortMode, st.workspaceGroups, activeGroupTab,
     ) {
         val all = buildWorkspaceGroups(
             st.sessions, st.workspaces, st.serverWorkspaces, searchQuery, st.home, st.sessionOrder,
-            st.activeCwd, st.recentCwds, st.workspaceSortMode,
+            st.activeCwd, st.recentCwds, st.workspaceSortMode, st.recentReport,
         )
         // workspace-groups-r1 G2/G3/G4：非搜索态先按分组 tab 过滤，再排序/固定置顶；搜索态跨全部分组。
         if (searchQuery.isNotBlank()) all else {
@@ -6806,6 +6806,7 @@ private fun buildWorkspaceGroups(
     activeCwd: String,
     recentCwds: List<String>,
     sortMode: WorkspaceSortMode = WorkspaceSortMode.INTERACTION,
+    recentReport: RecentReportState = RecentReportState(),
 ): List<WorkspaceGroup> {
     val q = query.trim().lowercase()
     val searching = q.isNotEmpty()
@@ -6813,8 +6814,11 @@ private fun buildWorkspaceGroups(
     // 旧实现每 ws 都扫一遍 filtered，n=1000/W=10 时 ≥2 万次字符串规范化，全在主线程。
     val cwdOf = HashMap<String, String>(sessions.size)
     sessions.forEach { s -> cwdOf[s.id] = canonicalWorkspacePath(s.cwd, home) }
-    val orderIndex = HashMap<String, Int>(sessionOrder.ids.size)
-    sessionOrder.ids.forEachIndexed { i, id -> orderIndex[id] = i }
+    // 最近活跃档用提交式 recentReport（只在绿色正式汇报出现/更新时提升）；其余两档仍用 sessionOrder。
+    val activeOrder = if (sortMode == WorkspaceSortMode.RECENT) recentReport.order else sessionOrder.ids
+    val activeRanks = if (sortMode == WorkspaceSortMode.RECENT) recentReport.ranks else sessionOrder.ranks
+    val orderIndex = HashMap<String, Int>(activeOrder.size)
+    activeOrder.forEachIndexed { i, id -> orderIndex[id] = i }
     // 搜索判据唯一一份 = searchRowMatches（三字段，对齐 web）；相关度档位只排本次临时顺序，不改 ranks/ids（PLAN §1.7）。
     val relevance = HashMap<String, Int>()
     val filtered = if (!searching) sessions else sessions.filter { s ->
@@ -6829,7 +6833,7 @@ private fun buildWorkspaceGroups(
     } else {
         // 稳定顺序是唯一真源；索引缺失（还没提交过的新会话）按冻结 rank、再按 id 兜底。
         compareBy<SessionItem> { orderIndex[it.id] ?: Int.MAX_VALUE }
-            .thenByDescending { sessionOrder.ranks[it.id] ?: 0L }
+            .thenByDescending { activeRanks[it.id] ?: if (sortMode == WorkspaceSortMode.RECENT) it.updatedMs else 0L }
             .thenBy { it.id }
     }
     val buckets = HashMap<String, MutableList<SessionItem>>()
@@ -6853,7 +6857,7 @@ private fun buildWorkspaceGroups(
     if (rest.isNotEmpty() && UNCLASSIFIED_WORKSPACE !in groupRanks) {
         groupRanks[UNCLASSIFIED_WORKSPACE] = groupRank(sessionOrder.ranks, rest.map { it.id }, 0L)
     }
-    val prevGroupOrder = sessionOrder.ids.mapNotNull { cwdOf[it] }.distinct()
+    val prevGroupOrder = activeOrder.mapNotNull { cwdOf[it] }.distinct()
     // ui-r16 R4：组间顺序只看用户交互（activeCwd → recentCwds），rank/迟滞不再参与。
     // ui-r18 T3：三档由纯函数 orderWorkspacePaths 决定（PLAN §1；与网页 model.js 同口径）。
     val interactionOrder = workspaceInteractionOrder(activeCwd, recentCwds, home)
@@ -6871,7 +6875,7 @@ private fun buildWorkspaceGroups(
         val localCount = buckets[path].orEmpty().size
         WorkspaceSortInput(
             path = path,
-            lastUsedMs = groupRanks.getValue(path),
+            lastUsedMs = if (sortMode == WorkspaceSortMode.RECENT) (recentReport.workspaceRanks[path] ?: groupRanks.getValue(path)) else groupRanks.getValue(path),
             sessionCount = maxOf(serverCount[path] ?: 0, localCount),
             interactionIndex = interactionIndex[path],
             previousIndex = prevIndex[path] ?: Int.MAX_VALUE,

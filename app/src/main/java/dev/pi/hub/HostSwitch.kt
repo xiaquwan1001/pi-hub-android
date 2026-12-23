@@ -18,6 +18,8 @@ internal val HOST_SCOPED_RESETS: List<String> = listOf(
     "sessions = emptyList()",
     // 会话的稳定排序键（id/rank 都来自上一台）
     "sessionOrder = SessionOrderState()",
+    // 最近活跃（recent）提交式顺序/工作区 rank 也来自上一台的主机数据
+    "recentReport = RecentReportState()",
     // 30 s new 徽标（按 id 记，跨主机会挂在同 id 的别的会话上）
     "recentlyAdded = emptyMap()",
     // 分页账：total / 是否已全量（不清会把新主机误判成「已看全」）

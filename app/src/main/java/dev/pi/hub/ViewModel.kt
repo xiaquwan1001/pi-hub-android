@@ -156,6 +156,8 @@ data class UiState(
      * 不再按实时 `updatedAt` 排，避免多工作区交替活跃时列表每次刷新都跳位。
      */
     val sessionOrder: SessionOrderState = SessionOrderState(),
+    /** 最近活跃（recent 档）提交式状态：只有绿色正式汇报出现/更新才改顺序（RecentReport.kt）。 */
+    val recentReport: RecentReportState = RecentReportState(),
     /**
      * 固定会话 id（有序：顺序 = 组内置顶顺序，PLAN pin-reorder-r1 §1.1）；与 [sessionOrder] 正交，
      * 固定项只在**所属工作区组内**提到前面。
@@ -719,6 +721,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var searchBackfillJob: Job? = null
     /** 上次拉服务端工作区汇总的时刻（60 s 节流，见 WORKSPACES_THROTTLE_MS）。 */
     private var lastWorkspacesFetchAt = 0L
+    /** 显式刷新（刷新按钮）：两边（workspaces/sessions）都回来后执行一次索引对账 + 当前排序状态更新。 */
+    class ExplicitRefresh { var workspacesDone = false; var sessionsDone = false }
+    private var explicitRefresh: ExplicitRefresh? = null
+    private var pendingExplicitRefresh: ExplicitRefresh? = null
     /** 输入框草稿（按会话 / 工作区隔离）：内存是权威，落盘 300ms 去抖。 */
     private val _drafts = MutableStateFlow(prefs.drafts)
     val drafts: StateFlow<Map<String, String>> = _drafts.asStateFlow()
@@ -1285,6 +1291,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 「依然能看到不同主机的内容」）。清单与判据在 `HostSwitch.kt#HOST_SCOPED_RESETS`。
                 sessions = emptyList(),
                 sessionOrder = SessionOrderState(),
+                recentReport = RecentReportState(),
                 recentlyAdded = emptyMap(),
                 sessionsTotal = 0,
                 sessionsFull = false,
@@ -3101,11 +3108,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 不改 `refreshSessions` 既有节流 / 世代校验 / 排序语义。
      */
     fun refreshDrawer(force: Boolean = true) {
+        val refresh = ExplicitRefresh()
+        explicitRefresh = refresh
+        pendingExplicitRefresh = refresh
         refreshServerWorkspaces(force = force)
         refreshSessions(force = force)
     }
 
     fun refreshSessions(force: Boolean = false, quiet: Boolean = false) {
+        val explicit = if (force) pendingExplicitRefresh else null
         if (!prefs.hasConfig()) return
         // 多个触发点（prompt / settled / 打开会话 / 建工作区…）会短时间连着来；
         // 5 s 内只拉一次，避免一轮对话中被反复全量列会话。
@@ -3155,10 +3166,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     list == cur.sessions && workspaces == cur.workspaces &&
                     cur.sessionsTotal == page.total && cur.sessionsFull == nextFull
                 ) {
+                    finishExplicitRefresh(explicit, epoch)
                     return@onSuccess
                 }
                 // C5（session-order-r1 §1.2）：集合变了只插入/删除，其余会话相对顺序不变。
                 val nextOrder = insertNewSessions(cur.sessionOrder, orderEntries(list))
+                val nextRecent = commitRecentReports(cur.recentReport, list, cur.readAt, cur.home, cur.currentId).state
                 _state.update {
                     it.copy(
                         sessions = list, sessionsLoading = false, serverOk = true,
@@ -3169,19 +3182,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         groupPages = if (keepOlderWindow) cur.groupPages else emptyMap(),
                         workspaces = workspaces,
                         sessionOrder = nextOrder,
+                        recentReport = nextRecent,
                     )
                 }
                 refreshHome()
                 maybeAutoClearUnread()
+                finishExplicitRefresh(explicit, epoch)
             }.onFailure { err ->
                 if (epoch != hostEpoch) {
                     if (!quiet) _state.update { it.copy(sessionsLoading = false) }
+                    finishExplicitRefresh(explicit, epoch)
                     return@onFailure
                 }
                 _state.update {
                     // 轮询（quiet）失败只降 serverOk，不把网络抖动写成会话页错误横幅。
                     it.copy(sessionsLoading = false, serverOk = false, error = if (quiet) it.error else err.message)
                 }
+                finishExplicitRefresh(explicit, epoch)
             }
         }
     }
@@ -3194,6 +3211,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 断网/5xx 只当作本回没拿到，并把 `serverWorkspacesSupported` 也回 false ⇒ 反向校验不裁）。
      */
     private fun refreshServerWorkspaces(force: Boolean = false) {
+        val explicit = if (force) pendingExplicitRefresh else null
         if (!prefs.hasConfig()) return
         val now = System.currentTimeMillis()
         if (!force && now - lastWorkspacesFetchAt < WORKSPACES_THROTTLE_MS) return
@@ -3207,11 +3225,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // （H-2 / P2-a）：本函数由 refreshSessions 的 force 分支发出，属于同一轮抽屉刷新。
             if (epoch != hostEpoch) {
                 _state.update { it.copy(sessionsLoading = false) }
+                markExplicitStep(explicit, workspaces = true, epoch = epoch)
                 return@launch
             }
             if (page == null) {
                 // 本回没拿到（断网/5xx）：保留上一轮列表，但明确「证据面不可信」⇒ 一份都不裁。
                 _state.update { it.copy(serverWorkspacesSupported = false) }
+                markExplicitStep(explicit, workspaces = true, epoch = epoch)
                 return@launch
             }
             _state.update {
@@ -3226,6 +3246,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ),
                 )
             }
+            markExplicitStep(explicit, workspaces = true, epoch = epoch)
+        }
+    }
+
+    private fun finishExplicitRefresh(refresh: ExplicitRefresh?, epoch: Int) {
+        markExplicitStep(refresh, sessions = true, epoch = epoch)
+    }
+
+    private fun markExplicitStep(refresh: ExplicitRefresh?, workspaces: Boolean = false, sessions: Boolean = false, epoch: Int) {
+        if (refresh == null || explicitRefresh !== refresh) return
+        if (workspaces) refresh.workspacesDone = true
+        if (sessions) refresh.sessionsDone = true
+        if (!refresh.workspacesDone || !refresh.sessionsDone) return
+        explicitRefresh = null
+        pendingExplicitRefresh = null
+        if (epoch != hostEpoch) return
+        applyExplicitWorkspaceRefresh()
+    }
+
+    /** 刷新按钮落地：剔除失效/其它主机目录索引 + 按当前排序档更新工作区排序状态。 */
+    private fun applyExplicitWorkspaceRefresh() {
+        val st = _state.value
+        val rec = reconcileWorkspaceIndexForRefresh(
+            saved = prefs.workspaces,
+            knownCwds = prefs.knownCwds,
+            hidden = prefs.hiddenWorkspaces,
+            pinned = prefs.pinnedWorkspaces,
+            collapsed = prefs.collapsedWorkspaces,
+            groups = prefs.workspaceGroups,
+            recent = prefs.recentCwds,
+            serverCwds = st.serverWorkspaces.map { it.path },
+            sessionCwds = st.sessions.mapNotNull { it.cwd },
+            activeCwd = st.activeCwd.ifBlank { st.cwd },
+            home = st.home,
+        )
+        prefs.workspaces = rec.saved
+        prefs.knownCwds = rec.knownCwds
+        prefs.hiddenWorkspaces = rec.hidden
+        prefs.pinnedWorkspaces = rec.pinned
+        prefs.collapsedWorkspaces = rec.collapsed
+        prefs.workspaceGroups = rec.groups
+        prefs.recentCwds = rec.recent
+        if (rec.activeCwd != st.activeCwd) prefs.activeCwd = rec.activeCwd
+        val recentCommit = commitRecentReports(st.recentReport, st.sessions, st.readAt, st.home, st.currentId)
+        _state.update {
+            it.copy(
+                workspaces = mergeWorkspaces(it.sessions, prefs.workspaces, it.serverWorkspaces, it.home, it.serverWorkspacesSupported),
+                workspaceGroups = prefs.workspaceGroups,
+                pinnedWorkspaces = prefs.pinnedWorkspaces,
+                hiddenWorkspaces = prefs.hiddenWorkspaces.map(::normalizeCwd).distinct().sorted(),
+                collapsedWorkspaces = prefs.collapsedWorkspaces,
+                recentCwds = prefs.recentCwds,
+                activeCwd = rec.activeCwd,
+                recentReport = recentCommit.state,
+            )
         }
     }
 
@@ -6794,6 +6869,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 sessions = next,
                 // 新行要真能出现在组首：顺序表也得插进去，否则 `orderIndex` 里没它会掉到组尾。
                 sessionOrder = insertNewSessions(st.sessionOrder, orderEntries(next)),
+                recentReport = commitRecentReports(st.recentReport, next, st.readAt, st.home, st.currentId).state,
                 sessionsTotal = if (next.size == st.sessions.size) st.sessionsTotal else st.sessionsTotal + 1,
                 recentlyAdded = recent,
                 uiNotice = notice,
@@ -9290,6 +9366,8 @@ internal fun applyLiveStatusFrameToState(st: UiState, raw: String): UiState {
     val settings = aset.settings
     val nextSettings = if (patchActive && settings != null) settings.copy(liveCount = nextLive.size) else settings
     val nextActive = if (patchActive) aset.copy(liveSessions = nextLive, settings = nextSettings) else aset
-    if (nextSessions === st.sessions && nextActive === aset) return st
-    return st.copy(sessions = nextSessions, activeSettings = nextActive)
+    // 最近活跃：只有绿色正式汇报出现/更新才改变 recentReport；工具调用/流式中间帧只改行状态。
+    val nextRecent = commitRecentReports(st.recentReport, nextSessions, st.readAt, st.home, st.currentId).state
+    if (nextSessions === st.sessions && nextActive === aset && nextRecent == st.recentReport) return st
+    return st.copy(sessions = nextSessions, activeSettings = nextActive, recentReport = nextRecent)
 }
