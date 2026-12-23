@@ -1,5 +1,12 @@
 # 变更记录（pi-hub-android）
 
+## v0.65.0 — 2026-12-23（versionCode 101）
+
+- **会话索引快捷复制**：会话行长按/⋮ 列表菜单新增「复制会话索引信息」，`SessionIndex.kt` 生成与 Web 同口径的 resume 命令 + 实际 jsonl 路径/消息数/年龄/标题/cwd/model；年龄优先文件 mtime。
+- **继承子代理归属门**：消费 `GET /v1/subagents` 的 `steerable`/`ownerSessionId`，交接前旧会话 run 禁用 steer 并提示旧会话不能继续指挥；`409 not_steerable` 映射本地化文案。
+- **绿点回归修复**：组头绿点排除当前会话（`currentId`，对齐 Web）；`LiveFrame.applyLivePatchToRow` 仅忙态/收口时接受 `updatedAt`，已读会话移开焦点后不再复亮。
+- **测试/门**：`:app:testDebugUnitTest` 全量绿（`SessionIndexTest` 7、`LiveFrameTest` 14、`DrawerStatusIndicatorTest` 8 等）；`check-ui.sh` fails=0；`check-i18n --android --strict-zero` PASS；协议锁升级 `pi-hub-protocol@1.18.0`。
+
 ## v0.64.0 — 2026-12-23（versionCode 100）
 
 - **最近活跃排序提交式提升**：新增 `RecentReport.kt`，仅当 `statusBadge == UNREAD` 的绿色正式汇报出现或时间戳更新时才提升会话/工作区；工具调用、流式中间进度、完成但无绿点（已读/error/aborted/非最新/当前会话）不重排。
