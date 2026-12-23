@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "06255c92c7c2b4da09faa24b418e29398593a0c496c8f6f14eff4355563a4588",
+  "sha256": "69ec8c56456bd78bbf0459fe3369a2368149d7cc6f0ce6dbfba02ec957f15a31",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -589,6 +589,8 @@
             "lastActivityAt": "2026-12-17T10:00:04.200Z",
             "failureReason": null,
             "alive": true,
+            "steerable": true,
+            "ownerSessionId": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
             "childSessionId": "9b2e1d4f-3c66-4e1b-8a72-2d3e4f5a6b7c"
           }
         ],
@@ -1340,6 +1342,14 @@
       "body": {
         "error": "实时会话不存在或已退出",
         "code": "not_live"
+      }
+    },
+    {
+      "path": "errors/not_steerable.json",
+      "http": 409,
+      "body": {
+        "error": "run 8a1f0c3e-2b55-4d0a-9f61-1c2d3e4f5a6b is not owned by session 6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3 and cannot be steered",
+        "code": "not_steerable"
       }
     },
     {

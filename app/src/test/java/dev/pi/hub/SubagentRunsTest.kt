@@ -527,4 +527,61 @@ class SubagentRunsTest {
         assertNotEquals(subagentNotFoundText(404), subagentNotFoundText(500))
         assertEquals(ZH_CN.getValue("subagent.child.notPersisted"), subagentNotFoundText(404))
     }
+
+    // ---------- 交接后旧会话的 run：可见但 steerable=false（当前会话不能继续指挥） ----------
+
+    @Test
+    fun `steer：run steerable=false 时计划拒绝 not_steerable，旧服务端缺字段保持可发`() {
+        val caps = listOf(SUBAGENT_STEER_CAPABILITY)
+        val blocked = subagentSteerPlan(caps, "run-1", "sess-B", "继续跑", steerable = false)
+        assertFalse(blocked.ok)
+        assertEquals(SUBAGENT_NOT_STEERABLE_REASON, blocked.reason)
+        assertEquals("not_steerable", blocked.reason)
+        // 直接拥有（true）与旧服务端（缺字段 = null）都保持原行为
+        assertTrue(subagentSteerPlan(caps, "run-1", "sess-B", "继续跑", steerable = true).ok)
+        assertTrue(subagentSteerPlan(caps, "run-1", "sess-B", "继续跑").ok)
+        assertTrue(subagentSteerPlan(caps, "run-1", "sess-B", "继续跑", steerable = null).ok)
+    }
+
+    @Test
+    fun `steer UI：run steerable=false 禁用并提示旧会话，旧服务端缺字段保持可用`() {
+        val caps = listOf(SUBAGENT_STEER_CAPABILITY)
+        val inherited = subagentSteerUi(caps, steerable = false)
+        assertFalse(inherited.enabled)
+        assertEquals(ZH_CN.getValue("subagent.steer.notSteerable"), inherited.note)
+        assertNotEquals(ZH_CN.getValue("error.server_no_steer"), inherited.note)
+        assertEquals("", inherited.placeholder)
+        assertEquals("", inherited.sendLabel)
+        // 直接拥有 / 旧服务端缺字段（null）仍按 caps 可用
+        assertTrue(subagentSteerUi(caps, steerable = true).enabled)
+        assertTrue(subagentSteerUi(caps, steerable = null).enabled)
+        assertTrue(subagentSteerUi(caps).enabled)
+    }
+
+    @Test
+    fun `steer 文案：409 not_steerable 提示旧会话不能指挥`() {
+        val reply = subagentSteerReply(409, SUBAGENT_NOT_STEERABLE_REASON)
+        assertEquals(ZH_CN.getValue("subagent.steer.notSteerable"), reply.text)
+        assertEquals("该子代理属于已交接的旧会话，当前会话不能继续指挥", reply.text)
+        assertFalse(reply.clearInput)
+        assertFalse(reply.dropCapability)
+        // 不与其它失败码文案退化成同一句
+        assertNotEquals(subagentSteerReply(409, "not_alive").text, reply.text)
+        assertNotEquals(subagentSteerReply(409, SUBAGENT_NO_STEER_REASON).text, reply.text)
+    }
+
+    @Test
+    fun `steer：清单按 runId 取 steerable，缺行或缺字段给 null`() {
+        val owned = subagentRowOf("run-owned", "自有", "worker", "running", 1, "child-1", true, steerable = true)
+        val inherited = subagentRowOf("run-old", "旧会话", "worker", "running", 1, "child-2", true, steerable = false)
+        val legacy = subagentRowOf("run-legacy", "旧服务端", "worker", "running", 1, "child-3", true)
+        val runs = listOf(owned, inherited, legacy)
+        assertEquals(true, subagentRunSteerable(runs, "run-owned"))
+        assertEquals(false, subagentRunSteerable(runs, "run-old"))
+        assertNull(subagentRunSteerable(runs, "run-legacy"))
+        assertNull(subagentRunSteerable(runs, "run-missing"))
+        assertNull(subagentRunSteerable(runs, null))
+        assertEquals(false, inherited.steerable)
+        assertNull(legacy.steerable)
+    }
 }

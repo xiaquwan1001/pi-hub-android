@@ -313,8 +313,10 @@ internal fun SubagentChildScreen(
                 selectedRunId = subagentSelectedRunId(runs, view.runId),
                 onSwitch = onSwitch,
             )
+            // 归属可操作门：祖先/交接前旧会话的 run（steerable=false）禁用并提示；旧服务端缺字段 ⇒ null 保持旧行为。
+            val steerable = subagentRunSteerable(runs, view.runId)
             SubagentSteerBar(
-                ui = subagentSteerUi(caps),
+                ui = subagentSteerUi(caps, steerable),
                 draft = view.steerDraft,
                 hint = view.steerHint,
                 sending = view.steerSending,

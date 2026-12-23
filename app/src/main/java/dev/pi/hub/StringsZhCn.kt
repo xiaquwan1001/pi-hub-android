@@ -192,6 +192,7 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "subagent.steer.send" to "发送",
     "subagent.steer.disabled" to "服务端未接线",
     "subagent.steer.notAlive" to "这个子代理已经结束了（不能插话）",
+    "subagent.steer.notSteerable" to "该子代理属于已交接的旧会话，当前会话不能继续指挥",
     "subagent.steer.invalidText" to "内容不能为空",
     "subagent.steer.unknownRun" to "找不到这个子代理 run",
     "subagent.steer.inputAria" to "steer 输入框",

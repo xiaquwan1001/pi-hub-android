@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 06255c92c7c2b4da09faa24b418e29398593a0c496c8f6f14eff4355563a4588）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 69ec8c56456bd78bbf0459fe3369a2368149d7cc6f0ce6dbfba02ec957f15a31）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -85,7 +85,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（147 条）。 */
+    /** 契约 errors[].code（148 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -150,6 +150,7 @@ object ProtocolGenerated {
         "not_a_file",
         "not_alive",
         "not_live",
+        "not_steerable",
         "nothing_to_export",
         "old_busy",
         "pair_code_exhausted",
@@ -976,6 +977,8 @@ object ProtocolGenerated {
                             ProtoField(name = "lastActivityAt", type = "string", required = true, nullable = true),
                             ProtoField(name = "failureReason", type = "string", required = true, nullable = true),
                             ProtoField(name = "alive", type = "boolean", required = true, nullable = false),
+                            ProtoField(name = "steerable", type = "boolean", required = false, nullable = false),
+                            ProtoField(name = "ownerSessionId", type = "string", required = false, nullable = true),
                             ProtoField(name = "childSessionId", type = "string", required = true, nullable = true)
                         ))),
                 ProtoField(name = "truncated", type = "boolean", required = false, nullable = false),

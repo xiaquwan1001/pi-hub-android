@@ -3884,11 +3884,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val view = _state.value.subagentView ?: return
         if (view.parentSessionId != parent) return
         if (view.steerSending) return // 防连点：一发在飞就丢后续点击（绝不多发一条）
-        val plan = subagentSteerPlan(_state.value.subagentCaps, view.runId, parent, view.steerDraft)
+        val steerable = subagentRunSteerable(_state.value.subagentRuns, view.runId)
+        val plan = subagentSteerPlan(_state.value.subagentCaps, view.runId, parent, view.steerDraft, steerable)
         if (!plan.ok) {
             val hint = when (plan.reason) {
                 "empty_text" -> SUBAGENT_STEER_INVALID_TEXT_TEXT
                 SUBAGENT_NO_STEER_REASON -> SUBAGENT_STEER_DISABLED_TEXT
+                SUBAGENT_NOT_STEERABLE_REASON -> SUBAGENT_STEER_NOT_STEERABLE_TEXT
                 else -> SUBAGENT_STEER_UNKNOWN_RUN_TEXT
             }
             _state.update { st -> st.copy(subagentView = st.subagentView?.copy(steerHint = hint)) }

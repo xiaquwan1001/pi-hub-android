@@ -192,6 +192,7 @@ internal val EN: Map<String, String> = mapOf(
     "subagent.steer.send" to "Send",
     "subagent.steer.disabled" to "Server not wired up",
     "subagent.steer.notAlive" to "This subagent has finished (cannot steer)",
+    "subagent.steer.notSteerable" to "This subagent belongs to a handed-off old session; this session cannot steer it",
     "subagent.steer.invalidText" to "Text cannot be empty",
     "subagent.steer.unknownRun" to "Subagent run not found",
     "subagent.steer.inputAria" to "Steer input",

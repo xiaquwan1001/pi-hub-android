@@ -54,6 +54,11 @@ data class SubagentRun(
     val childSessionId: String?,
     /** `.active-runs` 还挂着 marker 且没判死 = 「在跑」（与服务端 `active` 计数同一判据）。 */
     val alive: Boolean,
+    /**
+     * 服务端 `agents[].steerable`（additive）：当前会话能否向这条 run 插话；
+     * `false` = 祖先/交接前旧会话的 run（血缘可见但不可操作）；旧服务端缺字段 ⇒ `null`（保持旧行为）。
+     */
+    val steerable: Boolean? = null,
 )
 
 /**
@@ -103,6 +108,7 @@ fun subagentRowOf(
     stepCount: Int?,
     childSessionId: String?,
     alive: Boolean?,
+    steerable: Boolean? = null,
 ): SubagentRun {
     val id = runId?.trim().orEmpty()
     val agentName = agent?.trim().orEmpty()
@@ -116,7 +122,15 @@ fun subagentRowOf(
         stepCount = (stepCount ?: 0).coerceAtLeast(0),
         childSessionId = childSessionId?.trim()?.takeIf { it.isNotEmpty() },
         alive = alive == true,
+        steerable = steerable,
     )
+}
+
+/** 清单里某条 run 的 `steerable`（找不到/旧服务端缺字段 ⇒ `null`，保持旧行为）。 */
+fun subagentRunSteerable(runs: List<SubagentRun>, runId: String?): Boolean? {
+    val id = runId?.trim().orEmpty()
+    if (id.isEmpty()) return null
+    return runs.firstOrNull { it.runId == id }?.steerable
 }
 
 /** `runId` 的前 8 位（没有 label/agent 时的行标题兜底）。 */
@@ -314,11 +328,17 @@ const val SUBAGENT_STEER_PATH_PREFIX = "/v1/subagents"
 /** 能力位缺失时的拒绝理由（纯函数与 UI 文案共用同一拼写；= 服务端 409 `server_no_steer` 的 `error.code`）。 */
 const val SUBAGENT_NO_STEER_REASON = "server_no_steer"
 
+/** run 不属于当前会话直接拥有（祖先/交接前旧会话）时的拒绝理由（= 服务端 409 `not_steerable` 的 `error.code`）。 */
+const val SUBAGENT_NOT_STEERABLE_REASON = "not_steerable"
+
 /**
  * 入口禁用时的说明文案（旧服务端 / attach 父会话 / 扩展关闭，dispatch-r6 §2.3）。
  * i18n：文案在 [Strings] 键表（`error.server_no_steer`），旧常量名保留作别名。
  */
 val SUBAGENT_STEER_DISABLED_TEXT: String get() = Strings.t("error.server_no_steer")
+
+/** run 属于已交接的旧会话/祖先时入口禁用与回执共用的提示文案（i18n：`subagent.steer.notSteerable`）。 */
+val SUBAGENT_STEER_NOT_STEERABLE_TEXT: String get() = Strings.t("subagent.steer.notSteerable")
 
 /** caps 含位时的输入框占位与发送键文案（dispatch-r6 §2.3，与 web `subagent.js` 同口径）。 */
 val SUBAGENT_STEER_PLACEHOLDER: String get() = Strings.t("subagent.steer.placeholder")
@@ -358,6 +378,7 @@ fun subagentSteerPlan(
     runId: String?,
     sessionId: String?,
     text: String?,
+    steerable: Boolean? = null,
 ): SubagentSteerPlan {
     val id = runId?.trim().orEmpty()
     if (id.isEmpty()) return SubagentSteerPlan(ok = false, reason = "bad_run_id")
@@ -365,6 +386,10 @@ fun subagentSteerPlan(
     if (text?.trim().isNullOrEmpty()) return SubagentSteerPlan(ok = false, reason = "empty_text")
     if (!subagentSteerAvailable(capabilities)) {
         return SubagentSteerPlan(ok = false, reason = SUBAGENT_NO_STEER_REASON)
+    }
+    // 服务端显式标 steerable=false（祖先/交接前旧会话的 run）⇒ 客户端门直接拒发；缺字段（旧服务端）保持旧行为。
+    if (steerable == false) {
+        return SubagentSteerPlan(ok = false, reason = SUBAGENT_NOT_STEERABLE_REASON)
     }
     return SubagentSteerPlan(ok = true, method = "POST", path = subagentSteerPath(id))
 }
@@ -380,13 +405,16 @@ data class SubagentSteerUiState(
     val note: String = "",
 )
 
-fun subagentSteerUi(caps: List<String>?): SubagentSteerUiState =
-    if (subagentSteerAvailable(caps)) {
+fun subagentSteerUi(caps: List<String>?, steerable: Boolean? = null): SubagentSteerUiState =
+    if (subagentSteerAvailable(caps) && steerable != false) {
         SubagentSteerUiState(
             enabled = true,
             placeholder = SUBAGENT_STEER_PLACEHOLDER,
             sendLabel = SUBAGENT_STEER_SEND_TEXT,
         )
+    } else if (subagentSteerAvailable(caps) && steerable == false) {
+        // caps 含位但 run 不属于当前会话直接拥有（祖先/交接前旧会话）⇒ 禁用并说明原因（不是服务端未接线）
+        SubagentSteerUiState(enabled = false, note = SUBAGENT_STEER_NOT_STEERABLE_TEXT)
     } else {
         SubagentSteerUiState(enabled = false, note = SUBAGENT_STEER_DISABLED_TEXT)
     }
@@ -412,6 +440,7 @@ fun subagentSteerReply(status: Int, errorCode: String? = null): SubagentSteerRep
         status in 200..299 -> SubagentSteerReply(SUBAGENT_STEER_SENT_TEXT, clearInput = true)
         status == 409 && code == SUBAGENT_NO_STEER_REASON ->
             SubagentSteerReply(SUBAGENT_STEER_DISABLED_TEXT, dropCapability = true)
+        status == 409 && code == SUBAGENT_NOT_STEERABLE_REASON -> SubagentSteerReply(SUBAGENT_STEER_NOT_STEERABLE_TEXT)
         status == 409 && code == "not_alive" -> SubagentSteerReply(SUBAGENT_STEER_NOT_ALIVE_TEXT)
         status == 400 && code == "invalid_text" -> SubagentSteerReply(SUBAGENT_STEER_INVALID_TEXT_TEXT)
         status == 404 && code == "unknown_run" -> SubagentSteerReply(SUBAGENT_STEER_UNKNOWN_RUN_TEXT)
@@ -435,6 +464,7 @@ fun subagentRuns(agents: JSONArray?): List<SubagentRun> {
             stepCount = o.intOrNull("stepCount"),
             childSessionId = o.textOrNull("childSessionId"),
             alive = if (o.has("alive") && !o.isNull("alive")) o.optBoolean("alive", false) else null,
+            steerable = if (o.has("steerable") && !o.isNull("steerable")) o.optBoolean("steerable", false) else null,
         )
     }
     return out
