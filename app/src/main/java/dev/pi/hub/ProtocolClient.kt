@@ -14,6 +14,8 @@ internal const val DEFAULT_RETRY_AFTER_MS = 5_000L
 /** 契约 connection.negotiation.field / capabilitiesField。 */
 internal const val PROTOCOL_VERSION_FIELD = "protocolVersion"
 internal const val PROTOCOL_CAPABILITIES_FIELD = "capabilities"
+/** 契约 connection.negotiation.capabilities 里 prompt 幂等能力位（E9 clientMessageId 的能力门）。 */
+internal const val PROTOCOL_CAP_PROMPT_IDEMPOTENCY = "prompt-idempotency"
 
 /** 版本门结果状态（契约 connection.negotiation.compatible = [1]）。 */
 internal enum class ProtocolNegotiationStatus { OK, SERVER_NEWER, SERVER_OLDER, UNKNOWN }
@@ -47,6 +49,14 @@ internal fun capabilitiesOf(raw: List<String>?): HealthCapabilities {
     val clean = raw.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     return HealthCapabilities(supported = true, values = clean)
 }
+
+/**
+ * 能力门（E7 真消费 health.capabilities）：
+ * - 服务端已声明 capabilities 且不含 [name] ⇒ false（不发依赖该能力的可选字段）；
+ * - 含 [name] 或 capabilities 未知（旧服务端 / 首连尚未拿到 health）⇒ true（保持原行为，不破坏兼容）。
+ */
+internal fun capabilityGateAllows(known: Boolean, values: Set<String>, name: String): Boolean =
+    !known || values.contains(name.trim())
 
 internal data class RetryDecision(val retry: Boolean, val delayMs: Long = 0L)
 

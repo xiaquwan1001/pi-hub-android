@@ -70,6 +70,26 @@ class ProtocolClientTest {
     }
 
     @Test
+    fun `能力门三态 已知缺能力不发字段 含能力或未知保持发送`() {
+        assertFalse(
+            "已声明且不含 prompt-idempotency ⇒ 不发 clientMessageId",
+            capabilityGateAllows(known = true, values = emptySet(), name = PROTOCOL_CAP_PROMPT_IDEMPOTENCY),
+        )
+        assertFalse(
+            "已声明只有别项 ⇒ 也不发",
+            capabilityGateAllows(known = true, values = setOf("global-sse"), name = PROTOCOL_CAP_PROMPT_IDEMPOTENCY),
+        )
+        assertTrue(
+            "已声明且含 prompt-idempotency ⇒ 发送",
+            capabilityGateAllows(known = true, values = setOf(PROTOCOL_CAP_PROMPT_IDEMPOTENCY), name = PROTOCOL_CAP_PROMPT_IDEMPOTENCY),
+        )
+        assertTrue(
+            "未知（旧服务端缺 capabilities / 未握手）⇒ 保持发送",
+            capabilityGateAllows(known = false, values = emptySet(), name = PROTOCOL_CAP_PROMPT_IDEMPOTENCY),
+        )
+    }
+
+    @Test
     fun `sseStringArrayField 只认顶层字符串数组 缺失与坏形状回 null`() {
         val raw = """{"ok":true,"protocolVersion":1,"capabilities":["global-sse","prompt-idempotency"],"nested":{"capabilities":["x"]}}"""
         assertEquals(listOf("global-sse", "prompt-idempotency"), sseStringArrayField(raw, "capabilities"))
@@ -212,17 +232,22 @@ class ProtocolClientTest {
         assertTrue("createSession 缺 clientRequestId", api.contains("body.put(\"clientRequestId\", clientRequestId)"))
         assertTrue("prompt 缺 clientMessageId", api.contains("body.put(\"clientMessageId\", clientMessageId)"))
         assertTrue("healthCapabilities 缺解析", api.contains("sseStringArrayField(health.toString(), PROTOCOL_CAPABILITIES_FIELD)"))
+        assertTrue("healthCapabilitiesInfo 缺 supported/values 归一", api.contains("internal fun healthCapabilitiesInfo(health: JSONObject): HealthCapabilities"))
     }
 
     @Test
     fun `源码锚点 ViewModel 幂等键与全局摘要重拉接线`() {
         val vm = repoFile("app/src/main/java/dev/pi/hub/ViewModel.kt").readText()
         assertTrue(vm.contains("apiNow.createSession(cwd, pending, clientRequestId = createAttempt.key)"))
-        assertTrue(vm.contains("apiNow.prompt(id, composed.text, composed.images, clientMessageId = promptAttempt.key)"))
-        assertTrue(vm.contains("clientMessageId = promptAttempt.key,"))
+        assertTrue("发送路径 clientMessageId 需过能力门", vm.contains("apiNow.prompt(id, composed.text, composed.images, clientMessageId = promptClientMessageId(promptAttempt.key))"))
+        assertTrue("排队路径 clientMessageId 需过能力门", vm.contains("clientMessageId = promptClientMessageId(promptAttempt.key),"))
+        assertTrue("能力门读 serverCapabilitiesKnown/serverCapabilities", vm.contains("capabilityGateAllows(st.serverCapabilitiesKnown, st.serverCapabilities, PROTOCOL_CAP_PROMPT_IDEMPOTENCY)"))
         assertTrue(vm.contains("planGlobalLiveSync(globalSessionsDigest, digest, reconnect = globalBoundarySeen)"))
         assertTrue(vm.contains("if (plan.reload) refreshSessions(quiet = true)"))
-        assertTrue(vm.contains("capabilities = a.healthCapabilities(health)"))
+        assertTrue(vm.contains("val caps = a.healthCapabilitiesInfo(health)"))
+        assertTrue(vm.contains("capabilities = caps.values,"))
+        assertTrue(vm.contains("capabilitiesKnown = caps.supported,"))
         assertTrue(vm.contains("serverCapabilities = data.capabilities"))
+        assertTrue(vm.contains("serverCapabilitiesKnown = data.capabilitiesKnown"))
     }
 }

@@ -286,8 +286,10 @@ data class UiState(
      * （老服务端上按空表裁会把用户的工作区全删掉）。切主机时归零（`HostSwitch.kt`）。
      */
     val serverWorkspacesSupported: Boolean = false,
-    /** `/v1/health.capabilities`（E7 能力协商）：旧服务端缺字段 ⇒ 空集；至少解析并传递到状态层。 */
+    /** `/v1/health.capabilities`（E7 能力协商）：旧服务端缺字段 ⇒ 空集；Known=false 表示「未知」（缺字段/未握手）。 */
     val serverCapabilities: Set<String> = emptySet(),
+    /** `/v1/health.capabilities` 是否真被服务端声明（`capabilities` 数组字段在场）；能力门的未知态判据。 */
+    val serverCapabilitiesKnown: Boolean = false,
     /** 用户显式隐藏的工作区（归一化后的绝对路径）；设置页可逐条「取消隐藏」。 */
     val hiddenWorkspaces: List<String> = emptyList(),
     val activeCwd: String = "",
@@ -924,6 +926,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val ws = runCatching { a.workspaces() }
                         .getOrElse { WorkspacesPage(emptyList(), supported = false) }
                     val reach = runCatching { a.reach() }.getOrNull()
+                    val caps = a.healthCapabilitiesInfo(health)
                     ConnectData(
                         sessions = page.items,
                         sessionsTotal = page.total,
@@ -932,7 +935,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         thinking = runCatching { a.thinking(null) }.getOrNull(),
                         serverVersion = health.optString("version").takeIf { it.isNotBlank() },
                         protocolVersion = a.protocolVersionOrNull(health),
-                        capabilities = a.healthCapabilities(health),
+                        capabilities = caps.values,
+                        capabilitiesKnown = caps.supported,
                         // 新服务端：抽屉/新建候选靠它把「手机没打开过但主机上活跃」的工作区带进来。
                         // 旧服务端 404 已在 HubApi.workspaces() 里退化成空表（supported=false），失败也只静默降级。
                         serverWorkspaces = ws.workspaces,
@@ -964,6 +968,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         serverWorkspaces = data.serverWorkspaces,
                         serverWorkspacesSupported = data.serverWorkspacesSupported,
                         serverCapabilities = data.capabilities,
+                        serverCapabilitiesKnown = data.capabilitiesKnown,
                         workspaces = mergeWorkspaces(
                             data.sessions,
                             prefs.workspaces,
@@ -1251,6 +1256,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 地址表跟着主机走（P1-1）：这里读的是**这台**的 `addresses.<id>`，不再拿全局表。
                 activeCwd = scope.activeCwd,
                 token = prefs.token,
+                serverCapabilities = emptySet(),
+                serverCapabilitiesKnown = false,
                 hostAddresses = addHostAddress(prefs.hostAddresses, host.baseUrl),
                 configured = prefs.hasConfig() || prefs.hosts.isNotEmpty(),
                 currentId = null,
@@ -5453,6 +5460,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * E7 能力门（真消费 `health.capabilities`）：服务端已声明 capabilities 且不含 `prompt-idempotency`
+     * ⇒ 不发 clientMessageId；含该能力或未知（旧服务端 / 首连尚未拿到 health）⇒ 保持发送。
+     */
+    private fun promptClientMessageId(key: String): String? {
+        val st = _state.value
+        return key.takeIf {
+            capabilityGateAllows(st.serverCapabilitiesKnown, st.serverCapabilities, PROTOCOL_CAP_PROMPT_IDEMPOTENCY)
+        }
+    }
+
     fun send(text: String) {
         val st0 = _state.value
         val atts = st0.pendingAttachments()
@@ -5558,7 +5576,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 promptIdempotencyAttempt = promptAttempt
                 withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
                     withContext(Dispatchers.IO) {
-                        apiNow.prompt(id, composed.text, composed.images, clientMessageId = promptAttempt.key)
+                        apiNow.prompt(id, composed.text, composed.images, clientMessageId = promptClientMessageId(promptAttempt.key))
                     }
                 } ?: run {
                     _state.update {
@@ -5913,7 +5931,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             composed.text,
                             composed.images,
                             streamingBehavior = sendMode,
-                            clientMessageId = promptAttempt.key,
+                            clientMessageId = promptClientMessageId(promptAttempt.key),
                         )
                     }
                 }
@@ -9395,8 +9413,9 @@ private data class ConnectData(
      * 高于本机 [ProtocolGenerated.VERSION] ⇒ 对面契约比 App 新，给一条可操作的升级提示。
      */
     val protocolVersion: Int? = null,
-    /** `/v1/health.capabilities`（E7 能力协商；缺字段/旧服务端 ⇒ 空集）。 */
+    /** `/v1/health.capabilities`（E7 能力协商；缺字段/旧服务端 ⇒ supported=false + 空集）。 */
     val capabilities: Set<String> = emptySet(),
+    val capabilitiesKnown: Boolean = false,
     /** `/v1/workspaces` 的聚合结果（旧服务端 404 ⇒ 空表，UI 退化为只靠本地线索）。 */
     val serverWorkspaces: List<ServerWorkspace> = emptyList(),
     /** 本机 `/v1/workspaces` 是否真回了 200（反向校验的可信证据面守卫，见 [reverseWorkspaceCheck]）。 */

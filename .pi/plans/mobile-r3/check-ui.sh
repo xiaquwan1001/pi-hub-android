@@ -1533,9 +1533,9 @@ grep -qF 'fun createSession(cwd: String, model: String? = null, clientRequestId:
 grep -qF 'body.put("model", model)' "$API" || missing="$missing createSession 未带 body.model"
 # ② 实参来自 state.pendingModel（改成恒 null 就红）
 grep -qF 'val pending = _state.value.pendingModel.takeIf { it.isNotBlank() }' "$VM" || missing="$missing 建会话的 pending 不是取自 _state.value.pendingModel"
-grep -qF 'apiNow.createSession(cwd, pending' "$VM" || missing="$missing 发送路径没带 pending"
+grep -qF 'apiNow.createSession(cwd, pending, clientRequestId = createAttempt.key)' "$VM" || missing="$missing 发送路径没带 pending/clientRequestId"
 # ③ 成功块位置敏感地清盘
-CREATED=$(awk '/apiNow.createSession\(cwd, pending/{b=1} b{print} b && /startSse\(id\)/{exit}' "$VM")
+CREATED=$(awk '/apiNow.createSession\(cwd, pending, clientRequestId = createAttempt.key\)/{b=1} b{print} b && /startSse\(id\)/{exit}' "$VM")
 grep -qF 'prefs.pendingModel = ""' <<< "$CREATED" || missing="$missing 建会话成功块里没清 prefs.pendingModel"
 grep -qF 'pendingModel = "",' <<< "$CREATED" || missing="$missing 建会话成功块里没清 UiState.pendingModel"
 # 已断言「建会话成功块」清盘；「有会话切换成功」那半句另算（复核 P2-e②，限定在 setModel 体内）
@@ -4391,8 +4391,15 @@ fi
 #     a) 把 onLive 里的 planEpochReset 换回 `lastSeq`（不比 epoch）⇒ 本判据 (b) + EpochResetTest 红；
 #     b) 把 flushPendingDeltas 的占位改回 `lastOrNull { it.role == "assistant" && it.streaming }` ⇒ 本判据 (c) 红。
 missing=""
-grep -qF 'data class Live(' "$API" && grep -qF 'val since: Long? = null,' "$API" && grep -qF 'val epoch: String? = null,' "$API" ||
-  missing="$missing Api.kt 的 SseStreamFrame.Live 没带 since/epoch（解析层又丢命名空间字段）"
+LIVE_DECL101=$(awk '/data class Live\(/{b=1} b{print} b && /\) : SseStreamFrame/{exit}' "$API" 2>/dev/null)
+if [ -z "$LIVE_DECL101" ]; then
+  missing="$missing Api.kt 抽不到 SseStreamFrame.Live 声明"
+else
+  grep -qF 'val since: Long? = null,' <<< "$LIVE_DECL101" &&
+    grep -qF 'val epoch: String? = null,' <<< "$LIVE_DECL101" &&
+    grep -qF 'val sessionsDigest: String? = null,' <<< "$LIVE_DECL101" ||
+    missing="$missing Api.kt 的 SseStreamFrame.Live 没带 since/epoch/sessionsDigest（解析层又丢命名空间字段）"
+fi
 grep -qF 'is SseStreamFrame.Live -> onLive(frame.since, frame.epoch, frame.sessionsDigest)' "$API" ||
   missing="$missing Api.kt 没把 live 的 since/epoch 交给 onLive"
 grep -qF 'epoch = sseStringField(raw, "epoch")' "$API" ||

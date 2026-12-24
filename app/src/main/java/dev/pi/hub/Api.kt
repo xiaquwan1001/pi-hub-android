@@ -955,8 +955,11 @@ class HubApi(@Volatile var cfg: HubConfig) {
         } else null
 
     /** `/v1/health.capabilities`（E7 能力协商）：走与 SSE 同口径的纯 JSON 扫描，缺字段/坏值 ⇒ 空集。 */
-    fun healthCapabilities(health: JSONObject): Set<String> =
-        capabilitiesOf(sseStringArrayField(health.toString(), PROTOCOL_CAPABILITIES_FIELD)).values
+    fun healthCapabilities(health: JSONObject): Set<String> = healthCapabilitiesInfo(health).values
+
+    /** 同 [healthCapabilities] 但保留 `supported`（PKG 内能力门区分「已知为空」与「字段缺失/未知」）。 */
+    internal fun healthCapabilitiesInfo(health: JSONObject): HealthCapabilities =
+        capabilitiesOf(sseStringArrayField(health.toString(), PROTOCOL_CAPABILITIES_FIELD))
 
     /**
      * `GET /v1/update`（见 [UpdateInfo]）。非 2xx / 断网一律抛 IOException（[HubHttpException] 也是
