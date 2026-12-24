@@ -171,6 +171,34 @@ class ParityFixtureTest {
         else -> throw IllegalArgumentException("未知方向 $raw")
     }
 
+    /** fixture 的 commands[] 行 → [SlashCommand]（缺省 supported=true；subcommands 非数组 ⇒ null）。 */
+    private fun slashCommandOf(m: Map<String, Any?>): SlashCommand {
+        val aliases = (m["aliases"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+        val subcommands = when (val raw = m["subcommands"]) {
+            is List<*> -> raw.map { item ->
+                when (item) {
+                    is String -> SlashSubcommand(item)
+                    is Map<*, *> -> SlashSubcommand(
+                        value = item["value"] as? String ?: "",
+                        description = item["description"] as? String ?: "",
+                    )
+                    else -> SlashSubcommand("")
+                }
+            }
+            else -> null
+        }
+        return SlashCommand(
+            name = m["name"] as String,
+            description = m["description"] as? String,
+            source = m["source"] as? String ?: "extension",
+            aliases = aliases,
+            supported = m["supported"] as? Boolean ?: true,
+            hint = m["hint"] as? String,
+            usage = m["usage"] as? String,
+            subcommands = subcommands,
+        )
+    }
+
     private fun evalAndroid(domain: String, input: Map<String, Any?>): Any? = when (domain) {
         "run-visibility" -> collapseRunVisibility(
             turnHasExpandedGroup = input.bool("turnHasExpandedGroup"),
@@ -617,6 +645,57 @@ class ParityFixtureTest {
                 "summary" -> piConfigSummary(input["payload"]).toMap()
                 "request" -> buildGatewayRequest(input["payload"]).toMap()
                 else -> throw IllegalArgumentException("安卓 pi-config 无 op $op")
+            }
+        }
+        // B-39：斜杠命令语义统一（client-audit P0-2）——与 web `model-update.js` 同一输入同一结果。
+        "slash" -> {
+            val commands = (input["commands"] as? List<*>)
+                ?.mapNotNull { (it as? Map<String, Any?>)?.let(::slashCommandOf) }
+                ?: emptyList()
+            when (input["op"] as? String) {
+                "parse" -> parseNativeSlash(input["text"] as? String ?: "", commands)?.let {
+                    mapOf("name" to it.name, "args" to it.args, "source" to it.cmd.source)
+                }
+                "route" -> nativeSlashRoute(input["text"] as? String ?: "", commands)?.let {
+                    mapOf(
+                        "kind" to if (it.kind == NativeSlashRouteKind.UNSUPPORTED) "unsupported" else "command",
+                        "name" to it.parsed.name,
+                        "args" to it.parsed.args,
+                    )
+                }
+                "candidates" -> slashCandidates(
+                    commands,
+                    input["query"] as? String ?: "",
+                    input.intOrNull("limit") ?: 8,
+                ).map { it.name.replace(Regex("^/+"), "") }
+                "argCandidates" -> {
+                    val cmd = (input["command"] as? Map<String, Any?>)?.let(::slashCommandOf)
+                    slashArgumentCandidates(cmd, input["prefix"] as? String ?: "", input.intOrNull("limit") ?: 8).map {
+                        mapOf(
+                            "command" to it.command,
+                            "value" to it.value,
+                            "description" to it.description,
+                            "source" to it.source,
+                        )
+                    }
+                }
+                "completion" -> {
+                    val text = input["text"] as? String ?: ""
+                    val caret = input.intOrNull("caret") ?: text.length
+                    when (val ctx = slashCompletionAt(text, caret, commands)) {
+                        is SlashCompletion.Command ->
+                            mapOf("kind" to "command", "needle" to ctx.needle, "from" to ctx.from, "to" to ctx.to)
+                        is SlashCompletion.Argument -> mapOf(
+                            "kind" to "argument",
+                            "command" to ctx.command,
+                            "prefix" to ctx.prefix,
+                            "from" to ctx.from,
+                            "to" to ctx.to,
+                        )
+                        null -> null
+                    }
+                }
+                else -> throw IllegalArgumentException("安卓 slash 无 op ${input["op"]}")
             }
         }
         else -> throw IllegalArgumentException("安卓无域 $domain 的对应纯函数")

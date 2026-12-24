@@ -303,7 +303,12 @@ data class SlashCommand(
     val supported: Boolean = true,
     val hint: String? = null,
     val usage: String? = null,
+    /** 扩展命令的子命令表（`/v1/commands` 只增字段 `subcommands`；老服务端/缺字段/非数组 ⇒ null）。 */
+    val subcommands: List<SlashSubcommand>? = null,
 )
+
+/** `/v1/commands` 的 `subcommands[]` 项：`value` 必填，`description` 可为空。 */
+data class SlashSubcommand(val value: String, val description: String = "")
 
 /** `/v1/sessions/:id/command` 的返回（native-slash-r1）：只带客户端用得到的字段。 */
 data class NativeCommandResult(
@@ -1871,6 +1876,22 @@ class HubApi(@Volatile var cfg: HubConfig) {
             if (name.isBlank()) continue
             val aliases = ArrayList<String>()
             c.optJSONArray("aliases")?.let { a -> for (j in 0 until a.length()) a.optString(j).takeIf { it.isNotBlank() }?.let { aliases += it } }
+            // 只增字段 `subcommands`（slash-subcommand-r1）：字符串项或 `{value, description?}` 对象；
+            // 非数组/脏项由 slashArgumentCandidates 同口径过滤（这里保留原始值，不提前 trim/去重）。
+            val subcommands = c.optJSONArray("subcommands")?.let { a ->
+                val rows = ArrayList<SlashSubcommand>(a.length())
+                for (j in 0 until a.length()) {
+                    when (val item = a.opt(j)) {
+                        is String -> rows += SlashSubcommand(item)
+                        is JSONObject -> {
+                            val value = item.opt("value") as? String ?: continue
+                            val desc = item.opt("description") as? String ?: ""
+                            rows += SlashSubcommand(value, desc)
+                        }
+                    }
+                }
+                rows
+            }
             out += SlashCommand(
                 name = name.removePrefix("/"),
                 description = c.optStringOrNull("description"),
@@ -1880,6 +1901,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                 supported = c.optBoolean("supported", true),
                 hint = c.optStringOrNull("hint"),
                 usage = c.optStringOrNull("usage"),
+                subcommands = subcommands,
             )
         }
         return out

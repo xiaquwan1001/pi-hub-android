@@ -88,7 +88,7 @@ class FrameworkAdaptTest {
         val ui = uiSrc()
         assertTrue(
             "斜杠命令候选行没有 40dp 热区",
-            ui.contains(".fillMaxWidth()\n                        .heightIn(min = TOUCH_TARGET_MIN_DP.dp)\n                        .clickable { onPick(cmd.name) }"),
+            ui.contains(".fillMaxWidth()\n                        .heightIn(min = TOUCH_TARGET_MIN_DP.dp)\n                        .clickable { onPick(item) }"),
         )
         assertTrue(
             "面包屑可点段没有 40dp 热区 + 垂直居中",

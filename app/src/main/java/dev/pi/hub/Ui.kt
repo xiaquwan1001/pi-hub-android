@@ -1256,11 +1256,6 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         thinkingLevels = st.thinkingLevels,
                         attachments = st.attachments,
                         commands = st.commands,
-                        onPickCommand = { name ->
-                            val t = "/$name "
-                            input = t
-                            vm.setDraft(draftKey, t)
-                        },
                         onSelectThinking = { vm.setThinkingLevel(it) },
                         currentModel = st.currentModel,
                         // r13 C3：无会话也要能选模型。打开弹层时补拉一次模型表（失败文案留在弹层里）。
@@ -4537,16 +4532,6 @@ private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     }
 }
 
-/**
- * 输入框以 `/` 开头且还没进入参数阶段（没有空白）时返回待匹配前缀；否则 null（不弹候选）。
- * `skill:` 这种前缀参不参与匹配由 name 自身决定（服务端返回的名字就带前缀）。
- */
-private fun slashQueryOf(value: String): String? {
-    if (!value.startsWith("/")) return null
-    if (value.any { it.isWhitespace() }) return null
-    return value.removePrefix("/")
-}
-
 private fun ctxPercentLabel(percent: Double): String =
     if (percent >= 10.0) String.format("%.0f%%", percent) else String.format("%.1f%%", percent)
 
@@ -4707,8 +4692,18 @@ internal fun formatTimeRelMs(ts: Long, nowMs: Long): String {
     }
 }
 
+/** 补全浮层的一行：命令名候选（`/auto`）或参数候选（`/auto on`），点击把 [insert] 替换 [from]..[to]。 */
+private data class SlashSuggestion(
+    val title: String,
+    val source: String?,
+    val description: String?,
+    val from: Int,
+    val to: Int,
+    val insert: String,
+)
+
 @Composable
-private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) -> Unit) {
+private fun CommandSuggestions(items: List<SlashSuggestion>, onPick: (SlashSuggestion) -> Unit) {
     val c = LocalPiColors.current
     Surface(
         color = c.surfaceVariant,
@@ -4716,9 +4711,9 @@ private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) ->
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(vertical = 4.dp)) {
-            commands.forEach { cmd ->
-                val (label, tint) = when (cmd.source) {
-                    "builtin" -> nativeSourceLabel(cmd.source) to c.primary
+            items.forEach { item ->
+                val (label, tint) = when (item.source) {
+                    "builtin" -> nativeSourceLabel(item.source) to c.primary
                     "skill" -> "skill" to c.primary
                     "prompt" -> "prompt" to c.success
                     else -> "ext" to c.warn
@@ -4727,7 +4722,7 @@ private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) ->
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
-                        .clickable { onPick(cmd.name) }
+                        .clickable { onPick(item) }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -4741,14 +4736,14 @@ private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) ->
                     }
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "/" + cmd.name,
+                        item.title,
                         fontSize = 13.sp,
                         color = c.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    val desc = cmd.description
+                    val desc = item.description
                     if (desc != null) {
                         Spacer(Modifier.width(8.dp))
                         Text(
@@ -4779,7 +4774,6 @@ private fun InputBar(
     thinkingLevels: List<String>,
     attachments: List<PendingAttachment>,
     commands: List<SlashCommand>,
-    onPickCommand: (String) -> Unit,
     onSelectThinking: (String) -> Unit,
     currentModel: String?,
     onOpenModelSheet: () -> Unit,
@@ -4946,11 +4940,40 @@ private fun InputBar(
                 modifier = panelModifier,
             )
         }
-        val slashQuery = slashQueryOf(value)
-        // 只列可执行的命令（builtin 里 supported=false 的不占候选位），与网页 slashCandidates 同口径
-        val candidates = remember(slashQuery, commands) { slashCandidates(commands, slashQuery) }
-        if (candidates.isNotEmpty()) {
-            CommandSuggestions(candidates, onPick = onPickCommand)
+        // slash-subcommand-r1（client-audit P0-2）：补全上下文与网页 slashCompletionAt 同口径——
+        // 命令名上下文走 slashCandidates（子串/supported 缺省可用），参数上下文消费 /v1/commands 的 subcommands。
+        val completion = remember(value, commands) { slashCompletionAt(value, value.length, commands) }
+        val slashSuggestions = remember(completion, commands) {
+            when (completion) {
+                is SlashCompletion.Command ->
+                    slashCandidates(commands, completion.needle).map { cmd ->
+                        SlashSuggestion(
+                            title = "/" + cmd.name,
+                            source = cmd.source,
+                            description = cmd.description,
+                            from = completion.from,
+                            to = completion.to,
+                            insert = "/" + cmd.name + " ",
+                        )
+                    }
+                is SlashCompletion.Argument ->
+                    slashArgumentCandidates(completion.cmd, completion.prefix).map { arg ->
+                        SlashSuggestion(
+                            title = "/${arg.command} ${arg.value}",
+                            source = arg.source,
+                            description = arg.description.ifEmpty { null },
+                            from = completion.from,
+                            to = completion.to,
+                            insert = arg.value + " ",
+                        )
+                    }
+                null -> emptyList()
+            }
+        }
+        if (slashSuggestions.isNotEmpty()) {
+            CommandSuggestions(slashSuggestions) { suggestion ->
+                onValueChange(value.substring(0, suggestion.from) + suggestion.insert + value.substring(suggestion.to))
+            }
             Spacer(Modifier.height(8.dp))
         }
         // ui-r18 T1：＋ 回到输入框行内右侧（文本域与发送列之间），面板走 Popup 悬浮层——展开不推高输入栏。

@@ -5376,12 +5376,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (typed.isEmpty() && atts.isEmpty()) return
         val body = typed.ifEmpty { if (atts.any { it.isImage }) Strings.t("vm.defaultImagePrompt") else Strings.t("vm.defaultAttachmentPrompt") }
         stopSpeaking()
-        // pi 内置斜杠命令（native-slash-r1 §1.3）：在「乐观气泡 / 建会话 / 排队」之前分流，
-        // 因为命令不是发给模型的用户消息。带附件时不当命令；命令表没拉到时 parse 返回 null，行为不回归。
+        // pi 内置/扩展斜杠命令（native-slash-r1 + client-audit P0-2）：在「乐观气泡 / 建会话 / 排队」之前分流，
+        // 因为命令不是发给模型的用户消息。带附件时不当命令；命令表没拉到时 route 返回 null，行为不回归。
         if (typed.startsWith("/") && atts.isEmpty()) {
-            val native = parseNativeSlash(typed, st0.commands)
-            if (native != null) {
-                runNativeSlash(native, typed)
+            val route = nativeSlashRoute(typed, st0.commands)
+            if (route != null) {
+                runNativeSlash(route.parsed, typed)
                 return
             }
         }

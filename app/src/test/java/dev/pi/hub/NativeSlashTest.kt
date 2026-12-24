@@ -6,10 +6,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * native-slash-r1 安卓侧契约：内置命令解析 / 候选过滤 / 来源角标 / `/help` 文案。
+ * native-slash-r1 + slash-subcommand-r1 安卓侧契约：内置/扩展命令解析 / 路由 / 候选过滤 /
+ * 子命令参数候选 / 补全上下文 / 来源角标 / `/help` 文案。
  *
- * 纯 JVM 单测（无网络、无 Android 依赖）：[AppViewModel.send] 的分流与 [slashCandidates] 的
- * 候选列表都直接调这些函数，所以这里覆盖的就是真机上的实际判定。
+ * 纯 JVM 单测（无网络、无 Android 依赖）：[AppViewModel.send] 的分流与 [slashCandidates] /
+ * [slashArgumentCandidates] / [slashCompletionAt] 的候选列表都直接调这些函数，所以这里覆盖的就是真机上的实际判定。
+ * 与 web `pi-hub-web/model-update.js` 同规则的共享矩阵另见 `ParityFixtureTest` + `fixtures/intents/slash.json`。
  */
 class NativeSlashTest {
 
@@ -20,6 +22,7 @@ class NativeSlashTest {
         aliases: List<String> = emptyList(),
         usage: String? = "/$name",
         hint: String? = null,
+        subcommands: List<SlashSubcommand>? = null,
     ) = SlashCommand(
         name = name,
         description = "说明 $name",
@@ -28,6 +31,24 @@ class NativeSlashTest {
         supported = supported,
         hint = hint,
         usage = usage,
+        subcommands = subcommands,
+    )
+
+    private val auto = cmd(
+        "auto",
+        source = "extension",
+        usage = "/auto on|off|status",
+        subcommands = listOf(
+            SlashSubcommand("on", "开启"),
+            SlashSubcommand("off", "关闭"),
+            SlashSubcommand("status", "查看状态"),
+        ),
+    )
+    private val timer = cmd(
+        "timer",
+        source = "extension",
+        usage = "/timer list|cancel",
+        subcommands = listOf(SlashSubcommand("list", "列出"), SlashSubcommand("cancel", "取消")),
     )
 
     private val commands = listOf(
@@ -39,6 +60,8 @@ class NativeSlashTest {
         cmd("share", supported = false, hint = "用导出/分享"),
         cmd("skill:review", source = "skill"),
         cmd("my-template", source = "prompt"),
+        auto,
+        timer,
     )
 
     @Test
@@ -62,7 +85,33 @@ class NativeSlashTest {
     }
 
     @Test
-    fun `非内置命令一律 null`() {
+    fun `扩展命令带子命令参数也路由为命令`() {
+        val parsedAuto = parseNativeSlash("/auto on", commands)
+        assertEquals("auto", parsedAuto?.name)
+        assertEquals("on", parsedAuto?.args)
+        assertEquals("extension", parsedAuto?.cmd?.source)
+        val parsedTimer = parseNativeSlash("/timer list", commands)
+        assertEquals("timer", parsedTimer?.name)
+        assertEquals("list", parsedTimer?.args)
+        val bare = parseNativeSlash("/auto", commands)
+        assertEquals("auto", bare?.name)
+        assertEquals("", bare?.args)
+    }
+
+    @Test
+    fun `前导 slash 命令名归一且 builtin 优先于 extension`() {
+        val slashNamed = listOf(cmd("/model", source = "builtin"))
+        assertEquals("model", parseNativeSlash("/model x", slashNamed)?.name)
+        assertNull(parseNativeSlash("//model", commands))
+        val extFirst = listOf(
+            SlashCommand(name = "model", description = "扩展同名", source = "extension"),
+            cmd("model", source = "builtin"),
+        )
+        assertEquals("builtin", parseNativeSlash("/model", extFirst)?.cmd?.source)
+    }
+
+    @Test
+    fun `非命令来源一律 null`() {
         assertNull(parseNativeSlash("/nope", commands))
         assertNull(parseNativeSlash("/skill:review x", commands))
         assertNull(parseNativeSlash("/my-template", commands))
@@ -79,12 +128,36 @@ class NativeSlashTest {
     }
 
     @Test
+    fun `路由决策区分 command 与 unsupported`() {
+        assertEquals(NativeSlashRouteKind.COMMAND, nativeSlashRoute("/model gpt/x", commands)?.kind)
+        assertEquals(NativeSlashRouteKind.UNSUPPORTED, nativeSlashRoute("/share", commands)?.kind)
+        assertEquals(NativeSlashRouteKind.COMMAND, nativeSlashRoute("/auto on", commands)?.kind)
+        assertNull(nativeSlashRoute("/nope x", commands))
+        assertNull(nativeSlashRoute("hello /auto on", commands))
+    }
+
+    @Test
     fun `候选只含 supported 且保持顺序`() {
         val names = slashCandidates(commands, "").map { it.name }
-        assertEquals(listOf("model", "compact", "export", "help", "skill:review", "my-template"), names)
+        assertEquals(
+            listOf("model", "compact", "export", "help", "skill:review", "my-template", "auto", "timer"),
+            names,
+        )
         assertTrue(slashCandidates(commands, "co").map { it.name } == listOf("compact"))
+        // 子串匹配（非仅前缀）：与 web slashCandidates.includes(q) 同口径
+        assertEquals(listOf("model"), slashCandidates(commands, "odel").map { it.name })
+        assertEquals(listOf("compact"), slashCandidates(commands, "CO").map { it.name })
+        assertTrue(slashCandidates(commands, "zzz").isEmpty())
         assertEquals(2, slashCandidates(commands, "", limit = 2).size)
-        assertTrue(slashCandidates(commands, null).isEmpty())
+        // query=null 同 web 视作空串（全部候选）
+        assertEquals(names, slashCandidates(commands, null).map { it.name })
+    }
+
+    @Test
+    fun `supported 缺省视为可用`() {
+        val legacy = SlashCommand(name = "legacy", description = null, source = "extension")
+        assertTrue(legacy.supported)
+        assertEquals(listOf("legacy"), slashCandidates(listOf(legacy), "").map { it.name })
     }
 
     @Test
@@ -92,6 +165,77 @@ class NativeSlashTest {
         // 反证断言非恒真：未过滤的表里确实含 unsupported
         assertTrue(commands.any { !it.supported })
         assertTrue(slashCandidates(commands, "").none { !it.supported })
+    }
+
+    @Test
+    fun `子命令参数候选前缀匹配大小写不敏感并保留顺序`() {
+        assertEquals(listOf("on", "off", "status"), slashArgumentCandidates(auto, "").map { it.value })
+        assertEquals(listOf("on", "off"), slashArgumentCandidates(auto, "o").map { it.value })
+        assertEquals(listOf("status"), slashArgumentCandidates(auto, "st").map { it.value })
+        assertEquals(listOf("on", "off"), slashArgumentCandidates(auto, "O").map { it.value })
+        assertTrue(slashArgumentCandidates(auto, "zz").isEmpty())
+        assertEquals(1, slashArgumentCandidates(auto, "", limit = 1).size)
+        val first = slashArgumentCandidates(auto, "").first()
+        assertEquals("auto", first.command)
+        assertEquals("开启", first.description)
+        assertEquals("extension", first.source)
+        assertEquals(listOf("list"), slashArgumentCandidates(timer, "l").map { it.value })
+        assertEquals(listOf("list", "cancel"), slashArgumentCandidates(timer, "").map { it.value })
+    }
+
+    @Test
+    fun `坏或空 subcommands 不抛且过滤坏条目`() {
+        assertTrue(slashArgumentCandidates(null, "").isEmpty())
+        assertTrue(slashArgumentCandidates(cmd("foo", source = "extension"), "").isEmpty())
+        assertTrue(slashArgumentCandidates(cmd("model"), "").isEmpty())
+        val dirty = cmd(
+            "dirty",
+            source = "extension",
+            subcommands = listOf(
+                SlashSubcommand(""),
+                SlashSubcommand("   "),
+                SlashSubcommand("on"),
+                SlashSubcommand(" off "),
+                SlashSubcommand("ON"),
+                SlashSubcommand("status", ""),
+            ),
+        )
+        val vals = slashArgumentCandidates(dirty, "")
+        assertEquals(listOf("on", "off", "status"), vals.map { it.value })
+        assertEquals(listOf("", "", ""), vals.map { it.description })
+    }
+
+    @Test
+    fun `补全上下文命令名与参数前缀`() {
+        val c1 = slashCompletionAt("/au", 3, commands)
+        assertTrue(c1 is SlashCompletion.Command)
+        assertEquals("au", (c1 as SlashCompletion.Command).needle)
+        assertEquals(0, c1.from)
+        assertEquals(3, c1.to)
+
+        val c2 = slashCompletionAt("/auto ", 6, commands)
+        assertTrue(c2 is SlashCompletion.Argument)
+        assertEquals("auto", (c2 as SlashCompletion.Argument).command)
+        assertEquals("", c2.prefix)
+        assertEquals(6, c2.from)
+        assertEquals(6, c2.to)
+
+        val c3 = slashCompletionAt("/auto o", 7, commands)
+        assertTrue(c3 is SlashCompletion.Argument)
+        assertEquals("o", (c3 as SlashCompletion.Argument).prefix)
+        assertEquals(6, c3.from)
+        assertEquals(7, c3.to)
+
+        val c4 = slashCompletionAt("/m ", 3, commands)
+        assertEquals("model", (c4 as SlashCompletion.Argument).command)
+    }
+
+    @Test
+    fun `补全上下文无匹配与后续参数返回 null`() {
+        assertNull(slashCompletionAt("/auto on more", 13, commands))
+        assertNull(slashCompletionAt("/nope ", 6, commands))
+        assertNull(slashCompletionAt("https://x/auto ", 14, commands))
+        assertNull(slashCompletionAt("正常一句话", 5, commands))
     }
 
     @Test

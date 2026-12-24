@@ -3714,6 +3714,1515 @@
       "expected": ""
     },
     {
+      "id": "slash-parse-builtin",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/compact 只保留 结论",
+        "commands": [
+          {
+            "name": "compact",
+            "source": "builtin",
+            "supported": true,
+            "description": "压缩上下文",
+            "usage": "/compact [instructions]"
+          }
+        ]
+      },
+      "expected": {
+        "name": "compact",
+        "args": "只保留 结论",
+        "source": "builtin"
+      }
+    },
+    {
+      "id": "slash-parse-alias",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/m gpt/x",
+        "commands": [
+          {
+            "name": "model",
+            "aliases": [
+              "m"
+            ],
+            "source": "builtin",
+            "supported": true,
+            "description": "切换模型",
+            "usage": "/model [provider/model]"
+          }
+        ]
+      },
+      "expected": {
+        "name": "model",
+        "args": "gpt/x",
+        "source": "builtin"
+      }
+    },
+    {
+      "id": "slash-parse-alias-case-insensitive",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/M",
+        "commands": [
+          {
+            "name": "model",
+            "aliases": [
+              "m"
+            ],
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": {
+        "name": "model",
+        "args": "",
+        "source": "builtin"
+      }
+    },
+    {
+      "id": "slash-parse-extension-auto",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/auto on",
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "auto",
+            "source": "extension",
+            "description": "pi-auto 开关",
+            "subcommands": [
+              {
+                "value": "on",
+                "description": "开启"
+              },
+              {
+                "value": "off",
+                "description": "关闭"
+              },
+              {
+                "value": "status",
+                "description": "查看状态"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "name": "auto",
+        "args": "on",
+        "source": "extension"
+      }
+    },
+    {
+      "id": "slash-parse-extension-timer",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/timer list",
+        "commands": [
+          {
+            "name": "timer",
+            "source": "extension",
+            "description": "计时器",
+            "subcommands": [
+              {
+                "value": "list",
+                "description": "列出"
+              },
+              {
+                "value": "cancel",
+                "description": "取消"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "name": "timer",
+        "args": "list",
+        "source": "extension"
+      }
+    },
+    {
+      "id": "slash-parse-leading-slash-name",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/model x",
+        "commands": [
+          {
+            "name": "/model",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": {
+        "name": "model",
+        "args": "x",
+        "source": "builtin"
+      }
+    },
+    {
+      "id": "slash-parse-double-slash-input-null",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "//model",
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-parse-whitespace-case",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "  /MODEL gpt/x ",
+        "commands": [
+          {
+            "name": "model",
+            "aliases": [
+              "m"
+            ],
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": {
+        "name": "model",
+        "args": "gpt/x",
+        "source": "builtin"
+      }
+    },
+    {
+      "id": "slash-parse-builtin-precedence-over-extension",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/model",
+        "commands": [
+          {
+            "name": "model",
+            "source": "extension",
+            "description": "扩展同名"
+          },
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": {
+        "name": "model",
+        "args": "",
+        "source": "builtin"
+      }
+    },
+    {
+      "id": "slash-parse-unknown-null",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/nope x",
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "auto",
+            "source": "extension"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-parse-skill-not-command",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/skill:review x",
+        "commands": [
+          {
+            "name": "skill:review",
+            "source": "skill",
+            "description": "审代码"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-parse-prompt-not-command",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/my-template",
+        "commands": [
+          {
+            "name": "my-template",
+            "source": "prompt"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-parse-plain-text-null",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "hello /model",
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-parse-bare-slash-null",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/",
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-parse-empty-table-null",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/model",
+        "commands": []
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-parse-old-server-no-auto-null",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "/auto on",
+        "commands": [
+          {
+            "name": "skill:review",
+            "source": "skill"
+          },
+          {
+            "name": "my-template",
+            "source": "prompt"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-route-builtin-command",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "route",
+        "text": "/model gpt/x",
+        "commands": [
+          {
+            "name": "model",
+            "aliases": [
+              "m"
+            ],
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": {
+        "kind": "command",
+        "name": "model",
+        "args": "gpt/x"
+      }
+    },
+    {
+      "id": "slash-route-unsupported",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "route",
+        "text": "/share",
+        "commands": [
+          {
+            "name": "share",
+            "source": "builtin",
+            "supported": false,
+            "hint": "用导出/分享"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "unsupported",
+        "name": "share",
+        "args": ""
+      }
+    },
+    {
+      "id": "slash-route-extension-command",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "route",
+        "text": "/auto on",
+        "commands": [
+          {
+            "name": "auto",
+            "source": "extension"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "command",
+        "name": "auto",
+        "args": "on"
+      }
+    },
+    {
+      "id": "slash-route-null",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "route",
+        "text": "/nope",
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-candidates-prefix",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "candidates",
+        "query": "co",
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "compact",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "export",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "help",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "share",
+            "source": "builtin",
+            "supported": false
+          },
+          {
+            "name": "auto",
+            "source": "extension"
+          },
+          {
+            "name": "timer",
+            "source": "extension"
+          },
+          {
+            "name": "skill:review",
+            "source": "skill"
+          },
+          {
+            "name": "my-template",
+            "source": "prompt"
+          }
+        ]
+      },
+      "expected": [
+        "compact"
+      ]
+    },
+    {
+      "id": "slash-candidates-substring",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "candidates",
+        "query": "odel",
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "compact",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "export",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": [
+        "model"
+      ]
+    },
+    {
+      "id": "slash-candidates-empty-query-order",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "candidates",
+        "query": "",
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "compact",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "export",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "help",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "share",
+            "source": "builtin",
+            "supported": false
+          },
+          {
+            "name": "auto",
+            "source": "extension"
+          },
+          {
+            "name": "timer",
+            "source": "extension"
+          },
+          {
+            "name": "skill:review",
+            "source": "skill"
+          },
+          {
+            "name": "my-template",
+            "source": "prompt"
+          }
+        ]
+      },
+      "expected": [
+        "model",
+        "compact",
+        "export",
+        "help",
+        "auto",
+        "timer",
+        "skill:review",
+        "my-template"
+      ]
+    },
+    {
+      "id": "slash-candidates-supported-omitted",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "candidates",
+        "query": "",
+        "commands": [
+          {
+            "name": "legacy",
+            "source": "extension"
+          },
+          {
+            "name": "off",
+            "source": "builtin",
+            "supported": false
+          },
+          {
+            "name": "model",
+            "source": "builtin"
+          }
+        ]
+      },
+      "expected": [
+        "legacy",
+        "model"
+      ]
+    },
+    {
+      "id": "slash-candidates-limit",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "candidates",
+        "query": "",
+        "limit": 2,
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "compact",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "export",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": [
+        "model",
+        "compact"
+      ]
+    },
+    {
+      "id": "slash-candidates-case-insensitive",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "candidates",
+        "query": "CO",
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "compact",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": [
+        "compact"
+      ]
+    },
+    {
+      "id": "slash-candidates-no-match",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "candidates",
+        "query": "zzz",
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "slash-candidates-null-query",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "candidates",
+        "query": null,
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "compact",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": [
+        "model",
+        "compact"
+      ]
+    },
+    {
+      "id": "slash-candidates-leading-slash-name",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "candidates",
+        "query": "od",
+        "commands": [
+          {
+            "name": "/model",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "compact",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": [
+        "model"
+      ]
+    },
+    {
+      "id": "slash-arg-auto-all",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": {
+          "name": "auto",
+          "source": "extension",
+          "subcommands": [
+            {
+              "value": "on",
+              "description": "开启"
+            },
+            {
+              "value": "off",
+              "description": "关闭"
+            },
+            {
+              "value": "status",
+              "description": "查看状态"
+            }
+          ]
+        },
+        "prefix": ""
+      },
+      "expected": [
+        {
+          "command": "auto",
+          "value": "on",
+          "description": "开启",
+          "source": "extension"
+        },
+        {
+          "command": "auto",
+          "value": "off",
+          "description": "关闭",
+          "source": "extension"
+        },
+        {
+          "command": "auto",
+          "value": "status",
+          "description": "查看状态",
+          "source": "extension"
+        }
+      ]
+    },
+    {
+      "id": "slash-arg-auto-prefix-o",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": {
+          "name": "auto",
+          "source": "extension",
+          "subcommands": [
+            {
+              "value": "on",
+              "description": "开启"
+            },
+            {
+              "value": "off",
+              "description": "关闭"
+            },
+            {
+              "value": "status",
+              "description": "查看状态"
+            }
+          ]
+        },
+        "prefix": "o"
+      },
+      "expected": [
+        {
+          "command": "auto",
+          "value": "on",
+          "description": "开启",
+          "source": "extension"
+        },
+        {
+          "command": "auto",
+          "value": "off",
+          "description": "关闭",
+          "source": "extension"
+        }
+      ]
+    },
+    {
+      "id": "slash-arg-auto-prefix-st",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": {
+          "name": "auto",
+          "source": "extension",
+          "subcommands": [
+            {
+              "value": "on",
+              "description": "开启"
+            },
+            {
+              "value": "off",
+              "description": "关闭"
+            },
+            {
+              "value": "status",
+              "description": "查看状态"
+            }
+          ]
+        },
+        "prefix": "st"
+      },
+      "expected": [
+        {
+          "command": "auto",
+          "value": "status",
+          "description": "查看状态",
+          "source": "extension"
+        }
+      ]
+    },
+    {
+      "id": "slash-arg-case-insensitive",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": {
+          "name": "auto",
+          "source": "extension",
+          "subcommands": [
+            {
+              "value": "on"
+            },
+            {
+              "value": "off"
+            },
+            {
+              "value": "status"
+            }
+          ]
+        },
+        "prefix": "O"
+      },
+      "expected": [
+        {
+          "command": "auto",
+          "value": "on",
+          "description": "",
+          "source": "extension"
+        },
+        {
+          "command": "auto",
+          "value": "off",
+          "description": "",
+          "source": "extension"
+        }
+      ]
+    },
+    {
+      "id": "slash-arg-limit",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": {
+          "name": "auto",
+          "source": "extension",
+          "subcommands": [
+            {
+              "value": "on"
+            },
+            {
+              "value": "off"
+            },
+            {
+              "value": "status"
+            }
+          ]
+        },
+        "prefix": "",
+        "limit": 2
+      },
+      "expected": [
+        {
+          "command": "auto",
+          "value": "on",
+          "description": "",
+          "source": "extension"
+        },
+        {
+          "command": "auto",
+          "value": "off",
+          "description": "",
+          "source": "extension"
+        }
+      ]
+    },
+    {
+      "id": "slash-arg-timer-list",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": {
+          "name": "timer",
+          "source": "extension",
+          "subcommands": [
+            {
+              "value": "list",
+              "description": "列出"
+            },
+            {
+              "value": "cancel",
+              "description": "取消"
+            }
+          ]
+        },
+        "prefix": "l"
+      },
+      "expected": [
+        {
+          "command": "timer",
+          "value": "list",
+          "description": "列出",
+          "source": "extension"
+        }
+      ]
+    },
+    {
+      "id": "slash-arg-timer-all",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": {
+          "name": "timer",
+          "source": "extension",
+          "subcommands": [
+            {
+              "value": "list",
+              "description": "列出"
+            },
+            {
+              "value": "cancel",
+              "description": "取消"
+            }
+          ]
+        },
+        "prefix": ""
+      },
+      "expected": [
+        {
+          "command": "timer",
+          "value": "list",
+          "description": "列出",
+          "source": "extension"
+        },
+        {
+          "command": "timer",
+          "value": "cancel",
+          "description": "取消",
+          "source": "extension"
+        }
+      ]
+    },
+    {
+      "id": "slash-arg-bad-subcommands",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": {
+          "name": "auto",
+          "source": "extension",
+          "subcommands": [
+            null,
+            42,
+            {},
+            {
+              "value": ""
+            },
+            {
+              "value": "   "
+            },
+            {
+              "value": 123
+            },
+            "on",
+            " off ",
+            "ON",
+            {
+              "value": "status",
+              "description": 7
+            }
+          ]
+        },
+        "prefix": ""
+      },
+      "expected": [
+        {
+          "command": "auto",
+          "value": "on",
+          "description": "",
+          "source": "extension"
+        },
+        {
+          "command": "auto",
+          "value": "off",
+          "description": "",
+          "source": "extension"
+        },
+        {
+          "command": "auto",
+          "value": "status",
+          "description": "",
+          "source": "extension"
+        }
+      ]
+    },
+    {
+      "id": "slash-arg-non-array-subcommands",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": {
+          "name": "foo",
+          "source": "extension",
+          "subcommands": "on|off"
+        },
+        "prefix": ""
+      },
+      "expected": []
+    },
+    {
+      "id": "slash-arg-missing-subcommands",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": {
+          "name": "foo",
+          "source": "extension"
+        },
+        "prefix": ""
+      },
+      "expected": []
+    },
+    {
+      "id": "slash-arg-null-command",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": null,
+        "prefix": ""
+      },
+      "expected": []
+    },
+    {
+      "id": "slash-arg-no-match",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "argCandidates",
+        "command": {
+          "name": "auto",
+          "source": "extension",
+          "subcommands": [
+            {
+              "value": "on"
+            },
+            {
+              "value": "off"
+            },
+            {
+              "value": "status"
+            }
+          ]
+        },
+        "prefix": "zz"
+      },
+      "expected": []
+    },
+    {
+      "id": "slash-completion-command",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "completion",
+        "text": "/au",
+        "caret": 3,
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          },
+          {
+            "name": "auto",
+            "source": "extension"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "command",
+        "needle": "au",
+        "from": 0,
+        "to": 3
+      }
+    },
+    {
+      "id": "slash-completion-command-after-space",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "completion",
+        "text": "hi /au",
+        "caret": 6,
+        "commands": [
+          {
+            "name": "auto",
+            "source": "extension"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "command",
+        "needle": "au",
+        "from": 3,
+        "to": 6
+      }
+    },
+    {
+      "id": "slash-completion-arg-empty-prefix",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "completion",
+        "text": "/auto ",
+        "caret": 6,
+        "commands": [
+          {
+            "name": "auto",
+            "source": "extension"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "argument",
+        "command": "auto",
+        "prefix": "",
+        "from": 6,
+        "to": 6
+      }
+    },
+    {
+      "id": "slash-completion-arg-prefix",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "completion",
+        "text": "/auto o",
+        "caret": 7,
+        "commands": [
+          {
+            "name": "auto",
+            "source": "extension"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "argument",
+        "command": "auto",
+        "prefix": "o",
+        "from": 6,
+        "to": 7
+      }
+    },
+    {
+      "id": "slash-completion-arg-alias",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "completion",
+        "text": "/m ",
+        "caret": 3,
+        "commands": [
+          {
+            "name": "model",
+            "aliases": [
+              "m"
+            ],
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": {
+        "kind": "argument",
+        "command": "model",
+        "prefix": "",
+        "from": 3,
+        "to": 3
+      }
+    },
+    {
+      "id": "slash-completion-arg-case",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "completion",
+        "text": "/MODEL g",
+        "caret": 8,
+        "commands": [
+          {
+            "name": "model",
+            "source": "builtin",
+            "supported": true
+          }
+        ]
+      },
+      "expected": {
+        "kind": "argument",
+        "command": "model",
+        "prefix": "g",
+        "from": 7,
+        "to": 8
+      }
+    },
+    {
+      "id": "slash-completion-arg-caret-middle",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "completion",
+        "text": "/auto on more",
+        "caret": 7,
+        "commands": [
+          {
+            "name": "auto",
+            "source": "extension"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "argument",
+        "command": "auto",
+        "prefix": "o",
+        "from": 6,
+        "to": 7
+      }
+    },
+    {
+      "id": "slash-completion-arg-more-args-null",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "completion",
+        "text": "/auto on more",
+        "caret": 13,
+        "commands": [
+          {
+            "name": "auto",
+            "source": "extension"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-completion-unknown-cmd-null",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "completion",
+        "text": "/nope ",
+        "caret": 6,
+        "commands": [
+          {
+            "name": "auto",
+            "source": "extension"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-completion-url-slash-null",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "completion",
+        "text": "https://x/auto ",
+        "caret": 14,
+        "commands": [
+          {
+            "name": "auto",
+            "source": "extension"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "slash-completion-plain-text-null",
+      "domain": "slash",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "completion",
+        "text": "正常一句话",
+        "caret": 5,
+        "commands": [
+          {
+            "name": "auto",
+            "source": "extension"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
       "id": "touch-target-quickkey",
       "domain": "touch-target",
       "sides": [
