@@ -698,6 +698,40 @@ class ParityFixtureTest {
                 else -> throw IllegalArgumentException("安卓 slash 无 op ${input["op"]}")
             }
         }
+        // B-40：扩展 UI 请求状态机与载荷语义（client-audit P1-1）——与 web `model-ui-request.js` 同一输入同一结果。
+        "ui-request" -> {
+            val op = input["op"] as? String ?: ""
+            when (op) {
+                "enqueue", "answer", "cancel", "expire" -> {
+                    val next = uiRequestApply(
+                        queue = input.strList("queue"),
+                        answered = input.strList("answered"),
+                        op = op,
+                        uiId = input["uiId"] as? String ?: "",
+                    )
+                    mapOf("queue" to next.queue, "answered" to next.answered, "head" to next.queue.firstOrNull())
+                }
+                "payload" -> uiRequestPayload(
+                    method = input.str("method"),
+                    action = input.str("action"),
+                    value = input["value"] as? String,
+                )
+                "countdown" -> mapOf(
+                    "remainingMs" to uiRequestRemainingMs(
+                        input.long("receivedAt"),
+                        input.longOrNull("timeoutMs"),
+                        input.long("nowMs"),
+                    ),
+                    "expired" to uiRequestExpired(
+                        input.long("receivedAt"),
+                        input.longOrNull("timeoutMs"),
+                        input.long("nowMs"),
+                    ),
+                )
+                "errorKey" -> uiRequestErrorKey(input.int("status"), input["errorCode"] as? String)
+                else -> throw IllegalArgumentException("安卓 ui-request 无 op $op")
+            }
+        }
         else -> throw IllegalArgumentException("安卓无域 $domain 的对应纯函数")
     }
 

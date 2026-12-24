@@ -6271,10 +6271,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /* --------------------------- 扩展 UI 对话框 --------------------------- */
 
-    /** 队列里只显示最上面一条；答/取消/过期都从队列移除，下一条自动顶上。 */
+    /** 队列里只显示最上面一条；答/取消/过期都走 `uiRequestApply` 同一状态机，下一条自动顶上。 */
+    private fun applyUiQueueOp(op: String, uiId: String) {
+        val next = uiRequestApply(_state.value.uiRequests.map { it.uiId }, answeredUi.toList(), op, uiId)
+        answeredUi.clear()
+        answeredUi.addAll(next.answered)
+        val keep = next.queue.toSet()
+        _state.update { s -> s.copy(uiRequests = s.uiRequests.filter { keep.contains(it.uiId) }) }
+    }
+
     private fun dropUiRequest(uiId: String) {
-        answeredUi += uiId
-        _state.update { s -> s.copy(uiRequests = s.uiRequests.filterNot { it.uiId == uiId }) }
+        applyUiQueueOp("answer", uiId)
     }
 
     private fun clearUiRequests() {
@@ -6284,39 +6291,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** confirm：允许发 `{confirmed:true}`；拒绝（与取消同义）发 `{cancelled:true}`。 */
+    /** confirm：允许发 `{confirmed:true}`；拒绝发 `{confirmed:false}`（`{cancelled:true}` 只表示取消/关闭）。 */
     fun confirmUiRequest(req: UiRequest, allow: Boolean) {
-        answerUiRequest(req, if (allow) JSONObject().put("confirmed", true)
-        else JSONObject().put("cancelled", true))
+        val payload = uiRequestPayload("confirm", if (allow) "allow" else "reject") ?: return
+        answerUiRequest(req, payload)
     }
 
-    /** select / input / editor：发 `{value}`。 */
+    /** select / input / editor：一律发 `{value}`。 */
     fun submitUiValue(req: UiRequest, value: String) {
-        answerUiRequest(req, JSONObject().put("value", value))
+        val payload = uiRequestPayload(req.method, "submit", value) ?: return
+        answerUiRequest(req, payload)
     }
 
-    /** 取消：一律发 `{cancelled:true}`（pi 会得到 undefined / false）。 */
+    /** 取消/关闭：发 `{cancelled:true}`（pi 会得到 undefined / false）。 */
     fun cancelUiRequest(req: UiRequest) {
-        answerUiRequest(req, JSONObject().put("cancelled", true))
+        val payload = uiRequestPayload(req.method, "cancel") ?: return
+        answerUiRequest(req, payload)
     }
 
     /** 本地倒计时到点：只关卡片，不再发请求（pi 侧按自己的 timeout 兜底）。 */
     fun expireUiRequest(uiId: String) {
         if (_state.value.uiRequests.none { it.uiId == uiId }) return
-        dropUiRequest(uiId)
+        applyUiQueueOp("expire", uiId)
     }
 
-    private fun answerUiRequest(req: UiRequest, payload: JSONObject) {
+    private fun uiPayloadJson(payload: Map<String, Any?>): JSONObject {
+        val obj = JSONObject()
+        for ((key, value) in payload) obj.put(key, value)
+        return obj
+    }
+
+    private fun answerUiRequest(req: UiRequest, payload: Map<String, Any?>) {
         val id = _state.value.currentId ?: return
+        val body = uiPayloadJson(payload)
         dropUiRequest(req.uiId)
         viewModelScope.launch {
             val err = withContext(Dispatchers.IO) {
-                runCatching { ensureApi().answerUi(id, req.uiId, payload) }.exceptionOrNull()
+                runCatching { ensureApi().answerUi(id, req.uiId, body) }.exceptionOrNull()
             } ?: return@launch
             // 409 unknown_ui_request = 服务端已把这条请求清出 pending 表（过期/已被回收）
-            val msg = if (err is HubHttpException && err.errorCode == "unknown_ui_request") {
-                Strings.t("error.unknown_ui_request")
-            } else if (err is HubHttpException && err.code == 409) {
+            val key = if (err is HubHttpException) uiRequestErrorKey(err.code, err.errorCode) else null
+            val msg = if (key != null) {
                 Strings.t("error.unknown_ui_request")
             } else {
                 Strings.t("vm.answerFailed", "detail" to err.message)
@@ -6328,8 +6343,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun enqueueUiRequest(e: JSONObject) {
         val uiId = e.optString("uiId").ifBlank { return }
         // 同一 uiId 重复到达（since 回放 / 重连补发）幂等去重，不重复弹卡片
-        if (answeredUi.contains(uiId)) return
-        if (_state.value.uiRequests.any { it.uiId == uiId }) return
+        val before = _state.value.uiRequests
+        val next = uiRequestApply(before.map { it.uiId }, answeredUi.toList(), "enqueue", uiId)
+        if (next.queue.size == before.size) return
         val options = ArrayList<String>()
         e.optJSONArray("options")?.let { arr ->
             for (i in 0 until arr.length()) {

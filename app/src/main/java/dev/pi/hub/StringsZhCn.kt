@@ -1002,6 +1002,7 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "ui.reject" to "拒绝",
     "ui.allow" to "允许",
     "ui.ok" to "确定",
+    "uiRequest.queued" to "还有 {count} 条请求排队",
     "ui.rename" to "重命名",
     "ui.forkAsBranch" to "复制为新分支",
     "ui.exportHtml" to "导出会话（HTML）",

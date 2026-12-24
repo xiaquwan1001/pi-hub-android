@@ -1002,6 +1002,7 @@ internal val EN: Map<String, String> = mapOf(
     "ui.reject" to "Reject",
     "ui.allow" to "Allow",
     "ui.ok" to "OK",
+    "uiRequest.queued" to "{count} more request(s) queued",
     "ui.rename" to "Rename",
     "ui.forkAsBranch" to "Copy as new branch",
     "ui.exportHtml" to "Export session (HTML)",

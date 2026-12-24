@@ -112,6 +112,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -375,8 +376,8 @@ fun AppRoot(vm: AppViewModel) {
                 st.showSettings -> SettingsScreen(vm, st, addressPrefill = st.addressPrefill)
                 else -> Box(Modifier.fillMaxSize()) {
                     MainScreen(vm, st)
-                    // 扩展 UI 对话框：浮层模态卡片，队列里一次只显示最上面一条
-                    st.uiRequests.firstOrNull()?.let { req -> UiRequestOverlay(req, vm) }
+                    // 扩展 UI 对话框：M3 AlertDialog，队列里一次只显示最上面一条 + 排队计数
+                    st.uiRequests.firstOrNull()?.let { req -> UiRequestOverlay(req, vm, queued = st.uiRequests.size - 1) }
                 }
             }
             // 版本变化的一次性提示（§2.7 P1-6）：`lastSeenVersion` 已落盘 ⇒ 同版本只弹一次
@@ -892,49 +893,35 @@ private fun uiMethodLabel(method: String): String = when (method) {
 }
 
 /**
- * 扩展对话框（select/confirm/input/editor）。浮层模态卡片，遮住全部交互；
- * 有 timeout 时本地倒计时，到点只关卡片（不再发请求）。
+ * 扩展对话框（select/confirm/input/editor）：M3 AlertDialog 承载（系统返回键/焦点/IME 语义）；
+ * 队列只显示队首 + 排队计数；有 timeout 时本地倒计时，到点只关卡片（不再发请求）。
  */
 @Composable
-private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
+private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel, queued: Int = 0) {
     val c = LocalPiColors.current
     // editor 用服务端给的 prefill 起步（为空则空白）
     var text by remember(req.uiId) { mutableStateOf(req.prefill.orEmpty()) }
     var remainingMs by remember(req.uiId) { mutableStateOf(req.timeoutMs) }
+    var chosen by remember(req.uiId) { mutableStateOf(-1) }
 
     LaunchedEffect(req.uiId, req.timeoutMs) {
         val total = req.timeoutMs ?: return@LaunchedEffect
-        var left = total - (System.currentTimeMillis() - req.receivedAt)
-        while (left > 0) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            val left = uiRequestRemainingMs(req.receivedAt, total, now) ?: return@LaunchedEffect
             remainingMs = left
+            if (uiRequestExpired(req.receivedAt, total, now)) {
+                vm.expireUiRequest(req.uiId)
+                return@LaunchedEffect
+            }
             delay(1000)
-            left -= 1000
         }
-        remainingMs = 0
-        vm.expireUiRequest(req.uiId)
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) { /* 吃掉点击：模态期间不能穿透到下面 */ }
-            .imePadding()
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            color = c.surface,
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth().border(1.dp, c.outline, RoundedCornerShape(18.dp)),
-        ) {
-            Column(
-                Modifier.padding(18.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+    AlertDialog(
+        onDismissRequest = { vm.cancelUiRequest(req) },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         Icons.Outlined.Build,
@@ -954,24 +941,38 @@ private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
                     }
                 }
                 Text(req.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
+            }
+        },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (queued > 0) {
+                    Text(t("uiRequest.queued", "count" to queued), fontSize = 11.sp, color = c.secondary)
+                }
                 req.message?.let {
                     Text(it, fontSize = 14.sp, lineHeight = 21.sp, color = c.onBackground)
                 }
 
                 when (req.method) {
                     "select" -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        req.options.forEach { option ->
-                            Surface(
-                                onClick = { vm.submitUiValue(req, option) },
-                                color = c.surfaceVariant,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
+                        req.options.forEachIndexed { index, option ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        chosen = index
+                                        vm.submitUiValue(req, option)
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                RadioButton(selected = chosen == index, onClick = null)
                                 Text(
                                     option,
                                     fontSize = 14.sp,
                                     color = c.onBackground,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
                                 )
                             }
                         }
@@ -996,42 +997,36 @@ private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel) {
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
                     )
                 }
+            }
+        },
+        confirmButton = {
+            when (req.method) {
+                "confirm" -> Button(
+                    onClick = { vm.confirmUiRequest(req, true) },
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+                ) { Text(t("ui.allow")) }
 
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    when (req.method) {
-                        "confirm" -> {
-                            TextButton(onClick = { vm.confirmUiRequest(req, false) }) {
-                                Text(t("ui.reject"), color = c.secondary)
-                            }
-                            Button(
-                                onClick = { vm.confirmUiRequest(req, true) },
-                                colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-                            ) { Text(t("ui.allow")) }
-                        }
+                "input", "editor" -> Button(
+                    onClick = { vm.submitUiValue(req, text) },
+                    enabled = text.trim().isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+                ) { Text(t("ui.ok")) }
 
-                        "input", "editor" -> {
-                            TextButton(onClick = { vm.cancelUiRequest(req) }) {
-                                Text(t("common.cancel"), color = c.secondary)
-                            }
-                            Button(
-                                onClick = { vm.submitUiValue(req, text) },
-                                enabled = text.trim().isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(containerColor = c.primary),
-                            ) { Text(t("ui.ok")) }
-                        }
+                else -> Unit
+            }
+        },
+        dismissButton = {
+            when (req.method) {
+                "confirm" -> TextButton(onClick = { vm.confirmUiRequest(req, false) }) {
+                    Text(t("ui.reject"), color = c.secondary)
+                }
 
-                        else -> TextButton(onClick = { vm.cancelUiRequest(req) }) {
-                            Text(t("common.cancel"), color = c.secondary)
-                        }
-                    }
+                else -> TextButton(onClick = { vm.cancelUiRequest(req) }) {
+                    Text(t("common.cancel"), color = c.secondary)
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 /* -------------------------------- Main -------------------------------- */

@@ -5394,6 +5394,462 @@
       ]
     },
     {
+      "id": "ui-request-enqueue-first",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "enqueue",
+        "queue": [],
+        "answered": [],
+        "uiId": "u1"
+      },
+      "expected": {
+        "queue": [
+          "u1"
+        ],
+        "answered": [],
+        "head": "u1"
+      }
+    },
+    {
+      "id": "ui-request-enqueue-second",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "enqueue",
+        "queue": [
+          "u1"
+        ],
+        "answered": [],
+        "uiId": "u2"
+      },
+      "expected": {
+        "queue": [
+          "u1",
+          "u2"
+        ],
+        "answered": [],
+        "head": "u1"
+      }
+    },
+    {
+      "id": "ui-request-dedupe-queued",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "enqueue",
+        "queue": [
+          "u1",
+          "u2"
+        ],
+        "answered": [],
+        "uiId": "u1"
+      },
+      "expected": {
+        "queue": [
+          "u1",
+          "u2"
+        ],
+        "answered": [],
+        "head": "u1"
+      }
+    },
+    {
+      "id": "ui-request-dedupe-answered",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "enqueue",
+        "queue": [
+          "u2"
+        ],
+        "answered": [
+          "u1"
+        ],
+        "uiId": "u1"
+      },
+      "expected": {
+        "queue": [
+          "u2"
+        ],
+        "answered": [
+          "u1"
+        ],
+        "head": "u2"
+      }
+    },
+    {
+      "id": "ui-request-enqueue-blank-id",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "enqueue",
+        "queue": [
+          "u1"
+        ],
+        "answered": [],
+        "uiId": "   "
+      },
+      "expected": {
+        "queue": [
+          "u1"
+        ],
+        "answered": [],
+        "head": "u1"
+      }
+    },
+    {
+      "id": "ui-request-answer-advances-to-next",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "answer",
+        "queue": [
+          "u1",
+          "u2"
+        ],
+        "answered": [],
+        "uiId": "u1"
+      },
+      "expected": {
+        "queue": [
+          "u2"
+        ],
+        "answered": [
+          "u1"
+        ],
+        "head": "u2"
+      }
+    },
+    {
+      "id": "ui-request-answer-last-empties",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "answer",
+        "queue": [
+          "u2"
+        ],
+        "answered": [
+          "u1"
+        ],
+        "uiId": "u2"
+      },
+      "expected": {
+        "queue": [],
+        "answered": [
+          "u1",
+          "u2"
+        ],
+        "head": null
+      }
+    },
+    {
+      "id": "ui-request-cancel-advances-to-next",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "cancel",
+        "queue": [
+          "u1",
+          "u2"
+        ],
+        "answered": [],
+        "uiId": "u1"
+      },
+      "expected": {
+        "queue": [
+          "u2"
+        ],
+        "answered": [
+          "u1"
+        ],
+        "head": "u2"
+      }
+    },
+    {
+      "id": "ui-request-expire-advances-to-next",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "expire",
+        "queue": [
+          "u1",
+          "u2"
+        ],
+        "answered": [],
+        "uiId": "u1"
+      },
+      "expected": {
+        "queue": [
+          "u2"
+        ],
+        "answered": [
+          "u1"
+        ],
+        "head": "u2"
+      }
+    },
+    {
+      "id": "ui-request-expire-unknown-noop",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "expire",
+        "queue": [
+          "u1"
+        ],
+        "answered": [],
+        "uiId": "nope"
+      },
+      "expected": {
+        "queue": [
+          "u1"
+        ],
+        "answered": [],
+        "head": "u1"
+      }
+    },
+    {
+      "id": "ui-request-confirm-allow-payload",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "payload",
+        "method": "confirm",
+        "action": "allow"
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "ui-request-confirm-reject-payload",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "payload",
+        "method": "confirm",
+        "action": "reject"
+      },
+      "expected": {
+        "confirmed": false
+      }
+    },
+    {
+      "id": "ui-request-confirm-cancel-payload",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "payload",
+        "method": "confirm",
+        "action": "cancel"
+      },
+      "expected": {
+        "cancelled": true
+      }
+    },
+    {
+      "id": "ui-request-select-submit-payload",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "payload",
+        "method": "select",
+        "action": "submit",
+        "value": "Allow"
+      },
+      "expected": {
+        "value": "Allow"
+      }
+    },
+    {
+      "id": "ui-request-input-submit-payload",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "payload",
+        "method": "input",
+        "action": "submit",
+        "value": "hello"
+      },
+      "expected": {
+        "value": "hello"
+      }
+    },
+    {
+      "id": "ui-request-editor-submit-payload",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "payload",
+        "method": "editor",
+        "action": "submit",
+        "value": "line1\nline2"
+      },
+      "expected": {
+        "value": "line1\nline2"
+      }
+    },
+    {
+      "id": "ui-request-error-key-409-code",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "errorKey",
+        "status": 409,
+        "errorCode": "unknown_ui_request"
+      },
+      "expected": "error.unknown_ui_request"
+    },
+    {
+      "id": "ui-request-error-key-409-status-only",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "errorKey",
+        "status": 409,
+        "errorCode": null
+      },
+      "expected": "error.unknown_ui_request"
+    },
+    {
+      "id": "ui-request-error-key-code-only",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "errorKey",
+        "status": 400,
+        "errorCode": "unknown_ui_request"
+      },
+      "expected": "error.unknown_ui_request"
+    },
+    {
+      "id": "ui-request-error-key-other",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "errorKey",
+        "status": 500,
+        "errorCode": "internal_error"
+      },
+      "expected": null
+    },
+    {
+      "id": "ui-request-countdown-running",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "countdown",
+        "receivedAt": 1000,
+        "timeoutMs": 5000,
+        "nowMs": 3000
+      },
+      "expected": {
+        "remainingMs": 3000,
+        "expired": false
+      }
+    },
+    {
+      "id": "ui-request-countdown-expired",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "countdown",
+        "receivedAt": 1000,
+        "timeoutMs": 5000,
+        "nowMs": 7000
+      },
+      "expected": {
+        "remainingMs": 0,
+        "expired": true
+      }
+    },
+    {
+      "id": "ui-request-countdown-no-timeout",
+      "domain": "ui-request",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "countdown",
+        "receivedAt": 1000,
+        "timeoutMs": null,
+        "nowMs": 99999
+      },
+      "expected": {
+        "remainingMs": null,
+        "expired": false
+      }
+    },
+    {
       "id": "update-due-never-checked",
       "domain": "update-decision",
       "sides": [

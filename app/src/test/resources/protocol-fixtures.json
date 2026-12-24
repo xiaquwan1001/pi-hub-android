@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "4a9128e1c610cd15e767fa85273d8b89423669ec17c395d226e00eed3b82b47c",
+  "sha256": "f758a7c5bb6f30578d82d91df6a60da8b81f1e6a0caa9d6b07b3b9208b821fec",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -34,6 +34,108 @@
       "why": "连接建立/重连后的权威边界帧：无 id: 行、不占 seq；之前都是回放，epoch 变则客户端游标归零"
     },
     {
+      "path": "endpoints/admin-status.json",
+      "why": "GET /v1/admin/status 成功响应（operator 视角）：版本/模式/重启更新状态/中断会话/liveSessions/service 投影/counts/canOperate",
+      "response": {
+        "ok": true,
+        "version": "0.79.1",
+        "startedAt": "2026-12-17T08:00:00.000Z",
+        "pid": 12345,
+        "mode": "reexec",
+        "modeReason": null,
+        "canRestart": true,
+        "canUpdate": true,
+        "updateDisabledReason": null,
+        "updateMethod": "npm i -g pi-hub-server@latest",
+        "updateMethodSource": "default",
+        "updateHint": null,
+        "resumeAfterRestart": true,
+        "restart": {
+          "inProgress": false,
+          "last": {
+            "id": "r-1",
+            "state": "ready",
+            "at": "2026-12-17T08:30:00.000Z"
+          }
+        },
+        "update": {
+          "inProgress": false,
+          "last": null
+        },
+        "interrupted": [
+          {
+            "sessionId": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+            "title": "协议三期",
+            "cwd": "/home/u/proj",
+            "wasStreaming": true,
+            "at": "2026-12-17T08:29:00.000Z",
+            "resumed": true,
+            "continueNotified": false,
+            "resumeSelected": true,
+            "prompt": "继续",
+            "reason": "restart",
+            "interruptedSubagents": [],
+            "interruptedSubagentsTotal": 0,
+            "interruptedSubagentsTruncated": false,
+            "interruptedSubagentsCapHit": false,
+            "subagentHandoff": null
+          }
+        ],
+        "liveSessions": [
+          {
+            "id": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+            "title": "协议三期",
+            "preview": "今天继续做协议字段 schema",
+            "cwd": "/home/u/proj",
+            "pid": 12345,
+            "streaming": false,
+            "liveness": "inactive",
+            "inactive": false,
+            "meaningful": true,
+            "resumeEligible": true,
+            "resumeSkipReason": null,
+            "presence": "live",
+            "work": "idle",
+            "owner": "hub",
+            "externalOwnerAlive": false,
+            "handedOffTo": null,
+            "parked": false,
+            "revivable": false,
+            "revivableReason": null,
+            "waiting": false,
+            "expectWakeCount": 0
+          }
+        ],
+        "service": {
+          "running": true,
+          "pid": 12345,
+          "startedAt": "2026-12-17T08:00:00.000Z",
+          "version": "0.79.1",
+          "installedVersion": "0.79.1",
+          "versionSkew": false,
+          "webAssetsVersion": "0.79.1",
+          "webAssetsSkew": false,
+          "listen": {
+            "host": "127.0.0.1",
+            "port": 8787
+          },
+          "mode": "reexec",
+          "restartable": true,
+          "modeReason": null,
+          "systemd": null,
+          "systemdAt": null
+        },
+        "counts": {
+          "live": 1,
+          "working": 0,
+          "parked": 0,
+          "inactive": 0,
+          "revivable": 0
+        },
+        "canOperate": true
+      }
+    },
+    {
       "path": "endpoints/commands.json",
       "why": "GET /v1/commands 成功响应：一条 builtin（source=builtin） + 一条扩展命令（带静态 subcommands）",
       "response": {
@@ -64,6 +166,49 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "path": "endpoints/devices-list.json",
+      "why": "GET /v1/devices 成功响应（仅主令牌）：已配对设备列表（publicDevice 投影）",
+      "response": {
+        "devices": [
+          {
+            "id": "dev-1",
+            "name": "华为 ELS-AN00",
+            "platform": "android",
+            "createdAt": "2026-12-16T09:00:00.000Z",
+            "lastSeenAt": "2026-12-17T10:00:00.000Z",
+            "revoked": false,
+            "fingerprintShort": "a1b2c3d4e5f60708"
+          }
+        ]
+      }
+    },
+    {
+      "path": "endpoints/files-list.json",
+      "why": "GET /v1/files/list 成功响应：单层目录列举（root/dir/parent/entries/truncated）",
+      "response": {
+        "root": "/home/u/.config/pi-hub/uploads",
+        "dir": "",
+        "parent": null,
+        "entries": [
+          {
+            "name": "exports",
+            "rel": "exports",
+            "isDir": true,
+            "size": 4096,
+            "mtime": "2026-12-17T10:00:00.000Z"
+          },
+          {
+            "name": "shot.png",
+            "rel": "shot.png",
+            "isDir": false,
+            "size": 20480,
+            "mtime": "2026-12-17T09:30:00.000Z"
+          }
+        ],
+        "truncated": false
       }
     },
     {
@@ -259,6 +404,44 @@
       }
     },
     {
+      "path": "endpoints/session-export.json",
+      "why": "POST /v1/sessions/:id/export 成功响应：导出 HTML 落在 UPLOAD_DIR/exports 的绝对路径与字节数",
+      "response": {
+        "path": "/home/u/.config/pi-hub/uploads/exports/6f0d5b2c-1790000000000.html",
+        "size": 4096
+      }
+    },
+    {
+      "path": "endpoints/session-fork.json",
+      "why": "POST /v1/sessions/:id/fork 成功响应（201）：新会话快照 + 实际使用的分叉锚点 + 被分叉 user 文本",
+      "response": {
+        "cancelled": false,
+        "anchor": "entryId",
+        "text": "请从用户消息处继续",
+        "session": {
+          "id": "7a1e2d3c-4b5a-4c6d-8e7f-9a0b1c2d3e4f",
+          "cwd": "/home/u/proj",
+          "name": "协议三期 · 分支",
+          "firstUserText": "今天继续做协议字段 schema",
+          "model": null,
+          "status": "idle",
+          "ready": true,
+          "isStreaming": false,
+          "isCompacting": false,
+          "sessionFile": "/home/u/.pi/agent/sessions/proj/6f0d5b2c.jsonl",
+          "pid": 12345,
+          "startedAt": "2026-12-17T09:00:00.000Z",
+          "lastActivity": "2026-12-17T10:00:00.000Z",
+          "extensions": {
+            "requested": null,
+            "mode": "all",
+            "hubExtensions": true,
+            "controllable": true
+          }
+        }
+      }
+    },
+    {
       "path": "endpoints/session-history.json",
       "why": "GET /v1/sessions/:id/history?limit=60&before=u1 成功响应（文件口径 source=file，含 toolCall 块与 usage）",
       "request": {
@@ -426,8 +609,243 @@
       }
     },
     {
+      "path": "endpoints/session-queue-get.json",
+      "why": "GET /v1/sessions/:id/queue 成功响应：队列权威快照（steering/followUp + items/version/known）",
+      "response": {
+        "steering": [
+          "先停一下"
+        ],
+        "followUp": [
+          "【pi:auto:notice】看门狗提醒"
+        ],
+        "items": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "先停一下",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false
+          },
+          {
+            "id": "q2",
+            "kind": "followUp",
+            "index": 0,
+            "text": "【pi:auto:notice】看门狗提醒",
+            "source": "system",
+            "sourceTag": {
+              "source": "auto",
+              "kind": "notice"
+            },
+            "locked": false
+          }
+        ],
+        "version": 3,
+        "known": true
+      }
+    },
+    {
+      "path": "endpoints/session-queue-move.json",
+      "why": "POST /v1/sessions/:id/queue/move 成功响应：改序/切 kind 重投后的新队列（steering/followUp/items/version，无 known）",
+      "response": {
+        "steering": [
+          "先停一下"
+        ],
+        "followUp": [
+          "【pi:auto:notice】看门狗提醒"
+        ],
+        "items": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "先停一下",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false
+          },
+          {
+            "id": "q2",
+            "kind": "followUp",
+            "index": 0,
+            "text": "【pi:auto:notice】看门狗提醒",
+            "source": "system",
+            "sourceTag": {
+              "source": "auto",
+              "kind": "notice"
+            },
+            "locked": false
+          }
+        ],
+        "version": 3
+      }
+    },
+    {
+      "path": "endpoints/session-queue-remove.json",
+      "why": "POST /v1/sessions/:id/queue/remove 成功响应：撤回一条后重投的新队列（steering/followUp/items/version，无 known）",
+      "response": {
+        "steering": [
+          "先停一下"
+        ],
+        "followUp": [
+          "【pi:auto:notice】看门狗提醒"
+        ],
+        "items": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "先停一下",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false
+          },
+          {
+            "id": "q2",
+            "kind": "followUp",
+            "index": 0,
+            "text": "【pi:auto:notice】看门狗提醒",
+            "source": "system",
+            "sourceTag": {
+              "source": "auto",
+              "kind": "notice"
+            },
+            "locked": false
+          }
+        ],
+        "version": 3
+      }
+    },
+    {
+      "path": "endpoints/session-queue-update.json",
+      "why": "POST /v1/sessions/:id/queue/update 成功响应：编辑一条后重投的新队列（steering/followUp/items/version，无 known）",
+      "response": {
+        "steering": [
+          "先停一下"
+        ],
+        "followUp": [
+          "【pi:auto:notice】看门狗提醒"
+        ],
+        "items": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "先停一下",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false
+          },
+          {
+            "id": "q2",
+            "kind": "followUp",
+            "index": 0,
+            "text": "【pi:auto:notice】看门狗提醒",
+            "source": "system",
+            "sourceTag": {
+              "source": "auto",
+              "kind": "notice"
+            },
+            "locked": false
+          }
+        ],
+        "version": 3
+      }
+    },
+    {
+      "path": "endpoints/session-state.json",
+      "why": "GET /v1/sessions/:id/state 成功响应：live 快照（state）+ live:true；非 live 分支回 fileSessionSnapshot 形状（同字段子集，firstUserText/extensions 可缺）",
+      "response": {
+        "state": {
+          "id": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+          "cwd": "/home/u/proj",
+          "name": "协议三期",
+          "firstUserText": "今天继续做协议字段 schema",
+          "model": null,
+          "status": "idle",
+          "ready": true,
+          "isStreaming": false,
+          "isCompacting": false,
+          "sessionFile": "/home/u/.pi/agent/sessions/proj/6f0d5b2c.jsonl",
+          "pid": 12345,
+          "startedAt": "2026-12-17T09:00:00.000Z",
+          "lastActivity": "2026-12-17T10:00:00.000Z",
+          "extensions": {
+            "requested": null,
+            "mode": "all",
+            "hubExtensions": true,
+            "controllable": true
+          }
+        },
+        "live": true
+      }
+    },
+    {
+      "path": "endpoints/session-stats.json",
+      "why": "GET /v1/sessions/:id/stats 成功响应：消息/工具计数 + tokens/cost/contextUsage + 速率字段",
+      "response": {
+        "stats": {
+          "userMessages": 2,
+          "assistantMessages": 2,
+          "toolCalls": 1,
+          "toolResults": 1,
+          "totalMessages": 6,
+          "tokens": {
+            "input": 1000,
+            "output": 200,
+            "cacheRead": 300,
+            "cacheWrite": 50,
+            "total": 1200
+          },
+          "cost": 0.0123,
+          "contextUsage": {
+            "tokens": 1200,
+            "contextWindow": 200000,
+            "percent": 0.6
+          },
+          "tokensPerSecond": 50,
+          "cacheHitRate": 0.2308
+        }
+      }
+    },
+    {
+      "path": "endpoints/sessions-create.json",
+      "why": "POST /v1/sessions 成功响应（201）：session 快照 + boot 回显 + 实际生效的 extensions 口径",
+      "response": {
+        "session": {
+          "id": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+          "cwd": "/home/u/proj",
+          "name": "协议三期",
+          "firstUserText": "今天继续做协议字段 schema",
+          "model": null,
+          "status": "starting",
+          "ready": false,
+          "isStreaming": false,
+          "isCompacting": false,
+          "sessionFile": "/home/u/.pi/agent/sessions/proj/6f0d5b2c.jsonl",
+          "pid": 12345,
+          "startedAt": "2026-12-17T11:00:00.000Z",
+          "lastActivity": "2026-12-17T11:00:00.000Z",
+          "extensions": {
+            "requested": "none",
+            "mode": "none",
+            "hubExtensions": true,
+            "controllable": true
+          }
+        },
+        "boot": false,
+        "extensions": {
+          "requested": "none",
+          "mode": "none",
+          "hubExtensions": true,
+          "controllable": true
+        }
+      }
+    },
+    {
       "path": "endpoints/sessions-list.json",
-      "why": "GET /v1/sessions 成功响应（dispatch-r14 X13 字段面）：一行 live（带 pid/parked/liveness/waiting/expectWakeCount 与嵌套 lineage）+ 一行纯磁盘行（没有 pid/parked/liveness）",
+      "why": "GET /v1/sessions 成功响应（dispatch-r14 X13 字段面 + client-audit 04 D3）：一行 live（cwdExists:true，带 pid/parked/liveness/waiting/expectWakeCount 与嵌套 lineage）+ 一行纯磁盘行（cwdExists:false 负向样本，没有 pid/parked/liveness）",
       "response": {
         "sessions": [
           {
@@ -456,7 +874,8 @@
               "depth": 1,
               "kind": null
             },
-            "empty": false
+            "empty": false,
+            "cwdExists": true
           },
           {
             "id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
@@ -479,7 +898,8 @@
               "depth": 0,
               "kind": null
             },
-            "empty": true
+            "empty": true,
+            "cwdExists": false
           }
         ],
         "total": 2,
@@ -600,6 +1020,20 @@
       }
     },
     {
+      "path": "endpoints/thinking-defaults.json",
+      "why": "GET /v1/thinking 成功响应：未开会话时的默认推理强度 + 可选档位 + 模型 id",
+      "response": {
+        "level": "medium",
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "model": "ustc-dsf"
+      }
+    },
+    {
       "path": "endpoints/workspace.json",
       "why": "GET /v1/workspace?path=...&list=1 成功响应（目录 + 一级列举；不带 list=1 时没有 home/entries）",
       "request": {
@@ -640,7 +1074,7 @@
     },
     {
       "path": "endpoints/workspaces.json",
-      "why": "GET /v1/workspaces 成功响应（dispatch-r14 X13 字段面）：按 POSIX 归一化 cwd 分组的工作区行",
+      "why": "GET /v1/workspaces 成功响应（dispatch-r14 X13 字段面 + client-audit 04 D4）：按 POSIX 归一化 cwd 分组的工作区行（exists:false 负向样本）",
       "response": {
         "workspaces": [
           {
@@ -649,7 +1083,8 @@
             "sessions": 3,
             "live": 1,
             "lastUsedAt": "2026-12-17T10:00:00.000Z",
-            "inactive": false
+            "inactive": false,
+            "exists": true
           },
           {
             "path": "/home/u/other",
@@ -657,7 +1092,8 @@
             "sessions": 1,
             "live": 0,
             "lastUsedAt": null,
-            "inactive": true
+            "inactive": true,
+            "exists": false
           }
         ],
         "total": 2,
