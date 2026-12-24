@@ -82,6 +82,21 @@ class EditResendPlanTest {
     }
 
     @Test
+    fun `attachRewind 时流式中不前置 abort（正控+阴控）`() {
+        val attach = editResendPlan("user", "e-1", streaming = true, rewound = false, attachRewind = true)
+        assertEquals(EditResendMode.REWIND, attach.mode)
+        assertTrue(attach.needRewind)
+        assertFalse("attachRewind 可用时客户端不先 abort（owner handler 负责 abort+waitIdle）", attach.abortFirst)
+        assertNull(attach.hint)
+        // 阴控：默认/显式 false 仍 abortFirst=true（旧服务端/非 attach 行为不变）
+        assertTrue(editResendPlan("user", "e-1", streaming = true, rewound = false).abortFirst)
+        assertTrue(editResendPlan("user", "e-1", streaming = true, rewound = false, attachRewind = false).abortFirst)
+        // attachRewind 不放宽不可编辑/已回滚判据
+        assertEquals(EditResendMode.NOT_SUPPORTED, editResendPlan("assistant", "e-2", streaming = true, rewound = false, attachRewind = true).mode)
+        assertFalse(editResendPlan("user", "e-1", streaming = true, rewound = true, attachRewind = true).abortFirst)
+    }
+
+    @Test
     fun `流式中无 entryId 仍归不可编辑（先判锚点，不假入口）`() {
         val plan = editResendPlan("user", null, streaming = true, rewound = false)
         assertEquals(EditResendMode.NOT_SUPPORTED, plan.mode)

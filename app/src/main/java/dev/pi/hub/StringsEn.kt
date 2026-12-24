@@ -839,6 +839,12 @@ internal val EN: Map<String, String> = mapOf(
     "settings.plugins.errRemove" to "Plugin remove failed; check the server log on the host.",
     "settings.plugins.errSource" to "Invalid plugin source or search query.",
     "settings.plugins.errNetwork" to "Network error: cannot reach this host.",
+    "settings.plugins.installedPlugins" to "pi install plugins",
+    "settings.plugins.localExtensions" to "Local extensions (extensions dir)",
+    "settings.plugins.npmPackages" to "npm-installed packages (deps/libs, read-only)",
+    "settings.plugins.hasPiManifest" to "has pi manifest (not in settings.packages)",
+    "settings.plugins.npmLibrary" to "plain npm package/library",
+    "settings.plugins.npmNote" to "npm-installed packages/dependencies are read-only here: they are not pi install plugins, are not counted as plugins, and cannot be removed here.",
     // ---------- about / server status ----------
     "settings.about.version" to "Version",
     "settings.about.uptime" to "Uptime",

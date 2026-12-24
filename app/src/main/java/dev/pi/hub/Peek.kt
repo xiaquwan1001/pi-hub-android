@@ -32,7 +32,13 @@ data class PeekViewer(
     val mode: String,
 )
 
-/** 「能不能连 `/events`」的结论 + 输入区常驻提示。 */
+/** attach relay 连接状态（`session.relay` 解析结果；缺省/坏值 ⇒ 未连接 + 空 ops）。 */
+data class PeekRelay(
+    val connected: Boolean = false,
+    val ops: List<String> = emptyList(),
+)
+
+/** 「能不能连 `/events`」的结论 + 输入区常驻提示 + attach relay rewind 门控。 */
 data class PeekState(
     /** hub registry 里就有这份会话（`detail.live`）。 */
     val live: Boolean,
@@ -41,6 +47,15 @@ data class PeekState(
     val viewer: PeekViewer?,
     val readOnly: Boolean,
     val note: String,
+    /** `session.relay.connected === true`（严格布尔；缺字段/坏值 = false）。 */
+    val relayConnected: Boolean = false,
+    /** `session.relay.ops` 里的字符串项（非字符串过滤；缺字段/坏类型 = 空表）。 */
+    val relayOps: List<String> = emptyList(),
+    /**
+     * 桌面 owner attach 且 relay 已连接 + ops 含 `"rewind"`：`/tree` 由桌面 owner handler 自己
+     * abort+waitIdle，客户端跳过前置 `/abort`（其他情况保持既有 D1 abort→settled 路径）。
+     */
+    val rewindAvailable: Boolean = false,
 )
 
 /** `viewer` 的字段 → [PeekViewer]（纯函数）：`mode` 只认 `"viewer"` 字面量，其余一律按 `owner`。 */
@@ -56,25 +71,60 @@ fun peekViewerOf(pid: Long?, alive: Boolean, mode: String?): PeekViewer =
  * 显式 `mode:"viewer"`（另一处只是打开着）不连：那条 `/events` 回 `404 not_live`。
  * 都没有 ⇒ 不连，发送才 spawn（文案「未运行 · 发送即启动」）。
  */
-fun peekState(live: Boolean, viewer: PeekViewer?): PeekState {
+fun peekState(live: Boolean, viewer: PeekViewer?, relay: PeekRelay? = null): PeekState {
     val desktopAttach = viewer?.alive == true && viewer.mode == "owner"
     val follow = live || desktopAttach
+    val relayConnected = relay?.connected == true
+    val relayOps = relay?.ops ?: emptyList()
+    // 只有桌面 owner attach + relay 连接 + ops 声明 rewind 才放开跳过前置 abort（live 行为不变）。
+    val rewindAvailable = !live && desktopAttach && relayConnected && "rewind" in relayOps
     val note = when {
         live -> ""
         desktopAttach -> PEEK_NOTE_DESKTOP
         viewer?.alive == true -> PEEK_NOTE_VIEWER
         else -> PEEK_NOTE_IDLE
     }
-    return PeekState(live = live, follow = follow, viewer = viewer, readOnly = !live, note = note)
+    return PeekState(
+        live = live,
+        follow = follow,
+        viewer = viewer,
+        readOnly = !live,
+        note = note,
+        relayConnected = relayConnected,
+        relayOps = relayOps,
+        rewindAvailable = rewindAvailable,
+    )
+}
+
+/**
+ * `session.relay` / `relay` 的纯解析（`org.json` 已摊成 Map/List）：`connected` 只认严格布尔 true；
+ * `ops` 只收字符串项（非字符串/坏类型过滤），缺失/坏值稳定降级 `{false, []}`。
+ */
+fun peekRelayOf(raw: Any?): PeekRelay {
+    val map = raw as? Map<*, *> ?: return PeekRelay()
+    val connected = map["connected"] == true
+    val ops = (map["ops"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+    return PeekRelay(connected = connected, ops = ops)
+}
+
+/** `GET /v1/sessions/:id` 已摊成纯 Map/List 的响应 → [PeekState]（JVM 单测直喂 Map）。 */
+fun peekStateFromPlain(detail: Any?): PeekState {
+    val map = detail as? Map<*, *> ?: return peekState(live = false, viewer = null, relay = null)
+    val rawViewer = map["viewer"] as? Map<*, *>
+    val viewer = rawViewer?.let {
+        val pid = (it["pid"] as? Number)?.toLong()
+        val mode = (it["mode"] as? String)?.takeIf { m -> m.isNotBlank() }
+        peekViewerOf(pid = pid, alive = it["alive"] == true, mode = mode)
+    }
+    val session = map["session"] as? Map<*, *>
+    val nestedRelay = session?.get("relay") as? Map<*, *>
+    val topRelay = map["relay"] as? Map<*, *>
+    return peekState(
+        live = map["live"] == true,
+        viewer = viewer,
+        relay = peekRelayOf(nestedRelay ?: topRelay),
+    )
 }
 
 /** `GET /v1/sessions/:id` 的响应 → [PeekState]：只负责把 JSON 摊成基础类型（语义全在 [peekState]）。 */
-fun peekStateFrom(detail: JSONObject?): PeekState {
-    val raw = detail?.optJSONObject("viewer")
-    val viewer = raw?.let {
-        val pid = if (it.has("pid") && !it.isNull("pid")) it.optLong("pid") else null
-        val mode = it.optString("mode").takeIf { m -> m.isNotBlank() }
-        peekViewerOf(pid = pid, alive = it.optBoolean("alive", false), mode = mode)
-    }
-    return peekState(live = detail?.optBoolean("live", false) == true, viewer = viewer)
-}
+fun peekStateFrom(detail: JSONObject?): PeekState = peekStateFromPlain(jsonPlainOf(detail))

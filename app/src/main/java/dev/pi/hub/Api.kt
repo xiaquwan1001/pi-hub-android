@@ -668,9 +668,19 @@ data class HostPluginEntry(
     val exists: Boolean = true,
     /** 插件源（settings 包的 `source` 字段，可空）；可删除判定见 [pluginRemovableSource]。 */
     val source: String? = null,
+    /** npm 直接装包（`npmPackages[]`）的 `version`（缺省/坏值 = null）；其余分组为 null。 */
+    val version: String? = null,
+    /** npm 直接装包是否带真实 pi 清单（只认严格布尔 true，与 web `row.hasPiManifest === true` 同口径）。 */
+    val hasPiManifest: Boolean = false,
 )
 
-/** `GET /v1/plugins` 的 host 段：主机上「AI 装过」的插件（只读，绝不写入）。 */
+/**
+ * `GET /v1/plugins` 的 host 段：主机上「AI 装过」的插件（只读，绝不写入）。
+ *
+ * 口径对齐 web（`model-plugins.js#pluginsHostCounts` / `plugin-admin.js`）与 `docs/PROTOCOL.md`：
+ * - [npmPackages] = 未声明的 npm 直接装包/依赖（只读，不是 pi install 插件，不计入插件数，不可在此删除）；
+ * - [settingsPackages] / [localPackages] = pi install 插件/本地包；[extensions] = 本地扩展。
+ */
 data class HostPlugins(
     val agentDir: String? = null,
     val settingsPackages: List<HostPluginEntry> = emptyList(),
@@ -680,8 +690,16 @@ data class HostPlugins(
     val errors: List<String> = emptyList(),
     val truncated: Boolean = false,
 ) {
+    /**
+     * 四组条目总数（含 [npmPackages]；与 web `hostTotalOf` 同口径，仅用于「主机已安装」段非空判定）。
+     * 插件数请用 [pluginTotal]（npm 直接装包不计入插件数）。
+     */
     val total: Int
         get() = settingsPackages.size + extensions.size + npmPackages.size + localPackages.size
+
+    /** 插件数口径：pi install 插件/本地包 + 本地扩展（**不含** [npmPackages] 直接装包/依赖）。 */
+    val pluginTotal: Int
+        get() = settingsPackages.size + extensions.size + localPackages.size
 }
 
 /**
@@ -827,8 +845,8 @@ private fun httpError(code: Int, raw: String, retryAfterHeader: String? = null):
     return HubHttpException(code, msg, name, hint, data, retryable, retryAfterMs)
 }
 
-/** `org.json` 值 → 纯 Kotlin Map/List（[PiConfig.kt] 的纯函数不吃 `org.json`，JVM 单测可直接喂夹具）。 */
-private fun jsonPlainOf(value: Any?): Any? = when (value) {
+/** `org.json` 值 → 纯 Kotlin Map/List（[PiConfig.kt]/[Peek.kt] 的纯函数不吃 `org.json`，JVM 单测可直接喂夹具）。 */
+internal fun jsonPlainOf(value: Any?): Any? = when (value) {
     null, JSONObject.NULL -> null
     is JSONObject -> {
         val out = LinkedHashMap<String, Any?>()
@@ -2176,66 +2194,6 @@ class HubApi(@Volatile var cfg: HubConfig) {
             }
             throw err
         }
-        val hostObj = obj.optJSONObject("host") ?: JSONObject()
-        val errors = ArrayList<String>()
-        obj.optJSONArray("errors")?.let { a ->
-            for (i in 0 until a.length()) {
-                val e = a.optJSONObject(i) ?: continue
-                val path = e.optString("path")
-                val msg = e.optString("error")
-                errors += if (path.isBlank()) msg else "$path: $msg"
-            }
-        }
-        val settings = ArrayList<HostPluginEntry>()
-        hostObj.optJSONArray("settingsPackages")?.let { a ->
-            for (i in 0 until a.length()) {
-                val e = a.optJSONObject(i) ?: continue
-                val source = e.optString("source").ifBlank { e.optString("name") }
-                settings += HostPluginEntry(
-                    name = source.ifBlank { Strings.t("common.untitled") },
-                    kind = Strings.t("plugin.kind.settings"),
-                    detail = e.optStringOrNull("scope"),
-                    exists = e.optBoolean("exists", true),
-                    source = source.ifBlank { null },
-                )
-            }
-        }
-        val ext = ArrayList<HostPluginEntry>()
-        hostObj.optJSONArray("extensions")?.let { a ->
-            for (i in 0 until a.length()) {
-                val e = a.optJSONObject(i) ?: continue
-                val path = e.optString("path")
-                ext += HostPluginEntry(
-                    name = e.optStringOrNull("name") ?: path.substringAfterLast('/').ifBlank { path },
-                    kind = Strings.t("plugin.kind.extensionPrefix") + (e.optStringOrNull("kind") ?: "unknown"),
-                    detail = path,
-                    exists = e.optBoolean("exists", true),
-                )
-            }
-        }
-        val npm = ArrayList<HostPluginEntry>()
-        hostObj.optJSONArray("npmPackages")?.let { a ->
-            for (i in 0 until a.length()) {
-                val e = a.optJSONObject(i) ?: continue
-                npm += HostPluginEntry(
-                    name = e.optString("name").ifBlank { Strings.t("common.untitled") },
-                    kind = Strings.t("plugin.kind.npm"),
-                    detail = e.optStringOrNull("version"),
-                )
-            }
-        }
-        val local = ArrayList<HostPluginEntry>()
-        hostObj.optJSONArray("localPackages")?.let { a ->
-            for (i in 0 until a.length()) {
-                val e = a.optJSONObject(i) ?: continue
-                val path = e.optString("path")
-                local += HostPluginEntry(
-                    name = e.optStringOrNull("name") ?: path.substringAfterLast('/').ifBlank { path },
-                    kind = Strings.t("plugin.kind.local"),
-                    detail = path,
-                )
-            }
-        }
         val points = ArrayList<ClientIntegrationPoint>()
         obj.optJSONArray("clientIntegrationPoints")?.let { a ->
             for (i in 0 until a.length()) {
@@ -2248,15 +2206,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
             }
         }
         return PluginsInfo(
-            host = HostPlugins(
-                agentDir = hostObj.optStringOrNull("agentDir"),
-                settingsPackages = settings,
-                extensions = ext,
-                npmPackages = npm,
-                localPackages = local,
-                errors = errors,
-                truncated = hostObj.optBoolean("truncated"),
-            ),
+            host = hostPluginsFromPlain(jsonPlainOf(obj)),
             hub = obj.optJSONObject("hub")?.let { extensionsFrom(it) } ?: extensionsFrom(JSONObject()),
             clientIntegrationPoints = points,
         )
@@ -4243,3 +4193,110 @@ internal fun parseHistoryMessages(raw: List<String>, keyStart: Long = 1L): List<
     }
     return out
 }
+
+/** `org.json` 已摊成 Map/List 后的字符串取值（对齐 `optString`：缺失/null → ""，数字/布尔转串）。 */
+private fun plainJsonString(value: Any?): String = when (value) {
+    null -> ""
+    is String -> value
+    is Number, is Boolean -> value.toString()
+    else -> ""
+}
+
+/** 对齐 `optStringOrNull`：缺失/null/空串 → null。 */
+private fun plainJsonStringOrNull(value: Any?): String? = plainJsonString(value).takeIf { it.isNotEmpty() }
+
+/** 对齐 `optBoolean(name, default)`：严格布尔，或字符串 "true"/"false"，其余回落默认值。 */
+private fun plainJsonBoolean(value: Any?, default: Boolean): Boolean = when (value) {
+    is Boolean -> value
+    is String -> when (value.lowercase()) {
+        "true" -> true
+        "false" -> false
+        else -> default
+    }
+    else -> default
+}
+
+/** 数组里的对象项（非数组/坏项跳过，不抛）。 */
+private fun plainJsonObjects(value: Any?): List<Map<*, *>> =
+    (value as? List<*>)?.mapNotNull { it as? Map<*, *> } ?: emptyList()
+
+/**
+ * `GET /v1/plugins` 响应（[jsonPlainOf] 摊成 Map/List）的 host 段纯解析（只读，不含 hub/adapter）。
+ *
+ * 口径与 web `model-plugins.js#pluginsHostCounts` / `plugin-admin.js` 对齐：
+ * - `settingsPackages` = pi install 插件（保留 source/可删判定）；`localPackages` = 本地包（只读）；
+ * - `extensions` = 本地扩展（agentDir/extensions）；
+ * - `npmPackages` = npm 直接装包/依赖（只读，保留 `version` 与严格布尔 `hasPiManifest`，不计入 [HostPlugins.pluginTotal]）。
+ * 坏字段（非数组/非对象/坏布尔/缺 name）稳定降级，不抛。
+ */
+internal fun hostPluginsFromPlain(raw: Any?): HostPlugins {
+    val obj = raw as? Map<*, *> ?: return HostPlugins()
+    val hostObj = obj["host"] as? Map<*, *> ?: emptyMap<String, Any?>()
+    val errors = ArrayList<String>()
+    for (item in obj["errors"] as? List<*> ?: emptyList<Any?>()) {
+        val e = item as? Map<*, *> ?: continue
+        val path = plainJsonString(e["path"])
+        val msg = plainJsonString(e["error"])
+        errors += if (path.isBlank()) msg else "$path: $msg"
+    }
+    val settings = ArrayList<HostPluginEntry>()
+    for (e in plainJsonObjects(hostObj["settingsPackages"])) {
+        val source = plainJsonString(e["source"]).ifBlank { plainJsonString(e["name"]) }
+        settings += HostPluginEntry(
+            name = source.ifBlank { Strings.t("common.untitled") },
+            kind = Strings.t("plugin.kind.settings"),
+            detail = plainJsonStringOrNull(e["scope"]),
+            exists = plainJsonBoolean(e["exists"], true),
+            source = source.ifBlank { null },
+        )
+    }
+    val ext = ArrayList<HostPluginEntry>()
+    for (e in plainJsonObjects(hostObj["extensions"])) {
+        val path = plainJsonString(e["path"])
+        ext += HostPluginEntry(
+            name = plainJsonStringOrNull(e["name"]) ?: path.substringAfterLast('/').ifBlank { path },
+            kind = Strings.t("plugin.kind.extensionPrefix") + (plainJsonStringOrNull(e["kind"]) ?: "unknown"),
+            detail = path,
+            exists = plainJsonBoolean(e["exists"], true),
+        )
+    }
+    val npm = ArrayList<HostPluginEntry>()
+    for (e in plainJsonObjects(hostObj["npmPackages"])) {
+        val version = plainJsonStringOrNull(e["version"])
+        npm += HostPluginEntry(
+            name = plainJsonString(e["name"]).ifBlank { Strings.t("common.untitled") },
+            kind = Strings.t("plugin.kind.npm"),
+            detail = version,
+            version = version,
+            hasPiManifest = e["hasPiManifest"] == true,
+        )
+    }
+    val local = ArrayList<HostPluginEntry>()
+    for (e in plainJsonObjects(hostObj["localPackages"])) {
+        val path = plainJsonString(e["path"])
+        local += HostPluginEntry(
+            name = plainJsonStringOrNull(e["name"]) ?: path.substringAfterLast('/').ifBlank { path },
+            kind = Strings.t("plugin.kind.local"),
+            detail = path,
+        )
+    }
+    return HostPlugins(
+        agentDir = plainJsonStringOrNull(hostObj["agentDir"]),
+        settingsPackages = settings,
+        extensions = ext,
+        npmPackages = npm,
+        localPackages = local,
+        errors = errors,
+        truncated = plainJsonBoolean(hostObj["truncated"], false),
+    )
+}
+
+/**
+ * npm 直接装包行副标题：`v<version> · 含 pi 清单（未加入 settings.packages）` 或 `v<version> · 普通 npm 包/库`；
+ * 无版本时只给清单标注（版本空/坏值不伪造成 vnull）。与 web `plugin-admin.js` 同字段同键。
+ */
+internal fun npmPackageDetail(version: String?, hasPiManifest: Boolean): String =
+    listOfNotNull(
+        version?.trim()?.takeIf { it.isNotEmpty() }?.let { "v$it" },
+        Strings.t(if (hasPiManifest) "settings.plugins.hasPiManifest" else "settings.plugins.npmLibrary"),
+    ).joinToString(" · ")

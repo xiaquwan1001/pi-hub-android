@@ -442,6 +442,15 @@ data class UiState(
      */
     val peekNote: String = "",
     /**
+     * 当前会话的 attach relay 快照（`GET /v1/sessions/:id` 的 `session.relay`）：
+     * `attachRewindAvailable = !live && 桌面 owner attach && relay.connected && ops 含 "rewind"`。
+     * 流式回退/编辑时据此跳过客户端前置 `/abort`（owner handler 自己 abort+waitIdle）；
+     * 切会话/新会话/切主机/接管时清零（old server 缺字段即 false，保持既有只读/409 文案）。
+     */
+    val attachRelayConnected: Boolean = false,
+    val attachRelayOps: List<String> = emptyList(),
+    val attachRewindAvailable: Boolean = false,
+    /**
      * 当前会话的子代理清单（dispatch-r2 lane A1）：`GET /v1/subagents?...&agents=1` 的 `agents[]`
      * 解析结果，切会话/切主机/新会话都清空。面板行与徽标读的同一份。
      */
@@ -1035,6 +1044,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.migrateLegacyHostAddressesIfNeeded()
         // 保存即把该地址收进多地址列表（F1）：下次测速/切换就在这一行里选。
         prefs.hostAddresses = addHostAddress(prefs.hostAddresses, url)
+        refreshHostsMeta()
         _state.update {
             it.copy(
                 token = prefs.token, cwd = prefs.cwd, hostAddresses = prefs.hostAddresses,
@@ -1264,6 +1274,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 currentTitle = "",
                 messages = emptyList(),
                 peekNote = "",
+                attachRelayConnected = false,
+                attachRelayOps = emptyList(),
+                attachRewindAvailable = false,
                 // 快速开始的最近工作目录按主机（R6 D1）：重读本机的 recentCwds，A 的路径不再出现在 B 这里。
                 recentCwds = scope.recentCwds,
                 // 置顶 / 分组 / 折叠 / 已读 / 过程折叠 / 待生效模型同样按主机（R6）：从本机的 scoped 键重读。
@@ -1486,6 +1499,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             hostEpoch += 1
             applyEffectiveAddress(nowUrl)
         }
+        // 新增/更新主机后立刻同步配对徽标表（P2-4）：新主机缺键不能等到下次开设置才读出来。
+        refreshHostsMeta()
     }
 
     /** 改名：只改展示名，不动连接（同一台的地址/令牌不变）。 */
@@ -1963,6 +1978,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 已在 [switchedAway] 守卫之后：在途期间切了主机的那份配对在上面就整份丢弃了。
         tlsFingerprint?.trim()?.takeIf { it.isNotEmpty() }?.let { prefs.setTlsFingerprint(prefs.activeHost, it) }
         prefs.hostAddresses = addHostAddress(prefs.hostAddresses, baseUrl)
+        refreshHostsMeta()
         _state.update {
             it.copy(
                 pairingState = PairingState.Paired,
@@ -1985,6 +2001,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.deviceId = ""
         prefs.deviceToken = ""
         prefs.pairedAt = 0L
+        refreshHostsMeta()
         api = null
         _state.update {
             it.copy(
@@ -2054,6 +2071,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         maybeAutoCheckUpdate()
         // 缓存用量随设置页打开刷新（别让「已缓存 N 个会话」停在旧数字）
         refreshCacheStats()
+        // 设置首页直接挂 SettingsHostSwitcher：配对徽标进页即从 prefs 重算（缺刷新会全员「未配对」）。
+        refreshHostsMeta()
     }
 
     /**
@@ -2099,7 +2118,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 主机列表 / 详情徽标：每台读一次 `pairedAt.<id>`（缺 / 0 = 未配对）。 */
     fun refreshHostsMeta() {
-        val pairedAt = prefs.hosts.associate { it.id to prefs.hostPairedAtOf(it.id) }
+        val pairedAt = hostPairedAtMap(prefs.hosts) { hostId -> prefs.hostPairedAtOf(hostId) }
         _state.update { it.copy(hostPairedAt = pairedAt) }
     }
 
@@ -3710,6 +3729,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 marksTruncated = false,
                 error = null,
                 peekNote = "",
+                attachRelayConnected = false,
+                attachRelayOps = emptyList(),
+                attachRewindAvailable = false,
                 // 子代理清单/面板/只读页都属于上一个会话：可能还在 2 s 轮询，一并收掉。
                 subagentRuns = emptyList(),
                 subagentBadge = "",
@@ -3810,7 +3832,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val peek = peekStateFrom(peekDeferred.await())
             if (epoch != hostEpoch || openSeq != historyScopeSeq || _state.value.currentId != session.id) return@launch
             if (claimedLive == session.id) return@launch
-            _state.update { it.copy(peekNote = peek.note) }
+            _state.update {
+                it.copy(
+                    peekNote = peek.note,
+                    attachRelayConnected = peek.relayConnected,
+                    attachRelayOps = peek.relayOps,
+                    attachRewindAvailable = peek.rewindAvailable,
+                )
+            }
             if (peek.follow) startSse(session.id) else stopSse()
         }
     }
@@ -4466,6 +4495,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             readOnly = false,
             hasEntry = target.isNotEmpty(),
             warning = warning,
+            attachRewind = _state.value.attachRewindAvailable,
         )
         if (plan.action != RewindConfirmAction.CONFIRM) {
             val key = plan.messageKey ?: "rewind.confirmNoEntry"
@@ -4519,6 +4549,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             streaming = _state.value.streaming,
             readOnly = false,
             hasEntry = target.isNotEmpty(),
+            attachRewind = _state.value.attachRewindAvailable,
         )
         if (plan.action != RewindConfirmAction.CONFIRM) {
             val key = plan.messageKey ?: "rewind.confirmNoEntry"
@@ -4720,6 +4751,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 currentId = null, currentTitle = if (cwd.isNotBlank()) workspaceName(cwd) else "", messages = emptyList(),
                 peekNote = "",
+                attachRelayConnected = false,
+                attachRelayOps = emptyList(),
+                attachRewindAvailable = false,
                 // 队列属于上一个会话（queue-reorder-r1）：回新会话窗口清空并作废挂起的改序回调。
                 queueSteering = emptyList(),
                 queueFollowUp = emptyList(),
@@ -4864,7 +4898,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun claimLive(id: String) {
         claimedLive = id
-        if (_state.value.peekNote.isNotEmpty()) _state.update { it.copy(peekNote = "") }
+        if (_state.value.peekNote.isNotEmpty() || _state.value.attachRewindAvailable || _state.value.attachRelayConnected) {
+            _state.update {
+                it.copy(
+                    peekNote = "",
+                    attachRelayConnected = false,
+                    attachRelayOps = emptyList(),
+                    attachRewindAvailable = false,
+                )
+            }
+        }
         if (sseSession?.id != id) startSse(id)
     }
 
@@ -7894,7 +7937,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             // D1：生成中先 abort 当前 run、等 settled；失败/超时就地诚实提示，不开一个站不住的编辑器。
-            if (_state.value.streaming) {
+            // attach relay rewind 可用时跳过前置 abort（`/tree` 由 owner handler 自己 abort+waitIdle）。
+            if (_state.value.streaming && !_state.value.attachRewindAvailable) {
                 val id = _state.value.currentId
                 if (id == null || !abortAndAwaitSettled(id)) {
                     _state.update {
@@ -7906,7 +7950,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // R9：旧服务端还没把 entryId 带回来 ⇒ 按需对账（已有 id 零请求）
             reconcileLiveUserEntryIds()
             val refreshed = _state.value.messages.firstOrNull { it.key == msg.key } ?: msg
-            val plan = editResendPlan(refreshed.role, refreshed.entryId, _state.value.streaming, rewound = false)
+            val plan = editResendPlan(
+                refreshed.role,
+                refreshed.entryId,
+                _state.value.streaming,
+                rewound = false,
+                attachRewind = _state.value.attachRewindAvailable,
+            )
             if (plan.mode == EditResendMode.REWIND) {
                 val entryId = refreshed.entryId?.trim().orEmpty()
                 val draft = buildEditDraftUi("message-edit", entryId, refreshed.text, refreshed.attachments)
@@ -7963,7 +8013,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ?.text
         // 编辑器里保留的附件（dispatch-r13 A-ATT）：编辑重发随原文一起带上；失败时回填输入区。
         val editPending = pendingAttachmentsOf(attachments)
-        val plan = editResendPlan("user", entryId, _state.value.streaming, rewound = false)
+        val plan = editResendPlan("user", entryId, _state.value.streaming, rewound = false, attachRewind = _state.value.attachRewindAvailable)
         if (plan.mode != EditResendMode.REWIND || !plan.needRewind) {
             setDraft(draftKeyBefore, typed)
             restorePendingAttachments(editPending)
@@ -9376,7 +9426,8 @@ internal enum class EditResendMode { REWIND, NOT_SUPPORTED }
 
 /**
  * [needRewind] = 这条编辑还没回滚过（false = 已经在目标叶上，直接发送）；[hint] 只在不能编辑时给；
- * [abortFirst]（D1/R9）= 点击/提交时会话还在流式，先 abort 当前 run、等 settled 再开编辑器/发 `/tree`。
+ * [abortFirst]（D1/R9）= 点击/提交时会话还在流式，先 abort 当前 run、等 settled 再开编辑器/发 `/tree`；
+ * `attachRewind=true` 时不标 `abortFirst`（`/tree` 由 owner handler 自己 abort+waitIdle）。
  */
 internal data class EditResendPlan(
     val mode: EditResendMode,
@@ -9388,6 +9439,7 @@ internal data class EditResendPlan(
 /**
  * 长按菜单/内联编辑器能不能走「`/tree <entryId>` 同会话换叶再发送」：只对 user 消息且带 entryId 成立。
  * 流式中（D1）不再死拒：带 entryId 的 user 行给 REWIND + `abortFirst=true`（客户端先 abort 等 settled）；
+ * 桌面 owner attach 且 relay rewind 可用时 `attachRewind=true` ⇒ `abortFirst=false`（跳过前置 abort）；
  * 老会话的 live 消息没有 entryId，只能提示。
  */
 internal fun editResendPlan(
@@ -9395,11 +9447,16 @@ internal fun editResendPlan(
     entryId: String?,
     streaming: Boolean,
     rewound: Boolean,
+    attachRewind: Boolean = false,
 ): EditResendPlan {
     if (role != "user" || entryId.isNullOrBlank()) {
         return EditResendPlan(EditResendMode.NOT_SUPPORTED, needRewind = false, hint = EDIT_RESEND_NO_ENTRY_HINT)
     }
-    return EditResendPlan(EditResendMode.REWIND, needRewind = !rewound, abortFirst = streaming && !rewound)
+    return EditResendPlan(
+        EditResendMode.REWIND,
+        needRewind = !rewound,
+        abortFirst = streaming && !rewound && !attachRewind,
+    )
 }
 
 /**

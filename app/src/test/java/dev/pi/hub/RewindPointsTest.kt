@@ -629,6 +629,28 @@ class RewindPointsTest {
     }
 
     @Test
+    fun `rewindConfirmPlan attachRewind 流式不前置 abort（正控+阴控）`() {
+        // 正控：attach relay rewind 可用 ⇒ 流式中仍 CONFIRM，但 abortFirst=false（owner handler 自己 abort+waitIdle）
+        val attach = rewindConfirmPlan(streaming = true, readOnly = false, hasEntry = true, attachRewind = true)
+        assertEquals(RewindConfirmAction.CONFIRM, attach.action)
+        assertFalse("attachRewind 时客户端不先 abort", attach.abortFirst)
+        assertNull(attach.messageKey)
+        // 阴控：默认（旧服务端/无 relay/非 attach）流式仍 abortFirst=true，不能误跳过
+        val normal = rewindConfirmPlan(streaming = true, readOnly = false, hasEntry = true)
+        assertEquals(RewindConfirmAction.CONFIRM, normal.action)
+        assertTrue("默认流式必须先 abort 等 settled", normal.abortFirst)
+        assertFalse(rewindConfirmPlan(streaming = true, readOnly = false, hasEntry = true, attachRewind = false).abortFirst.not())
+        // 只读/缺 entry 仍优先于 attachRewind
+        val ro = rewindConfirmPlan(streaming = true, readOnly = true, hasEntry = true, attachRewind = true)
+        assertEquals(RewindConfirmAction.DISABLED, ro.action)
+        assertEquals("rewind.confirmReadOnly", ro.messageKey)
+        assertEquals(
+            RewindConfirmAction.DISABLED,
+            rewindConfirmPlan(streaming = true, readOnly = false, hasEntry = false, attachRewind = true).action,
+        )
+    }
+
+    @Test
     fun `rewindCommandText 与 editRewindCommand 同口径（trim 后 slash tree）`() {
         assertEquals("/tree a2", rewindCommandText("a2"))
         assertEquals("/tree a2", rewindCommandText("  a2  "))

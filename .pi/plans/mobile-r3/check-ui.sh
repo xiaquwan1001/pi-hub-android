@@ -291,6 +291,21 @@
 #   VM EVENT_USER_MESSAGE 读 additive entryId、settled/点击前按需对账、startEditMessage/rewindToEntry/
 #   editAndResend 先 abortAndAwaitSettled 再 /tree；RewindPoints 去 BLOCKED+abortFirst、EditResendMode 去
 #   DISABLED+abortFirst；UserEntryIdTest 17 条正控+阴控）= 最大编号 144。
+# 2026-12-23 设置首页主机卡片「未配对」回归（v0.64.0，ea9e84e 上提 SettingsHostSwitcher 时漏了
+#   openSettings 刷新）：openSettings + 全部配对态/建档路径都调 refreshHostsMeta()（只认去注释代码行）
+#   + hostPairedAtMap 按 hostId 派生 + HostPairedBadgeTest 正/阴控）= 最大编号 150。
+# attach-rewind-impl-r1 clients lane 的 #151（attach relay rewind 客户端门控：Peek.kt 解析 session.relay
+#   严格 connected/ops 过滤字符串/rewindAvailable 仅桌面 owner attach；VM openSessionNow/selectHost
+#   复位并消费 peek；rewindToEntry/editAndResend/requestRewindConfirm/startEditMessage 按
+#   attachRewindAvailable 跳过前置 `/abort`（默认/旧端仍 abort；attached_read_only 映射不变）；
+#   PeekTest/RewindPointsTest/EditResendPlanTest/AttachRewindClientTest 正阴控；#144 的
+#   `abortFirst = streaming,` 锚点按实装改为 `abortFirst = streaming && !attachRewind,`（意图不变））
+#   = 163 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 151。
+# attach-rewind-impl-r1 复核 P1-2/P2-4 的 #152（android 对齐任务3 web 口径：HostPlugins.pluginTotal 不含
+#   npmPackages + PluginsBody 主机段拆 pi install 插件/本地扩展/npm 直接装包独立只读分组（npm 行
+#   name/version + 含 pi 清单/普通 npm 库标注、无删除按钮）+ hostPluginsFromPlain 纯解析与坏字段降级单测；
+#   upsertHost/addHost 末尾 refreshHostsMeta() 即时同步配对徽标表）=
+#   164 条 PASS 行（实测 `bash check-ui.sh | grep -c "^PASS"`，fails=0 skips=0），最大编号 152。
 set -uo pipefail
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$SELF_DIR/../../.." && pwd)
@@ -7681,7 +7696,7 @@ grep -qF 'entryId = echoEntryId(entryId),' <<< "$MERGE144" || missing="$missing 
 grep -qF 'live = true,' <<< "$MERGE144" || missing="$missing mergeUserEcho 新增行没标 live"
 # ② RewindPoints.kt：D1 不再 blocked，改标 abortFirst
 for need144 in 'internal enum class RewindConfirmAction { DISABLED, CONFIRM }' \
-               'val abortFirst: Boolean = false,' 'abortFirst = streaming,'; do
+               'val abortFirst: Boolean = false,' 'abortFirst = streaming && !attachRewind,'; do
   grep -qF "$need144" "$RWP144" || missing="$missing RewindPoints.kt 缺 $need144"
 done
 # ③ ViewModel.kt：user_message 帧 entryId → confirm/merge；settled/点击前按需对账；D1 abort→settled→/tree
@@ -8096,6 +8111,221 @@ if [ -z "$missing" ]; then
   pass "#149 rewind-fidelity-r1 A lane：RewindPoints 新默认类型（bashExecution/compaction/branchSummary/systemEntry）+ includeAll 设置条目（label/modelChange/thinkingLevelChange/contextEdit/custom/sessionInfo）+ usage 永不列 + 预览字段 + 12 i18n 键（含拆分键 pickerKindCustomMessage）+ Ui 显示全部条目复选框（≥40dp/semantics）+ VM toggleRewindIncludeAll + 只读保持服务端判定（无 peek/attach 预拦，attached_read_only 映射不变）+ RewindPointsTest $n_rw149_tests 条（正控+阴控）"
 else
   fail "#149 rewind-fidelity-r1 A lane 缺:$missing"
+fi
+
+# ---------- #150 2026-12-23 设置首页主机卡片配对徽标回归（v0.64.0）：openSettings 及所有配对态/建档路径刷新 hostPairedAt ----------
+#   ea9e84e 把 SettingsHostSwitcher 上提到设置首页后，openSettings 没调 refreshHostsMeta()，
+#   UiState.hostPairedAt 初始为空表 ⇒ 所有主机卡片徽标显示「未配对」。判据：逐函数体（去注释后）
+#   必须有 refreshHostsMeta() 调用 + 纯函数 hostPairedAtMap + HostPairedBadgeTest 正/阴控在册。
+missing=""
+VM150="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+HS150="$REPO/app/src/main/java/dev/pi/hub/HostSwitch.kt"
+BT150="$HUB_TESTS/HostPairedBadgeTest.kt"
+vm150_body() {
+  awk -v n="$1" '$0 ~ "^    (private |internal |public )?(suspend )?fun " n "\\(" {b=1} b{print} b && /^    }$/{exit}' "$VM150"
+}
+for fn150 in openSettings openSettingsSection openHostSettings saveConfig completePairing unpairLocal completePairingFor unpairFor; do
+  b150=$(vm150_body "$fn150")
+  [ -n "$b150" ] || { missing="$missing 抽不到 $fn150 函数体"; continue; }
+  code150=$(sed -E 's://.*$::' <<< "$b150")
+  grep -qE '^[[:space:]]*([^/]|/[^*/]).*refreshHostsMeta\(\)' <<< "$code150" \
+    || missing="$missing $fn150 体内没有 refreshHostsMeta() 调用（去注释后）"
+done
+grep -qF 'val pairedAt = hostPairedAtMap(prefs.hosts)' "$VM150" || missing="$missing refreshHostsMeta 没走 hostPairedAtMap 纯函数"
+grep -qF 'internal fun hostPairedAtMap(' "$HS150" || missing="$missing HostSwitch.kt 缺 hostPairedAtMap 纯函数"
+[ -f "$BT150" ] || missing="$missing 缺 HostPairedBadgeTest.kt"
+for t150 in 'hostPairedAtMap 每台主机按自己的 hostId 取 pairedAt' \
+            '每次重算都读 prefs 最新值而非沿用旧表' \
+            '进设置首页与所有改配对态路径都调用 refreshHostsMeta'; do
+  grep -qF "$t150" "$BT150" || missing="$missing HostPairedBadgeTest 缺「$t150」用例"
+done
+if [ -z "$missing" ]; then
+  pass "#150 设置首页主机卡片配对徽标回归（v0.64.0）：openSettings 及配对/解除/建档路径都调 refreshHostsMeta()（去注释后代码行）+ hostPairedAtMap 按 hostId 派生 + HostPairedBadgeTest 正/阴控"
+else
+  fail "#150 设置首页主机卡片配对徽标回归缺:$missing"
+fi
+
+# ---------- #151 attach-rewind clients lane：web/android 消费 session.relay + 跳过前置 abort ----------
+#   判据（去注释后逐函数体，坏值必红）：
+#   ① Peek.kt：PeekState 增 relayConnected/relayOps/rewindAvailable；peekStateFromPlain 解析
+#      detail.session.relay（兼容顶层 relay）——connected 严格 == true、ops filterIsInstance<String>()、
+#      rewindAvailable = !live && desktopAttach && relayConnected && "rewind" in relayOps；
+#      peekStateFrom 走 jsonPlainOf（Api.kt jsonPlainOf 改 internal）；
+#   ② ViewModel.kt：openSessionNow 复位三字段并在 peek 到达后写入 peek.relayConnected/relayOps/rewindAvailable；
+#      selectHost 归零三字段；rewindToEntry/editAndResend/requestRewindConfirm 传 attachRewind =
+#      _state.value.attachRewindAvailable；startEditMessage 流式 abort 块受 !attachRewindAvailable 守卫；
+#      attached_read_only→rewind.confirmReadOnly 映射保留、默认（非 attach/live）abortFirst 路径保留；
+#   ③ RewindPoints.kt / ViewModel.kt#editResendPlan：attachRewind 默认 false，abortFirst = streaming && !attachRewind
+#      / streaming && !rewound && !attachRewind（默认行为不回退）；
+#   ④ HostSwitch.kt 归零清单含 attachRelayConnected/attachRelayOps/attachRewindAvailable；
+#   ⑤ 单测在册：PeekTest（parse session.relay 正/阴控）、RewindPointsTest、EditResendPlanTest、
+#      AttachRewindClientTest（ViewModel 源码锚点+阴控换坏必红）。
+missing=""
+PEEK151="$REPO/app/src/main/java/dev/pi/hub/Peek.kt"
+API151="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+RW151="$REPO/app/src/main/java/dev/pi/hub/RewindPoints.kt"
+VM151="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+HS151="$REPO/app/src/main/java/dev/pi/hub/HostSwitch.kt"
+PT151="$HUB_TESTS/PeekTest.kt"
+RWT151="$HUB_TESTS/RewindPointsTest.kt"
+ERT151="$HUB_TESTS/EditResendPlanTest.kt"
+ART151="$HUB_TESTS/AttachRewindClientTest.kt"
+strip151() { sed -E 's://.*$::'; }
+peek151_code=$(strip151 < "$PEEK151")
+for need in 'data class PeekRelay' 'val relayConnected: Boolean = false' 'val relayOps: List<String> = emptyList()' \
+            'val rewindAvailable: Boolean = false' 'fun peekStateFromPlain(detail: Any?): PeekState' \
+            'fun peekRelayOf(raw: Any?): PeekRelay' 'map["connected"] == true' 'filterIsInstance<String>()' \
+            'val nestedRelay = session?.get("relay") as? Map<*, *>' 'val topRelay = map["relay"] as? Map<*, *>' \
+            'val rewindAvailable = !live && desktopAttach && relayConnected && "rewind" in relayOps' \
+            'fun peekStateFrom(detail: JSONObject?): PeekState = peekStateFromPlain(jsonPlainOf(detail))'; do
+  grep -qF "$need" <<< "$peek151_code" || missing="$missing Peek.kt 缺 $need"
+done
+grep -qF 'internal fun jsonPlainOf(value: Any?): Any? = when (value) {' "$API151" || missing="$missing Api.kt 缺 internal fun jsonPlainOf"
+# ② ViewModel 逐函数体（去注释）——attachRewind 门控接线
+vm151_body() {
+  awk -v n="$1" '$0 ~ "^    (private |internal |public )?(suspend )?fun " n "\\(" {b=1} b{print} b && /^    }$/{exit}' "$VM151"
+}
+OPEN151=$(strip151 <<< "$(vm151_body openSessionNow)")
+[ -n "$OPEN151" ] || missing="$missing 抽不到 openSessionNow 函数体"
+for need in 'attachRelayConnected = false' 'attachRelayOps = emptyList()' 'attachRewindAvailable = false' \
+            'attachRelayConnected = peek.relayConnected' 'attachRelayOps = peek.relayOps' \
+            'attachRewindAvailable = peek.rewindAvailable'; do
+  grep -qF "$need" <<< "$OPEN151" || missing="$missing openSessionNow 缺 $need"
+done
+SEL151=$(strip151 <<< "$(vm150_body selectHost)")
+[ -n "$SEL151" ] || missing="$missing 抽不到 selectHost 函数体"
+for need in 'attachRelayConnected = false' 'attachRelayOps = emptyList()' 'attachRewindAvailable = false'; do
+  grep -qF "$need" <<< "$SEL151" || missing="$missing selectHost 缺归零 $need"
+done
+REW151=$(strip151 <<< "$(vm151_body rewindToEntry)")
+[ -n "$REW151" ] || missing="$missing 抽不到 rewindToEntry 函数体"
+for need in 'readOnly = false' 'attachRewind = _state.value.attachRewindAvailable' \
+            'if (plan.abortFirst && !abortAndAwaitSettled(id)) {' 'runNativeCommand(id, rewindCommandText(target))' \
+            'err.errorCode == "attached_read_only"' 'Strings.t("rewind.confirmReadOnly")'; do
+  grep -qF "$need" <<< "$REW151" || missing="$missing rewindToEntry 缺 $need"
+done
+for bad in 'peeking' 'attachReadOnly' 'viewer'; do
+  grep -qF "$bad" <<< "$REW151" && missing="$missing rewindToEntry 出现 $bad（不新增只读预拦）"
+done
+EDIT151=$(strip151 <<< "$(vm151_body editAndResend)")
+[ -n "$EDIT151" ] || missing="$missing 抽不到 editAndResend 函数体"
+for need in 'attachRewind = _state.value.attachRewindAvailable' 'if (plan.abortFirst && !abortAndAwaitSettled(id)) {' \
+            'runNativeCommand(id, editRewindCommand(targetEntryId))'; do
+  grep -qF "$need" <<< "$EDIT151" || missing="$missing editAndResend 缺 $need"
+done
+START151=$(strip151 <<< "$(vm151_body startEditMessage)")
+[ -n "$START151" ] || missing="$missing 抽不到 startEditMessage 函数体"
+for need in 'if (_state.value.streaming && !_state.value.attachRewindAvailable) {' \
+            'if (id == null || !abortAndAwaitSettled(id)) {' \
+            'attachRewind = _state.value.attachRewindAvailable'; do
+  grep -qF "$need" <<< "$START151" || missing="$missing startEditMessage 缺 $need"
+done
+REQ151=$(strip151 <<< "$(vm151_body requestRewindConfirm)")
+[ -n "$REQ151" ] || missing="$missing 抽不到 requestRewindConfirm 函数体"
+grep -qF 'attachRewind = _state.value.attachRewindAvailable' <<< "$REQ151" || missing="$missing requestRewindConfirm 缺 attachRewind 传参"
+# ③ 纯判据默认行为：attachRewind 缺省 false，abortFirst 仍与 D1 一致
+RW151_CODE=$(strip151 < "$RW151")
+grep -qF 'attachRewind: Boolean = false,' <<< "$RW151_CODE" || missing="$missing RewindPoints.kt rewindConfirmPlan 缺 attachRewind 默认 false"
+grep -qF 'abortFirst = streaming && !attachRewind,' <<< "$RW151_CODE" || missing="$missing RewindPoints.kt abortFirst 未按 attachRewind 门控"
+VM151_CODE=$(strip151 < "$VM151")
+grep -qF 'attachRewind: Boolean = false,' <<< "$VM151_CODE" || missing="$missing ViewModel.kt editResendPlan 缺 attachRewind 默认 false"
+grep -qF 'abortFirst = streaming && !rewound && !attachRewind,' <<< "$VM151_CODE" || missing="$missing ViewModel.kt editResendPlan abortFirst 未按 attachRewind 门控"
+# ④ HostSwitch 归零清单
+HS151_CODE=$(strip151 < "$HS151")
+for need in '"attachRelayConnected = false"' '"attachRelayOps = emptyList()"' '"attachRewindAvailable = false"'; do
+  grep -qF "$need" <<< "$HS151_CODE" || missing="$missing HostSwitch.kt 缺 $need"
+done
+# ⑤ 单测在册（正控+阴控）
+for t in 'parse session_relay 正控：desktop owner attach + connected + ops rewind' \
+         'parse 兼容顶层 relay 且 ops 过滤非字符串' \
+         'parse 缺字段与旧服务端稳定降级' \
+         'parse 阴控 connected 非 true 或 ops 无 rewind 或坏类型都不放行' \
+         'rewindAvailable 只给桌面 owner attach（live_viewer_idle 都不放行）'; do
+  grep -qF "$t" "$PT151" || missing="$missing PeekTest 缺「$t」"
+done
+grep -qF 'rewindConfirmPlan attachRewind 流式不前置 abort（正控+阴控）' "$RWT151" || missing="$missing RewindPointsTest 缺 attachRewind 正阴控"
+grep -qF 'attachRewind 时流式中不前置 abort（正控+阴控）' "$ERT151" || missing="$missing EditResendPlanTest 缺 attachRewind 正阴控"
+[ -f "$ART151" ] || missing="$missing 缺 AttachRewindClientTest.kt"
+if [ -f "$ART151" ]; then
+  n_art151=$(grep -c '@Test' "$ART151")
+  [ "${n_art151:-0}" -ge 5 ] || missing="$missing AttachRewindClientTest @Test=$n_art151<5"
+  for t in 'Peek_kt 解析 session_relay 判据锚点（正控）' \
+           'ViewModel openSessionNow 复位并消费 peek 的 relay 状态' \
+           'ViewModel 回退与编辑链路把 attachRewindAvailable 传进计划（正控+阴控）' \
+           'RewindPoints 与 EditResendPlan 的 attachRewind 纯判据锚点（去注释后）' \
+           '切主机归零清单包含 attach relay 三个字段（HostSwitch 锚点）'; do
+    grep -qF "$t" "$ART151" || missing="$missing AttachRewindClientTest 缺「$t」"
+  done
+fi
+if [ -z "$missing" ]; then
+  pass "#151 attach-rewind clients：Peek.kt 解析 session.relay（严格 connected/ops 过滤字符串/rewindAvailable 仅桌面 owner attach）+ ViewModel openSessionNow/selectHost 复位消费 + rewindToEntry/editAndResend/requestRewindConfirm/startEditMessage 按 attachRewindAvailable 跳过前置 abort（默认/旧端仍 abort；attached_read_only 映射不变）+ PeekTest/RewindPointsTest/EditResendPlanTest/AttachRewindClientTest 正阴控"
+else
+  fail "#151 attach-rewind clients 缺:$missing"
+fi
+
+# ---------- #152 attach-rewind-impl-r1 复核 P1-2/P2-4：android 插件页 npm 直接装包独立只读分组 + 插件数不计 npm + 新建主机即刷新徽标表 ----------
+#   口径（对齐 web model-plugins.js#pluginsHostCounts/plugin-admin.js 与 server docs/PROTOCOL.md /v1/plugins）：
+#   - npmPackages = 未声明的 npm 直接装包/依赖（只读，不是 pi install 插件，不计入插件数，不可在此删除）；
+#   - HostPlugins.pluginTotal = settingsPackages+extensions+localPackages（不含 npmPackages；total 保留四组条目数仅作段非空判定）；
+#   - PluginsBody 主机段分三组：pi install 插件（settingsPackages 可删来源带删除按钮 + localPackages 只读）/
+#     本地扩展（extensions 目录）/ npm 直接装包（只读，无删除按钮；每行 name + version + 含 pi 清单/普通 npm 库标注）；
+#   - ViewModel.upsertHost（addHost 经此）末尾 refreshHostsMeta() 即时同步 hostPairedAt（缺键 → 徽标不滞后）；
+#   - 单测：PluginsTest 解析 npmPackages/version/hasPiManifest + pluginTotal 不含 npm + 坏字段降级；npmPackageDetail 正/阴控；
+#   - 阴控（变异必红）：把 npm 塞回 (host.extensions + host.npmPackages + host.localPackages) 混合列表、给 npm 组加
+#     onRemove/删除按钮/action 槽、或把 npmPackages 加回 pluginTotal ⇒ 本门 + PluginsTest/SettingsLayoutTest 必红。
+missing=""
+API152="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
+PT152="$HUB_TESTS/PluginsTest.kt"
+SLT152="$HUB_TESTS/SettingsLayoutTest.kt"
+strip152() { sed -E 's://.*$::'; }
+API152_CODE=$(strip152 < "$API152")
+grep -qF 'val pluginTotal: Int' <<< "$API152_CODE" || missing="$missing HostPlugins 缺 pluginTotal"
+grep -qF 'get() = settingsPackages.size + extensions.size + localPackages.size' <<< "$API152_CODE" || missing="$missing pluginTotal 口径未排除 npmPackages"
+grep -qF 'val version: String? = null' <<< "$API152_CODE" || missing="$missing HostPluginEntry 缺 version"
+grep -qF 'val hasPiManifest: Boolean = false' <<< "$API152_CODE" || missing="$missing HostPluginEntry 缺 hasPiManifest"
+grep -qF 'internal fun hostPluginsFromPlain(raw: Any?): HostPlugins' <<< "$API152_CODE" || missing="$missing Api.kt 缺 hostPluginsFromPlain 纯解析"
+grep -qF 'hostPluginsFromPlain(jsonPlainOf(obj))' <<< "$API152_CODE" || missing="$missing HubApi.plugins 没走 hostPluginsFromPlain"
+grep -qF 'internal fun npmPackageDetail(version: String?, hasPiManifest: Boolean): String' <<< "$API152_CODE" || missing="$missing Api.kt 缺 npmPackageDetail"
+PB152=$(awk '/^private fun PluginsBody\(/{b=1} b{print} b && /^}$/{exit}' "$SETTINGS_KT" 2>/dev/null)
+PB152_CODE=$(printf '%s\n' "$PB152" | strip152 | grep -v '^[[:space:]]*\*')
+[ -n "$PB152_CODE" ] || missing="$missing 抽不到 PluginsBody 函数体"
+grep -qF 'host.extensions + host.npmPackages + host.localPackages' <<< "$PB152_CODE" && missing="$missing PluginsBody 仍把 npmPackages 与扩展混在同一列表"
+grep -qE '(\+[[:space:]]*host\.npmPackages|host\.npmPackages[[:space:]]*\+)' <<< "$PB152_CODE" && missing="$missing PluginsBody 仍把 npmPackages 与其它分组用 + 混成一列"
+for need152 in 't("settings.plugins.installedPlugins")' 't("settings.plugins.localExtensions")' 't("settings.plugins.npmPackages")' 't("settings.plugins.npmNote")' 'host.npmPackages.forEach' 'npmPackageDetail('; do
+  grep -qF "$need152" <<< "$PB152_CODE" || missing="$missing PluginsBody 缺 $need152"
+done
+NPM152=$(printf '%s\n' "$PB152_CODE" | awk '/host\.npmPackages\.isNotEmpty\(\)/{b=1} b{print} /host\.truncated/{exit}')
+[ -n "$NPM152" ] || missing="$missing 抽不到 npm 独立分组"
+grep -qF 'host.npmPackages.forEach' <<< "$NPM152" || missing="$missing npm 分组没渲染 host.npmPackages"
+for bad152 in 'onRemove' 'settings.plugins.remove' 'action ='; do
+  grep -qF "$bad152" <<< "$NPM152" && missing="$missing npm 直接装包组出现 $bad152（只读不得有删除按钮）"
+done
+for k152 in 'settings.plugins.installedPlugins' 'settings.plugins.localExtensions' 'settings.plugins.npmPackages' 'settings.plugins.hasPiManifest' 'settings.plugins.npmLibrary' 'settings.plugins.npmNote'; do
+  grep -qF "\"$k152\" to " "$STRINGS_ZH_KT" || missing="$missing zh 缺键 $k152"
+  grep -qF "\"$k152\" to " "$STRINGS_EN_KT" || missing="$missing en 缺键 $k152"
+done
+if [ -f "$PT152" ]; then
+  for t152 in 'hostPluginsFromPlain 解析 npmPackages version 与 hasPiManifest 且 pluginTotal 不含 npm' \
+              'hostPluginsFromPlain 坏字段降级不抛' \
+              'npmPackageDetail 拼接版本与含 pi 清单或普通 npm 库标注'; do
+    grep -qF "$t152" "$PT152" || missing="$missing PluginsTest 缺「$t152」用例"
+  done
+else
+  missing="$missing 缺 PluginsTest.kt"
+fi
+if [ -f "$SLT152" ]; then
+  grep -qF 'PluginsBody 把 npm 直接装包拆成独立只读分组且无删除按钮' "$SLT152" || missing="$missing SettingsLayoutTest 缺 npm 分组用例"
+else
+  missing="$missing 缺 SettingsLayoutTest.kt"
+fi
+# P2-4：upsertHost（addHost 经此）末尾 refreshHostsMeta()（去注释后函数体）
+UPSERT152=$(strip152 <<< "$(vm150_body upsertHost)")
+[ -n "$UPSERT152" ] || missing="$missing 抽不到 upsertHost 函数体"
+grep -qE '^[[:space:]]*([^/]|/[^*/]).*refreshHostsMeta\(\)' <<< "$UPSERT152" || missing="$missing upsertHost 体内没有 refreshHostsMeta() 调用（去注释后）"
+if [ -z "$missing" ]; then
+  pass "#152 attach-rewind-impl-r1 复核 P1-2/P2-4：android 插件页按 web 口径分组（pi install 插件/本地扩展/npm 直接装包只读分组，npm 行 name/version+含 pi 清单/普通 npm 库标注、无删除按钮；HostPlugins.pluginTotal 不含 npmPackages；hostPluginsFromPlain 纯解析与坏字段降级）+ upsertHost 末尾 refreshHostsMeta() + PluginsTest/SettingsLayoutTest 正阴控"
+else
+  fail "#152 attach-rewind-impl-r1 P1-2/P2-4 缺:$missing"
 fi
 
 rm -f "$UI_ALL"

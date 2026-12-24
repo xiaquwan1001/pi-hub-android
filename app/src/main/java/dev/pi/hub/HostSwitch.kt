@@ -37,6 +37,10 @@ internal val HOST_SCOPED_RESETS: List<String> = listOf(
     "sessionsLoading = false",
     // peek-mode-r1：只读提示是「上一台那份会话」的结论（切换主机后 session id 不再同一含义）
     "peekNote = \"\"",
+    // attach-relay-rewind：当前会话 relay 快照/rewind 可用态也只在单台主机内有意义
+    "attachRelayConnected = false",
+    "attachRelayOps = emptyList()",
+    "attachRewindAvailable = false",
     // ---- user-todo-20261222 R6：按主机持久化状态（从本机 scoped 键重读，不再沿用上一台） ----
     // 快速开始的最近工作目录（用户 2026-12-22 反馈的直接根因：A 的路径出现在 B 的 chip/联想里）
     "recentCwds = scope.recentCwds",
@@ -121,6 +125,15 @@ internal val HOST_SCOPED_RESETS: List<String> = listOf(
     "fileBrowserRoot = null",
     "fileSheet = null",
 )
+
+/**
+ * 主机列表 / 详情徽标的派生表（hostId → pairedAt）：每台按自己的 hostId 读一次 `pairedAt.<id>`
+ * （缺 / 0 = 未配对）。纯函数，单测见 `HostPairedBadgeTest`。
+ */
+internal fun hostPairedAtMap(
+    hosts: List<HostProfile>,
+    pairedAtOf: (String) -> Long,
+): Map<String, Long> = hosts.associate { it.id to pairedAtOf(it.id) }
 
 /** `fun selectHost(` 的函数体（切到下一个 4 空格缩进的顶层成员为止）；找不到返回 null。 */
 internal fun selectHostBody(source: String): String? {

@@ -111,6 +111,8 @@ internal data class RewindConfirmPlan(
     /**
      * D1（2026-12-22 父会话裁定）：流式中点击回退时先 abort 当前 run、等至非 streaming/settled 后
      * 立即执行 `/tree`（不再用 `rewind.confirmBusy` 死拒；abort 失败才给诚实提示）。
+     * attach relay rewind 可用（`attachRewind=true`）时为 false：`/tree` 由 owner handler 自己
+     * abort+waitIdle，客户端不得先打会 409 的 `/abort`。
      */
     val abortFirst: Boolean = false,
 )
@@ -118,7 +120,8 @@ internal data class RewindConfirmPlan(
 /**
  * 「能不能回退」判据（纯函数）：
  * 只读 ⇒ disabled（`rewind.confirmReadOnly`）；没有可定位 entry ⇒ disabled（`rewind.confirmNoEntry`）；
- * 其余 ⇒ confirm（有 warning 时 `warn=true`）——**流式中也给 confirm**，只是 `abortFirst=true`（D1）。
+ * 其余 ⇒ confirm（有 warning 时 `warn=true`）——**流式中也给 confirm**，只是默认 `abortFirst=true`（D1）；
+ * `attachRewind=true` 时不标 `abortFirst`（owner handler 自己 abort+waitIdle）。
  * user 选择器点也统一 confirm（气泡 ✎ 仍走既有行内编辑，不进本函数）。
  */
 internal fun rewindConfirmPlan(
@@ -126,6 +129,7 @@ internal fun rewindConfirmPlan(
     readOnly: Boolean,
     hasEntry: Boolean,
     warning: String? = null,
+    attachRewind: Boolean = false,
 ): RewindConfirmPlan =
     when {
         readOnly -> RewindConfirmPlan(RewindConfirmAction.DISABLED, messageKey = "rewind.confirmReadOnly")
@@ -133,7 +137,7 @@ internal fun rewindConfirmPlan(
         else -> RewindConfirmPlan(
             RewindConfirmAction.CONFIRM,
             warn = !warning.isNullOrBlank(),
-            abortFirst = streaming,
+            abortFirst = streaming && !attachRewind,
         )
     }
 

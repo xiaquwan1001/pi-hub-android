@@ -81,6 +81,136 @@ class PeekTest {
     }
 
     @Test
+    fun `parse session_relay 正控：desktop owner attach + connected + ops rewind`() {
+        val peek = peekStateFromPlain(
+            mapOf(
+                "live" to false,
+                "viewer" to mapOf("pid" to 4242, "alive" to true, "mode" to "owner"),
+                "session" to mapOf(
+                    "id" to "s1",
+                    "relay" to mapOf("connected" to true, "ops" to listOf("rewind", "other")),
+                ),
+            ),
+        )
+        assertFalse(peek.live)
+        assertTrue(peek.follow)
+        assertTrue("旧 readOnly 语义保留", peek.readOnly)
+        assertEquals(PEEK_NOTE_DESKTOP, peek.note)
+        assertTrue(peek.relayConnected)
+        assertEquals(listOf("rewind", "other"), peek.relayOps)
+        assertTrue(peek.rewindAvailable)
+    }
+
+    @Test
+    fun `parse 兼容顶层 relay 且 ops 过滤非字符串`() {
+        val top = peekStateFromPlain(
+            mapOf(
+                "live" to false,
+                "viewer" to mapOf("pid" to 1, "alive" to true, "mode" to "owner"),
+                "relay" to mapOf("connected" to true, "ops" to listOf(1, null, "rewind", true, "x")),
+            ),
+        )
+        assertTrue(top.relayConnected)
+        assertEquals(listOf("rewind", "x"), top.relayOps)
+        assertTrue(top.rewindAvailable)
+        // session.relay 坏类型时降级（不拿坏值硬转）
+        val fallback = peekStateFromPlain(
+            mapOf(
+                "live" to false,
+                "viewer" to mapOf("pid" to 1, "alive" to true, "mode" to "owner"),
+                "session" to mapOf("relay" to "rewind"),
+                "relay" to mapOf("connected" to true, "ops" to listOf("rewind")),
+            ),
+        )
+        assertTrue(fallback.rewindAvailable)
+    }
+
+    @Test
+    fun `parse 缺字段与旧服务端稳定降级`() {
+        val old = peekStateFromPlain(
+            mapOf("live" to false, "viewer" to mapOf("pid" to 9, "alive" to true, "mode" to "owner")),
+        )
+        assertFalse(old.relayConnected)
+        assertTrue(old.relayOps.isEmpty())
+        assertFalse(old.rewindAvailable)
+        assertEquals(PEEK_NOTE_DESKTOP, old.note)
+        val nullDetail = peekStateFromPlain(null)
+        assertFalse(nullDetail.relayConnected)
+        assertTrue(nullDetail.relayOps.isEmpty())
+        assertFalse(nullDetail.rewindAvailable)
+        for (bad in listOf<Any?>("nope", 7, emptyList<Any?>(), mapOf("session" to "x"))) {
+            val s = peekStateFromPlain(bad)
+            assertFalse(s.live)
+            assertFalse(s.relayConnected)
+            assertTrue(s.relayOps.isEmpty())
+            assertFalse(s.rewindAvailable)
+        }
+    }
+
+    @Test
+    fun `parse 阴控 connected 非 true 或 ops 无 rewind 或坏类型都不放行`() {
+        fun ownerDetail(relay: Any?) = mapOf(
+            "live" to false,
+            "viewer" to mapOf("pid" to 9, "alive" to true, "mode" to "owner"),
+            "session" to mapOf("relay" to relay),
+        )
+        val cases = listOf(
+            "connected=false" to mapOf("connected" to false, "ops" to listOf("rewind")),
+            "ops=[]" to mapOf("connected" to true, "ops" to emptyList<String>()),
+            "ops=[other]" to mapOf("connected" to true, "ops" to listOf("other")),
+            "connected 字符串 true" to mapOf("connected" to "true", "ops" to listOf("rewind")),
+            "ops 字符串 rewind" to mapOf("connected" to true, "ops" to "rewind"),
+            "relay 字符串" to "rewind",
+            "relay 数组" to listOf("rewind"),
+        )
+        for ((label, relay) in cases) {
+            val s = peekStateFromPlain(ownerDetail(relay))
+            assertFalse("阴控 $label rewindAvailable 不应为 true", s.rewindAvailable)
+        }
+        assertFalse(peekStateFromPlain(ownerDetail(mapOf("connected" to "true", "ops" to listOf("rewind")))).relayConnected)
+        assertFalse(peekStateFromPlain(ownerDetail("rewind")).relayConnected)
+        assertFalse(peekStateFromPlain(ownerDetail(listOf("rewind"))).relayConnected)
+        val nonStringOps = peekStateFromPlain(ownerDetail(mapOf("connected" to true, "ops" to listOf(1, null, true))))
+        assertTrue(nonStringOps.relayConnected)
+        assertTrue(nonStringOps.relayOps.isEmpty())
+        assertFalse(nonStringOps.rewindAvailable)
+    }
+
+    @Test
+    fun `rewindAvailable 只给桌面 owner attach（live_viewer_idle 都不放行）`() {
+        val relay = mapOf("connected" to true, "ops" to listOf("rewind"))
+        val live = peekStateFromPlain(
+            mapOf(
+                "live" to true,
+                "viewer" to mapOf("pid" to 1, "alive" to true, "mode" to "owner"),
+                "session" to mapOf("relay" to relay),
+            ),
+        )
+        assertFalse("live 会话行为不变", live.rewindAvailable)
+
+        val viewer = peekStateFromPlain(
+            mapOf(
+                "live" to false,
+                "viewer" to mapOf("pid" to 2, "alive" to true, "mode" to "viewer"),
+                "session" to mapOf("relay" to relay),
+            ),
+        )
+        assertFalse("非 owner viewer 不放行", viewer.rewindAvailable)
+
+        val idle = peekStateFromPlain(mapOf("live" to false, "session" to mapOf("relay" to relay)))
+        assertFalse("无活指针（idle）不放行", idle.rewindAvailable)
+
+        val dead = peekStateFromPlain(
+            mapOf(
+                "live" to false,
+                "viewer" to mapOf("pid" to 3, "alive" to false, "mode" to "owner"),
+                "session" to mapOf("relay" to relay),
+            ),
+        )
+        assertFalse("死指针不放行", dead.rewindAvailable)
+    }
+
+    @Test
     fun `mode 只认 viewer 字面量`() {
         // 服务端只应发 owner/viewer；大小写写错、未知值一律按 owner（活跃指针但非 viewer ⇒ 仍是另一处打开）
         assertEquals("owner", peekViewerOf(pid = 1, alive = true, mode = "OWNER").mode)

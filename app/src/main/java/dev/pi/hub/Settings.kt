@@ -1918,7 +1918,11 @@ private fun HostPluginsSection(vm: AppViewModel, st: UiState, hostId: String) {
     }
 }
 
-/** 插件三段的正文（原 `Ui.kt#PluginsBody`，只换了宿主；文案与降级分支一字未改）。 */
+/**
+ * 插件三段的正文（原 `Ui.kt#PluginsBody`，只换了宿主；旧服务端/空态降级分支保留）。
+ * 主机已安装段按 web 口径分三组：pi install 插件（settingsPackages 可删来源带删除按钮 + localPackages 只读）、
+ * 本地扩展（extensions 目录）、npm 直接装包（依赖/库，只读、不计入插件数、无删除按钮）。
+ */
 @Composable
 private fun PluginsBody(
     info: PluginsInfo,
@@ -1957,29 +1961,53 @@ private fun PluginsBody(
                             )
                             Spacer(Modifier.height(SettingsDimens.GapInner))
                         }
-                        // settingsPackages 里可删来源（npm:/git:/https://github.com）带「删除」按钮；其余只读。
-                        host.settingsPackages.forEach { e ->
-                            val src = e.source
-                            val removable = onRemove != null && pluginRemovableSource(src)
-                            PluginRow(
-                                name = e.name,
-                                kind = e.kind,
-                                detail = e.detail,
-                                bad = !e.exists,
-                                action = if (removable) {
-                                    {
-                                        PiTextButton(
-                                            text = t("settings.plugins.remove"),
-                                            onClick = { onRemove?.invoke(src.orEmpty()) },
-                                            enabled = !actionBusy,
-                                            secondary = true,
-                                        )
-                                    }
-                                } else null,
-                            )
+                        // ① pi install 插件：settingsPackages 可删来源（npm:/git:/https://github.com）带「删除」按钮，
+                        //    localPackages 只读；② 本地扩展（extensions 目录）；③ npm 直接装包独立只读分组（无删除按钮）。
+                        val installed = host.settingsPackages + host.localPackages
+                        if (installed.isNotEmpty()) {
+                            PluginGroupTitle(t("settings.plugins.installedPlugins"), installed.size)
+                            host.settingsPackages.forEach { e ->
+                                val src = e.source
+                                val removable = onRemove != null && pluginRemovableSource(src)
+                                PluginRow(
+                                    name = e.name,
+                                    kind = e.kind,
+                                    detail = e.detail,
+                                    bad = !e.exists,
+                                    action = if (removable) {
+                                        {
+                                            PiTextButton(
+                                                text = t("settings.plugins.remove"),
+                                                onClick = { onRemove?.invoke(src.orEmpty()) },
+                                                enabled = !actionBusy,
+                                                secondary = true,
+                                            )
+                                        }
+                                    } else null,
+                                )
+                            }
+                            host.localPackages.forEach { e ->
+                                PluginRow(name = e.name, kind = e.kind, detail = e.detail, bad = !e.exists)
+                            }
                         }
-                        (host.extensions + host.npmPackages + host.localPackages).forEach { e ->
-                            PluginRow(name = e.name, kind = e.kind, detail = e.detail, bad = !e.exists)
+                        if (host.extensions.isNotEmpty()) {
+                            PluginGroupTitle(t("settings.plugins.localExtensions"), host.extensions.size)
+                            host.extensions.forEach { e ->
+                                PluginRow(name = e.name, kind = e.kind, detail = e.detail, bad = !e.exists)
+                            }
+                        }
+                        if (host.npmPackages.isNotEmpty()) {
+                            PluginGroupTitle(t("settings.plugins.npmPackages"), host.npmPackages.size)
+                            host.npmPackages.forEach { e ->
+                                PluginRow(
+                                    name = e.name,
+                                    kind = e.kind,
+                                    detail = npmPackageDetail(e.version ?: e.detail, e.hasPiManifest),
+                                    bad = !e.exists,
+                                )
+                            }
+                            Spacer(Modifier.height(SettingsDimens.GapInner))
+                            Text(t("settings.plugins.npmNote"), fontSize = 10.sp, color = c.secondary)
                         }
                         if (host.truncated) {
                             Spacer(Modifier.height(SettingsDimens.GapInner))
@@ -2050,6 +2078,19 @@ private fun PluginSectionTitle(text: String) {
         fontWeight = FontWeight.Medium,
         color = c.primary,
         modifier = Modifier.padding(bottom = 4.dp),
+    )
+}
+
+/** 主机已安装段内的小分组标题（`<标题> · <条数>`）：比三段大标题轻一档，不抢「主机已安装」主标题。 */
+@Composable
+private fun PluginGroupTitle(text: String, count: Int) {
+    val c = LocalPiColors.current
+    Text(
+        "$text · $count",
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+        color = c.secondary,
+        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
     )
 }
 

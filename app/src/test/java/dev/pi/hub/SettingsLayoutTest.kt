@@ -155,6 +155,45 @@ class SettingsLayoutTest {
         assertTrue(pluginsBody.contains("settings.plugins.remove"))
     }
 
+    @Test
+    fun `PluginsBody 把 npm 直接装包拆成独立只读分组且无删除按钮`() {
+        val settings = mainSource("Settings.kt")
+        val body = functionBody(settings, "private fun PluginsBody(")
+        val code = body
+            .replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
+            .lines()
+            .joinToString("\n") { it.substringBefore("//") }
+        assertFalse(
+            "npmPackages 不得再与扩展混在同一列表",
+            code.contains("host.extensions + host.npmPackages + host.localPackages"),
+        )
+        assertFalse(
+            "npmPackages 不得与其它分组用 + 拼接成一列",
+            Regex("""(\+\s*host\.npmPackages|host\.npmPackages\s*\+)""").containsMatchIn(code),
+        )
+        for (need in listOf(
+            "t(\"settings.plugins.installedPlugins\")",
+            "t(\"settings.plugins.localExtensions\")",
+            "t(\"settings.plugins.npmPackages\")",
+            "t(\"settings.plugins.npmNote\")",
+            "host.npmPackages.forEach",
+            "npmPackageDetail(",
+        )) {
+            assertTrue("PluginsBody 缺分组/标注 $need", code.contains(need))
+        }
+        val npmBlock = code
+            .substringAfter("host.npmPackages.isNotEmpty()", "")
+            .substringBefore("host.truncated", "")
+        assertTrue("npm 独立分组必须渲染 host.npmPackages", npmBlock.contains("host.npmPackages.forEach"))
+        // 只读：npm 直接装包组不得出现删除回调/删除按钮/action 槽。
+        assertFalse("npm 组不得出现 onRemove", npmBlock.contains("onRemove"))
+        assertFalse("npm 组不得出现删除按钮", npmBlock.contains("settings.plugins.remove"))
+        assertFalse("npm 组不得出现 action 槽", npmBlock.contains("action ="))
+        // 阴性控制：把 npm 塞回混合列表 ⇒ 上面的混合列表断言失败。
+        val mutated = code.replace("host.npmPackages.forEach", "host.extensions + host.npmPackages")
+        assertTrue(mutated != code)
+    }
+
     // ---------- 模型网关分类 ----------
 
     @Test

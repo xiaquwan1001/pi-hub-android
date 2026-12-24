@@ -839,6 +839,12 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "settings.plugins.errRemove" to "删除插件失败，请查看主机上的服务端日志。",
     "settings.plugins.errSource" to "插件来源或搜索词无效。",
     "settings.plugins.errNetwork" to "网络错误：连不上这台主机。",
+    "settings.plugins.installedPlugins" to "pi install 插件",
+    "settings.plugins.localExtensions" to "本地扩展（extensions 目录）",
+    "settings.plugins.npmPackages" to "npm 直接装包（依赖/库，只读）",
+    "settings.plugins.hasPiManifest" to "含 pi 清单（未加入 settings.packages）",
+    "settings.plugins.npmLibrary" to "普通 npm 包/库",
+    "settings.plugins.npmNote" to "npm 直接装的包/依赖只读展示：不是 pi install 插件，不计入插件数，也不能在这里删除。",
     // ---------- about / server status ----------
     "settings.about.version" to "版本",
     "settings.about.uptime" to "运行时长",
