@@ -68,10 +68,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -407,7 +405,7 @@ private fun PiTextField(
                 IconButton(onClick = { reveal = !reveal }, modifier = Modifier.size(SettingsDimens.RowMinHeight)) {
                     Icon(
                         if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = if (reveal) t("settings.hostDetail.unpair") else t("settings.hostDetail.pairing"),
+                        contentDescription = if (reveal) t("ui.hide") else t("ui.show"),
                         tint = c.secondary,
                         modifier = Modifier.size(18.dp),
                     )
@@ -1377,7 +1375,7 @@ private fun ReachSuggestionSection(
     onDismiss: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     // 「推荐是怎么算出来的」：ⓘ 点开一段说明（用户要求：别只给结论，要能解释原理）。
     var showWhy by rememberSaveable { mutableStateOf(false) }
     if (showWhy) {
@@ -1475,7 +1473,7 @@ private fun ReachSuggestionSection(
                         )
                         PiTextButton(
                             text = t("settings.recommend.copy"),
-                            onClick = { clipboard.setText(AnnotatedString(s.action)) },
+                            onClick = { copyToClipboard(context, s.action) },
                         )
                     }
                 }
@@ -1543,7 +1541,7 @@ private fun reasonSuffix(reason: String?): String = when (reason) {
     "no_tailscale" -> Strings.t("settings.recommend.whyNoTailscale")
     "no_public_entry" -> Strings.t("settings.recommend.whyNoPublic")
     "usb_adb_required" -> Strings.t("settings.recommend.whyUsb")
-    else -> "：$reason"
+    else -> Strings.t("settings.recommend.whyOther", "reason" to reason)
 }
 
 /* ---------------------------- 3 显示 ---------------------------- */

@@ -286,7 +286,13 @@ class RewindHereEntryTest {
         assertFalse("NotifyTagRow 去 combinedClickable 必红", rewindEntryUiWiring(source.replaceFirst("combinedClickable(\n                    onClick = { expanded = !expanded },", "clickable {")))
         assertFalse(
             "去触控下限必红",
-            rewindEntryUiWiring(source.replaceFirst(".heightIn(min = TOUCH_TARGET_MIN_DP.dp)", "// no min height")),
+            // 只拆 NotifyTagRow 体内的那一处（Ui.kt 前面还有其它 40dp 热区，全文 replaceFirst 会拆错函数）
+            rewindEntryUiWiring(
+                source.replaceFirst(
+                    funBody(source, "private fun NotifyTagRow("),
+                    funBody(source, "private fun NotifyTagRow(").replaceFirst(".heightIn(min = TOUCH_TARGET_MIN_DP.dp)", "// no min height"),
+                ),
+            ),
         )
         assertFalse(
             "去无障碍 contentDescription 必红",

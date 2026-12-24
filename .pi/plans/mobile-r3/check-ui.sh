@@ -498,7 +498,7 @@ if [ -f "$TUT" ]; then
                 'pi-hub token --pair' 'pi-hub web' 'pi-hub token' \
                 'tutorial.usb.host.reverse' 'tutorial.funnel.host.env' \
                 'tutorial.lan.host.install' 'pi-hub restart' 'tutorial.usb.check.refused' \
-                'LocalClipboardManager' 'fun TutorialScreen('; do
+                'copyToClipboard(' 'fun TutorialScreen('; do
     grep -qF "$needle" "$TUT" || missing="$missing $needle"
   done
   # i18n：含中文注释的命令行文案已迁 `StringsZhCn.kt`（tutorial.* 键）；命令本体在 zh-CN 表里逐字仍在。
@@ -5401,7 +5401,7 @@ CALL112=$(grep -A10 'SubagentChildScreen(' "$UI_MAIN" 2>/dev/null)
 [ -f "$SUBAGENT_PANEL_TEST" ] || missing="$missing 缺 SubagentPanelTest.kt"
 # 正向：只读交互对齐
 grep -qF 'combinedClickable(' "$SUBAGENT_UI" || missing="$missing SubagentUi 缺 combinedClickable（只读长按菜单）"
-grep -qF 'clipboard.setText(AnnotatedString(msg.text))' "$SUBAGENT_UI" || missing="$missing SubagentUi 缺剪贴板复制（clipboard.setText(AnnotatedString(msg.text))）"
+grep -qF 'copyToClipboard(context, msg.text, copiedToast)' "$SUBAGENT_UI" || missing="$missing SubagentUi 缺剪贴板复制（copyToClipboard(context, msg.text, copiedToast)）"
 grep -qF 'subagentCopyMenuActions(' "$SUBAGENT_UI" || missing="$missing SubagentUi 长按菜单没走纯函数 subagentCopyMenuActions"
 [ -n "$ATT_BODY112" ] || missing="$missing 抽不到 SubagentAttachmentRows 函数体"
 grep -qF '.clickable(' <<< "$ATT_BODY112" || missing="$missing 子代理附件 chip 没有 clickable（点了无反应）"
@@ -6367,7 +6367,7 @@ CODE_BLOCK128=$(awk '/^private fun CodeBlock\(/{b=1} b{print} b && /^}$/{exit}' 
 grep -qF 'codeBlockCopy(lang = block.lang, code = block.code)' <<< "$CODE_BLOCK128" ||
   missing="$missing CodeBlock 复制内容没走纯函数 codeBlockCopy"
 grep -qF 'CODE_COPY_HINT_MS' <<< "$CODE_BLOCK128" || missing="$missing CodeBlock 没用 CODE_COPY_HINT_MS（1.5s 提示）"
-grep -qF 'clipboard.setText(' <<< "$CODE_BLOCK128" || missing="$missing CodeBlock 复制没写剪贴板"
+grep -qF 'copyToClipboard(context, codeBlockCopy(' <<< "$CODE_BLOCK128" || missing="$missing CodeBlock 复制没写剪贴板"
 grep -qF 'fun codeBlockCopy(' "$REPO/app/src/main/java/dev/pi/hub/Markdown.kt" &&
   missing="$missing Markdown.kt 渲染层定义了同名 codeBlockCopy（A14）"
 grep -qF 'block.lang + block.code' <<< "$CODE_BLOCK128" && missing="$missing CodeBlock 复制直接拼了语言标签"

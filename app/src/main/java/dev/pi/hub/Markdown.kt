@@ -1,6 +1,5 @@
 package dev.pi.hub
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Icon
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -481,8 +480,8 @@ private const val TABLE_ROW_PADDING = 10
 
 @Composable
 private fun CodeBlock(block: MdBlock.Code, codeBg: Color, textColor: Color) {
+    val c = LocalPiColors.current
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     // B-30（U6=A）：复制成功给 1.5s 提示（时长常量在 CodeBlockCopy.kt，与 web 同口径）。
     var copied by remember(block.code) { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -505,7 +504,7 @@ private fun CodeBlock(block: MdBlock.Code, codeBg: Color, textColor: Color) {
                 Text(
                     block.lang,
                     fontSize = 11.sp,
-                    color = Color.Gray,
+                    color = c.secondary,
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -513,11 +512,11 @@ private fun CodeBlock(block: MdBlock.Code, codeBg: Color, textColor: Color) {
             }
             Row(
                 Modifier
+                    .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable {
                         // 复制内容只走纯函数：只含代码原文（不含语言标签/围栏/行号，B-30 夹具）。
-                        clipboard.setText(AnnotatedString(codeBlockCopy(lang = block.lang, code = block.code)))
-                        Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
+                        copyToClipboard(context, codeBlockCopy(lang = block.lang, code = block.code), Strings.t("common.copied"))
                         copied = true
                     }
                     .semantics { contentDescription = Strings.t("common.copy") }
@@ -527,14 +526,14 @@ private fun CodeBlock(block: MdBlock.Code, codeBg: Color, textColor: Color) {
                 Icon(
                     if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                     contentDescription = null,
-                    tint = if (copied) textColor else Color.Gray,
+                    tint = if (copied) textColor else c.secondary,
                     modifier = Modifier.size(14.dp),
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
                     if (copied) Strings.t("common.copied") else Strings.t("common.copy"),
                     fontSize = 11.sp,
-                    color = if (copied) textColor else Color.Gray,
+                    color = if (copied) textColor else c.secondary,
                 )
             }
         }

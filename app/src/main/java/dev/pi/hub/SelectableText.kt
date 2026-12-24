@@ -19,7 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.TextToolbar
@@ -139,7 +138,8 @@ private class InlineTextToolbar(
         ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0xFF2B2C33),
+                // A-2：浮条跟主题 token（淡色主题不再是深色块）；原先硬编码 0xFF2B2C33
+                color = LocalPiColors.current.surfaceVariant,
                 shadowElevation = 6.dp,
             ) {
                 Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
@@ -168,7 +168,7 @@ private class InlineTextToolbar(
     private fun ToolbarAction(label: String, onClick: () -> Unit) {
         Text(
             label,
-            color = Color(0xFFF2F3F6),
+            color = LocalPiColors.current.onBackground,
             modifier = Modifier
                 .clickable(onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 10.dp),

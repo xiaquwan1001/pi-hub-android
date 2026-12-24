@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -178,6 +179,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
@@ -1039,7 +1041,6 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     androidx.compose.runtime.SideEffect { Recomp.onMain() }
     val c = LocalPiColors.current
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     // ui-r17 T3：抽屉滚动锚点（关闭瞬间记首可见行的 key，打开后按 key 找回那一行）。
     // 放在 MainScreen 而不是 DrawerContent 里：抽屉内容组合是否销毁不影响这份记忆。
@@ -1527,8 +1528,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                             vm.shareWorkspace(target.item.path)
                         })
                         "copy-path" -> add(SheetAction(t("ui.copyWorkspacePath"), enabled = target.item.path.isNotBlank()) {
-                            clipboard.setText(AnnotatedString(target.item.path))
-                            Toast.makeText(context, Strings.t("ui.pathCopied"), Toast.LENGTH_SHORT).show()
+                            copyToClipboard(context, target.item.path, Strings.t("ui.pathCopied"))
                         })
                         // workspace-groups-r1 G5：把工作区移动到自定义分组（未分类空 path 不可用）。
                         "move" -> add(SheetAction(t("drawer.groupMoveTo"), enabled = target.item.path.isNotBlank()) {
@@ -1675,8 +1675,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 vm.clearSharePreview()
             },
             onCopy = {
-                clipboard.setText(AnnotatedString(preview))
-                Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
+                copyToClipboard(context, preview, Strings.t("common.copied"))
                 vm.clearSharePreview()
             },
             onDismiss = { vm.clearSharePreview() },
@@ -1694,8 +1693,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 if (local != null) openFileWithOtherApp(context, java.io.File(local))
             },
             onCopyPath = {
-                clipboard.setText(AnnotatedString(target.ref.path))
-                Toast.makeText(context, Strings.t("ui.pathCopied"), Toast.LENGTH_SHORT).show()
+                copyToClipboard(context, target.ref.path, Strings.t("ui.pathCopied"))
             },
             onCancelDownload = { vm.cancelDownload() },
             onDismiss = { vm.closeFileSheet() },
@@ -1790,6 +1788,8 @@ private fun ChatTopBar(
                                         .then(
                                             if (clickable) {
                                                 Modifier
+                                                    .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
+                                                    .wrapContentHeight(Alignment.CenterVertically)
                                                     .clip(RoundedCornerShape(4.dp))
                                                     .clickable { onOpenSession?.invoke(target!!) }
                                             } else {
@@ -3629,7 +3629,7 @@ private fun MessageItem(
                     contextWindow = contextWindow,
                     model = view.model ?: view.provider,
                     speaking = speaking,
-                    onCopy = { copyTextToClipboard(context, view.text) },
+                    onCopy = { copyToClipboard(context, view.text, Strings.t("common.copied")) },
                     onForward = onShareTurn,
                     onSpeak = onSpeak,
                     onUsage = onUsage,
@@ -4025,15 +4025,13 @@ private fun messageSheetActions(
     onSelectTurn: (() -> Unit)?,
     onSelectText: (() -> Unit)?,
 ): List<SheetAction> {
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val out = ArrayList<SheetAction>(ids.size + 1)
     ids.forEach { id ->
         when (id) {
             "copy" -> {
                 out += SheetAction(t("subagent.copyAll")) {
-                    clipboard.setText(AnnotatedString(text))
-                    Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
+                    copyToClipboard(context, text, Strings.t("common.copied"))
                 }
                 if (onSelectText != null) out += SheetAction(t("message.selectText")) { onSelectText() }
             }
@@ -4143,13 +4141,24 @@ private fun QuickKey(
     }
 }
 
-/** 复制到剪贴板 + Toast（回答末尾的「复制」与长按菜单同口径，不再两套写法）。 */
-private fun copyTextToClipboard(context: android.content.Context, text: String) {
+/**
+ * 应用是否该自己弹「已复制」Toast（A-3）：Android 13（API 33）起系统自带剪贴板预览浮层，
+ * 应用再弹一次就是重复反馈。纯函数（JVM 单测 `CopyClipboardTest`）。
+ */
+internal fun shouldShowCopyToast(sdkInt: Int): Boolean = sdkInt < 33
+
+/**
+ * 复制文本到系统剪贴板（全仓唯一实现，A-3：回答末尾「复制」/长按菜单/代码块/教程/路径复制都走这里）。
+ * 内部走系统 ClipboardManager；`toastMessage` 非空且 [shouldShowCopyToast] 允许时才自弹 Toast。
+ */
+internal fun copyToClipboard(context: android.content.Context, text: String, toastMessage: String? = null) {
     if (text.isBlank()) return
     val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
         ?: return
     cm.setPrimaryClip(android.content.ClipData.newPlainText("pi", text))
-    Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
+    if (toastMessage != null && shouldShowCopyToast(android.os.Build.VERSION.SDK_INT)) {
+        Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
+    }
 }
 
 /**
@@ -4492,7 +4501,7 @@ private fun NoticeBanner(message: String, level: BannerLevel, onDismiss: () -> U
             color = tint,
             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
         )
-        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+        IconButton(onClick = onDismiss, modifier = Modifier.size(TOUCH_TARGET_MIN_DP.dp)) {
             Icon(Icons.Outlined.Close, contentDescription = t("common.close"), tint = tint, modifier = Modifier.size(15.dp))
         }
     }
@@ -4522,7 +4531,7 @@ private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("⚠ $message", fontSize = 12.sp, color = c.danger, modifier = Modifier.weight(1f))
-        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+        IconButton(onClick = onDismiss, modifier = Modifier.size(TOUCH_TARGET_MIN_DP.dp)) {
             Icon(Icons.Outlined.Close, contentDescription = t("common.close"), tint = c.danger, modifier = Modifier.size(15.dp))
         }
     }
@@ -4717,6 +4726,7 @@ private fun CommandSuggestions(commands: List<SlashCommand>, onPick: (String) ->
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
                         .clickable { onPick(cmd.name) }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -4889,9 +4899,7 @@ private fun InputBar(
                 peekNote,
                 fontSize = 11.sp,
                 color = c.secondary,
-                modifier = Modifier
-                    .padding(start = 8.dp, bottom = 6.dp)
-                    .semantics { contentDescription = "peek-note" },
+                modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
             )
         }
         // C-1：模式键切换后弹几秒气泡解释（时长 = MODE_HINT_MS，状态在 InputBar 顶上）。
@@ -5008,13 +5016,11 @@ private fun InputBar(
                     // 有排队才出现（无排队零占位）。android-queue-sheet-r1：点击打开独立的底部弹出面板
                     // （ModalBottomSheet 预览/编辑/撤回），不再等价于展开 ＋ 功能面板；与 panelExpanded 互斥。
                     queueBadgeText(queued.size)?.let { badge ->
+                        // A-11：外层只放大点按热区到 40dp（与 40dp 模式键同高，不挤行），视觉胶囊仍是 24dp 小胶囊。
                         Box(
                             Modifier
                                 .padding(end = 4.dp)
-                                .heightIn(min = 24.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(c.warn.copy(alpha = 0.14f))
-                                .border(1.dp, c.warn, RoundedCornerShape(50))
+                                .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
                                 .clickable {
                                     panelExpanded = false
                                     queueSheetOpen = true
@@ -5022,13 +5028,22 @@ private fun InputBar(
                                 .semantics { contentDescription = Strings.t("ui.queueReminder") },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                badge,
-                                fontSize = 11.sp,
-                                color = c.warn,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
+                            Box(
+                                Modifier
+                                    .heightIn(min = 24.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(c.warn.copy(alpha = 0.14f))
+                                    .border(1.dp, c.warn, RoundedCornerShape(50)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    badge,
+                                    fontSize = 11.sp,
+                                    color = c.warn,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
                         }
                     }
                     // 「＋」入口（ui-r18 T1）：输入框行内右侧 32dp 圆键（不额外占行），面板 Popup 悬浮其上。
@@ -6338,7 +6353,7 @@ private fun DrawerContent(
                     )
                     IconButton(
                         onClick = { hintDismissed = true },
-                        modifier = Modifier.padding(end = 8.dp).size(28.dp),
+                        modifier = Modifier.padding(end = 8.dp).size(TOUCH_TARGET_MIN_DP.dp),
                     ) {
                         Icon(
                             Icons.Outlined.Close,
@@ -6442,7 +6457,7 @@ private fun DrawerAction(label: String, icon: androidx.compose.ui.graphics.vecto
 @Composable
 private fun DrawerOverflowMenu(onSettings: () -> Unit) {
     val c = LocalPiColors.current
-    IconButton(onClick = onSettings, modifier = Modifier.size(32.dp)) {
+    IconButton(onClick = onSettings, modifier = Modifier.size(TOUCH_TARGET_MIN_DP.dp)) {
         Icon(
             Icons.Outlined.MoreVert,
             contentDescription = t("ui.serverSettings"),
@@ -6654,7 +6669,7 @@ private fun WorkspaceHeader(
             }
         }
         // 折叠箭头（从 ⋮ 菜单里挪出来的）,+ 的左边
-        IconButton(onClick = onToggleCollapsed, modifier = Modifier.size(30.dp)) {
+        IconButton(onClick = onToggleCollapsed, modifier = Modifier.size(TOUCH_TARGET_MIN_DP.dp)) {
             Icon(
                 if (collapsed) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore,
                 contentDescription = if (collapsed) t("ui.expandWorkspaceSessions") else t("ui.collapseWorkspaceSessions"),
@@ -6663,13 +6678,13 @@ private fun WorkspaceHeader(
             )
         }
         if (workspace.path.isNotBlank()) {
-            IconButton(onClick = onNewChat, modifier = Modifier.size(30.dp)) {
+            IconButton(onClick = onNewChat, modifier = Modifier.size(TOUCH_TARGET_MIN_DP.dp)) {
                 Icon(Icons.Outlined.Add, contentDescription = t("ui.newChatInWorkspace"), tint = c.secondary, modifier = Modifier.size(17.dp))
             }
         }
         // 所有工作区都有 ⋮（含从 cwd 派生出来的、以及「未分类」）；菜单项落在同一个上下文菜单里，
         // 锚点用它自己的右下角（没有触点可锚）。
-        IconButton(onClick = { onOpenMenu(press.tail()) }, modifier = Modifier.size(30.dp)) {
+        IconButton(onClick = { onOpenMenu(press.tail()) }, modifier = Modifier.size(TOUCH_TARGET_MIN_DP.dp)) {
             Icon(Icons.Outlined.MoreVert, contentDescription = t("ui.workspaceOptions", "n" to count), tint = c.secondary, modifier = Modifier.size(17.dp))
         }
         if (pinned) {
@@ -7307,8 +7322,12 @@ private fun UsageDialog(st: UiState, onDismiss: () -> Unit) {
                 if (ctx != null) {
                     StatRow(
                         t("usage.contextOccupancy"),
-                        ctxPercentLabel(ctx.percent) +
-                            "（" + formatTokens(ctx.tokens) + " / " + formatTokens(ctx.contextWindow) + "）",
+                        t(
+                            "usage.contextOccupancyValue",
+                            "percent" to ctxPercentLabel(ctx.percent),
+                            "used" to formatTokens(ctx.tokens),
+                            "total" to formatTokens(ctx.contextWindow),
+                        ),
                     )
                     HorizontalDivider(Modifier.padding(vertical = 2.dp), color = c.outline)
                 }
@@ -7342,7 +7361,11 @@ private fun UsageDialog(st: UiState, onDismiss: () -> Unit) {
                         StatRow(t("usage.inputTokens"), formatTokens(stats.input))
                         StatRow(
                             t("usage.cacheHit"),
-                            "${formatTokens(stats.cacheRead)}（${String.format("%.1f%%", stats.cacheHitRate * 100)}）",
+                            t(
+                                "usage.cacheReadWithRate",
+                                "tokens" to formatTokens(stats.cacheRead),
+                                "rate" to String.format("%.1f%%", stats.cacheHitRate * 100),
+                            ),
                         )
                         StatRow(t("usage.outputTokens"), formatTokens(stats.output))
                         StatRow(t("usage.totalTokens"), formatTokens(stats.totalTokens))
@@ -7712,11 +7735,13 @@ private fun AddWorkspaceDialog(
             Column {
                 Text(
                     t("ui.newWorkspaceNote"),
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = c.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(10.dp))
-                // 与主界面「手动输入路径」共用同一个带联想的输入框（1c）
+                Spacer(Modifier.height(4.dp))
+                // 与主界面「手动输入路径」共用同一个带联想的输入框（1c）；限高 320dp 让候选一次可见 ≥5 项
                 PathField(
                     value = path,
                     onValueChange = { path = it },
@@ -7724,9 +7749,10 @@ private fun AddWorkspaceDialog(
                     listing = st.pathListing,
                     sources = sources,
                     onRequestListing = onRequestListing,
+                    listMaxHeight = 320.dp,
                 )
                 if (error != null) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(error, fontSize = 12.sp, color = c.danger)
                 }
             }
@@ -8388,9 +8414,10 @@ private fun PathCandidateRow(path: String, hint: String?, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 40.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -8440,6 +8467,8 @@ private fun PathSuggestionList(
     query: String,
     listing: PathListing,
     sources: List<String>,
+    /** 候选列表高度上限：默认 212dp（主界面手动路径）；新建工作区弹窗传 320dp 多露几项。 */
+    listMaxHeight: Dp = 212.dp,
     onPick: (String) -> Unit,
 ) {
     val c = LocalPiColors.current
@@ -8468,12 +8497,12 @@ private fun PathSuggestionList(
             t("ui.candidatesHint"),
             fontSize = 10.sp,
             color = c.secondary,
-            modifier = Modifier.padding(start = 2.dp, bottom = 2.dp),
+            modifier = Modifier.padding(start = 2.dp, bottom = 1.dp),
         )
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = 212.dp)
+                .heightIn(max = listMaxHeight)
                 .verticalScroll(rememberScrollState()),
         ) {
             // 主机目录优先（真联想是主路径），已用路径排在后面兜底。
@@ -8633,6 +8662,8 @@ private fun PathField(
     listing: PathListing,
     sources: List<String>,
     onRequestListing: (String) -> Unit,
+    /** 候选列表高度上限；见 [PathSuggestionList]。 */
+    listMaxHeight: Dp = 212.dp,
 ) {
     val c = LocalPiColors.current
     val clipboard = LocalClipboardManager.current
@@ -8645,9 +8676,9 @@ private fun PathField(
                 onRequestListing(it)
             },
             singleLine = true,
-            label = { Text(t("ui.pathPlaceholder")) },
+            label = { Text(t("ui.pathPlaceholder"), maxLines = 1) },
             placeholder = { PiPlaceholder(UiCopy.cwd) },
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth(),
             trailingIcon = {
                 IconButton(onClick = {
@@ -8667,14 +8698,16 @@ private fun PathField(
                     pickerOpen = true
                     onRequestListing(folderPickerStartPath(value, home))
                 },
+                // 紧贴字段右下的紧凑动作：竖向 0 内边距 + ≥40dp 触控高度
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 modifier = Modifier.heightIn(min = 40.dp),
             ) { Text(t("cwdPicker.browse"), fontSize = 12.sp, color = c.primary) }
         }
-        Spacer(Modifier.height(2.dp))
         PathSuggestionList(
             query = value,
             listing = listing,
             sources = sources,
+            listMaxHeight = listMaxHeight,
             onPick = { completed ->
                 onValueChange(completed)
                 onRequestListing(completed)
@@ -8834,6 +8867,7 @@ private fun ActionSheet(
                 actions.forEach { action ->
                     val rowModifier = Modifier
                         .fillMaxWidth()
+                        .semantics { role = Role.Button }
                         .clickable(enabled = action.enabled) {
                             action.onClick()
                             onDismiss()

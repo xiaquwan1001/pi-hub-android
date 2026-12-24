@@ -9,7 +9,7 @@ package dev.pi.hub
  *
  * 只依赖仓里已有的东西（构建脚本 build.gradle.kts 的 compose BOM 2024.10.01）：
  *   - LocalPiColors / PiColors（Theme.kt）
- *   - LocalClipboardManager + AnnotatedString（Ui.kt 既有用法，:956 / :119-124）
+ *   - 剪贴板复制走 Ui.kt 的统一实现 copyToClipboard（A-3：系统 ClipboardManager + API 33+ 不自弹 Toast）
  *   - Icons.Outlined.ArrowBack / ExpandLess / ExpandMore / ContentCopy（material-icons-extended，
  *     ArrowBack/ExpandLess/ExpandMore 已在 Ui.kt 用到；ContentCopy 在同一 icon 包里，
  *     **需编译核对一次**，见文末「未实测」）
@@ -21,7 +21,6 @@ package dev.pi.hub
  * 其余 API 都在 Ui.kt/Theme.kt 里有同样写法的现成用例。
  */
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,9 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -415,11 +412,10 @@ private fun BulletLine(text: String) {
     }
 }
 
-/** 一条可复制的命令：等宽 + 右侧复制按钮（点了 Toast 确认）。 */
+/** 一条可复制的命令：等宽 + 右侧复制按钮（点了 Toast 确认；触控目标 40dp）。 */
 @Composable
 private fun CommandRow(text: String) {
     val c = LocalPiColors.current
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     Row(
         Modifier
@@ -439,10 +435,9 @@ private fun CommandRow(text: String) {
         )
         IconButton(
             onClick = {
-                clipboard.setText(AnnotatedString(text))
-                Toast.makeText(context, Strings.t("common.copied"), Toast.LENGTH_SHORT).show()
+                copyToClipboard(context, text, Strings.t("common.copied"))
             },
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier.size(TOUCH_TARGET_MIN_DP.dp),
         ) {
             Icon(
                 Icons.Outlined.ContentCopy,

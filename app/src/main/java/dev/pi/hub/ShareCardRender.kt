@@ -62,6 +62,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/*
+ * 分享卡（A-2 保留说明）：**卡片位图与外框预览有意固定深色品牌样式**（scrim 黑 45%、面板 0xFF101116、
+ * 拖柄 0xFF4A4B55、按钮字 0xFFF2F3F6、主按钮 0xFF4D6CFF），不跟 `LocalPiColors` 浅色主题走。
+ * 理由：分享图是导出到聊天软件/相册的「产品卡片」，两端（web 导出图 / 安卓）逐像素对齐，
+ * 与宿主 app 当前主题无关；预览的深色底只是让位图边缘与卡片背景一致（避免白边）。
+ * 所以这里的硬编码色值不是遗漏，后续 lane 不要改成主题 token。
+ */
+
 private fun parseHexColor(hex: String, fallback: Int): Int =
     runCatching { Color.parseColor(hex) }.getOrDefault(fallback)
 

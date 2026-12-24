@@ -57,14 +57,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -619,6 +617,8 @@ private fun SubagentSteerBar(
     val c = LocalPiColors.current
     val canSend = ui.enabled && !sending && draft.isNotBlank()
     val inputAria = t("subagent.steer.inputAria")
+    // A-12：steer 发送键的无障碍文案走双表键（中文冒号不再硬编码）
+    val sendAria = t("subagent.steer.sendAria", "detail" to (if (ui.enabled) ui.sendLabel else ui.note))
     Column(
         Modifier
             .fillMaxWidth()
@@ -649,7 +649,7 @@ private fun SubagentSteerBar(
                 onClick = onSend,
                 enabled = canSend,
                 modifier = Modifier.semantics {
-                    contentDescription = "steer：" + (if (ui.enabled) ui.sendLabel else ui.note)
+                    contentDescription = sendAria
                 },
             ) {
                 Text(
@@ -695,7 +695,6 @@ private fun SubagentChildMessage(
     onOpenFile: (FileRef) -> Unit,
 ) {
     val c = LocalPiColors.current
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val (label, color) = when (msg.role) {
         "user" -> t("subagent.role.user") to c.primary
@@ -776,8 +775,7 @@ private fun SubagentChildMessage(
                     DropdownMenuItem(
                         text = { Text(action, fontSize = 13.sp, color = c.onBackground) },
                         onClick = {
-                            clipboard.setText(AnnotatedString(msg.text))
-                            Toast.makeText(context, copiedToast, Toast.LENGTH_SHORT).show()
+                            copyToClipboard(context, msg.text, copiedToast)
                             menuOpen = false
                         },
                     )
