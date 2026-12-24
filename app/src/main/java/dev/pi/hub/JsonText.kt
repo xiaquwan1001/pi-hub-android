@@ -46,7 +46,8 @@ internal fun unescapeLineField(s: String): String {
 }
 
 /**
- * JSON 字符串字面量转义（含两侧双引号；`"` / `\` / `\n` / `\r` / `\t` 与 < 0x20 控制字符写 `\uXXXX`）。
+ * JSON 字符串字面量转义（含两侧双引号；`"` / `\` / `\n` / `\r` / `\t` / `\b` / `\f` 与其余 < 0x20 控制字符写 `\uXXXX`）。
+ * 输出与 JVM/JS `JSON.stringify` 逐字同形（跨端夹具 `pins-*` / `workspace-groups-*` 钉住）。
  * `Pins.kt#serializePinned` 与 `WorkspaceGroups.kt#serializeWorkspaceGroups` 共用（原先逐字复制了两遍）。
  */
 internal fun jsonString(value: String): String {
@@ -59,6 +60,8 @@ internal fun jsonString(value: String): String {
             c == '\n' -> sb.append("\\n")
             c == '\r' -> sb.append("\\r")
             c == '\t' -> sb.append("\\t")
+            c == '\b' -> sb.append("\\b")
+            c == '\u000C' -> sb.append("\\f")
             c < ' ' -> sb.append("\\u").append(c.code.toString(16).padStart(4, '0'))
             else -> sb.append(c)
         }

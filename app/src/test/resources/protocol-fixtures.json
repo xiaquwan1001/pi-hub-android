@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "62d67e1ca03be997da415179cb0b486409b17e5bf863a1ed4b837cd91895c9bf",
+  "sha256": "de8275351949f091aa5ca2ce1df245f21a00c16c5816daff044f47e4f359eae9",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -186,6 +186,44 @@
       }
     },
     {
+      "path": "endpoints/devices-revoke.json",
+      "why": "DELETE /v1/devices/:id 成功响应：publicDevice 投影（revoked:true，幂等重调同形）",
+      "response": {
+        "ok": true,
+        "device": {
+          "id": "dev-1",
+          "name": "华为 ELS-AN00",
+          "platform": "android",
+          "createdAt": "2026-12-16T09:00:00.000Z",
+          "lastSeenAt": "2026-12-17T10:00:00.000Z",
+          "revoked": true,
+          "fingerprintShort": "a1b2c3d4e5f60708"
+        }
+      }
+    },
+    {
+      "path": "endpoints/extensions.json",
+      "why": "GET /v1/extensions 成功响应：显式扩展列表 + 启动参数 + 来源 + 扩展模式",
+      "response": {
+        "extensions": [
+          {
+            "path": "/home/u/.pi/agent/extensions/hub-tree.js",
+            "ok": true
+          },
+          {
+            "path": "/home/u/.pi/agent/extensions/missing.js",
+            "ok": false,
+            "error": "not found"
+          }
+        ],
+        "extras": [
+          "--no-extensions"
+        ],
+        "source": "default",
+        "mode": "all"
+      }
+    },
+    {
       "path": "endpoints/files-list.json",
       "why": "GET /v1/files/list 成功响应：单层目录列举（root/dir/parent/entries/truncated）",
       "response": {
@@ -301,6 +339,480 @@
       }
     },
     {
+      "path": "endpoints/ops-boot-list-get.json",
+      "why": "GET /v1/ops/boot-list 成功响应：三文件读数（list/aliases 可写、sessions 只读）+ validator 不可用时的诚实降级 validation（available:false / ok:null / error.code）",
+      "response": {
+        "ok": true,
+        "dir": "/home/u/.config/pi-hub",
+        "files": {
+          "list": {
+            "path": "/home/u/.config/pi-hub/boot-list.txt",
+            "exists": false,
+            "content": null,
+            "bytes": null,
+            "mtime": null,
+            "tooLarge": false,
+            "readError": null
+          },
+          "aliases": {
+            "path": "/home/u/.config/pi-hub/boot-aliases.tsv",
+            "exists": false,
+            "content": null,
+            "bytes": null,
+            "mtime": null,
+            "tooLarge": false,
+            "readError": null
+          },
+          "sessions": {
+            "path": "/home/u/.config/pi-hub/boot-sessions.json",
+            "exists": true,
+            "content": "{\"sessions\":[]}",
+            "bytes": 15,
+            "mtime": "2026-12-17T09:00:00.000Z",
+            "tooLarge": false,
+            "readError": null,
+            "readOnly": true
+          }
+        },
+        "validation": {
+          "available": false,
+          "ok": null,
+          "errors": [],
+          "warnings": [],
+          "sessions": [],
+          "exitCode": 1,
+          "validator": {
+            "command": "taskboard",
+            "argv": [
+              "boot",
+              "--validate",
+              "--json"
+            ],
+            "timedOut": false
+          },
+          "error": {
+            "code": "boot_validator_unavailable",
+            "message": "validator unavailable: ENOENT"
+          }
+        }
+      }
+    },
+    {
+      "path": "endpoints/ops-boot-list-put.json",
+      "why": "PUT /v1/ops/boot-list 请求（listContent/aliasesContent）与 validateOnly:true 响应：只试算不写盘（files 缺省、backups:[]）+ validator 不可用降级",
+      "request": {
+        "listContent": "proj /home/u/proj\n",
+        "aliasesContent": "p /home/u/proj\n",
+        "validateOnly": true
+      },
+      "response": {
+        "ok": true,
+        "saved": false,
+        "changed": false,
+        "validation": {
+          "available": false,
+          "ok": null,
+          "errors": [],
+          "warnings": [],
+          "sessions": [],
+          "exitCode": 1,
+          "validator": {
+            "command": "taskboard",
+            "argv": [
+              "boot",
+              "--validate",
+              "--json"
+            ],
+            "timedOut": false
+          },
+          "error": {
+            "code": "boot_validator_unavailable",
+            "message": "validator unavailable: ENOENT"
+          }
+        },
+        "backups": []
+      }
+    },
+    {
+      "path": "endpoints/pi-model-config-gateway-put.json",
+      "why": "PUT /v1/pi/model-config/gateway 请求（rev/provider/baseUrl/apiKey/api/models）与成功响应：同 GET 摘要 + changed{provider,baseUrl,keyAction} + 新 rev",
+      "request": {
+        "rev": "sha256:0123456789abcdef",
+        "provider": "custom.gateway",
+        "baseUrl": "https://gateway.example/v1",
+        "apiKey": "sk-test-fixture",
+        "api": "openai-completions",
+        "models": [
+          {
+            "id": "demo-model"
+          }
+        ]
+      },
+      "response": {
+        "ok": true,
+        "rev": "sha256:fedcba9876543210",
+        "defaults": {
+          "provider": "deepseek",
+          "model": "deepseek-chat"
+        },
+        "providers": [
+          {
+            "id": "custom.gateway",
+            "name": "custom.gateway",
+            "kind": "custom",
+            "baseUrl": "https://gateway.example/v1",
+            "api": "openai-completions",
+            "modelsCount": 1,
+            "key": {
+              "configured": true,
+              "source": "auth"
+            },
+            "auth": {
+              "kind": "api_key",
+              "ready": true
+            },
+            "writable": true
+          }
+        ],
+        "warnings": [],
+        "changed": {
+          "provider": "custom.gateway",
+          "baseUrl": "https://gateway.example/v1",
+          "keyAction": "set"
+        }
+      }
+    },
+    {
+      "path": "endpoints/pi-model-config-get.json",
+      "why": "GET /v1/pi/model-config 成功响应：脱敏摘要（rev/defaults/providers[warnings]，无 key 明文）",
+      "response": {
+        "ok": true,
+        "rev": "sha256:0123456789abcdef",
+        "defaults": {
+          "provider": "deepseek",
+          "model": "deepseek-chat"
+        },
+        "providers": [
+          {
+            "id": "deepseek",
+            "name": "DeepSeek",
+            "kind": "builtin",
+            "baseUrl": "https://api.deepseek.com/v1",
+            "api": "openai-completions",
+            "modelsCount": 2,
+            "key": {
+              "configured": true,
+              "source": "auth"
+            },
+            "auth": {
+              "kind": "api_key",
+              "ready": true
+            },
+            "writable": true
+          },
+          {
+            "id": "custom.gateway",
+            "name": "custom.gateway",
+            "kind": "custom",
+            "baseUrl": "https://gateway.example/v1",
+            "api": "openai-completions",
+            "modelsCount": 1,
+            "key": {
+              "configured": false,
+              "source": "none"
+            },
+            "auth": {
+              "kind": "none",
+              "ready": false
+            },
+            "writable": true
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "path": "endpoints/plugins-install.json",
+      "why": "POST /v1/plugins/install 请求 {source} 与成功响应（action=installed|already-installed + 插件全量快照）",
+      "request": {
+        "source": "npm:pi-taskboard"
+      },
+      "response": {
+        "ok": true,
+        "source": "npm:pi-taskboard",
+        "action": "installed",
+        "outputTail": "installed pi-taskboard@0.4.3",
+        "plugins": {
+          "host": {
+            "agentDir": "/home/u/.pi/agent",
+            "settingsPackages": [
+              {
+                "source": "npm:pi-plugins-demo",
+                "scope": "user",
+                "exists": true
+              }
+            ],
+            "extensions": [
+              {
+                "path": "/home/u/.pi/agent/extensions/hub-tree.js",
+                "name": "hub-tree",
+                "kind": "local",
+                "exists": true,
+                "ok": true,
+                "mtime": "2026-12-16T09:00:00.000Z",
+                "realPath": "/home/u/.pi/agent/extensions/hub-tree.js",
+                "outsideAgentDir": false
+              }
+            ],
+            "npmPackages": [],
+            "localPackages": [],
+            "counts": {
+              "skills": 1,
+              "prompts": 0,
+              "themes": 2,
+              "mcpServers": 0
+            },
+            "errors": [
+              {
+                "path": "/home/u/.pi/agent/settings.json",
+                "error": "bad packages entry"
+              }
+            ]
+          },
+          "hub": {
+            "loaded": [
+              {
+                "path": "/home/u/.pi/agent/extensions/hub-tree.js",
+                "ok": true
+              }
+            ],
+            "extras": [
+              "--no-extensions"
+            ],
+            "source": "default"
+          },
+          "clientIntegrationPoints": [
+            {
+              "id": "slash-commands",
+              "name": "斜杠命令",
+              "source": "/v1/commands",
+              "writable": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "path": "endpoints/plugins-remove.json",
+      "why": "POST /v1/plugins/remove 请求 {source} 与成功响应（action=removed + 插件全量快照）",
+      "request": {
+        "source": "npm:pi-taskboard"
+      },
+      "response": {
+        "ok": true,
+        "source": "npm:pi-taskboard",
+        "action": "removed",
+        "outputTail": "removed pi-taskboard",
+        "plugins": {
+          "host": {
+            "agentDir": "/home/u/.pi/agent",
+            "settingsPackages": [
+              {
+                "source": "npm:pi-plugins-demo",
+                "scope": "user",
+                "exists": true
+              }
+            ],
+            "extensions": [
+              {
+                "path": "/home/u/.pi/agent/extensions/hub-tree.js",
+                "name": "hub-tree",
+                "kind": "local",
+                "exists": true,
+                "ok": true,
+                "mtime": "2026-12-16T09:00:00.000Z",
+                "realPath": "/home/u/.pi/agent/extensions/hub-tree.js",
+                "outsideAgentDir": false
+              }
+            ],
+            "npmPackages": [],
+            "localPackages": [],
+            "counts": {
+              "skills": 1,
+              "prompts": 0,
+              "themes": 2,
+              "mcpServers": 0
+            },
+            "errors": [
+              {
+                "path": "/home/u/.pi/agent/settings.json",
+                "error": "bad packages entry"
+              }
+            ]
+          },
+          "hub": {
+            "loaded": [
+              {
+                "path": "/home/u/.pi/agent/extensions/hub-tree.js",
+                "ok": true
+              }
+            ],
+            "extras": [
+              "--no-extensions"
+            ],
+            "source": "default"
+          },
+          "clientIntegrationPoints": [
+            {
+              "id": "slash-commands",
+              "name": "斜杠命令",
+              "source": "/v1/commands",
+              "writable": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "path": "endpoints/plugins-search.json",
+      "why": "GET /v1/plugins/search?q=... 成功响应：候选插件（npm 命中 version 可为 null；空结果 results:[] 合法）",
+      "request": {
+        "q": "pi-taskboard"
+      },
+      "response": {
+        "query": "pi-taskboard",
+        "results": [
+          {
+            "source": "npm:pi-taskboard",
+            "name": "pi-taskboard",
+            "kind": "npm",
+            "version": "0.4.3",
+            "description": "pi task board plugin"
+          }
+        ]
+      }
+    },
+    {
+      "path": "endpoints/plugins.json",
+      "why": "GET /v1/plugins 成功响应：主机只读清单（host）+ hub 已加载（hub）+ 客户端接入点（clientIntegrationPoints）",
+      "response": {
+        "host": {
+          "agentDir": "/home/u/.pi/agent",
+          "settingsPackages": [
+            {
+              "source": "npm:pi-plugins-demo",
+              "scope": "user",
+              "exists": true
+            }
+          ],
+          "extensions": [
+            {
+              "path": "/home/u/.pi/agent/extensions/hub-tree.js",
+              "name": "hub-tree",
+              "kind": "local",
+              "exists": true,
+              "ok": true,
+              "mtime": "2026-12-16T09:00:00.000Z",
+              "realPath": "/home/u/.pi/agent/extensions/hub-tree.js",
+              "outsideAgentDir": false
+            }
+          ],
+          "npmPackages": [],
+          "localPackages": [],
+          "counts": {
+            "skills": 1,
+            "prompts": 0,
+            "themes": 2,
+            "mcpServers": 0
+          },
+          "errors": [
+            {
+              "path": "/home/u/.pi/agent/settings.json",
+              "error": "bad packages entry"
+            }
+          ]
+        },
+        "hub": {
+          "loaded": [
+            {
+              "path": "/home/u/.pi/agent/extensions/hub-tree.js",
+              "ok": true
+            }
+          ],
+          "extras": [
+            "--no-extensions"
+          ],
+          "source": "default"
+        },
+        "clientIntegrationPoints": [
+          {
+            "id": "slash-commands",
+            "name": "斜杠命令",
+            "source": "/v1/commands",
+            "writable": false
+          }
+        ]
+      }
+    },
+    {
+      "path": "endpoints/reach.json",
+      "why": "GET /v1/reach 成功响应：监听状态 + 可达候选（含回环监听时 usable:false 的负向候选）+ 接口分类 + publicEntry:null + firstRun",
+      "response": {
+        "listeningAll": false,
+        "listeningLoopbackOnly": true,
+        "listen": {
+          "host": "127.0.0.1",
+          "port": 6768,
+          "loopbackOnly": true,
+          "wildcard": false
+        },
+        "candidates": [
+          {
+            "mode": "loopback",
+            "label": "本机回环（同一台电脑，浏览器）",
+            "url": "http://127.0.0.1:6768",
+            "usable": true,
+            "hint": "同一台电脑上的浏览器直接打开；换机器连不上它",
+            "reason": null,
+            "requires": null,
+            "action": null,
+            "source": "listen"
+          },
+          {
+            "mode": "lan",
+            "label": "同一 WiFi / 局域网（手机填电脑的 192.168.x.x）",
+            "url": "http://192.168.1.10:6768",
+            "usable": false,
+            "hint": "hub 现在只监听回环，这个局域网地址还没人应答：改监听地址后它才生效",
+            "reason": "loopback_only",
+            "requires": "listen",
+            "action": "pi-hub install --host 0.0.0.0",
+            "source": "interface"
+          }
+        ],
+        "interfaces": {
+          "lan": [
+            "192.168.1.10"
+          ],
+          "tailscale": [],
+          "v6": [],
+          "v4public": [],
+          "all": [
+            {
+              "name": "eth0",
+              "address": "192.168.1.10",
+              "kind": "lan"
+            }
+          ]
+        },
+        "publicEntry": null,
+        "port": 6768,
+        "host": "127.0.0.1",
+        "firstRun": true,
+        "nextStep": "手机要连：走 USB（adb reverse）或 Tailscale serve（不用改监听地址）"
+      }
+    },
+    {
       "path": "endpoints/session-abort.json",
       "why": "POST /v1/sessions/:id/abort 成功响应（无请求体）",
       "response": {
@@ -315,6 +827,23 @@
       },
       "response": {
         "ok": true
+      }
+    },
+    {
+      "path": "endpoints/session-command.json",
+      "why": "POST /v1/sessions/:id/command 请求 {text} 与 200 成功响应（/model 无参：current/list/message；其余子命令字段为可选并集）",
+      "request": {
+        "text": "/model"
+      },
+      "response": {
+        "ok": true,
+        "command": "model",
+        "current": "deepseek/deepseek-chat",
+        "list": [
+          "deepseek/deepseek-chat",
+          "openai/gpt-5"
+        ],
+        "message": "当前模型 deepseek/deepseek-chat"
       }
     },
     {
@@ -341,7 +870,13 @@
           "sessionFile": "/home/u/.pi/agent/sessions/--home-u-proj--/2026-12-17T09-00-00-000Z_6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3.jsonl",
           "pid": 12345,
           "startedAt": "2026-12-17T09:00:00.000Z",
-          "lastActivity": "2026-12-17T10:00:00.000Z"
+          "lastActivity": "2026-12-17T10:00:00.000Z",
+          "extensions": {
+            "requested": null,
+            "mode": "all",
+            "hubExtensions": true,
+            "controllable": true
+          }
         },
         "index": {
           "id": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
@@ -356,7 +891,8 @@
           "updatedAt": "2026-12-17T10:00:00.000Z",
           "updatedAtMs": 1765965600000,
           "size": 4096,
-          "projectDir": "--home-u-proj--"
+          "projectDir": "--home-u-proj--",
+          "cwdExists": true
         },
         "live": true,
         "viewer": {
@@ -423,7 +959,11 @@
     },
     {
       "path": "endpoints/session-fork.json",
-      "why": "POST /v1/sessions/:id/fork 成功响应（201）：新会话快照 + 实际使用的分叉锚点 + 被分叉 user 文本",
+      "why": "POST /v1/sessions/:id/fork 请求（entryId 锚点）与 201 成功响应：新会话快照 + 实际使用的分叉锚点 + 被分叉 user 文本",
+      "request": {
+        "entryId": "u1",
+        "clone": false
+      },
       "response": {
         "cancelled": false,
         "anchor": "entryId",
@@ -576,6 +1116,38 @@
         "id": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
         "inactive": true,
         "stopped": 1
+      }
+    },
+    {
+      "path": "endpoints/session-lease.json",
+      "why": "POST /v1/sessions/:id/lease 成功响应：live=true 续租（非 live 会话 live=false status=null）",
+      "response": {
+        "ok": true,
+        "live": true,
+        "status": "idle"
+      }
+    },
+    {
+      "path": "endpoints/session-marks.json",
+      "why": "GET /v1/sessions/:id/marks 成功响应：会话全局检查点（user/ai 刻度 + turnIndex）",
+      "response": {
+        "sessionId": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
+        "total": 2,
+        "truncated": false,
+        "marks": [
+          {
+            "entryId": "u1",
+            "kind": "user",
+            "preview": "第一条用户消息",
+            "turnIndex": 0
+          },
+          {
+            "entryId": "a2",
+            "kind": "ai",
+            "preview": "答复正文",
+            "turnIndex": 0
+          }
+        ]
       }
     },
     {
@@ -821,6 +1393,30 @@
       }
     },
     {
+      "path": "endpoints/session-thinking-get.json",
+      "why": "GET /v1/sessions/:id/thinking 成功响应：当前档位 + 该模型支持的档位 + 模型 id",
+      "response": {
+        "level": "medium",
+        "levels": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "model": "ustc-dsf"
+      }
+    },
+    {
+      "path": "endpoints/session-thinking-set.json",
+      "why": "POST /v1/sessions/:id/thinking 请求 {level} 与成功响应 {ok:true}",
+      "request": {
+        "level": "high"
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
       "path": "endpoints/sessions-create.json",
       "why": "POST /v1/sessions 请求体样本（cwd + 可选 name/model/boot/clientRequestId/extensions）与 201 成功响应：session 快照 + boot 回显 + 实际生效的 extensions 口径",
       "request": {
@@ -1053,6 +1649,70 @@
       }
     },
     {
+      "path": "endpoints/update-check.json",
+      "why": "GET /v1/update?android=1.2.3 成功响应：两端当前/最新版本 + 本机 CHANGELOG 说明 + Android release notes",
+      "request": {
+        "android": "1.2.3"
+      },
+      "response": {
+        "checkedAt": "2026-12-17T10:00:00.000Z",
+        "source": "github",
+        "error": null,
+        "server": {
+          "current": "0.56.0",
+          "latest": "0.57.0",
+          "url": "https://github.com/xiaquwan1001/pi-hub/releases/latest",
+          "currentNotes": {
+            "version": "0.56.0",
+            "date": "2026-12-16",
+            "title": "协议字段面补全",
+            "items": [
+              "补齐端到端字段 schema"
+            ]
+          },
+          "newer": [
+            {
+              "version": "0.57.0",
+              "date": "2026-12-18",
+              "title": "下一版",
+              "items": [
+                "修复示例"
+              ]
+            }
+          ]
+        },
+        "android": {
+          "current": "1.2.3",
+          "latest": "1.2.4",
+          "url": "https://github.com/xiaquwan1001/pi-hub-android/releases/latest",
+          "notes": {
+            "version": "1.2.4",
+            "date": "2026-12-18",
+            "title": "安卓修复",
+            "items": [
+              "修复示例"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "path": "endpoints/usage.json",
+      "why": "GET /v1/usage?since=...&cwd=... 成功响应：今日成本读数（空 byCwd 负向样本）",
+      "request": {
+        "since": "2026-12-17T00:00:00.000Z",
+        "cwd": "/home/u/proj"
+      },
+      "response": {
+        "since": "2026-12-17T00:00:00.000Z",
+        "date": "2026-12-17",
+        "costUsd": 0,
+        "sessions": 0,
+        "unreadable": 0,
+        "byCwd": {}
+      }
+    },
+    {
       "path": "endpoints/workspace.json",
       "why": "GET /v1/workspace?path=...&list=1 成功响应（目录 + 一级列举；不带 list=1 时没有 home/entries）",
       "request": {
@@ -1074,6 +1734,100 @@
             "isDir": false
           }
         ]
+      }
+    },
+    {
+      "path": "endpoints/workspaces-boot-inbox-get.json",
+      "why": "GET /v1/workspaces/boot-inbox?cwd=... 成功响应：INBOX.md 不存在（exists:false，state=none）+ pointers 只读 + consumption 归档计数",
+      "request": {
+        "cwd": "/home/u/proj"
+      },
+      "response": {
+        "ok": true,
+        "cwd": "/home/u/proj",
+        "bootDir": "/home/u/proj/.pi/boot",
+        "inbox": {
+          "path": "/home/u/proj/.pi/boot/INBOX.md",
+          "exists": false,
+          "content": null,
+          "bytes": null,
+          "mtime": null,
+          "mtimeMs": null,
+          "state": "none",
+          "stale": false,
+          "ageMs": null,
+          "willInject": false,
+          "reason": null,
+          "tooLarge": false,
+          "readError": null
+        },
+        "pointers": {
+          "path": "/home/u/proj/.pi/boot/pointers",
+          "exists": true,
+          "content": "- 先看 README",
+          "bytes": 14,
+          "mtime": "2026-12-16T09:00:00.000Z",
+          "readOnly": true,
+          "tooLarge": false,
+          "readError": null
+        },
+        "consumption": {
+          "mapped": true,
+          "dir": "/home/u/.pi/agent/state/auto/boot-consumed/home_u_proj-0123abcd",
+          "archiveCount": 0,
+          "latestArchive": null,
+          "latestConsumedAt": null,
+          "reason": null
+        }
+      }
+    },
+    {
+      "path": "endpoints/workspaces-boot-inbox-put.json",
+      "why": "PUT /v1/workspaces/boot-inbox?cwd=... 请求 {content} 与成功响应：保存后刷新 mtime（state=pending）+ saved/changed/backup",
+      "request": {
+        "cwd": "/home/u/proj",
+        "content": "- 开机后先跑测试\n"
+      },
+      "response": {
+        "ok": true,
+        "cwd": "/home/u/proj",
+        "bootDir": "/home/u/proj/.pi/boot",
+        "inbox": {
+          "path": "/home/u/proj/.pi/boot/INBOX.md",
+          "exists": true,
+          "content": "- 开机后先跑测试\n",
+          "bytes": 27,
+          "mtime": "2026-12-17T10:00:00.000Z",
+          "mtimeMs": 1765965600000,
+          "state": "pending",
+          "stale": false,
+          "ageMs": 0,
+          "willInject": true,
+          "reason": null,
+          "tooLarge": false,
+          "readError": null
+        },
+        "pointers": {
+          "path": "/home/u/proj/.pi/boot/pointers",
+          "exists": true,
+          "content": "- 先看 README",
+          "bytes": 14,
+          "mtime": "2026-12-16T09:00:00.000Z",
+          "readOnly": true,
+          "tooLarge": false,
+          "readError": null
+        },
+        "consumption": {
+          "mapped": true,
+          "dir": "/home/u/.pi/agent/state/auto/boot-consumed/home_u_proj-0123abcd",
+          "archiveCount": 1,
+          "latestArchive": "2026-12-16T09-00-00-000Z-INBOX.md",
+          "latestConsumedAt": "2026-12-16T09:00:00.000Z",
+          "reason": null
+        },
+        "saved": true,
+        "changed": true,
+        "backup": "/home/u/proj/.pi/boot/INBOX.md.bak-20261217-100000"
       }
     },
     {

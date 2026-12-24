@@ -1,5 +1,6 @@
 package dev.pi.hub
 
+import java.math.RoundingMode
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -37,6 +38,9 @@ internal fun formatDecimal(value: Double?, digits: Int = 0, locale: String = Str
     if (n.isNaN() || n.isInfinite()) return ""
     val min = digits.coerceAtLeast(0)
     val fmt = NumberFormat.getNumberInstance(javaLocale(locale))
+    // JS `Intl.NumberFormat` 默认 roundingMode=halfExpand（正数等价 HALF_UP）：显式对齐，
+    // 否则 Java 默认 HALF_EVEN 会在 1.25/2.5 这类边界上给出不同文本（跨端夹具 locale-format-* 钉住）。
+    fmt.roundingMode = RoundingMode.HALF_UP
     fmt.minimumFractionDigits = min
     fmt.maximumFractionDigits = min
     return fmt.format(n)

@@ -3,12 +3,15 @@ package dev.pi.hub
 /**
  * cwd 归一化（F-1：分组按字符串全等，`/w` 与 `/w/`、`/w/./` 会变成两个工作区）。
  *
- * 纯字符串按 POSIX 规则折叠：去首尾空白、合并重复 `/`、消掉 `.` 与 `..`、去尾 `/`（根 `/` 除外）。
+ * 纯字符串按 POSIX 规则折叠：合并重复 `/`、消掉 `.` 与 `..`、去尾 `/`（根 `/` 除外）。
+ * 与 web `normalizeWorkspacePath` / 服务端 `src/workspaces.mjs` 逐值同口径（跨端夹具 `search-path-*`）：
+ * 无条件字符串原样折叠（不 trim 空白，空串 → 空串），绝对路径的 `..` 越过根停在 `/`，
+ * 相对路径的前导 `..` 保留（不猜基准目录），`./` 折叠成空串。
  * **不展开 `~`**（那是客户端提交前的 `resolveHomePath` 的事），也不访问文件系统（同一输入永远同一输出，
- * 离线单测见 `WorkspacePathsTest`）。空/空白返回空串；相对路径原样折叠（服务端会拒绝非绝对 cwd）。
+ * 离线单测见 `WorkspacePathsTest`）。
  */
 internal fun normalizeCwd(raw: String?): String {
-    val s = raw?.trim().orEmpty()
+    val s = raw.orEmpty()
     if (s.isEmpty()) return ""
     if (s == "/") return "/"
     val absolute = s.startsWith("/")
@@ -16,12 +19,15 @@ internal fun normalizeCwd(raw: String?): String {
     for (seg in s.split('/')) {
         when (seg) {
             "", "." -> Unit
-            ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.size - 1)
+            ".." -> {
+                if (parts.isNotEmpty() && parts.last() != "..") parts.removeAt(parts.size - 1)
+                else if (!absolute) parts.add("..")
+            }
             else -> parts.add(seg)
         }
     }
     val body = parts.joinToString("/")
-    return if (absolute) "/$body" else body.ifEmpty { "." }
+    return if (absolute) "/$body" else body
 }
 
 /**

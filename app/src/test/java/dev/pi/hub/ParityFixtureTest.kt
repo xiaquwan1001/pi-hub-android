@@ -1,7 +1,10 @@
 package dev.pi.hub
 
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -25,6 +28,13 @@ import org.junit.Test
  *   `FixtureProtocolTest.kt` 自带一个最小递归下降解析器（对象/数组/字符串/数字/真/假/空）。
  */
 class ParityFixtureTest {
+
+    @Before
+    fun setUp() {
+        // 夹具里涉及 i18n 的两处（entryTypeLabel / sourceBadgeOf）按 zh-CN 基准表对照，
+        // 显式落定避免同 JVM 其他测试切过语言。
+        Strings.setLocale(LOCALE_MODE_ZH_CN)
+    }
 
     // ---------- 最小 JSON 解析（只为读夹具资源；与 FixtureProtocolTest 同一模式，不依赖 org.json） ----------
     private class Json(private val text: String) {
@@ -160,6 +170,124 @@ class ParityFixtureTest {
 
     private fun Map<String, Any?>.strList(key: String): List<String> =
         (this[key] as? List<*>)?.map { it as String } ?: emptyList()
+
+    private fun queueSourceTagOf(raw: Any?): QueueSourceTag? {
+        val m = raw as? Map<*, *> ?: return null
+        return QueueSourceTag(
+            source = m["source"] as? String ?: "",
+            kind = (m["kind"] as? String)?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun queueItemOf(m: Map<String, Any?>): QueueItem = QueueItem(
+        id = m["id"] as? String,
+        kind = m["kind"] as? String ?: "",
+        index = m.intOrNull("index") ?: 0,
+        text = m["text"] as? String ?: "",
+        source = m["source"] as? String ?: QUEUE_SOURCE_UNKNOWN,
+        sourceTag = queueSourceTagOf(m["sourceTag"]),
+        locked = m["locked"] as? Boolean ?: false,
+        legacy = m["legacy"] as? Boolean ?: false,
+    )
+
+    private fun queueItemMap(row: QueueItem): Map<String, Any?> = linkedMapOf(
+        "id" to row.id,
+        "kind" to row.kind,
+        "index" to row.index,
+        "text" to row.text,
+        "source" to row.source,
+        "sourceTag" to row.sourceTag?.let { linkedMapOf("source" to it.source, "kind" to it.kind) },
+        "locked" to row.locked,
+        "legacy" to row.legacy,
+    )
+
+    private fun queueRowsOf(raw: Any?): List<QueueItem> =
+        (raw as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.let { m -> queueItemOf(m as Map<String, Any?>) } } ?: emptyList()
+
+    private fun queuePlanMap(plan: QueueMovePlan?): Any? = plan?.let {
+        linkedMapOf(
+            "id" to it.id,
+            "from" to linkedMapOf("kind" to it.fromKind, "index" to it.fromIndex),
+            "to" to linkedMapOf("kind" to it.toKind, "index" to it.toIndex),
+            "omitIndex" to it.omitIndex,
+            "noop" to it.noop,
+            "next" to it.next.map(::queueItemMap),
+        )
+    }
+
+    private fun queueSnapshotArg(raw: Any?): QueueSnapshot? {
+        val m = raw as? Map<*, *> ?: return null
+        val input = m as Map<String, Any?>
+        val version = (input["version"] as? Number)?.toInt()
+        val items = if (input.containsKey("items")) {
+            val rawItems = input["items"]
+            if (rawItems == null) null else queueRowsOf(rawItems)
+        } else null
+        return QueueSnapshot(
+            steering = (input["steering"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+            followUp = (input["followUp"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+            items = items,
+            version = version ?: 0,
+            versionKnown = version != null,
+        )
+    }
+
+    private fun groupArg(m: Map<String, Any?>): WorkspaceGroupEntry = WorkspaceGroupEntry(
+        id = m["id"] as? String ?: "",
+        name = m["name"] as? String ?: "",
+        paths = (m["paths"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+    )
+
+    private fun groupsArg(raw: Any?): List<WorkspaceGroupEntry> =
+        (raw as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.let { m -> groupArg(m as Map<String, Any?>) } } ?: emptyList()
+
+    private fun groupMaps(groups: List<WorkspaceGroupEntry>): List<Map<String, Any?>> =
+        groups.map { linkedMapOf("id" to it.id, "name" to it.name, "paths" to it.paths) }
+
+    private fun sessionRowOf(id: String): SessionItem = SessionItem(
+        id = id,
+        name = null,
+        preview = null,
+        cwd = null,
+        model = null,
+        updatedAt = null,
+        createdAt = null,
+        live = false,
+        status = null,
+    )
+
+    private fun doubleArg(raw: Any?): Double? = when (raw) {
+        null -> null
+        is Number -> raw.toDouble()
+        is String -> when (raw) {
+            "NaN" -> Double.NaN
+            "Infinity" -> Double.POSITIVE_INFINITY
+            "-Infinity" -> Double.NEGATIVE_INFINITY
+            else -> raw.toDoubleOrNull()
+        }
+        else -> null
+    }
+
+    private fun longArg(raw: Any?): Long? = when (raw) {
+        null -> null
+        is Number -> raw.toLong()
+        is String -> raw.toLongOrNull()
+        else -> null
+    }
+
+    private fun rawMessageJson(m: Map<String, Any?>): String {
+        val parts = ArrayList<String>()
+        (m["entryId"] as? String)?.let { parts += "\"entryId\":" + jsonString(it) }
+        (m["tag"] as? String)?.let { parts += "\"tag\":" + jsonString(it) }
+        return "{${parts.joinToString(",")}}"
+    }
+
+    private fun rawFieldOf(raw: String, key: String): String? {
+        val parsed = Json(raw).parse() as? Map<*, *> ?: return null
+        return parsed[key] as? String
+    }
+
+    private fun rawEntryIdOf(raw: String): String? = rawFieldOf(raw, "entryId")?.takeIf { it.isNotEmpty() }
 
     /** 毫秒 → ISO-8601 UTC 串（[SessionItem.updatedAt] 与 web `new Date(ms).toISOString()` 同形）。 */
     private fun isoOf(ms: Long): String = Instant.ofEpochMilli(ms).toString()
@@ -829,6 +957,283 @@ class ParityFixtureTest {
                     mapOf("kept" to plan.kept, "dropped" to plan.dropped)
                 }
                 else -> throw IllegalArgumentException("安卓 draft-records 无 op $op")
+            }
+        }
+        // B-44：固定会话/固定工作区（client-audit P1-4）——与 web `pins.js` 同一批纯函数同规则。
+        "pins" -> {
+            val op = input["op"] as? String ?: ""
+            when (op) {
+                "toggle" -> togglePinned(input.strList("list"), input["id"] as? String ?: "")
+                "pinned-first" -> {
+                    val items = (input["items"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.let { m -> (m["id"] as? String) } } ?: emptyList()
+                    val paired = items.map { it to it }
+                    pinnedFirst(paired, input.strList("pinnedIds")) { it.first }.map { it.second }
+                }
+                "move" -> movePinned(input.strList("list"), input.int("from"), input.int("to"))
+                "parse" -> parsePinned(input["raw"] as? String)
+                "serialize" -> serializePinned(input.strList("list"))
+                else -> throw IllegalArgumentException("安卓 pins 无 op $op")
+            }
+        }
+        // B-45：工作区自定义分组（X19）——与 web `workspace-groups.js` 14 个纯函数同口径。
+        "workspace-groups" -> {
+            val op = input["op"] as? String ?: ""
+            val groups = groupsArg(input["groups"])
+            when (op) {
+                "normalize" -> groupMaps(normalizeWorkspaceGroups(groups))
+                "parse" -> groupMaps(parseWorkspaceGroups(input["text"] as? String))
+                "serialize" -> serializeWorkspaceGroups(groups)
+                "group-of" -> groupOfWorkspace(groups, input["path"] as? String)
+                "in-tab" -> workspaceInGroupTab(groups, input["tabId"] as? String ?: "", input["path"] as? String)
+                "move-to-group" -> groupMaps(moveWorkspaceToGroup(groups, input["path"] as? String, input["targetGroupId"] as? String))
+                "create" -> groupMaps(createWorkspaceGroup(groups, input["name"] as? String))
+                "create-with-paths" -> groupMaps(
+                    createWorkspaceGroupWithPaths(groups, input["name"] as? String, (input["paths"] as? List<*>)?.mapNotNull { it as? String }),
+                )
+                "active-tab" -> activeWorkspaceGroupTab(groups, input["path"] as? String)
+                "rename" -> groupMaps(renameWorkspaceGroup(groups, input["id"] as? String, input["name"] as? String))
+                "delete" -> groupMaps(deleteWorkspaceGroup(groups, input["id"] as? String))
+                "move-group" -> groupMaps(moveWorkspaceGroup(groups, input["id"] as? String, input.int("delta")))
+                "tabs" -> workspaceGroupTabs(groups, emptyList())
+                "resolve-tab" -> resolveGroupTab(groups, input["tabId"] as? String)
+                else -> throw IllegalArgumentException("安卓 workspace-groups 无 op $op")
+            }
+        }
+        // B-46：排队改序/切 kind/快照合并（X22）——与 web `model-queue.js` 同口径。
+        "queue-ops" -> {
+            val op = input["op"] as? String ?: ""
+            when (op) {
+                "strip" -> {
+                    val stripped = stripQueuedAttachments(input["text"] as? String ?: "")
+                    mapOf("text" to stripped.text, "paths" to stripped.paths)
+                }
+                "items" -> {
+                    val frame = input.obj("frame")
+                    queueItemsOf(
+                        frame.strList("steering"),
+                        frame.strList("followUp"),
+                        if (frame.containsKey("items")) queueRowsOf(frame["items"]) else null,
+                    ).map(::queueItemMap)
+                }
+                "supports" -> {
+                    val frame = input.obj("frame")
+                    val items = if (frame.containsKey("items")) queueRowsOf(frame["items"]) else null
+                    queueSupportsReorder(items)
+                }
+                "with-rows" -> {
+                    val queue = queueSnapshotArg(input["queue"]) ?: QueueSnapshot(steering = emptyList(), followUp = emptyList())
+                    val next = queueWithRows(queue, queueRowsOf(input["rows"]))
+                    linkedMapOf<String, Any?>(
+                        "version" to if (next.versionKnown) next.version else null,
+                        "steering" to next.steering,
+                        "followUp" to next.followUp,
+                        "items" to (next.items?.map(::queueItemMap) ?: emptyList()),
+                    )
+                }
+                "move" -> queuePlanMap(
+                    movePlan(
+                        queueRowsOf(input["rows"]),
+                        input["id"] as? String ?: "",
+                        input["toKind"] as? String ?: "",
+                        input.intOrNull("toIndex"),
+                    ),
+                )
+                "toggle-target" -> {
+                    val item = queueItemOf(input.obj("item"))
+                    val target = toggleKindTarget(item, queueRowsOf(input["snapshot"]))
+                    mapOf("kind" to target.kind, "index" to target.index)
+                }
+                "toggle-plan" -> queuePlanMap(toggleKindPlan(queueRowsOf(input["rows"]), input["id"] as? String ?: ""))
+                "drag" -> queuePlanMap(
+                    dragPlan(
+                        queueRowsOf(input["rows"]),
+                        input["id"] as? String ?: "",
+                        input["toKind"] as? String ?: "",
+                        input.intOrNull("toIndex"),
+                    ),
+                )
+                "reconcile" -> {
+                    // 保留空 id 记录（没有 id 时按文本 FIFO 认领）
+                    val recordRows = (input["records"] as? List<*>)?.map { raw ->
+                        val m = raw.asObj()
+                        QueuedAttachmentRecord(text = m["text"] as? String ?: "", attachments = emptyList(), id = m["id"] as? String)
+                    } ?: emptyList()
+                    reconcileQueuedAttachments(recordRows, queueRowsOf(input["rows"])).map {
+                        linkedMapOf("id" to it.id, "text" to it.text)
+                    }
+                }
+                "apply-snapshot" -> {
+                    val prev = queueSnapshotArg(input["prev"])
+                    val frame = queueSnapshotArg(input["frame"]) ?: QueueSnapshot(steering = emptyList(), followUp = emptyList())
+                    val merged = applyQueueSnapshot(prev, frame, inFlight = input["inFlight"] as? Boolean ?: false)
+                    val q = merged.snapshot
+                    mapOf(
+                        "stale" to merged.stale,
+                        "steering" to q.steering,
+                        "followUp" to q.followUp,
+                        "items" to q.items?.map(::queueItemMap),
+                        "version" to if (q.versionKnown) q.version else null,
+                    )
+                }
+                "request-body" -> {
+                    val planRaw = input["plan"] as? Map<*, *>
+                    val planId = planRaw?.get("id") as? String
+                    if (planRaw == null || planId.isNullOrEmpty()) null else {
+                        val from = planRaw["from"] as? Map<*, *> ?: emptyMap<String, Any?>()
+                        val to = planRaw["to"] as? Map<*, *> ?: emptyMap<String, Any?>()
+                        val plan = QueueMovePlan(
+                            id = planId,
+                            fromKind = from["kind"] as? String ?: "",
+                            fromIndex = (from["index"] as? Number)?.toInt() ?: 0,
+                            toKind = to["kind"] as? String ?: "",
+                            toIndex = (to["index"] as? Number)?.toInt() ?: 0,
+                            omitIndex = planRaw["omitIndex"] as? Boolean ?: false,
+                            noop = false,
+                            next = emptyList(),
+                        )
+                        val req = queueMoveRequestBody(plan, input.intOrNull("expectedVersion"), input["opId"] as? String)
+                        val body = LinkedHashMap<String, Any?>()
+                        body["id"] = req.itemId
+                        body["from"] = linkedMapOf("kind" to req.fromKind, "index" to req.fromIndex)
+                        body["to"] = if (req.omitIndex) linkedMapOf("kind" to req.toKind)
+                        else linkedMapOf("kind" to req.toKind, "index" to req.toIndex)
+                        req.expectedVersion?.let { body["expectedVersion"] = it }
+                        req.opId?.let { body["opId"] = it }
+                        body
+                    }
+                }
+                "removed" -> {
+                    val prev = input.obj("prev")
+                    val next = input.obj("next")
+                    removedQueueTexts(prev.strList("steering"), prev.strList("followUp"), next.strList("steering"), next.strList("followUp"))
+                }
+                "source-badge" -> sourceBadgeOf(queueItemOf(input.obj("item")))
+                else -> throw IllegalArgumentException("安卓 queue-ops 无 op $op")
+            }
+        }
+        // B-47：压缩前历史条目 + 删除帧摘行——与 web `session-entries.js` / `model-delete.js` 同口径。
+        "entries-delete" -> {
+            val op = input["op"] as? String ?: ""
+            when (op) {
+                "label-cases" -> (input["types"] as? List<*>)?.map { entryTypeLabel((it as? String) ?: "") } ?: emptyList<String>()
+                "merge" -> {
+                    fun pageArg(raw: Any?): SessionEntriesPage {
+                        val m = raw as? Map<*, *> ?: return SessionEntriesPage(emptyList())
+                        val entries = (m["entries"] as? List<*>)?.map { rawEntry ->
+                            val e = rawEntry.asObj()
+                            SessionEntry(
+                                id = e["id"] as? String ?: "",
+                                type = e["type"] as? String ?: "",
+                                preview = e["preview"] as? String ?: "",
+                                raw = "",
+                            )
+                        } ?: emptyList()
+                        return SessionEntriesPage(
+                            entries = entries,
+                            leafId = m["leafId"] as? String,
+                            nextSince = m["nextSince"] as? String,
+                        )
+                    }
+                    val merged = mergeEntries(pageArg(input["prev"]), pageArg(input["page"]))
+                    mapOf(
+                        "entries" to merged.entries.map {
+                            linkedMapOf("id" to it.id, "type" to it.type, "preview" to it.preview)
+                        },
+                        "leafId" to merged.leafId,
+                        "nextSince" to merged.nextSince,
+                    )
+                }
+                "stale" -> when (staleCursorPlan(input.int("attempts"), input.bool("stale"))) {
+                    StaleCursorAction.ReloadFromScratch -> "reload-from-scratch"
+                    StaleCursorAction.GiveUp -> "give-up"
+                }
+                "remove" -> {
+                    val rows = (input["rows"] as? List<*>)?.map { sessionRowOf(it.asObj().str("id")) } ?: emptyList()
+                    val result = removeSessionRow(rows, input["id"] as? String ?: "")
+                    val removed = result !== rows
+                    val totalRaw = input["total"]
+                    val baseTotal = if (totalRaw is Number) maxOf(0, totalRaw.toInt()) else rows.size
+                    val total = if (removed) remainingSessionTotal(baseTotal) else baseTotal
+                    mapOf(
+                        "ids" to result.map { it.id },
+                        "total" to total,
+                        "removed" to removed,
+                    )
+                }
+                else -> throw IllegalArgumentException("安卓 entries-delete 无 op $op")
+            }
+        }
+        // B-48：历史分页合并（X5）——与 web `mergeNewestPage` 同口径。
+        "history-paging" -> {
+            val cached = ((input["cached"] as? List<*>) ?: emptyList<Any?>()).map { rawMessageJson(it.asObj()) }
+            val fresh = ((input["fresh"] as? List<*>) ?: emptyList<Any?>()).map { rawMessageJson(it.asObj()) }
+            mergeNewestPage(cached, fresh, ::rawEntryIdOf).map { raw ->
+                linkedMapOf("entryId" to rawFieldOf(raw, "entryId"), "tag" to rawFieldOf(raw, "tag"))
+            }
+        }
+        // B-49：locale 格式化（X17）——与 web `locale-format.js` 同输入同输出。
+        "locale-format" -> {
+            val op = input["op"] as? String ?: ""
+            val locale = input["locale"] as? String ?: "zh-CN"
+            when (op) {
+                "tag-cases" -> (input["locales"] as? List<*>)?.map { localeTagOf(it as? String) } ?: emptyList<String>()
+                "decimal" -> formatDecimal(doubleArg(input["value"]), input.intOrNull("digits") ?: 0, locale)
+                "number" -> formatNumber(longArg(input["value"]), locale)
+                "percent" -> formatPercent(doubleArg(input["value"]), input.intOrNull("digits") ?: 1, locale)
+                "cost" -> formatCost(doubleArg(input["value"]), input.intOrNull("digits") ?: 3, locale)
+                "file-size" -> formatFileSizeLocale(longArg(input["bytes"]), locale)
+                "date" -> {
+                    val zone = ZoneId.systemDefault()
+                    val epoch = LocalDateTime.of(
+                        input.int("year"), input.int("month"), input.int("day"), input.int("hour"), input.int("minute"),
+                    ).atZone(zone).toInstant().toEpochMilli()
+                    val parts = formatDateParts(epoch, locale, zone)
+                    linkedMapOf("month" to parts.month, "day" to parts.day, "time" to parts.time)
+                }
+                "relative" -> {
+                    val slot = relativeTimeSlot(input.long("deltaMs"))
+                    linkedMapOf("slot" to slot.slot, "n" to slot.n)
+                }
+                else -> throw IllegalArgumentException("安卓 locale-format 无 op $op")
+            }
+        }
+        // B-50：搜索判据/摘要 + 路径归一/展示 + 工作区分档边界（X1/X2/X3/X4/X13）——与 web 同口径。
+        "search-path" -> {
+            val op = input["op"] as? String ?: ""
+            when (op) {
+                "searchable-preview" -> searchablePreview(input["preview"] as? String)
+                "row-matches" -> {
+                    val row = input.obj("row")
+                    val name = row["name"] as? String
+                    val preview = row["preview"] as? String
+                    val cwd = row["cwd"] as? String
+                    val query = input["needle"] as? String ?: ""
+                    if (row.containsKey("cwdExists")) {
+                        searchRowMatches(name, preview, cwd, query, row["cwdExists"] as? Boolean ?: false)
+                    } else {
+                        searchRowMatches(name, preview, cwd, query)
+                    }
+                }
+                "normalize-cwd" -> normalizeCwd(input["raw"] as? String)
+                "path-label" -> pathDisplayLabel(input["path"] as? String ?: "", input["home"] as? String)
+                "tier" -> when (
+                    workspaceTier(
+                        input.long("lastUsedMs"),
+                        input.long("nowMs"),
+                        input.intOrNull("warmDays") ?: TIER_WARM_DAYS,
+                        input.intOrNull("coldDays") ?: TIER_COLD_DAYS,
+                    )
+                ) {
+                    WorkspaceTier.RECENT -> "recent"
+                    WorkspaceTier.DORMANT_7D -> "dormant7d"
+                    WorkspaceTier.DORMANT_30D -> "dormant30d"
+                }
+                "preview-limit" -> workspacePreviewLimit(input.int("total"), input["active"] as? Boolean ?: false)
+                "guess-home" -> guessHome(
+                    ((input["paths"] as? List<*>) ?: emptyList<Any?>()).mapNotNull { it as? String },
+                    null,
+                )
+                else -> throw IllegalArgumentException("安卓 search-path 无 op $op")
             }
         }
         // B-42：子代理切换计划（client-audit P1-3）——与 web `subagentSwitchPlan` 同 reason 枚举 + 世代号。

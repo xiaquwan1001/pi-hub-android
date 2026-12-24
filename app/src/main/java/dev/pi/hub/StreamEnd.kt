@@ -102,7 +102,7 @@ internal fun streamEndProbeDecision(probe: SessionStateProbe): StreamEndAction =
  * 别把没变的列表也推给 Compose 重组。
  */
 internal fun removeSessionRow(sessions: List<SessionItem>, id: String): List<SessionItem> =
-    if (sessions.none { it.id == id }) sessions else sessions.filterNot { it.id == id }
+    if (id.isEmpty() || sessions.none { it.id == id }) sessions else sessions.filterNot { it.id == id }
 
 /**
  * 帧类型是否是**全局**会话事件（PLAN dispatch-r10 §2 A1）：`session_added`（别的会话刚派生）/ `session_deleted`

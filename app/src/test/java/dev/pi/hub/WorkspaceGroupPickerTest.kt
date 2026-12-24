@@ -99,8 +99,9 @@ class WorkspaceGroupPickerTest {
         assertEquals(listOf("/a"), togglePickedDir(picked, "/b"))
         // 归一化后与旧值相同 ⇒ 视为取消而不是重复追加
         assertEquals(emptyList<String>(), togglePickedDir(listOf("/a"), "/a/"))
-        // 空路径不改表
-        assertEquals(listOf("/a"), togglePickedDir(listOf("/a"), "  "))
+        // 空路径不改表；空白不是空路径（normalizeCwd 与 web workspaces.js 同样不 trim，原样入表）
+        assertEquals(listOf("/a"), togglePickedDir(listOf("/a"), ""))
+        assertEquals(listOf("/a", "  "), togglePickedDir(listOf("/a"), "  "))
     }
 
     @Test

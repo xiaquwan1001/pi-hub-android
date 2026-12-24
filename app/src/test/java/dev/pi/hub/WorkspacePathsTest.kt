@@ -12,7 +12,8 @@ class WorkspacePathsTest {
     fun `尾斜杠与重复斜杠合并`() {
         assertEquals("/work/a", normalizeCwd("/work/a/"))
         assertEquals("/work/a", normalizeCwd("//work//a"))
-        assertEquals("/work/a", normalizeCwd("  /work/a  "))
+        // 与 web `normalizeWorkspacePath` / 服务端 `src/workspaces.mjs` 同口径：不做 trim（夹具 search-path-*）
+        assertEquals("  /work/a  ", normalizeCwd("  /work/a  "))
     }
 
     @Test
@@ -25,10 +26,10 @@ class WorkspacePathsTest {
     }
 
     @Test
-    fun `空与空白返回空串（不编造工作区）`() {
+    fun `空串返回空串（空白按相对段保留，与 web server 同口径）`() {
         assertEquals("", normalizeCwd(null))
         assertEquals("", normalizeCwd(""))
-        assertEquals("", normalizeCwd("   "))
+        assertEquals("   ", normalizeCwd("   "))
     }
 
     @Test
@@ -37,10 +38,14 @@ class WorkspacePathsTest {
     }
 
     @Test
-    fun `相对路径折叠但保持相对`() {
+    fun `相对路径折叠但保持相对（前导点点保留，单点斜杠折成空串）`() {
         assertEquals("a/b", normalizeCwd("a//b/"))
-        assertEquals(".", normalizeCwd("./"))
+        assertEquals("", normalizeCwd("./"))
+        assertEquals("w", normalizeCwd("./w"))
         assertEquals("a", normalizeCwd("a/b/.."))
+        assertEquals("../w", normalizeCwd("../w"))
+        assertEquals("../b", normalizeCwd("a/../../b"))
+        assertEquals("/w", normalizeCwd("/../w"))
     }
 
     @Test

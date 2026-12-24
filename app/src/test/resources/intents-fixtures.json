@@ -1825,6 +1825,590 @@
       }
     },
     {
+      "id": "entries-delete-label-known-types",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "label-cases",
+        "types": [
+          "message",
+          "compaction",
+          "branch_summary",
+          "model_change",
+          "thinking_level_change",
+          "session_info",
+          "label",
+          "entry",
+          ""
+        ]
+      },
+      "expected": [
+        "消息",
+        "压缩摘要",
+        "被放弃分支摘要",
+        "模型切换",
+        "推理档位切换",
+        "会话信息",
+        "标签",
+        "条目",
+        "条目"
+      ]
+    },
+    {
+      "id": "entries-delete-label-unknown-and-null",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "label-cases",
+        "types": [
+          "custom_kind",
+          "中文类型",
+          null
+        ]
+      },
+      "expected": [
+        "custom_kind",
+        "中文类型",
+        "条目"
+      ]
+    },
+    {
+      "id": "entries-delete-merge-empty-page-keeps-prev",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge",
+        "prev": {
+          "entries": [
+            {
+              "id": "e1",
+              "type": "message",
+              "preview": "one"
+            },
+            {
+              "id": "e2",
+              "type": "message",
+              "preview": "two"
+            }
+          ],
+          "leafId": "l1",
+          "nextSince": "n1"
+        },
+        "page": {
+          "entries": [],
+          "leafId": null,
+          "nextSince": null
+        }
+      },
+      "expected": {
+        "entries": [
+          {
+            "id": "e1",
+            "type": "message",
+            "preview": "one"
+          },
+          {
+            "id": "e2",
+            "type": "message",
+            "preview": "two"
+          }
+        ],
+        "leafId": "l1",
+        "nextSince": "n1"
+      }
+    },
+    {
+      "id": "entries-delete-merge-appends-page",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge",
+        "prev": {
+          "entries": [
+            {
+              "id": "e1",
+              "type": "message",
+              "preview": "one"
+            }
+          ],
+          "leafId": "l1",
+          "nextSince": "n1"
+        },
+        "page": {
+          "entries": [
+            {
+              "id": "e2",
+              "type": "message",
+              "preview": "two"
+            },
+            {
+              "id": "e3",
+              "type": "compaction",
+              "preview": "three"
+            }
+          ],
+          "leafId": "l2",
+          "nextSince": "n2"
+        }
+      },
+      "expected": {
+        "entries": [
+          {
+            "id": "e1",
+            "type": "message",
+            "preview": "one"
+          },
+          {
+            "id": "e2",
+            "type": "message",
+            "preview": "two"
+          },
+          {
+            "id": "e3",
+            "type": "compaction",
+            "preview": "three"
+          }
+        ],
+        "leafId": "l2",
+        "nextSince": "n2"
+      }
+    },
+    {
+      "id": "entries-delete-merge-overwrites-in-place",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge",
+        "prev": {
+          "entries": [
+            {
+              "id": "e1",
+              "type": "message",
+              "preview": "old1"
+            },
+            {
+              "id": "e2",
+              "type": "message",
+              "preview": "old2"
+            }
+          ],
+          "leafId": "l1",
+          "nextSince": "n1"
+        },
+        "page": {
+          "entries": [
+            {
+              "id": "e2",
+              "type": "message",
+              "preview": "new2"
+            },
+            {
+              "id": "e3",
+              "type": "message",
+              "preview": "new3"
+            }
+          ],
+          "leafId": null,
+          "nextSince": null
+        }
+      },
+      "expected": {
+        "entries": [
+          {
+            "id": "e1",
+            "type": "message",
+            "preview": "old1"
+          },
+          {
+            "id": "e2",
+            "type": "message",
+            "preview": "new2"
+          },
+          {
+            "id": "e3",
+            "type": "message",
+            "preview": "new3"
+          }
+        ],
+        "leafId": "l1",
+        "nextSince": "n1"
+      }
+    },
+    {
+      "id": "entries-delete-merge-duplicate-ids-in-page",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge",
+        "prev": {
+          "entries": [],
+          "leafId": null,
+          "nextSince": null
+        },
+        "page": {
+          "entries": [
+            {
+              "id": "e1",
+              "type": "message",
+              "preview": "first"
+            },
+            {
+              "id": "e1",
+              "type": "message",
+              "preview": "second"
+            }
+          ],
+          "leafId": "l1",
+          "nextSince": "n1"
+        }
+      },
+      "expected": {
+        "entries": [
+          {
+            "id": "e1",
+            "type": "message",
+            "preview": "second"
+          }
+        ],
+        "leafId": "l1",
+        "nextSince": "n1"
+      }
+    },
+    {
+      "id": "entries-delete-merge-prev-null",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge",
+        "prev": null,
+        "page": {
+          "entries": [
+            {
+              "id": "e1",
+              "type": "message",
+              "preview": "中文预览"
+            }
+          ],
+          "leafId": "l1",
+          "nextSince": "n1"
+        }
+      },
+      "expected": {
+        "entries": [
+          {
+            "id": "e1",
+            "type": "message",
+            "preview": "中文预览"
+          }
+        ],
+        "leafId": "l1",
+        "nextSince": "n1"
+      }
+    },
+    {
+      "id": "entries-delete-merge-prev-null-empty-page",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge",
+        "prev": null,
+        "page": {
+          "entries": [],
+          "leafId": "l1",
+          "nextSince": "n1"
+        }
+      },
+      "expected": {
+        "entries": [],
+        "leafId": "l1",
+        "nextSince": "n1"
+      }
+    },
+    {
+      "id": "entries-delete-stale-cursor-first-attempt-reloads",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "stale",
+        "attempts": 0,
+        "stale": true
+      },
+      "expected": "reload-from-scratch"
+    },
+    {
+      "id": "entries-delete-stale-cursor-second-attempt-gives-up",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "stale",
+        "attempts": 1,
+        "stale": true
+      },
+      "expected": "give-up"
+    },
+    {
+      "id": "entries-delete-stale-cursor-not-stale",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "stale",
+        "attempts": 0,
+        "stale": false
+      },
+      "expected": "give-up"
+    },
+    {
+      "id": "entries-delete-stale-cursor-negative-attempt",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "stale",
+        "attempts": -1,
+        "stale": true
+      },
+      "expected": "reload-from-scratch"
+    },
+    {
+      "id": "entries-delete-remove-hit",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "remove",
+        "rows": [
+          {
+            "id": "a"
+          },
+          {
+            "id": "b"
+          },
+          {
+            "id": "c"
+          }
+        ],
+        "id": "b",
+        "total": 10
+      },
+      "expected": {
+        "ids": [
+          "a",
+          "c"
+        ],
+        "total": 9,
+        "removed": true
+      }
+    },
+    {
+      "id": "entries-delete-remove-miss-unchanged",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "remove",
+        "rows": [
+          {
+            "id": "a"
+          }
+        ],
+        "id": "nope",
+        "total": 10
+      },
+      "expected": {
+        "ids": [
+          "a"
+        ],
+        "total": 10,
+        "removed": false
+      }
+    },
+    {
+      "id": "entries-delete-remove-total-clamped-zero",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "remove",
+        "rows": [
+          {
+            "id": "a"
+          },
+          {
+            "id": "b"
+          }
+        ],
+        "id": "a",
+        "total": 0
+      },
+      "expected": {
+        "ids": [
+          "b"
+        ],
+        "total": 0,
+        "removed": true
+      }
+    },
+    {
+      "id": "entries-delete-remove-total-missing-uses-row-count",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "remove",
+        "rows": [
+          {
+            "id": "a"
+          },
+          {
+            "id": "b"
+          },
+          {
+            "id": "c"
+          }
+        ],
+        "id": "c"
+      },
+      "expected": {
+        "ids": [
+          "a",
+          "b"
+        ],
+        "total": 2,
+        "removed": true
+      }
+    },
+    {
+      "id": "entries-delete-remove-empty-id-guard",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "remove",
+        "rows": [
+          {
+            "id": ""
+          },
+          {
+            "id": "a"
+          }
+        ],
+        "id": "",
+        "total": 2
+      },
+      "expected": {
+        "ids": [
+          "",
+          "a"
+        ],
+        "total": 2,
+        "removed": false
+      }
+    },
+    {
+      "id": "entries-delete-remove-duplicate-ids-total-decrements-once",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "remove",
+        "rows": [
+          {
+            "id": "a"
+          },
+          {
+            "id": "a"
+          },
+          {
+            "id": "b"
+          }
+        ],
+        "id": "a",
+        "total": 3
+      },
+      "expected": {
+        "ids": [
+          "b"
+        ],
+        "total": 2,
+        "removed": true
+      }
+    },
+    {
+      "id": "entries-delete-remove-non-ascii-id",
+      "domain": "entries-delete",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "remove",
+        "rows": [
+          {
+            "id": "会话一"
+          },
+          {
+            "id": "会话二"
+          }
+        ],
+        "id": "会话二",
+        "total": 2
+      },
+      "expected": {
+        "ids": [
+          "会话一"
+        ],
+        "total": 1,
+        "removed": true
+      }
+    },
+    {
       "id": "file-refs-abs-path",
       "domain": "file-refs",
       "sides": [
@@ -2376,6 +2960,352 @@
       "expected": "streaming"
     },
     {
+      "id": "history-paging-newest-empty-cache",
+      "domain": "history-paging",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge-newest",
+        "cached": [],
+        "fresh": [
+          {
+            "entryId": "m4",
+            "tag": "t4"
+          },
+          {
+            "entryId": "m5",
+            "tag": "t5"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "entryId": "m4",
+          "tag": "t4"
+        },
+        {
+          "entryId": "m5",
+          "tag": "t5"
+        }
+      ]
+    },
+    {
+      "id": "history-paging-newest-empty-fresh",
+      "domain": "history-paging",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge-newest",
+        "cached": [
+          {
+            "entryId": "m1",
+            "tag": "t1"
+          },
+          {
+            "entryId": "m2",
+            "tag": "t2"
+          }
+        ],
+        "fresh": []
+      },
+      "expected": [
+        {
+          "entryId": "m1",
+          "tag": "t1"
+        },
+        {
+          "entryId": "m2",
+          "tag": "t2"
+        }
+      ]
+    },
+    {
+      "id": "history-paging-newest-overlap-keeps-cached-prefix",
+      "domain": "history-paging",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge-newest",
+        "cached": [
+          {
+            "entryId": "m1",
+            "tag": "t1"
+          },
+          {
+            "entryId": "m2",
+            "tag": "t2"
+          },
+          {
+            "entryId": "m3",
+            "tag": "t3"
+          },
+          {
+            "entryId": "m4",
+            "tag": "t4"
+          },
+          {
+            "entryId": "m5",
+            "tag": "old5"
+          },
+          {
+            "entryId": "m6",
+            "tag": "old6"
+          }
+        ],
+        "fresh": [
+          {
+            "entryId": "m5",
+            "tag": "new5"
+          },
+          {
+            "entryId": "m6",
+            "tag": "new6"
+          },
+          {
+            "entryId": "m7",
+            "tag": "t7"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "entryId": "m1",
+          "tag": "t1"
+        },
+        {
+          "entryId": "m2",
+          "tag": "t2"
+        },
+        {
+          "entryId": "m3",
+          "tag": "t3"
+        },
+        {
+          "entryId": "m4",
+          "tag": "t4"
+        },
+        {
+          "entryId": "m5",
+          "tag": "new5"
+        },
+        {
+          "entryId": "m6",
+          "tag": "new6"
+        },
+        {
+          "entryId": "m7",
+          "tag": "t7"
+        }
+      ]
+    },
+    {
+      "id": "history-paging-newest-no-overlap-falls-back",
+      "domain": "history-paging",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge-newest",
+        "cached": [
+          {
+            "entryId": "old1",
+            "tag": "a"
+          },
+          {
+            "entryId": "old2",
+            "tag": "b"
+          }
+        ],
+        "fresh": [
+          {
+            "entryId": "new1",
+            "tag": "c"
+          },
+          {
+            "entryId": "new2",
+            "tag": "d"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "entryId": "new1",
+          "tag": "c"
+        },
+        {
+          "entryId": "new2",
+          "tag": "d"
+        }
+      ]
+    },
+    {
+      "id": "history-paging-newest-missing-head-id-falls-back",
+      "domain": "history-paging",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge-newest",
+        "cached": [
+          {
+            "entryId": "m1",
+            "tag": "t1"
+          }
+        ],
+        "fresh": [
+          {
+            "tag": "n"
+          },
+          {
+            "entryId": "m2",
+            "tag": "t2"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "entryId": null,
+          "tag": "n"
+        },
+        {
+          "entryId": "m2",
+          "tag": "t2"
+        }
+      ]
+    },
+    {
+      "id": "history-paging-newest-empty-head-id-falls-back",
+      "domain": "history-paging",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge-newest",
+        "cached": [
+          {
+            "entryId": "m1",
+            "tag": "t1"
+          }
+        ],
+        "fresh": [
+          {
+            "entryId": "",
+            "tag": "empty"
+          },
+          {
+            "entryId": "m2",
+            "tag": "t2"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "entryId": "",
+          "tag": "empty"
+        },
+        {
+          "entryId": "m2",
+          "tag": "t2"
+        }
+      ]
+    },
+    {
+      "id": "history-paging-newest-skips-cached-without-id",
+      "domain": "history-paging",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge-newest",
+        "cached": [
+          {
+            "tag": "x"
+          },
+          {
+            "entryId": "m2",
+            "tag": "old2"
+          }
+        ],
+        "fresh": [
+          {
+            "entryId": "m2",
+            "tag": "new2"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "entryId": null,
+          "tag": "x"
+        },
+        {
+          "entryId": "m2",
+          "tag": "new2"
+        }
+      ]
+    },
+    {
+      "id": "history-paging-newest-both-empty",
+      "domain": "history-paging",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge-newest",
+        "cached": [],
+        "fresh": []
+      },
+      "expected": []
+    },
+    {
+      "id": "history-paging-newest-non-ascii-tags",
+      "domain": "history-paging",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "merge-newest",
+        "cached": [
+          {
+            "entryId": "旧1",
+            "tag": "旧"
+          }
+        ],
+        "fresh": [
+          {
+            "entryId": "旧1",
+            "tag": "新"
+          },
+          {
+            "entryId": "新2",
+            "tag": "新二"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "entryId": "旧1",
+          "tag": "新"
+        },
+        {
+          "entryId": "新2",
+          "tag": "新二"
+        }
+      ]
+    },
+    {
       "id": "jump-controls-away-older",
       "domain": "jump-controls",
       "sides": [
@@ -2544,6 +3474,1122 @@
         "text": "4/3",
         "full": true,
         "over": true
+      }
+    },
+    {
+      "id": "locale-format-tag-normalize",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tag-cases",
+        "locales": [
+          null,
+          "",
+          "zh",
+          "zh-Hant-TW",
+          " zh_CN ",
+          "en",
+          "en-US",
+          "ja",
+          "ZH"
+        ]
+      },
+      "expected": [
+        "zh-CN",
+        "zh-CN",
+        "zh-CN",
+        "zh-CN",
+        "zh-CN",
+        "en",
+        "en",
+        "en",
+        "zh-CN"
+      ]
+    },
+    {
+      "id": "locale-format-decimal-basic",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": 98.98,
+        "digits": 1,
+        "locale": "zh-CN"
+      },
+      "expected": "99.0"
+    },
+    {
+      "id": "locale-format-decimal-grouping",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": 1234.5,
+        "digits": 2,
+        "locale": "en"
+      },
+      "expected": "1,234.50"
+    },
+    {
+      "id": "locale-format-decimal-digit-rounds",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": 2.4,
+        "digits": 0,
+        "locale": "zh-CN"
+      },
+      "expected": "2"
+    },
+    {
+      "id": "locale-format-decimal-half-up-boundary",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": 2.5,
+        "digits": 0,
+        "locale": "zh-CN"
+      },
+      "expected": "3"
+    },
+    {
+      "id": "locale-format-decimal-half-up-boundary-en",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": 2.5,
+        "digits": 0,
+        "locale": "en"
+      },
+      "expected": "3"
+    },
+    {
+      "id": "locale-format-decimal-negative-half-up",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": -2.5,
+        "digits": 0,
+        "locale": "zh-CN"
+      },
+      "expected": "-3"
+    },
+    {
+      "id": "locale-format-decimal-fraction-half-up",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": 1.25,
+        "digits": 1,
+        "locale": "zh-CN"
+      },
+      "expected": "1.3"
+    },
+    {
+      "id": "locale-format-decimal-cost-rounding",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": 1.23456,
+        "digits": 3,
+        "locale": "en"
+      },
+      "expected": "1.235"
+    },
+    {
+      "id": "locale-format-decimal-null",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": null,
+        "digits": 1,
+        "locale": "zh-CN"
+      },
+      "expected": ""
+    },
+    {
+      "id": "locale-format-decimal-nan",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": "NaN",
+        "digits": 1,
+        "locale": "zh-CN"
+      },
+      "expected": ""
+    },
+    {
+      "id": "locale-format-decimal-infinity",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": "Infinity",
+        "digits": 1,
+        "locale": "zh-CN"
+      },
+      "expected": ""
+    },
+    {
+      "id": "locale-format-decimal-zero",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": 0,
+        "digits": 2,
+        "locale": "zh-CN"
+      },
+      "expected": "0.00"
+    },
+    {
+      "id": "locale-format-decimal-negative-digits-clamped",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": 2.4,
+        "digits": -2,
+        "locale": "zh-CN"
+      },
+      "expected": "2"
+    },
+    {
+      "id": "locale-format-decimal-large",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "decimal",
+        "value": 1234567890123,
+        "digits": 0,
+        "locale": "en"
+      },
+      "expected": "1,234,567,890,123"
+    },
+    {
+      "id": "locale-format-number-null",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "number",
+        "value": null,
+        "locale": "zh-CN"
+      },
+      "expected": ""
+    },
+    {
+      "id": "locale-format-number-zero",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "number",
+        "value": 0,
+        "locale": "zh-CN"
+      },
+      "expected": "0"
+    },
+    {
+      "id": "locale-format-number-grouping",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "number",
+        "value": 1234567,
+        "locale": "zh-CN"
+      },
+      "expected": "1,234,567"
+    },
+    {
+      "id": "locale-format-number-negative-en",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "number",
+        "value": -1234,
+        "locale": "en"
+      },
+      "expected": "-1,234"
+    },
+    {
+      "id": "locale-format-number-large",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "number",
+        "value": 1234567890123,
+        "locale": "en"
+      },
+      "expected": "1,234,567,890,123"
+    },
+    {
+      "id": "locale-format-percent-basic",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "percent",
+        "value": 0.982,
+        "digits": 1,
+        "locale": "zh-CN"
+      },
+      "expected": "98.2%"
+    },
+    {
+      "id": "locale-format-percent-en",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "percent",
+        "value": 0.99,
+        "digits": 1,
+        "locale": "en"
+      },
+      "expected": "99.0%"
+    },
+    {
+      "id": "locale-format-percent-small",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "percent",
+        "value": 0.0005,
+        "digits": 2,
+        "locale": "zh-CN"
+      },
+      "expected": "0.05%"
+    },
+    {
+      "id": "locale-format-percent-null",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "percent",
+        "value": null,
+        "digits": 1,
+        "locale": "zh-CN"
+      },
+      "expected": ""
+    },
+    {
+      "id": "locale-format-percent-nan",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "percent",
+        "value": "NaN",
+        "digits": 1,
+        "locale": "zh-CN"
+      },
+      "expected": ""
+    },
+    {
+      "id": "locale-format-percent-full",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "percent",
+        "value": 1,
+        "digits": 1,
+        "locale": "zh-CN"
+      },
+      "expected": "100.0%"
+    },
+    {
+      "id": "locale-format-percent-negative",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "percent",
+        "value": -0.25,
+        "digits": 1,
+        "locale": "zh-CN"
+      },
+      "expected": "-25.0%"
+    },
+    {
+      "id": "locale-format-cost-en",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "cost",
+        "value": 1.23456,
+        "digits": 3,
+        "locale": "en"
+      },
+      "expected": "$1.235"
+    },
+    {
+      "id": "locale-format-cost-two-digits",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "cost",
+        "value": 2.5,
+        "digits": 2,
+        "locale": "zh-CN"
+      },
+      "expected": "$2.50"
+    },
+    {
+      "id": "locale-format-cost-three-digits",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "cost",
+        "value": 3.0873,
+        "digits": 3,
+        "locale": "zh-CN"
+      },
+      "expected": "$3.087"
+    },
+    {
+      "id": "locale-format-cost-null",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "cost",
+        "value": null,
+        "digits": 3,
+        "locale": "zh-CN"
+      },
+      "expected": ""
+    },
+    {
+      "id": "locale-format-cost-infinity",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "cost",
+        "value": "Infinity",
+        "digits": 3,
+        "locale": "zh-CN"
+      },
+      "expected": ""
+    },
+    {
+      "id": "locale-format-cost-zero",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "cost",
+        "value": 0,
+        "digits": 3,
+        "locale": "zh-CN"
+      },
+      "expected": "$0.000"
+    },
+    {
+      "id": "locale-format-file-size-zero",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 0,
+        "locale": "zh-CN"
+      },
+      "expected": "0 B"
+    },
+    {
+      "id": "locale-format-file-size-bytes",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 512,
+        "locale": "en"
+      },
+      "expected": "512 B"
+    },
+    {
+      "id": "locale-format-file-size-grouped-bytes",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 1023,
+        "locale": "zh-CN"
+      },
+      "expected": "1,023 B"
+    },
+    {
+      "id": "locale-format-file-size-kb",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 1024,
+        "locale": "zh-CN"
+      },
+      "expected": "1.0 KB"
+    },
+    {
+      "id": "locale-format-file-size-kb-half-up",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 1280,
+        "locale": "en"
+      },
+      "expected": "1.3 KB"
+    },
+    {
+      "id": "locale-format-file-size-kb-fraction",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 1536,
+        "locale": "en"
+      },
+      "expected": "1.5 KB"
+    },
+    {
+      "id": "locale-format-file-size-mb",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 2048,
+        "locale": "zh-CN"
+      },
+      "expected": "2.0 KB"
+    },
+    {
+      "id": "locale-format-file-size-ten-kb-rounded",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 10240,
+        "locale": "zh-CN"
+      },
+      "expected": "10 KB"
+    },
+    {
+      "id": "locale-format-file-size-boundary-before-mb",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 1048575,
+        "locale": "zh-CN"
+      },
+      "expected": "1,024 KB"
+    },
+    {
+      "id": "locale-format-file-size-one-mb",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 1048576,
+        "locale": "zh-CN"
+      },
+      "expected": "1.0 MB"
+    },
+    {
+      "id": "locale-format-file-size-one-half-mb",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 1572864,
+        "locale": "zh-CN"
+      },
+      "expected": "1.5 MB"
+    },
+    {
+      "id": "locale-format-file-size-gb",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 2147483648,
+        "locale": "zh-CN"
+      },
+      "expected": "2.0 GB"
+    },
+    {
+      "id": "locale-format-file-size-tb",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 1099511627776,
+        "locale": "zh-CN"
+      },
+      "expected": "1.0 TB"
+    },
+    {
+      "id": "locale-format-file-size-five-tb",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": 5497558138880,
+        "locale": "zh-CN"
+      },
+      "expected": "5.0 TB"
+    },
+    {
+      "id": "locale-format-file-size-negative",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": -1,
+        "locale": "zh-CN"
+      },
+      "expected": ""
+    },
+    {
+      "id": "locale-format-file-size-null",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "file-size",
+        "bytes": null,
+        "locale": "zh-CN"
+      },
+      "expected": ""
+    },
+    {
+      "id": "locale-format-date-parts-zh",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "date",
+        "year": 2026,
+        "month": 12,
+        "day": 6,
+        "hour": 12,
+        "minute": 5,
+        "locale": "zh-CN"
+      },
+      "expected": {
+        "month": "12",
+        "day": "6",
+        "time": "12:05"
+      }
+    },
+    {
+      "id": "locale-format-date-parts-en",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "date",
+        "year": 2026,
+        "month": 12,
+        "day": 6,
+        "hour": 12,
+        "minute": 5,
+        "locale": "en"
+      },
+      "expected": {
+        "month": "12",
+        "day": "6",
+        "time": "12:05 PM"
+      }
+    },
+    {
+      "id": "locale-format-date-parts-midnight-en",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "date",
+        "year": 2026,
+        "month": 1,
+        "day": 7,
+        "hour": 0,
+        "minute": 5,
+        "locale": "en"
+      },
+      "expected": {
+        "month": "1",
+        "day": "7",
+        "time": "12:05 AM"
+      }
+    },
+    {
+      "id": "locale-format-date-parts-midnight-zh",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "date",
+        "year": 2026,
+        "month": 1,
+        "day": 7,
+        "hour": 0,
+        "minute": 5,
+        "locale": "zh-CN"
+      },
+      "expected": {
+        "month": "1",
+        "day": "7",
+        "time": "00:05"
+      }
+    },
+    {
+      "id": "locale-format-date-parts-afternoon-en",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "date",
+        "year": 2026,
+        "month": 6,
+        "day": 15,
+        "hour": 14,
+        "minute": 30,
+        "locale": "en"
+      },
+      "expected": {
+        "month": "6",
+        "day": "15",
+        "time": "2:30 PM"
+      }
+    },
+    {
+      "id": "locale-format-date-parts-afternoon-zh",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "date",
+        "year": 2026,
+        "month": 6,
+        "day": 15,
+        "hour": 14,
+        "minute": 30,
+        "locale": "zh-CN"
+      },
+      "expected": {
+        "month": "6",
+        "day": "15",
+        "time": "14:30"
+      }
+    },
+    {
+      "id": "locale-format-date-parts-noon-en",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "date",
+        "year": 2026,
+        "month": 11,
+        "day": 30,
+        "hour": 12,
+        "minute": 0,
+        "locale": "en"
+      },
+      "expected": {
+        "month": "11",
+        "day": "30",
+        "time": "12:00 PM"
+      }
+    },
+    {
+      "id": "locale-format-date-parts-late-en",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "date",
+        "year": 2026,
+        "month": 11,
+        "day": 30,
+        "hour": 23,
+        "minute": 59,
+        "locale": "en"
+      },
+      "expected": {
+        "month": "11",
+        "day": "30",
+        "time": "11:59 PM"
+      }
+    },
+    {
+      "id": "locale-format-relative-zero",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": 0
+      },
+      "expected": {
+        "slot": "justNow",
+        "n": 0
+      }
+    },
+    {
+      "id": "locale-format-relative-just-now-boundary",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": 59999
+      },
+      "expected": {
+        "slot": "justNow",
+        "n": 0
+      }
+    },
+    {
+      "id": "locale-format-relative-one-minute",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": 60000
+      },
+      "expected": {
+        "slot": "minutes",
+        "n": 1
+      }
+    },
+    {
+      "id": "locale-format-relative-minutes-floor",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": 119999
+      },
+      "expected": {
+        "slot": "minutes",
+        "n": 1
+      }
+    },
+    {
+      "id": "locale-format-relative-two-minutes",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": 120000
+      },
+      "expected": {
+        "slot": "minutes",
+        "n": 2
+      }
+    },
+    {
+      "id": "locale-format-relative-minutes-max",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": 3599999
+      },
+      "expected": {
+        "slot": "minutes",
+        "n": 59
+      }
+    },
+    {
+      "id": "locale-format-relative-one-hour",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": 3600000
+      },
+      "expected": {
+        "slot": "hours",
+        "n": 1
+      }
+    },
+    {
+      "id": "locale-format-relative-two-hours",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": 7200000
+      },
+      "expected": {
+        "slot": "hours",
+        "n": 2
+      }
+    },
+    {
+      "id": "locale-format-relative-hours-max",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": 86399999
+      },
+      "expected": {
+        "slot": "hours",
+        "n": 23
+      }
+    },
+    {
+      "id": "locale-format-relative-one-day",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": 86400000
+      },
+      "expected": {
+        "slot": "date",
+        "n": 0
+      }
+    },
+    {
+      "id": "locale-format-relative-negative",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": -1
+      },
+      "expected": {
+        "slot": "justNow",
+        "n": 0
+      }
+    },
+    {
+      "id": "locale-format-relative-negative-day",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": -86400000
+      },
+      "expected": {
+        "slot": "justNow",
+        "n": 0
+      }
+    },
+    {
+      "id": "locale-format-relative-huge",
+      "domain": "locale-format",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "relative",
+        "deltaMs": 1000000000000
+      },
+      "expected": {
+        "slot": "date",
+        "n": 0
       }
     },
     {
@@ -3195,6 +5241,722 @@
       }
     },
     {
+      "id": "pins-toggle-add-empty",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle",
+        "list": [],
+        "id": "s1"
+      },
+      "expected": [
+        "s1"
+      ]
+    },
+    {
+      "id": "pins-toggle-append-order",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle",
+        "list": [
+          "s1",
+          "s2"
+        ],
+        "id": "s3"
+      },
+      "expected": [
+        "s1",
+        "s2",
+        "s3"
+      ]
+    },
+    {
+      "id": "pins-toggle-remove",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle",
+        "list": [
+          "s1",
+          "s2"
+        ],
+        "id": "s1"
+      },
+      "expected": [
+        "s2"
+      ]
+    },
+    {
+      "id": "pins-toggle-empty-id",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle",
+        "list": [
+          "s1"
+        ],
+        "id": ""
+      },
+      "expected": [
+        "s1"
+      ]
+    },
+    {
+      "id": "pins-toggle-blank-id",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle",
+        "list": [
+          "s1"
+        ],
+        "id": "   "
+      },
+      "expected": [
+        "s1"
+      ]
+    },
+    {
+      "id": "pins-toggle-null-id",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle",
+        "list": [
+          "s1"
+        ],
+        "id": null
+      },
+      "expected": [
+        "s1"
+      ]
+    },
+    {
+      "id": "pins-toggle-dedupe-source",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle",
+        "list": [
+          "a",
+          "a",
+          "b"
+        ],
+        "id": "c"
+      },
+      "expected": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "id": "pins-toggle-non-ascii",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle",
+        "list": [
+          "会话一"
+        ],
+        "id": "会话二"
+      },
+      "expected": [
+        "会话一",
+        "会话二"
+      ]
+    },
+    {
+      "id": "pins-pinned-first-order",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "pinned-first",
+        "items": [
+          {
+            "id": "a"
+          },
+          {
+            "id": "b"
+          },
+          {
+            "id": "c"
+          }
+        ],
+        "pinnedIds": [
+          "c",
+          "a"
+        ]
+      },
+      "expected": [
+        "c",
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "pins-pinned-first-empty-pins",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "pinned-first",
+        "items": [
+          {
+            "id": "a"
+          },
+          {
+            "id": "b"
+          }
+        ],
+        "pinnedIds": []
+      },
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "pins-pinned-first-missing-pin",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "pinned-first",
+        "items": [
+          {
+            "id": "a"
+          },
+          {
+            "id": "b"
+          }
+        ],
+        "pinnedIds": [
+          "x",
+          "b"
+        ]
+      },
+      "expected": [
+        "b",
+        "a"
+      ]
+    },
+    {
+      "id": "pins-pinned-first-duplicate-pins",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "pinned-first",
+        "items": [
+          {
+            "id": "a"
+          },
+          {
+            "id": "b"
+          },
+          {
+            "id": "c"
+          }
+        ],
+        "pinnedIds": [
+          "b",
+          "b",
+          "a"
+        ]
+      },
+      "expected": [
+        "b",
+        "a",
+        "c"
+      ]
+    },
+    {
+      "id": "pins-pinned-first-empty-items",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "pinned-first",
+        "items": [],
+        "pinnedIds": [
+          "a"
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "pins-move-forward",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "list": [
+          "a",
+          "b",
+          "c"
+        ],
+        "from": 0,
+        "to": 2
+      },
+      "expected": [
+        "b",
+        "c",
+        "a"
+      ]
+    },
+    {
+      "id": "pins-move-backward",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "list": [
+          "a",
+          "b",
+          "c"
+        ],
+        "from": 2,
+        "to": 0
+      },
+      "expected": [
+        "c",
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "pins-move-same-index",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "list": [
+          "a",
+          "b"
+        ],
+        "from": 1,
+        "to": 1
+      },
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "pins-move-out-of-range",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "list": [
+          "a",
+          "b"
+        ],
+        "from": 0,
+        "to": 5
+      },
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "pins-move-negative-index",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "list": [
+          "a",
+          "b"
+        ],
+        "from": -1,
+        "to": 0
+      },
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "pins-move-empty",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "list": [],
+        "from": 0,
+        "to": 0
+      },
+      "expected": []
+    },
+    {
+      "id": "pins-parse-empty-array",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[]"
+      },
+      "expected": []
+    },
+    {
+      "id": "pins-parse-whitespace",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": " [ \"a\" , \"b\" ] "
+      },
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "pins-parse-dedupe",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[\"a\",\"b\",\"a\"]"
+      },
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "pins-parse-escape",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[\"a\\\"b\",\"c\\\\d\",\"x\\ny\"]"
+      },
+      "expected": [
+        "a\"b",
+        "c\\d",
+        "x\ny"
+      ]
+    },
+    {
+      "id": "pins-parse-unicode-escaped",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[\"\\u4e2d\\u6587\",\"\\ud83d\\ude00\"]"
+      },
+      "expected": [
+        "中文",
+        "😀"
+      ]
+    },
+    {
+      "id": "pins-parse-unicode-raw",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[\"中文\",\"😀\"]"
+      },
+      "expected": [
+        "中文",
+        "😀"
+      ]
+    },
+    {
+      "id": "pins-parse-control-escapes",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[\"\\b\",\"\\f\"]"
+      },
+      "expected": [
+        "\b",
+        "\f"
+      ]
+    },
+    {
+      "id": "pins-parse-empty-element",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[\"\"]"
+      },
+      "expected": [
+        ""
+      ]
+    },
+    {
+      "id": "pins-parse-bad-json",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[\"a\","
+      },
+      "expected": []
+    },
+    {
+      "id": "pins-parse-non-array",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "{\"a\":1}"
+      },
+      "expected": []
+    },
+    {
+      "id": "pins-parse-non-string-element",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[\"a\",1]"
+      },
+      "expected": []
+    },
+    {
+      "id": "pins-parse-null-element",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[\"a\",null]"
+      },
+      "expected": []
+    },
+    {
+      "id": "pins-parse-null",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": null
+      },
+      "expected": []
+    },
+    {
+      "id": "pins-parse-empty-string",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": ""
+      },
+      "expected": []
+    },
+    {
+      "id": "pins-parse-trailing-comma",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[\"a\",]"
+      },
+      "expected": []
+    },
+    {
+      "id": "pins-parse-bad-escape",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "raw": "[\"a\\x\"]"
+      },
+      "expected": []
+    },
+    {
+      "id": "pins-serialize-basic",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "serialize",
+        "list": [
+          "a",
+          "b"
+        ]
+      },
+      "expected": "[\"a\",\"b\"]"
+    },
+    {
+      "id": "pins-serialize-empty",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "serialize",
+        "list": []
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "pins-serialize-dedupe",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "serialize",
+        "list": [
+          "a",
+          "a",
+          "b"
+        ]
+      },
+      "expected": "[\"a\",\"b\"]"
+    },
+    {
+      "id": "pins-serialize-escape",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "serialize",
+        "list": [
+          "a\"b",
+          "c\\d",
+          "line\nnext",
+          "tab\there",
+          "中文"
+        ]
+      },
+      "expected": "[\"a\\\"b\",\"c\\\\d\",\"line\\nnext\",\"tab\\there\",\"中文\"]"
+    },
+    {
+      "id": "pins-serialize-control-escapes",
+      "domain": "pins",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "serialize",
+        "list": [
+          "\b",
+          "\f",
+          "\u0001"
+        ]
+      },
+      "expected": "[\"\\b\",\"\\f\",\"\\u0001\"]"
+    },
+    {
       "id": "plugins-view-legacy-true",
       "domain": "plugins-view",
       "sides": [
@@ -3444,6 +6206,2500 @@
       "expected": false
     },
     {
+      "id": "queue-ops-strip-plain",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "strip",
+        "text": "hello"
+      },
+      "expected": {
+        "text": "hello",
+        "paths": []
+      }
+    },
+    {
+      "id": "queue-ops-strip-tail",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "strip",
+        "text": "hello\n\n[附件] /a/b.pdf\n[附件] /a/c.txt"
+      },
+      "expected": {
+        "text": "hello",
+        "paths": [
+          "/a/b.pdf",
+          "/a/c.txt"
+        ]
+      }
+    },
+    {
+      "id": "queue-ops-strip-only-attachment",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "strip",
+        "text": "[附件] /only.pdf"
+      },
+      "expected": {
+        "text": "",
+        "paths": [
+          "/only.pdf"
+        ]
+      }
+    },
+    {
+      "id": "queue-ops-strip-mid-text-untouched",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "strip",
+        "text": "line1\n[附件] /mid.pdf\nline2"
+      },
+      "expected": {
+        "text": "line1\n[附件] /mid.pdf\nline2",
+        "paths": []
+      }
+    },
+    {
+      "id": "queue-ops-strip-trailing-blank-blocks",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "strip",
+        "text": "a\n\n[附件] /x.pdf\n\n"
+      },
+      "expected": {
+        "text": "a\n\n[附件] /x.pdf\n\n",
+        "paths": []
+      }
+    },
+    {
+      "id": "queue-ops-strip-non-ascii-path",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "strip",
+        "text": "你好\n[附件] /项目/文件.pdf"
+      },
+      "expected": {
+        "text": "你好",
+        "paths": [
+          "/项目/文件.pdf"
+        ]
+      }
+    },
+    {
+      "id": "queue-ops-strip-empty",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "strip",
+        "text": ""
+      },
+      "expected": {
+        "text": "",
+        "paths": []
+      }
+    },
+    {
+      "id": "queue-ops-items-reorder-and-normalize",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "items",
+        "frame": {
+          "steering": [
+            "s1",
+            "s2"
+          ],
+          "followUp": [
+            "f1",
+            "f2"
+          ],
+          "items": [
+            {
+              "id": "f1",
+              "kind": "followUp",
+              "index": 0,
+              "text": "F1",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false
+            },
+            {
+              "id": "s2",
+              "kind": "steering",
+              "index": 1,
+              "text": "S2",
+              "source": "system",
+              "sourceTag": {
+                "source": "pi",
+                "kind": "cron"
+              },
+              "locked": false
+            },
+            {
+              "id": "s1",
+              "kind": "steering",
+              "index": 0,
+              "text": "S1",
+              "source": "user",
+              "sourceTag": null,
+              "locked": true
+            },
+            {
+              "id": "f2",
+              "kind": "followUp",
+              "index": 1,
+              "text": "F2",
+              "source": "unknown",
+              "sourceTag": null,
+              "locked": false
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "id": "s2",
+          "kind": "steering",
+          "index": 0,
+          "text": "S2",
+          "source": "system",
+          "sourceTag": {
+            "source": "pi",
+            "kind": "cron"
+          },
+          "locked": false,
+          "legacy": false
+        },
+        {
+          "id": "s1",
+          "kind": "steering",
+          "index": 1,
+          "text": "S1",
+          "source": "user",
+          "sourceTag": null,
+          "locked": true,
+          "legacy": false
+        },
+        {
+          "id": "f1",
+          "kind": "followUp",
+          "index": 0,
+          "text": "F1",
+          "source": "user",
+          "sourceTag": null,
+          "locked": false,
+          "legacy": false
+        },
+        {
+          "id": "f2",
+          "kind": "followUp",
+          "index": 1,
+          "text": "F2",
+          "source": "unknown",
+          "sourceTag": null,
+          "locked": false,
+          "legacy": false
+        }
+      ]
+    },
+    {
+      "id": "queue-ops-items-invalid-kind-dropped",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "items",
+        "frame": {
+          "steering": [
+            "S1"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "x",
+              "kind": "plugin",
+              "index": 0,
+              "text": "X",
+              "source": "unknown",
+              "sourceTag": null,
+              "locked": false
+            },
+            {
+              "id": "s1",
+              "kind": "steering",
+              "index": 0,
+              "text": "S1",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "id": "s1",
+          "kind": "steering",
+          "index": 0,
+          "text": "S1",
+          "source": "user",
+          "sourceTag": null,
+          "locked": false,
+          "legacy": false
+        }
+      ]
+    },
+    {
+      "id": "queue-ops-items-bad-source-and-id",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "items",
+        "frame": {
+          "steering": [
+            ""
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "",
+              "kind": "steering",
+              "index": -1,
+              "text": "",
+              "source": "plugin",
+              "sourceTag": null,
+              "locked": false
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "id": null,
+          "kind": "steering",
+          "index": 0,
+          "text": "",
+          "source": "unknown",
+          "sourceTag": null,
+          "locked": false,
+          "legacy": false
+        }
+      ]
+    },
+    {
+      "id": "queue-ops-items-legacy-empty-items",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "items",
+        "frame": {
+          "steering": [
+            "A"
+          ],
+          "followUp": [
+            "B"
+          ],
+          "items": []
+        }
+      },
+      "expected": [
+        {
+          "id": null,
+          "kind": "steering",
+          "index": 0,
+          "text": "A",
+          "source": "unknown",
+          "sourceTag": null,
+          "locked": false,
+          "legacy": true
+        },
+        {
+          "id": null,
+          "kind": "followUp",
+          "index": 0,
+          "text": "B",
+          "source": "unknown",
+          "sourceTag": null,
+          "locked": false,
+          "legacy": true
+        }
+      ]
+    },
+    {
+      "id": "queue-ops-items-legacy-no-items",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "items",
+        "frame": {
+          "steering": [
+            "A"
+          ],
+          "followUp": []
+        }
+      },
+      "expected": [
+        {
+          "id": null,
+          "kind": "steering",
+          "index": 0,
+          "text": "A",
+          "source": "unknown",
+          "sourceTag": null,
+          "locked": false,
+          "legacy": true
+        }
+      ]
+    },
+    {
+      "id": "queue-ops-supports-true",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "supports",
+        "frame": {
+          "items": [
+            {
+              "id": "s1",
+              "kind": "steering"
+            },
+            {
+              "id": "f1",
+              "kind": "followUp"
+            }
+          ]
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "queue-ops-supports-missing-id",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "supports",
+        "frame": {
+          "items": [
+            {
+              "id": "s1",
+              "kind": "steering"
+            },
+            {
+              "id": null,
+              "kind": "followUp"
+            }
+          ]
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "queue-ops-supports-empty-id",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "supports",
+        "frame": {
+          "items": [
+            {
+              "id": "",
+              "kind": "steering"
+            }
+          ]
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "queue-ops-supports-legacy-row",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "supports",
+        "frame": {
+          "items": [
+            {
+              "id": "s1",
+              "kind": "steering",
+              "legacy": true
+            }
+          ]
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "queue-ops-supports-empty-items",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "supports",
+        "frame": {
+          "items": []
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "queue-ops-supports-no-items",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "supports",
+        "frame": {
+          "steering": [
+            "A"
+          ]
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "queue-ops-with-rows-normalizes-order-and-index",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "with-rows",
+        "queue": {
+          "version": 4,
+          "steering": [
+            "OLD"
+          ],
+          "followUp": []
+        },
+        "rows": [
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 9,
+            "text": "F",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 5,
+            "text": "S",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ]
+      },
+      "expected": {
+        "version": 4,
+        "steering": [
+          "S"
+        ],
+        "followUp": [
+          "F"
+        ],
+        "items": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "S",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "F",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "queue-ops-with-rows-empty",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "with-rows",
+        "queue": {
+          "version": 7,
+          "steering": [
+            "A"
+          ],
+          "followUp": []
+        },
+        "rows": []
+      },
+      "expected": {
+        "version": 7,
+        "steering": [],
+        "followUp": [],
+        "items": []
+      }
+    },
+    {
+      "id": "queue-ops-move-plan-same-kind-down",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 1,
+            "text": "B"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ],
+        "id": "s1",
+        "toKind": "steering",
+        "toIndex": 1
+      },
+      "expected": {
+        "id": "s1",
+        "from": {
+          "kind": "steering",
+          "index": 0
+        },
+        "to": {
+          "kind": "steering",
+          "index": 1
+        },
+        "omitIndex": false,
+        "noop": false,
+        "next": [
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 0,
+            "text": "B",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 1,
+            "text": "A",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "queue-ops-move-plan-same-kind-len-normalized-noop",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 1,
+            "text": "B"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ],
+        "id": "s2",
+        "toKind": "steering",
+        "toIndex": 2
+      },
+      "expected": {
+        "id": "s2",
+        "from": {
+          "kind": "steering",
+          "index": 1
+        },
+        "to": {
+          "kind": "steering",
+          "index": 1
+        },
+        "omitIndex": false,
+        "noop": true,
+        "next": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 1,
+            "text": "B",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "queue-ops-move-plan-same-kind-out-of-range",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ],
+        "id": "s1",
+        "toKind": "steering",
+        "toIndex": 5
+      },
+      "expected": null
+    },
+    {
+      "id": "queue-ops-move-plan-same-kind-negative",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ],
+        "id": "s1",
+        "toKind": "steering",
+        "toIndex": -1
+      },
+      "expected": null
+    },
+    {
+      "id": "queue-ops-move-plan-same-kind-missing-index",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ],
+        "id": "s1",
+        "toKind": "steering",
+        "toIndex": null
+      },
+      "expected": null
+    },
+    {
+      "id": "queue-ops-move-plan-cross-kind-omitted-index",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 1,
+            "text": "B"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ],
+        "id": "s2",
+        "toKind": "followUp",
+        "toIndex": null
+      },
+      "expected": {
+        "id": "s2",
+        "from": {
+          "kind": "steering",
+          "index": 1
+        },
+        "to": {
+          "kind": "followUp",
+          "index": 1
+        },
+        "omitIndex": false,
+        "noop": false,
+        "next": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "s2",
+            "kind": "followUp",
+            "index": 1,
+            "text": "B",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "queue-ops-move-plan-cross-kind-explicit-zero",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 1,
+            "text": "B"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ],
+        "id": "s1",
+        "toKind": "followUp",
+        "toIndex": 0
+      },
+      "expected": {
+        "id": "s1",
+        "from": {
+          "kind": "steering",
+          "index": 0
+        },
+        "to": {
+          "kind": "followUp",
+          "index": 0
+        },
+        "omitIndex": false,
+        "noop": false,
+        "next": [
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 0,
+            "text": "B",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "s1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "A",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 1,
+            "text": "X",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "queue-ops-move-plan-cross-kind-explicit-out-of-range",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ],
+        "id": "s1",
+        "toKind": "followUp",
+        "toIndex": 2
+      },
+      "expected": null
+    },
+    {
+      "id": "queue-ops-move-plan-unknown-id",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          }
+        ],
+        "id": "zz",
+        "toKind": "steering",
+        "toIndex": 0
+      },
+      "expected": null
+    },
+    {
+      "id": "queue-ops-move-plan-bad-kind",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          }
+        ],
+        "id": "s1",
+        "toKind": "other",
+        "toIndex": 0
+      },
+      "expected": null
+    },
+    {
+      "id": "queue-ops-toggle-target-clamp",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle-target",
+        "item": {
+          "id": "s2",
+          "kind": "steering",
+          "index": 5,
+          "text": "B"
+        },
+        "snapshot": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 1,
+            "text": "B"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "followUp",
+        "index": 1
+      }
+    },
+    {
+      "id": "queue-ops-toggle-target-followup-to-steering",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle-target",
+        "item": {
+          "id": "f1",
+          "kind": "followUp",
+          "index": 0,
+          "text": "X"
+        },
+        "snapshot": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 1,
+            "text": "B"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "steering",
+        "index": 0
+      }
+    },
+    {
+      "id": "queue-ops-toggle-target-negative-index",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle-target",
+        "item": {
+          "id": "s1",
+          "kind": "steering",
+          "index": -1,
+          "text": "A"
+        },
+        "snapshot": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "followUp",
+        "index": 0
+      }
+    },
+    {
+      "id": "queue-ops-toggle-plan-steering-to-followup",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle-plan",
+        "id": "s1",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 1,
+            "text": "B"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ]
+      },
+      "expected": {
+        "id": "s1",
+        "from": {
+          "kind": "steering",
+          "index": 0
+        },
+        "to": {
+          "kind": "followUp",
+          "index": 0
+        },
+        "omitIndex": true,
+        "noop": false,
+        "next": [
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 0,
+            "text": "B",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "s1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "A",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 1,
+            "text": "X",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "queue-ops-toggle-plan-unknown-id",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "toggle-plan",
+        "id": "zz",
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "queue-ops-drag-plan-same-kind",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "drag",
+        "id": "s1",
+        "toKind": "steering",
+        "toIndex": 1,
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 1,
+            "text": "B"
+          }
+        ]
+      },
+      "expected": {
+        "id": "s1",
+        "from": {
+          "kind": "steering",
+          "index": 0
+        },
+        "to": {
+          "kind": "steering",
+          "index": 1
+        },
+        "omitIndex": false,
+        "noop": false,
+        "next": [
+          {
+            "id": "s2",
+            "kind": "steering",
+            "index": 0,
+            "text": "B",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 1,
+            "text": "A",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "queue-ops-drag-plan-cross-kind-stub",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "drag",
+        "id": "s1",
+        "toKind": "followUp",
+        "toIndex": 0,
+        "rows": [
+          {
+            "id": "s1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "f1",
+            "kind": "followUp",
+            "index": 0,
+            "text": "X"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "queue-ops-reconcile-reorders-by-id",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reconcile",
+        "records": [
+          {
+            "id": "q1",
+            "text": "A"
+          },
+          {
+            "id": "q2",
+            "text": "B"
+          }
+        ],
+        "rows": [
+          {
+            "id": "q2",
+            "kind": "followUp",
+            "index": 0,
+            "text": "B"
+          },
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "q2",
+          "text": "B"
+        },
+        {
+          "id": "q1",
+          "text": "A"
+        }
+      ]
+    },
+    {
+      "id": "queue-ops-reconcile-id-reuse-text-mismatch-drops",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reconcile",
+        "records": [
+          {
+            "id": "q1",
+            "text": "A"
+          }
+        ],
+        "rows": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "Z"
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "queue-ops-reconcile-text-fifo-claims-id",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reconcile",
+        "records": [
+          {
+            "text": "A"
+          }
+        ],
+        "rows": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "q1",
+          "text": "A"
+        }
+      ]
+    },
+    {
+      "id": "queue-ops-reconcile-duplicate-text-fifo",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reconcile",
+        "records": [
+          {
+            "text": "A"
+          },
+          {
+            "text": "A"
+          }
+        ],
+        "rows": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          },
+          {
+            "id": "q2",
+            "kind": "steering",
+            "index": 1,
+            "text": "A"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "q1",
+          "text": "A"
+        },
+        {
+          "id": "q2",
+          "text": "A"
+        }
+      ]
+    },
+    {
+      "id": "queue-ops-reconcile-drops-unclaimed",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reconcile",
+        "records": [
+          {
+            "id": "q1",
+            "text": "A"
+          },
+          {
+            "id": "q2",
+            "text": "B"
+          }
+        ],
+        "rows": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "q1",
+          "text": "A"
+        }
+      ]
+    },
+    {
+      "id": "queue-ops-apply-snapshot-first-frame",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "apply-snapshot",
+        "prev": null,
+        "frame": {
+          "steering": [
+            "A"
+          ],
+          "followUp": [
+            "B"
+          ],
+          "items": [
+            {
+              "id": "q1",
+              "kind": "steering",
+              "index": 0,
+              "text": "A",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            },
+            {
+              "id": "q2",
+              "kind": "followUp",
+              "index": 0,
+              "text": "B",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ],
+          "version": 5
+        },
+        "inFlight": false
+      },
+      "expected": {
+        "stale": false,
+        "steering": [
+          "A"
+        ],
+        "followUp": [
+          "B"
+        ],
+        "items": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          },
+          {
+            "id": "q2",
+            "kind": "followUp",
+            "index": 0,
+            "text": "B",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ],
+        "version": 5
+      }
+    },
+    {
+      "id": "queue-ops-apply-snapshot-older-version-stale",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "apply-snapshot",
+        "prev": {
+          "steering": [
+            "A"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q1",
+              "kind": "steering",
+              "index": 0,
+              "text": "A",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ],
+          "version": 5
+        },
+        "frame": {
+          "steering": [
+            "Z"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q9",
+              "kind": "steering",
+              "index": 0,
+              "text": "Z",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ],
+          "version": 4
+        },
+        "inFlight": false
+      },
+      "expected": {
+        "stale": true,
+        "steering": [
+          "A"
+        ],
+        "followUp": [],
+        "items": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ],
+        "version": 5
+      }
+    },
+    {
+      "id": "queue-ops-apply-snapshot-inflight-same-version-stale",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "apply-snapshot",
+        "prev": {
+          "steering": [
+            "A"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q1",
+              "kind": "steering",
+              "index": 0,
+              "text": "A",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ],
+          "version": 5
+        },
+        "frame": {
+          "steering": [
+            "C"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q3",
+              "kind": "steering",
+              "index": 0,
+              "text": "C",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ],
+          "version": 5
+        },
+        "inFlight": true
+      },
+      "expected": {
+        "stale": true,
+        "steering": [
+          "A"
+        ],
+        "followUp": [],
+        "items": [
+          {
+            "id": "q1",
+            "kind": "steering",
+            "index": 0,
+            "text": "A",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ],
+        "version": 5
+      }
+    },
+    {
+      "id": "queue-ops-apply-snapshot-inflight-newer-accepted",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "apply-snapshot",
+        "prev": {
+          "steering": [
+            "A"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q1",
+              "kind": "steering",
+              "index": 0,
+              "text": "A",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ],
+          "version": 5
+        },
+        "frame": {
+          "steering": [
+            "C"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q3",
+              "kind": "steering",
+              "index": 0,
+              "text": "C",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ],
+          "version": 6
+        },
+        "inFlight": true
+      },
+      "expected": {
+        "stale": false,
+        "steering": [
+          "C"
+        ],
+        "followUp": [],
+        "items": [
+          {
+            "id": "q3",
+            "kind": "steering",
+            "index": 0,
+            "text": "C",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ],
+        "version": 6
+      }
+    },
+    {
+      "id": "queue-ops-apply-snapshot-idle-same-version-accepted",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "apply-snapshot",
+        "prev": {
+          "steering": [
+            "A"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q1",
+              "kind": "steering",
+              "index": 0,
+              "text": "A",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ],
+          "version": 5
+        },
+        "frame": {
+          "steering": [
+            "C"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q3",
+              "kind": "steering",
+              "index": 0,
+              "text": "C",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ],
+          "version": 5
+        },
+        "inFlight": false
+      },
+      "expected": {
+        "stale": false,
+        "steering": [
+          "C"
+        ],
+        "followUp": [],
+        "items": [
+          {
+            "id": "q3",
+            "kind": "steering",
+            "index": 0,
+            "text": "C",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ],
+        "version": 5
+      }
+    },
+    {
+      "id": "queue-ops-apply-snapshot-legacy-frame-null-items",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "apply-snapshot",
+        "prev": {
+          "steering": [
+            "A"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q1",
+              "kind": "steering",
+              "index": 0,
+              "text": "A",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ],
+          "version": 5
+        },
+        "frame": {
+          "steering": [
+            "L1"
+          ],
+          "followUp": [],
+          "version": 6
+        },
+        "inFlight": false
+      },
+      "expected": {
+        "stale": false,
+        "steering": [
+          "L1"
+        ],
+        "followUp": [],
+        "items": null,
+        "version": 6
+      }
+    },
+    {
+      "id": "queue-ops-apply-snapshot-empty-items-array-legacy-rows",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "apply-snapshot",
+        "prev": null,
+        "frame": {
+          "steering": [
+            "A"
+          ],
+          "followUp": [
+            "B"
+          ],
+          "items": [],
+          "version": 1
+        },
+        "inFlight": false
+      },
+      "expected": {
+        "stale": false,
+        "steering": [
+          "A"
+        ],
+        "followUp": [
+          "B"
+        ],
+        "items": [
+          {
+            "id": null,
+            "kind": "steering",
+            "index": 0,
+            "text": "A",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": true
+          },
+          {
+            "id": null,
+            "kind": "followUp",
+            "index": 0,
+            "text": "B",
+            "source": "unknown",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": true
+          }
+        ],
+        "version": 1
+      }
+    },
+    {
+      "id": "queue-ops-apply-snapshot-missing-frame-version-keeps-prev",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "apply-snapshot",
+        "prev": {
+          "steering": [
+            "A"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q1",
+              "kind": "steering",
+              "index": 0,
+              "text": "A",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ],
+          "version": 5
+        },
+        "frame": {
+          "steering": [
+            "C"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q3",
+              "kind": "steering",
+              "index": 0,
+              "text": "C",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ]
+        },
+        "inFlight": false
+      },
+      "expected": {
+        "stale": false,
+        "steering": [
+          "C"
+        ],
+        "followUp": [],
+        "items": [
+          {
+            "id": "q3",
+            "kind": "steering",
+            "index": 0,
+            "text": "C",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ],
+        "version": 5
+      }
+    },
+    {
+      "id": "queue-ops-apply-snapshot-no-version-anywhere",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "apply-snapshot",
+        "prev": null,
+        "frame": {
+          "steering": [
+            "C"
+          ],
+          "followUp": [],
+          "items": [
+            {
+              "id": "q3",
+              "kind": "steering",
+              "index": 0,
+              "text": "C",
+              "source": "user",
+              "sourceTag": null,
+              "locked": false,
+              "legacy": false
+            }
+          ]
+        },
+        "inFlight": false
+      },
+      "expected": {
+        "stale": false,
+        "steering": [
+          "C"
+        ],
+        "followUp": [],
+        "items": [
+          {
+            "id": "q3",
+            "kind": "steering",
+            "index": 0,
+            "text": "C",
+            "source": "user",
+            "sourceTag": null,
+            "locked": false,
+            "legacy": false
+          }
+        ],
+        "version": null
+      }
+    },
+    {
+      "id": "queue-ops-move-request-body-same-kind",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "request-body",
+        "plan": {
+          "id": "s1",
+          "from": {
+            "kind": "steering",
+            "index": 0
+          },
+          "to": {
+            "kind": "steering",
+            "index": 1
+          },
+          "omitIndex": false
+        },
+        "expectedVersion": 4,
+        "opId": "op1"
+      },
+      "expected": {
+        "id": "s1",
+        "from": {
+          "kind": "steering",
+          "index": 0
+        },
+        "to": {
+          "kind": "steering",
+          "index": 1
+        },
+        "expectedVersion": 4,
+        "opId": "op1"
+      }
+    },
+    {
+      "id": "queue-ops-move-request-body-omit-index",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "request-body",
+        "plan": {
+          "id": "s1",
+          "from": {
+            "kind": "steering",
+            "index": 0
+          },
+          "to": {
+            "kind": "followUp",
+            "index": 0
+          },
+          "omitIndex": true
+        },
+        "expectedVersion": 4,
+        "opId": "op1"
+      },
+      "expected": {
+        "id": "s1",
+        "from": {
+          "kind": "steering",
+          "index": 0
+        },
+        "to": {
+          "kind": "followUp"
+        },
+        "expectedVersion": 4,
+        "opId": "op1"
+      }
+    },
+    {
+      "id": "queue-ops-move-request-body-optional-fields-omitted",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "request-body",
+        "plan": {
+          "id": "s1",
+          "from": {
+            "kind": "steering",
+            "index": 0
+          },
+          "to": {
+            "kind": "steering",
+            "index": 0
+          },
+          "omitIndex": false
+        },
+        "expectedVersion": null,
+        "opId": ""
+      },
+      "expected": {
+        "id": "s1",
+        "from": {
+          "kind": "steering",
+          "index": 0
+        },
+        "to": {
+          "kind": "steering",
+          "index": 0
+        }
+      }
+    },
+    {
+      "id": "queue-ops-move-request-body-missing-plan-id",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "request-body",
+        "plan": {
+          "id": "",
+          "from": {
+            "kind": "steering",
+            "index": 0
+          },
+          "to": {
+            "kind": "steering",
+            "index": 0
+          },
+          "omitIndex": false
+        },
+        "expectedVersion": 4,
+        "opId": "op1"
+      },
+      "expected": null
+    },
+    {
+      "id": "queue-ops-removed-texts-counts",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "removed",
+        "prev": {
+          "steering": [
+            "A",
+            "B",
+            "A"
+          ],
+          "followUp": [
+            "C"
+          ]
+        },
+        "next": {
+          "steering": [
+            "A",
+            "C"
+          ],
+          "followUp": []
+        }
+      },
+      "expected": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "queue-ops-removed-texts-empty-next",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "removed",
+        "prev": {
+          "steering": [
+            "A",
+            "A"
+          ],
+          "followUp": []
+        },
+        "next": {
+          "steering": [],
+          "followUp": []
+        }
+      },
+      "expected": [
+        "A",
+        "A"
+      ]
+    },
+    {
+      "id": "queue-ops-removed-texts-prev-empty",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "removed",
+        "prev": {
+          "steering": [],
+          "followUp": []
+        },
+        "next": {
+          "steering": [
+            "A"
+          ],
+          "followUp": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "queue-ops-source-badge-system-tagged",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "source-badge",
+        "item": {
+          "id": "q1",
+          "kind": "steering",
+          "index": 0,
+          "text": "A",
+          "source": "system",
+          "sourceTag": {
+            "source": "pi",
+            "kind": "cron"
+          },
+          "locked": false,
+          "legacy": false
+        }
+      },
+      "expected": "系统通知：pi:cron"
+    },
+    {
+      "id": "queue-ops-source-badge-system-no-kind",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "source-badge",
+        "item": {
+          "id": "q1",
+          "kind": "steering",
+          "index": 0,
+          "text": "A",
+          "source": "system",
+          "sourceTag": {
+            "source": "pi",
+            "kind": null
+          },
+          "locked": false,
+          "legacy": false
+        }
+      },
+      "expected": "系统通知：pi"
+    },
+    {
+      "id": "queue-ops-source-badge-system-plain",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "source-badge",
+        "item": {
+          "id": "q1",
+          "kind": "steering",
+          "index": 0,
+          "text": "A",
+          "source": "system",
+          "sourceTag": null,
+          "locked": false,
+          "legacy": false
+        }
+      },
+      "expected": "系统通知"
+    },
+    {
+      "id": "queue-ops-source-badge-unknown",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "source-badge",
+        "item": {
+          "id": "q1",
+          "kind": "steering",
+          "index": 0,
+          "text": "A",
+          "source": "unknown",
+          "sourceTag": null,
+          "locked": false,
+          "legacy": false
+        }
+      },
+      "expected": "外部"
+    },
+    {
+      "id": "queue-ops-source-badge-user-null",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "source-badge",
+        "item": {
+          "id": "q1",
+          "kind": "steering",
+          "index": 0,
+          "text": "A",
+          "source": "user",
+          "sourceTag": null,
+          "locked": false,
+          "legacy": false
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "queue-ops-source-badge-legacy-null",
+      "domain": "queue-ops",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "source-badge",
+        "item": {
+          "id": null,
+          "kind": "steering",
+          "index": 0,
+          "text": "A",
+          "source": "system",
+          "sourceTag": null,
+          "locked": false,
+          "legacy": true
+        }
+      },
+      "expected": null
+    },
+    {
       "id": "row-menu-trigger-399",
       "domain": "row-menu-trigger",
       "sides": [
@@ -3589,6 +8845,1138 @@
         "viewportInProcessMiddle": false
       },
       "expected": false
+    },
+    {
+      "id": "search-path-preview-plain",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "searchable-preview",
+        "preview": "hello"
+      },
+      "expected": "hello"
+    },
+    {
+      "id": "search-path-preview-strips-attachment-tail",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "searchable-preview",
+        "preview": "hello\n\n[附件] /a/b.pdf"
+      },
+      "expected": "hello"
+    },
+    {
+      "id": "search-path-preview-strips-multiple-tails",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "searchable-preview",
+        "preview": "hello\n[附件] /a/b.pdf\n[附件] /a/c.pdf"
+      },
+      "expected": "hello"
+    },
+    {
+      "id": "search-path-preview-strips-thumb-tail",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "searchable-preview",
+        "preview": "hello\n\n📎 pic.png"
+      },
+      "expected": "hello"
+    },
+    {
+      "id": "search-path-preview-strips-mixed-tails",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "searchable-preview",
+        "preview": "hello\n📎 pic.png\n[附件] /a/x.pdf"
+      },
+      "expected": "hello"
+    },
+    {
+      "id": "search-path-preview-only-attachment",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "searchable-preview",
+        "preview": "[附件] only"
+      },
+      "expected": ""
+    },
+    {
+      "id": "search-path-preview-mid-text-untouched",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "searchable-preview",
+        "preview": "line1\n[附件] mid\nline2"
+      },
+      "expected": "line1\n[附件] mid\nline2"
+    },
+    {
+      "id": "search-path-preview-non-ascii-text",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "searchable-preview",
+        "preview": "附件说明"
+      },
+      "expected": "附件说明"
+    },
+    {
+      "id": "search-path-preview-empty",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "searchable-preview",
+        "preview": ""
+      },
+      "expected": ""
+    },
+    {
+      "id": "search-path-preview-null",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "searchable-preview",
+        "preview": null
+      },
+      "expected": ""
+    },
+    {
+      "id": "search-path-row-matches-name-case-insensitive",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "row-matches",
+        "row": {
+          "name": "Hello NETEASE",
+          "preview": "",
+          "cwd": "/w/x"
+        },
+        "needle": " netease "
+      },
+      "expected": true
+    },
+    {
+      "id": "search-path-row-matches-preview",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "row-matches",
+        "row": {
+          "name": "",
+          "preview": "关于 pi-hub 的讨论",
+          "cwd": "/w/x"
+        },
+        "needle": "PI-HUB"
+      },
+      "expected": true
+    },
+    {
+      "id": "search-path-row-matches-cwd",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "row-matches",
+        "row": {
+          "name": "",
+          "preview": "",
+          "cwd": "/w/Netease/App"
+        },
+        "needle": "netease"
+      },
+      "expected": true
+    },
+    {
+      "id": "search-path-row-matches-ignores-attachment-tail",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "row-matches",
+        "row": {
+          "name": "alpha",
+          "preview": "hello\n[附件] /tmp/net.pdf",
+          "cwd": "/w/x"
+        },
+        "needle": "net"
+      },
+      "expected": false
+    },
+    {
+      "id": "search-path-row-matches-body-before-attachment",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "row-matches",
+        "row": {
+          "name": "alpha",
+          "preview": "hello net\n[附件] /tmp/x.pdf",
+          "cwd": "/w/x"
+        },
+        "needle": "net"
+      },
+      "expected": true
+    },
+    {
+      "id": "search-path-row-matches-cwd-exists-false",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "row-matches",
+        "row": {
+          "name": "Netease",
+          "preview": "",
+          "cwd": "/w/x",
+          "cwdExists": false
+        },
+        "needle": "netease"
+      },
+      "expected": false
+    },
+    {
+      "id": "search-path-row-matches-cwd-exists-true",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "row-matches",
+        "row": {
+          "name": "Netease",
+          "preview": "",
+          "cwd": "/w/x",
+          "cwdExists": true
+        },
+        "needle": "netease"
+      },
+      "expected": true
+    },
+    {
+      "id": "search-path-row-matches-empty-needle",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "row-matches",
+        "row": {
+          "name": "anything",
+          "preview": "anything",
+          "cwd": "/w/x"
+        },
+        "needle": "   "
+      },
+      "expected": false
+    },
+    {
+      "id": "search-path-row-matches-null-fields",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "row-matches",
+        "row": {
+          "name": null,
+          "preview": null,
+          "cwd": null
+        },
+        "needle": "x"
+      },
+      "expected": false
+    },
+    {
+      "id": "search-path-row-matches-non-ascii",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "row-matches",
+        "row": {
+          "name": "会话中文",
+          "preview": "",
+          "cwd": ""
+        },
+        "needle": "中文"
+      },
+      "expected": true
+    },
+    {
+      "id": "search-path-normalize-empty",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": ""
+      },
+      "expected": ""
+    },
+    {
+      "id": "search-path-normalize-root",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "/"
+      },
+      "expected": "/"
+    },
+    {
+      "id": "search-path-normalize-double-slash",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "//"
+      },
+      "expected": "/"
+    },
+    {
+      "id": "search-path-normalize-trailing-slash",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "/w/"
+      },
+      "expected": "/w"
+    },
+    {
+      "id": "search-path-normalize-collapse-slashes",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "/w//x"
+      },
+      "expected": "/w/x"
+    },
+    {
+      "id": "search-path-normalize-dot-and-dotdot",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "/w/./a/../b"
+      },
+      "expected": "/w/b"
+    },
+    {
+      "id": "search-path-normalize-dotdot-ancestor",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "/w/a/b/../.."
+      },
+      "expected": "/w"
+    },
+    {
+      "id": "search-path-normalize-absolute-dotdot-at-root",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "/../w"
+      },
+      "expected": "/w"
+    },
+    {
+      "id": "search-path-normalize-relative-trailing",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "w/"
+      },
+      "expected": "w"
+    },
+    {
+      "id": "search-path-normalize-relative-dot",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "./w"
+      },
+      "expected": "w"
+    },
+    {
+      "id": "search-path-normalize-relative-leading-dotdot",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "../w"
+      },
+      "expected": "../w"
+    },
+    {
+      "id": "search-path-normalize-relative-dotdot-preserved",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "a/../../b"
+      },
+      "expected": "../b"
+    },
+    {
+      "id": "search-path-normalize-dotdot-many",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "/a/b/../../../c"
+      },
+      "expected": "/c"
+    },
+    {
+      "id": "search-path-normalize-hidden-dir",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "/.hidden/x"
+      },
+      "expected": "/.hidden/x"
+    },
+    {
+      "id": "search-path-normalize-no-trim-whitespace",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "  /work/a  "
+      },
+      "expected": "  /work/a  "
+    },
+    {
+      "id": "search-path-normalize-whitespace-only",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "   "
+      },
+      "expected": "   "
+    },
+    {
+      "id": "search-path-normalize-non-ascii",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": "/项目/一/../二/"
+      },
+      "expected": "/项目/二"
+    },
+    {
+      "id": "search-path-normalize-null",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize-cwd",
+        "raw": null
+      },
+      "expected": ""
+    },
+    {
+      "id": "search-path-path-label-home-based",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "path-label",
+        "path": "/home/me/a/foo/bar",
+        "home": "/home/me"
+      },
+      "expected": "~/…/foo/bar"
+    },
+    {
+      "id": "search-path-path-label-absolute",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "path-label",
+        "path": "/srv/a/foo/bar",
+        "home": null
+      },
+      "expected": "/…/foo/bar"
+    },
+    {
+      "id": "search-path-path-label-short-absolute",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "path-label",
+        "path": "/a/b",
+        "home": "/home/me"
+      },
+      "expected": "/a/b"
+    },
+    {
+      "id": "search-path-path-label-home-itself",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "path-label",
+        "path": "/home/me",
+        "home": "/home/me"
+      },
+      "expected": "~"
+    },
+    {
+      "id": "search-path-path-label-root",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "path-label",
+        "path": "/",
+        "home": null
+      },
+      "expected": "/"
+    },
+    {
+      "id": "search-path-path-label-empty",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "path-label",
+        "path": "",
+        "home": "/home/me"
+      },
+      "expected": ""
+    },
+    {
+      "id": "search-path-path-label-null",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "path-label",
+        "path": null,
+        "home": null
+      },
+      "expected": ""
+    },
+    {
+      "id": "search-path-path-label-non-ascii",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "path-label",
+        "path": "/项目/一/二/三",
+        "home": null
+      },
+      "expected": "/…/二/三"
+    },
+    {
+      "id": "search-path-path-label-non-ascii-home-short",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "path-label",
+        "path": "/home/me/项目/子",
+        "home": "/home/me"
+      },
+      "expected": "~/项目/子"
+    },
+    {
+      "id": "search-path-path-label-relative",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "path-label",
+        "path": "a/b/c",
+        "home": null
+      },
+      "expected": "…/b/c"
+    },
+    {
+      "id": "search-path-path-label-home-trailing-slash",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "path-label",
+        "path": "/home/me/a/foo",
+        "home": "/home/me/"
+      },
+      "expected": "~/a/foo"
+    },
+    {
+      "id": "search-path-tier-unknown-zero",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tier",
+        "lastUsedMs": 0,
+        "nowMs": 1800000000000
+      },
+      "expected": "recent"
+    },
+    {
+      "id": "search-path-tier-unknown-negative",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tier",
+        "lastUsedMs": -100,
+        "nowMs": 1800000000000
+      },
+      "expected": "recent"
+    },
+    {
+      "id": "search-path-tier-future",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tier",
+        "lastUsedMs": 1800000001000,
+        "nowMs": 1800000000000
+      },
+      "expected": "recent"
+    },
+    {
+      "id": "search-path-tier-idle-zero",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tier",
+        "lastUsedMs": 1800000000000,
+        "nowMs": 1800000000000
+      },
+      "expected": "recent"
+    },
+    {
+      "id": "search-path-tier-just-under-7d",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tier",
+        "lastUsedMs": 1799395200001,
+        "nowMs": 1800000000000
+      },
+      "expected": "recent"
+    },
+    {
+      "id": "search-path-tier-exact-7d",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tier",
+        "lastUsedMs": 1799395200000,
+        "nowMs": 1800000000000
+      },
+      "expected": "dormant7d"
+    },
+    {
+      "id": "search-path-tier-29d",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tier",
+        "lastUsedMs": 1797494400000,
+        "nowMs": 1800000000000
+      },
+      "expected": "dormant7d"
+    },
+    {
+      "id": "search-path-tier-exact-30d",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tier",
+        "lastUsedMs": 1797408000000,
+        "nowMs": 1800000000000
+      },
+      "expected": "dormant30d"
+    },
+    {
+      "id": "search-path-tier-60d",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tier",
+        "lastUsedMs": 1794816000000,
+        "nowMs": 1800000000000
+      },
+      "expected": "dormant30d"
+    },
+    {
+      "id": "search-path-tier-custom-warm",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tier",
+        "lastUsedMs": 1799740800000,
+        "nowMs": 1800000000000,
+        "warmDays": 3,
+        "coldDays": 10
+      },
+      "expected": "dormant7d"
+    },
+    {
+      "id": "search-path-tier-custom-cold",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tier",
+        "lastUsedMs": 1799136000000,
+        "nowMs": 1800000000000,
+        "warmDays": 3,
+        "coldDays": 10
+      },
+      "expected": "dormant30d"
+    },
+    {
+      "id": "search-path-preview-limit-zero",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 0,
+        "active": false
+      },
+      "expected": 0
+    },
+    {
+      "id": "search-path-preview-limit-1",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 1,
+        "active": true
+      },
+      "expected": 1
+    },
+    {
+      "id": "search-path-preview-limit-3",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 3,
+        "active": true
+      },
+      "expected": 3
+    },
+    {
+      "id": "search-path-preview-limit-4",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 4,
+        "active": false
+      },
+      "expected": 3
+    },
+    {
+      "id": "search-path-preview-limit-5-active",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 5,
+        "active": true
+      },
+      "expected": 4
+    },
+    {
+      "id": "search-path-preview-limit-10-active",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 10,
+        "active": true
+      },
+      "expected": 5
+    },
+    {
+      "id": "search-path-preview-limit-11",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 11,
+        "active": false
+      },
+      "expected": 5
+    },
+    {
+      "id": "search-path-preview-limit-20-active",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 20,
+        "active": true
+      },
+      "expected": 6
+    },
+    {
+      "id": "search-path-preview-limit-21",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 21,
+        "active": false
+      },
+      "expected": 6
+    },
+    {
+      "id": "search-path-preview-limit-35-active",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 35,
+        "active": true
+      },
+      "expected": 7
+    },
+    {
+      "id": "search-path-preview-limit-36",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 36,
+        "active": false
+      },
+      "expected": 7
+    },
+    {
+      "id": "search-path-preview-limit-100-active",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "preview-limit",
+        "total": 100,
+        "active": true
+      },
+      "expected": 7
+    },
+    {
+      "id": "search-path-guess-home-prefers-first",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "guess-home",
+        "paths": [
+          "/tmp",
+          "/home/xuqianhui/pi-hub"
+        ]
+      },
+      "expected": "/home/xuqianhui"
+    },
+    {
+      "id": "search-path-guess-home-mac",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "guess-home",
+        "paths": [
+          "/Users/me/work"
+        ]
+      },
+      "expected": "/Users/me"
+    },
+    {
+      "id": "search-path-guess-home-root",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "guess-home",
+        "paths": [
+          "/root/x"
+        ]
+      },
+      "expected": "/root"
+    },
+    {
+      "id": "search-path-guess-home-none",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "guess-home",
+        "paths": [
+          "/tmp",
+          "relative/path",
+          "/srv/home/x"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "search-path-guess-home-empty",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "guess-home",
+        "paths": []
+      },
+      "expected": null
+    },
+    {
+      "id": "search-path-guess-home-trims",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "guess-home",
+        "paths": [
+          "  /home/a/b  "
+        ]
+      },
+      "expected": "/home/a"
+    },
+    {
+      "id": "search-path-guess-home-non-ascii-user",
+      "domain": "search-path",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "guess-home",
+        "paths": [
+          "/home/用户/x"
+        ]
+      },
+      "expected": "/home/用户"
     },
     {
       "id": "selection-select-all-same-group-order",
@@ -7378,6 +13766,1575 @@
         "longText": true
       },
       "expected": false
+    },
+    {
+      "id": "workspace-groups-normalize-basic",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a",
+              "/w/b"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a",
+            "/w/b"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": [
+            "/w/c"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-normalize-bad-values",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize",
+        "groups": [
+          {
+            "id": " ",
+            "name": "空id",
+            "paths": [
+              "/a"
+            ]
+          },
+          {
+            "id": "g1",
+            "name": " ",
+            "paths": [
+              "/w/a/",
+              "/w/a",
+              "/w/./a/../b"
+            ]
+          },
+          {
+            "id": "g1",
+            "name": "dup",
+            "paths": [
+              "/w/c"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": " 学习 ",
+            "paths": [
+              "/w/a",
+              "/w/x",
+              "/w/x",
+              ""
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "g1",
+          "paths": [
+            "/w/a",
+            "/w/b"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": [
+            "/w/x"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-normalize-order-preserved",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize",
+        "groups": [
+          {
+            "id": "g2",
+            "name": "二",
+            "paths": [
+              "/w/c"
+            ]
+          },
+          {
+            "id": "g1",
+            "name": "一",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "g2",
+          "name": "二",
+          "paths": [
+            "/w/c"
+          ]
+        },
+        {
+          "id": "g1",
+          "name": "一",
+          "paths": [
+            "/w/a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-normalize-relative-dotdot",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "n",
+            "paths": [
+              "../w",
+              "a/../../b",
+              "/a/b/../../../c"
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "n",
+          "paths": [
+            "../w",
+            "../b",
+            "/c"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-normalize-empty",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "normalize",
+        "groups": []
+      },
+      "expected": []
+    },
+    {
+      "id": "workspace-groups-parse-valid-object",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "{\"version\":1,\"groups\":[{\"id\":\"g1\",\"name\":\"工作\",\"paths\":[\"/w/a/\",\"/w/./x\"]}]}"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a",
+            "/w/x"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-parse-valid-array",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "[{\"id\":\"g1\",\"name\":\"n\",\"paths\":[\"/w/a\"]}]"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "n",
+          "paths": [
+            "/w/a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-parse-extra-keys",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "{\"version\":1,\"extra\":{\"x\":[1,2]},\"groups\":[{\"id\":\"g1\",\"name\":\"n\",\"paths\":[\"/a\"],\"color\":\"red\"}]}"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "n",
+          "paths": [
+            "/a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-parse-escaped-name",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "{\"groups\":[{\"id\":\"g1\",\"name\":\"a\\\"b\\\\c\\n\",\"paths\":[\"/a\"]}]}"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "a\"b\\c",
+          "paths": [
+            "/a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-parse-malformed",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "{bad"
+      },
+      "expected": []
+    },
+    {
+      "id": "workspace-groups-parse-empty",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": ""
+      },
+      "expected": []
+    },
+    {
+      "id": "workspace-groups-parse-null",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": null
+      },
+      "expected": []
+    },
+    {
+      "id": "workspace-groups-parse-null-groups",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "parse",
+        "text": "{\"groups\":null}"
+      },
+      "expected": []
+    },
+    {
+      "id": "workspace-groups-serialize-basic",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "serialize",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a",
+              "/w/b"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ]
+      },
+      "expected": "{\"version\":1,\"groups\":[{\"id\":\"g1\",\"name\":\"工作\",\"paths\":[\"/w/a\",\"/w/b\"]},{\"id\":\"g2\",\"name\":\"学习\",\"paths\":[\"/w/c\"]}]}"
+    },
+    {
+      "id": "workspace-groups-serialize-empty",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "serialize",
+        "groups": []
+      },
+      "expected": "{\"version\":1,\"groups\":[]}"
+    },
+    {
+      "id": "workspace-groups-serialize-escapes",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "serialize",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "a\"b\\c\nd\te\bf",
+            "paths": [
+              "/a\"b"
+            ]
+          }
+        ]
+      },
+      "expected": "{\"version\":1,\"groups\":[{\"id\":\"g1\",\"name\":\"a\\\"b\\\\c\\nd\\te\\bf\",\"paths\":[\"/a\\\"b\"]}]}"
+    },
+    {
+      "id": "workspace-groups-group-of-normalized",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "group-of",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a",
+              "/w/b"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "path": "/w/a/./"
+      },
+      "expected": "g1"
+    },
+    {
+      "id": "workspace-groups-group-of-unknown",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "group-of",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "path": "/w/z"
+      },
+      "expected": ""
+    },
+    {
+      "id": "workspace-groups-group-of-empty-path",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "group-of",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "path": ""
+      },
+      "expected": ""
+    },
+    {
+      "id": "workspace-groups-in-tab-all",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "in-tab",
+        "groups": [],
+        "tabId": "__all__",
+        "path": "/w/any"
+      },
+      "expected": true
+    },
+    {
+      "id": "workspace-groups-in-tab-ungrouped",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "in-tab",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "tabId": "__ungrouped__",
+        "path": "/w/z"
+      },
+      "expected": true
+    },
+    {
+      "id": "workspace-groups-in-tab-ungrouped-false",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "in-tab",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "tabId": "__ungrouped__",
+        "path": "/w/a"
+      },
+      "expected": false
+    },
+    {
+      "id": "workspace-groups-in-tab-custom",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "in-tab",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "tabId": "g1",
+        "path": "/w/a/"
+      },
+      "expected": true
+    },
+    {
+      "id": "workspace-groups-in-tab-unknown",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "in-tab",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "tabId": "nope",
+        "path": "/w/a"
+      },
+      "expected": false
+    },
+    {
+      "id": "workspace-groups-move-to-group-cross",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-to-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a",
+              "/w/b"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "path": "/w/c",
+        "targetGroupId": "g1"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a",
+            "/w/b",
+            "/w/c"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": []
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-to-group-same",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-to-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a",
+              "/w/b"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "path": "/w/a",
+        "targetGroupId": "g1"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/b",
+            "/w/a"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": [
+            "/w/c"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-to-group-empty-target",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-to-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a",
+              "/w/b"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "path": "/w/a",
+        "targetGroupId": ""
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/b"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": [
+            "/w/c"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-to-group-missing-target",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-to-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a",
+              "/w/b"
+            ]
+          }
+        ],
+        "path": "/w/a",
+        "targetGroupId": "nope"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/b"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-to-group-empty-path",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-to-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "path": "",
+        "targetGroupId": "g1"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-to-group-normalizes-path",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-to-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "path": "/w/new/",
+        "targetGroupId": "g2"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": [
+            "/w/c",
+            "/w/new"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-create-empty-group",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "create",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "name": "新组"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "新组",
+          "paths": []
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-create-blank-name",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "create",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "name": "   "
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-create-non-sequential-id",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "create",
+        "groups": [
+          {
+            "id": "work",
+            "name": "w",
+            "paths": []
+          }
+        ],
+        "name": "A"
+      },
+      "expected": [
+        {
+          "id": "work",
+          "name": "w",
+          "paths": []
+        },
+        {
+          "id": "g1",
+          "name": "A",
+          "paths": []
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-create-with-paths-moves-from-old",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "create-with-paths",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a",
+              "/w/b"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "name": "新",
+        "paths": [
+          "/w/a/",
+          "/w/d/",
+          "/w/a",
+          "/w/./e"
+        ]
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/b"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": [
+            "/w/c"
+          ]
+        },
+        {
+          "id": "g3",
+          "name": "新",
+          "paths": [
+            "/w/a",
+            "/w/d",
+            "/w/e"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-create-with-paths-empty",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "create-with-paths",
+        "groups": [],
+        "name": "空",
+        "paths": []
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "空",
+          "paths": []
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-create-with-paths-non-ascii",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "create-with-paths",
+        "groups": [],
+        "name": "中文分组",
+        "paths": [
+          "/项目/二/",
+          "/项目/一"
+        ]
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "中文分组",
+          "paths": [
+            "/项目/二",
+            "/项目/一"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-create-with-paths-blank-name-no-move",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "create-with-paths",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "name": "  ",
+        "paths": [
+          "/w/a"
+        ]
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-active-tab-in-group",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "active-tab",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "path": "/w/a/"
+      },
+      "expected": "g1"
+    },
+    {
+      "id": "workspace-groups-active-tab-ungrouped",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "active-tab",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "path": "/w/z"
+      },
+      "expected": ""
+    },
+    {
+      "id": "workspace-groups-active-tab-empty-path",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "active-tab",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "path": ""
+      },
+      "expected": ""
+    },
+    {
+      "id": "workspace-groups-rename",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "rename",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "id": " g1 ",
+        "name": " 新名 "
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "新名",
+          "paths": [
+            "/w/a"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": [
+            "/w/c"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-rename-unknown-id",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "rename",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "id": "nope",
+        "name": "新名"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-rename-blank-name",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "rename",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "id": "g1",
+        "name": "   "
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-delete",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "delete",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "id": "g1"
+      },
+      "expected": [
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": [
+            "/w/c"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-delete-unknown",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "delete",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "id": "nope"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-group-down",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "一",
+            "paths": []
+          },
+          {
+            "id": "g2",
+            "name": "二",
+            "paths": []
+          }
+        ],
+        "id": "g1",
+        "delta": 1
+      },
+      "expected": [
+        {
+          "id": "g2",
+          "name": "二",
+          "paths": []
+        },
+        {
+          "id": "g1",
+          "name": "一",
+          "paths": []
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-group-up",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "一",
+            "paths": []
+          },
+          {
+            "id": "g2",
+            "name": "二",
+            "paths": []
+          }
+        ],
+        "id": "g2",
+        "delta": -1
+      },
+      "expected": [
+        {
+          "id": "g2",
+          "name": "二",
+          "paths": []
+        },
+        {
+          "id": "g1",
+          "name": "一",
+          "paths": []
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-group-out-of-range",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "一",
+            "paths": []
+          },
+          {
+            "id": "g2",
+            "name": "二",
+            "paths": []
+          }
+        ],
+        "id": "g1",
+        "delta": -1
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "一",
+          "paths": []
+        },
+        {
+          "id": "g2",
+          "name": "二",
+          "paths": []
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-group-zero-delta",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "一",
+            "paths": []
+          },
+          {
+            "id": "g2",
+            "name": "二",
+            "paths": []
+          }
+        ],
+        "id": "g2",
+        "delta": 0
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "一",
+          "paths": []
+        },
+        {
+          "id": "g2",
+          "name": "二",
+          "paths": []
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-tabs-order",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tabs",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "一",
+            "paths": []
+          },
+          {
+            "id": "g2",
+            "name": "二",
+            "paths": []
+          }
+        ]
+      },
+      "expected": [
+        "__all__",
+        "g1",
+        "g2"
+      ]
+    },
+    {
+      "id": "workspace-groups-tabs-empty",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tabs",
+        "groups": []
+      },
+      "expected": [
+        "__all__"
+      ]
+    },
+    {
+      "id": "workspace-groups-resolve-tab-all",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "resolve-tab",
+        "groups": [],
+        "tabId": "__all__"
+      },
+      "expected": "__all__"
+    },
+    {
+      "id": "workspace-groups-resolve-tab-ungrouped-falls-back",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "resolve-tab",
+        "groups": [],
+        "tabId": "__ungrouped__"
+      },
+      "expected": "__all__"
+    },
+    {
+      "id": "workspace-groups-resolve-tab-existing",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "resolve-tab",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "一",
+            "paths": []
+          }
+        ],
+        "tabId": "g1"
+      },
+      "expected": "g1"
+    },
+    {
+      "id": "workspace-groups-resolve-tab-unknown",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "resolve-tab",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "一",
+            "paths": []
+          }
+        ],
+        "tabId": "nope"
+      },
+      "expected": "__all__"
     },
     {
       "id": "workspace-menu-full",

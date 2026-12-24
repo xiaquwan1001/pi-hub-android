@@ -159,7 +159,7 @@ class WorkspaceGroupsTest {
 
     @Test
     fun `createWorkspaceGroupWithPaths 坏值丢弃`() {
-        val created = createWorkspaceGroupWithPaths(sample, "坏值", listOf("", "   ", null, "/a", "/a/"))
+        val created = createWorkspaceGroupWithPaths(sample, "坏值", listOf("", null, "/a", "/a/"))
         assertEquals(listOf("/a"), created.last().paths)
         // 未选路径时退化为旧行为（空 paths）
         val empty = createWorkspaceGroupWithPaths(sample, "空路径", null)

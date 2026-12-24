@@ -1796,6 +1796,15 @@ class HubApi(@Volatile var cfg: HubConfig) {
         execute(req(ProtocolPaths.path("session-ui-answer", "id" to id, "uiId" to uiId), "POST", payload))
     }
 
+    /**
+     * 回答 sudo bridge 请求（`POST /v1/sessions/:id/bridge/:reqId`）。body 三选一：
+     * `{confirmed:boolean}` / `{password:string}` / `{cancelled:true}`；成功 `{ok:true}` 不回显密码。
+     * 未知/过期/已答回 409 `unknown_bridge_request`；会话已失效回 404；密码传输门 403 `insecure_bridge_transport`。
+     */
+    fun answerBridge(id: String, reqId: String, payload: JSONObject) {
+        execute(req(ProtocolPaths.path("session-bridge-answer", "id" to id, "reqId" to reqId), "POST", payload))
+    }
+
     fun stats(id: String): RemoteStats =
         statsFrom(execute(req(ProtocolPaths.path("session-stats", "id" to id))).optJSONObject("stats") ?: JSONObject())
 

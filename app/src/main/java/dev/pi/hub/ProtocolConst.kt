@@ -35,6 +35,8 @@ object ProtocolConst {
     const val EVENT_SESSION_DELETED = "session_deleted"
     const val EVENT_SESSION_RENAMED = "session_renamed"
     const val EVENT_UI_REQUEST = "ui_request"
+    const val EVENT_BRIDGE_REQUEST = "bridge_request"
+    const val EVENT_BRIDGE_RESOLVED = "bridge_resolved"
     const val EVENT_UI_NOTIFY = "ui_notify"
     const val EVENT_ERROR = "error"
     const val EVENT_SETTLED = "settled"
@@ -70,4 +72,8 @@ object ProtocolConst {
     const val ERROR_INVALID_QUEUE_MOVE = "invalid_queue_move"
     const val ERROR_QUEUE_CONFLICT = "queue_conflict"
     const val ERROR_QUEUE_ENTRY_NOT_MOVABLE = "queue_entry_not_movable"
+    // sudo-bridge-r1 Lane3：sudo bridge 回答端点错误码（值 ∈ 生成集合）。
+    const val ERROR_UNKNOWN_BRIDGE_REQUEST = "unknown_bridge_request"
+    const val ERROR_INVALID_BRIDGE_ANSWER = "invalid_bridge_answer"
+    const val ERROR_INSECURE_BRIDGE_TRANSPORT = "insecure_bridge_transport"
 }

@@ -382,6 +382,8 @@ fun AppRoot(vm: AppViewModel) {
                     MainScreen(vm, st)
                     // 扩展 UI 对话框：M3 AlertDialog，队列里一次只显示最上面一条 + 排队计数
                     st.uiRequests.firstOrNull()?.let { req -> UiRequestOverlay(req, vm, queued = st.uiRequests.size - 1) }
+                    // sudo bridge 请求：独立状态（不复用 UiRequestOverlay），confirm + 掩码密码
+                    st.bridgeRequests.firstOrNull()?.let { req -> BridgeRequestDialog(req, vm, queued = st.bridgeRequests.size - 1) }
                 }
             }
             // 版本变化的一次性提示（§2.7 P1-6）：`lastSeenVersion` 已落盘 ⇒ 同版本只弹一次
@@ -1027,6 +1029,133 @@ private fun UiRequestOverlay(req: UiRequest, vm: AppViewModel, queued: Int = 0) 
 
                 else -> TextButton(onClick = { vm.cancelUiRequest(req) }) {
                     Text(t("common.cancel"), color = c.secondary)
+                }
+            }
+        },
+    )
+}
+
+/**
+ * sudo bridge 请求（confirm / 掩码 password）：M3 AlertDialog；独立于 [UiRequestOverlay]。
+ * - password 只用 `PasswordVisualTransformation()` + `KeyboardType.Password`（无明文切换/复制入口）；
+ * - 密码文本只放 `remember {}`（不用 rememberSaveable），提交/取消/销毁都清空，不进 state/日志/剪贴板；
+ * - 倒计时到点只本地移除并提示，不发送伪造答案（hub TTL 兜底）。
+ */
+@Composable
+private fun BridgeRequestDialog(req: BridgeRequest, vm: AppViewModel, queued: Int = 0) {
+    val c = LocalPiColors.current
+    var password by remember(req.reqId) { mutableStateOf("") }
+    var remainingMs by remember(req.reqId) { mutableStateOf<Long?>(req.timeoutMs) }
+    DisposableEffect(req.reqId) {
+        onDispose { password = "" }
+    }
+
+    LaunchedEffect(req.reqId, req.timeoutMs) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            val left = uiRequestRemainingMs(req.receivedAt, req.timeoutMs, now) ?: return@LaunchedEffect
+            remainingMs = left
+            if (uiRequestExpired(req.receivedAt, req.timeoutMs, now)) {
+                vm.expireBridgeRequest(req.reqId)
+                return@LaunchedEffect
+            }
+            delay(1000)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { vm.cancelBridgeRequest(req) },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.Build,
+                        contentDescription = null,
+                        tint = c.primary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text("sudo", fontSize = 11.sp, color = c.secondary)
+                    Spacer(Modifier.weight(1f))
+                    remainingMs?.let { left ->
+                        Text(
+                            "${(left + 999) / 1000}s",
+                            fontSize = 11.sp,
+                            color = if (left <= 10_000) c.danger else c.secondary,
+                        )
+                    }
+                }
+                Text(
+                    t(if (req.kind == "password") "bridge.passwordTitle" else "bridge.confirmTitle"),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.onBackground,
+                )
+            }
+        },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (queued > 0) {
+                    Text(t("bridge.queued", "count" to queued), fontSize = 11.sp, color = c.secondary)
+                }
+                Text(t("bridge.commandLabel"), fontSize = 11.sp, color = c.secondary)
+                Surface(color = c.codeBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        req.command,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp,
+                        color = c.onBackground,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+                if (req.reason.isNotBlank()) {
+                    Text(t("bridge.reasonLabel"), fontSize = 11.sp, color = c.secondary)
+                    Text(req.reason, fontSize = 13.sp, lineHeight = 19.sp, color = c.onBackground)
+                }
+                if (req.kind == "password") {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false),
+                        placeholder = { PiPlaceholder(t("bridge.passwordPlaceholder")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 14.sp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (req.kind == "password") {
+                Button(
+                    onClick = {
+                        val value = password
+                        password = ""
+                        vm.submitBridgePassword(req, value)
+                    },
+                    enabled = password.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+                ) { Text(t("bridge.submit")) }
+            } else {
+                Button(
+                    onClick = { vm.confirmBridgeRequest(req, true) },
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+                ) { Text(t("bridge.allow")) }
+            }
+        },
+        dismissButton = {
+            if (req.kind == "password") {
+                TextButton(onClick = { password = ""; vm.cancelBridgeRequest(req) }) {
+                    Text(t("bridge.cancel"), color = c.secondary)
+                }
+            } else {
+                TextButton(onClick = { vm.confirmBridgeRequest(req, false) }) {
+                    Text(t("bridge.reject"), color = c.secondary)
                 }
             }
         },

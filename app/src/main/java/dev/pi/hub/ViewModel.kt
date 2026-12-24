@@ -46,6 +46,16 @@ data class UiRequest(
     val receivedAt: Long,
 )
 
+/** sudo bridge 请求（`kind ∈ confirm|password`；绝不包含密码/答案）。timeoutMs 已归一为默认 120s。 */
+data class BridgeRequest(
+    val reqId: String,
+    val kind: String,
+    val command: String,
+    val reason: String,
+    val timeoutMs: Long,
+    val receivedAt: Long,
+)
+
 /** 下载任务的状态机（下载面板/横幅据此显示进度、失败原因、可取消）。 */
 enum class DownloadState { RUNNING, SAVED, FAILED, CANCELLED }
 
@@ -418,6 +428,8 @@ data class UiState(
     val warnLevel: BannerLevel = BannerLevel.WARN,
     /** 待回答的扩展 UI 对话框队列：first 是当前显示的那条，答完自动弹下一条。 */
     val uiRequests: List<UiRequest> = emptyList(),
+    /** sudo bridge 请求队列（独立于扩展 UI 对话框）：first 是当前显示的那条，resolved/到点自动摘除。 */
+    val bridgeRequests: List<BridgeRequest> = emptyList(),
     /** 一次性提示（如「该请求已过期」），几秒后自动消失。 */
     val uiNotice: String? = null,
     /**
@@ -850,6 +862,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var claimedLive: String? = null
     /** 已答/已过期的 uiId：同一请求回放重新到达时幂等丢弃（SSE 回调在 IO 线程，需同步）。 */
     private val answeredUi = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+    /** 已答/已过期的 bridge reqId：同一请求回放/重连补发幂等丢弃（与 answeredUi 分开）。 */
+    private val answeredBridge = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
     init {
         // i18n-r1：进程启动先按「档位 + 系统语言」落一次生效 locale（纯函数/VM 的 t() 都读全局）。
@@ -6321,8 +6335,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun clearUiRequests() {
         answeredUi.clear()
+        answeredBridge.clear()
         _state.update { s ->
-            if (s.uiRequests.isEmpty()) s else s.copy(uiRequests = emptyList())
+            if (s.uiRequests.isEmpty() && s.bridgeRequests.isEmpty()) s
+            else s.copy(uiRequests = emptyList(), bridgeRequests = emptyList())
         }
     }
 
@@ -6400,6 +6416,85 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             receivedAt = System.currentTimeMillis(),
         )
         _state.update { it.copy(uiRequests = it.uiRequests + req) }
+    }
+
+    /* --------------------------- sudo bridge 请求 --------------------------- */
+
+    /** 队列只显示队首；答/取消/过期/resolved 都走同一状态机（与 uiRequests 分开，不混用 Overlay）。 */
+    private fun applyBridgeQueueOp(op: String, reqId: String) {
+        val next = uiRequestApply(_state.value.bridgeRequests.map { it.reqId }, answeredBridge.toList(), op, reqId)
+        answeredBridge.clear()
+        answeredBridge.addAll(next.answered)
+        val keep = next.queue.toSet()
+        _state.update { s -> s.copy(bridgeRequests = s.bridgeRequests.filter { keep.contains(it.reqId) }) }
+    }
+
+    private fun dismissBridgeRequest(reqId: String) {
+        applyBridgeQueueOp("answer", reqId)
+    }
+
+    /** confirm：允许发 `{confirmed:true}`；拒绝发 `{confirmed:false}`。 */
+    fun confirmBridgeRequest(req: BridgeRequest, allow: Boolean) {
+        val payload = bridgeRequestPayload("confirm", if (allow) "allow" else "reject") ?: return
+        answerBridgeRequest(req, payload)
+    }
+
+    /** password：发 `{password}`；空串不提交（服务端要求 1..1024）。 */
+    fun submitBridgePassword(req: BridgeRequest, password: String) {
+        val payload = bridgeRequestPayload("password", "submit", password) ?: return
+        answerBridgeRequest(req, payload)
+    }
+
+    /** 取消/关闭：发 `{cancelled:true}`。 */
+    fun cancelBridgeRequest(req: BridgeRequest) {
+        val payload = bridgeRequestPayload(req.kind, "cancel") ?: return
+        answerBridgeRequest(req, payload)
+    }
+
+    /** 本地倒计时到点：只关卡片并提示，不发送伪造答案（hub TTL 兜底）。 */
+    fun expireBridgeRequest(reqId: String) {
+        if (_state.value.bridgeRequests.none { it.reqId == reqId }) return
+        applyBridgeQueueOp("expire", reqId)
+        _state.update { it.copy(uiNotice = Strings.t("bridge.expired")) }
+    }
+
+    private fun answerBridgeRequest(req: BridgeRequest, payload: Map<String, Any?>) {
+        val id = _state.value.currentId ?: return
+        val body = uiPayloadJson(payload)
+        dismissBridgeRequest(req.reqId)
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                runCatching { ensureApi().answerBridge(id, req.reqId, body) }.exceptionOrNull()
+            } ?: return@launch
+            val key = if (err is HubHttpException) bridgeRequestErrorKey(err.code, err.errorCode) else null
+            val msg = if (key != null) Strings.t(key) else Strings.t("bridge.answerFailed", "detail" to err.message)
+            _state.update { it.copy(uiNotice = msg) }
+        }
+    }
+
+    private fun enqueueBridgeRequest(e: JSONObject) {
+        val reqId = e.optString("reqId").ifBlank { return }
+        val kind = e.optString("kind")
+        if (kind != "confirm" && kind != "password") return
+        val before = _state.value.bridgeRequests
+        val next = uiRequestApply(before.map { it.reqId }, answeredBridge.toList(), "enqueue", reqId)
+        if (next.queue.size == before.size) return
+        val rawTimeout = if (e.isNull("timeout")) null else e.optLong("timeout")
+        val req = BridgeRequest(
+            reqId = reqId,
+            kind = kind,
+            command = e.optString("command"),
+            reason = e.optString("reason"),
+            timeoutMs = bridgeRequestTimeoutMs(rawTimeout),
+            receivedAt = System.currentTimeMillis(),
+        )
+        _state.update { it.copy(bridgeRequests = it.bridgeRequests + req) }
+    }
+
+    /** SSE `bridge_resolved`：立即移除同 reqId（也支持 resolved 先于 request 回放：记入已处理防重弹）。 */
+    private fun resolveBridgeRequest(e: JSONObject) {
+        val reqId = e.optString("reqId").ifBlank { return }
+        dismissBridgeRequest(reqId)
     }
 
     /**
@@ -7236,6 +7331,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
             // 扩展 UI 对话框：进队列，一次只显示最上面一条
             ProtocolConst.EVENT_UI_REQUEST -> enqueueUiRequest(e)
+
+            // sudo bridge 请求：独立队列（confirm / 掩码密码），resolved 立即 dismiss
+            ProtocolConst.EVENT_BRIDGE_REQUEST -> enqueueBridgeRequest(e)
+            ProtocolConst.EVENT_BRIDGE_RESOLVED -> resolveBridgeRequest(e)
 
             // 扩展的 fire-and-forget 通知：不弹模态
             ProtocolConst.EVENT_UI_NOTIFY -> applyUiNotify(e)
