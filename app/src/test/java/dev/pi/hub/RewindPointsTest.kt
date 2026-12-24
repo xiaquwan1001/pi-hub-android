@@ -8,13 +8,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * rewind-any-point-r1（N6）：任意点位回退纯逻辑（`RewindPoints.kt`）+ 冻结 i18n 键表（PLAN §3）。
+ * rewind-any-point-r1（N6）+ rewind-fidelity-r1（A lane）：任意点位回退纯逻辑（`RewindPoints.kt`）
+ * + 冻结 i18n 键表。
  *
  * 正控：混合树 `u1 → sys(u2 tag) → a2(aborted) → u3 → a3(toolCall) → tr1(toolResult) → a4`
- * ＋旧分支 `u9 → a9`，leaf=a4；分类 / landing / expectedLeaf / 当前 leaf / 旧支开关 / warning /
- * 过滤 / 坏 JSON / 环安全 / confirmPlan / rewindCommandText。
- * 阴控（坏样本断言必红）：user 落点用 entry.id、漏 toolResult/system/aborted、warning 恒无/恒有、
- * 旧支过滤失效、记账条目混入。
+ * ＋旧分支 `u9 → a9`；扩展树覆盖 bashExecution/compaction/branch_summary/systemEntry（默认列）与
+ * label/model_change/thinking_level_change/context_edit/custom/session_info（仅 includeAll）及 usage
+ * （永不列）；分类 / landing / expectedLeaf / 预览字段 / 当前 leaf / 旧支开关 / warning / 坏 JSON /
+ * 环安全 / confirmPlan / rewindCommandText。
+ * 阴控（坏样本断言必红）：user 落点用 entry.id、漏 toolResult/system/aborted、漏新类型、warning 恒无/恒有、
+ * 旧支过滤失效、all 默认泄漏 settings、usage 泄漏、landing 写错。
  */
 class RewindPointsTest {
 
@@ -32,6 +35,7 @@ class RewindPointsTest {
         toolCallId: String? = null,
         toolName: String? = null,
         isError: Boolean = false,
+        command: String? = null,
     ): String {
         val msg = ArrayList<String>()
         msg += "\"role\":" + q(role)
@@ -40,6 +44,7 @@ class RewindPointsTest {
         if (stopReason != null) msg += "\"stopReason\":" + q(stopReason)
         if (toolCallId != null) msg += "\"toolCallId\":" + q(toolCallId)
         if (toolName != null) msg += "\"toolName\":" + q(toolName)
+        if (command != null) msg += "\"command\":" + q(command)
         if (isError) msg += "\"isError\":true"
         val out = ArrayList<String>()
         out += "\"id\":" + q(id)
@@ -72,6 +77,40 @@ class RewindPointsTest {
 
     private fun mixedPoints(includeOffPath: Boolean = false): List<RewindPoint> =
         rewindPointsFromEntries(parseRewindEntries(mixedRaw()), leafId = "a4", includeOffPath = includeOffPath)
+
+    /**
+     * 扩展树（rewind-fidelity-r1）：默认类型 + 仅 includeAll 的 settings 类型 + usage（永不列）。
+     * 链路：u1 → sys1(systemEntry) → be1(bashExecution) → cp1(compaction) → bs1(branchSummary) →
+     * l1(label) → m1(model_change) → t1(thinking_level_change) → ce1(context_edit) → cu1(custom) →
+     * si1(session_info) → us1(usage) → cm1(custom_message) → a1(assistant)，leaf=a1。
+     */
+    private fun extendedRaw(): List<String> = listOf(
+        msgEntry("u1", null, "user", text = "hello"),
+        msgEntry("sys1", "u1", "system", text = "system prompt snapshot"),
+        msgEntry("be1", "sys1", "bashExecution", command = "ls -la"),
+        rawEntry("cp1", "compaction", "\"parentId\":\"be1\",\"summary\":\"summary of context\nsecond line\""),
+        rawEntry("bs1", "branch_summary", "\"parentId\":\"cp1\",\"summary\":\"abandoned branch summary\""),
+        rawEntry("l1", "label", "\"parentId\":\"bs1\",\"label\":\"checkpoint\",\"targetId\":\"cp1\""),
+        rawEntry("m1", "model_change", "\"parentId\":\"l1\",\"modelId\":\"gpt-5\""),
+        rawEntry("t1", "thinking_level_change", "\"parentId\":\"m1\",\"thinkingLevel\":\"high\""),
+        rawEntry("ce1", "context_edit", "\"parentId\":\"t1\",\"targetId\":\"be1\""),
+        rawEntry("cu1", "custom", "\"parentId\":\"ce1\",\"customType\":\"my-hook\""),
+        rawEntry("si1", "session_info", "\"parentId\":\"cu1\",\"name\":\"Renamed session\""),
+        rawEntry("us1", "usage", "\"parentId\":\"si1\""),
+        "{\"id\":\"cm1\",\"parentId\":\"us1\",\"type\":\"custom_message\",\"content\":\"injected\"}",
+        msgEntry("a1", "cm1", "assistant", text = "answer"),
+    )
+
+    private val defaultExtendedIds = listOf("u1", "sys1", "be1", "cp1", "bs1", "cm1", "a1")
+    private val settingsExtendedIds = listOf("l1", "m1", "t1", "ce1", "cu1", "si1")
+
+    private fun extendedPoints(includeAll: Boolean = false, includeOffPath: Boolean = false): List<RewindPoint> =
+        rewindPointsFromEntries(
+            parseRewindEntries(extendedRaw()),
+            leafId = "a1",
+            includeOffPath = includeOffPath,
+            includeAll = includeAll,
+        )
 
     private fun byId(points: List<RewindPoint>): Map<String, RewindPoint> = points.associateBy { it.entryId }
 
@@ -107,6 +146,34 @@ class RewindPointsTest {
         val cm1 = parsed.first { it.id == "cm1" }
         assertEquals("custom_message", cm1.type)
         assertEquals("injected", cm1.text)
+    }
+
+    @Test
+    fun `parseRewindEntry 解析 summary label modelId thinkingLevel customType targetId name command 预览字段`() {
+        val parsed = parseRewindEntries(
+            listOf(
+                rawEntry("cp1", "compaction", "\"summary\":\"compacted summary\""),
+                rawEntry("bs1", "branch_summary", "\"summary\":\"branch summary\""),
+                rawEntry("l1", "label", "\"label\":\"checkpoint\",\"targetId\":\"cp1\""),
+                rawEntry("m1", "model_change", "\"modelId\":\"gpt-5\""),
+                rawEntry("t1", "thinking_level_change", "\"thinkingLevel\":\"high\""),
+                rawEntry("ce1", "context_edit", "\"targetId\":\"be1\""),
+                rawEntry("cu1", "custom", "\"customType\":\"my-hook\""),
+                rawEntry("si1", "session_info", "\"name\":\"Renamed session\""),
+                msgEntry("be1", null, "bashExecution", command = "ls -la"),
+            )
+        ).associateBy { it.id }
+        assertEquals("compacted summary", parsed.getValue("cp1").summary)
+        assertEquals("branch summary", parsed.getValue("bs1").summary)
+        assertEquals("checkpoint", parsed.getValue("l1").label)
+        assertEquals("cp1", parsed.getValue("l1").targetId)
+        assertEquals("gpt-5", parsed.getValue("m1").modelId)
+        assertEquals("high", parsed.getValue("t1").thinkingLevel)
+        assertEquals("be1", parsed.getValue("ce1").targetId)
+        assertEquals("my-hook", parsed.getValue("cu1").customType)
+        assertEquals("Renamed session", parsed.getValue("si1").sessionName)
+        assertEquals("ls -la", parsed.getValue("be1").command)
+        assertEquals("bashExecution", parsed.getValue("be1").role)
     }
 
     @Test
@@ -212,46 +279,192 @@ class RewindPointsTest {
     /* ---------- 过滤 ---------- */
 
     @Test
-    fun `记账条目与 role system 不列 custom_message 列为 customMessage`() {
-        val raw = listOf(
-            msgEntry("u1", null, "user", text = "hi"),
-            msgEntry("s1", "u1", "system", text = ""),
-            rawEntry("l1", "label", "\"parentId\":\"u1\""),
-            rawEntry("m1", "model_change", "\"parentId\":\"u1\""),
-            rawEntry("t1", "thinking_level_change", "\"parentId\":\"u1\""),
-            rawEntry("c1", "context_edit", "\"parentId\":\"u1\""),
-            rawEntry("us1", "usage", "\"parentId\":\"u1\""),
-            rawEntry("cp1", "compaction", "\"parentId\":\"u1\""),
-            rawEntry("bs1", "branch_summary", "\"parentId\":\"u1\""),
-            rawEntry("cu1", "custom", "\"parentId\":\"u1\""),
-            rawEntry("si1", "session_info", "\"parentId\":\"u1\""),
-            "{\"id\":\"cm1\",\"parentId\":\"u1\",\"type\":\"custom_message\",\"content\":\"injected\"}",
-            msgEntry("a1", "cm1", "assistant", text = "answer"),
+    fun `记账条目默认不列且 settings 仅 includeAll 列 system 归 systemEntry custom_message 列为 customMessage`() {
+        val defaultPts = extendedPoints(includeAll = false)
+        assertEquals(defaultExtendedIds, defaultPts.map { it.entryId })
+        for (bad in settingsExtendedIds + "us1") {
+            assertFalse("默认不该列 $bad（settings 仅 includeAll 列 / usage 永不列）", bad in defaultPts.map { it.entryId })
+        }
+        val allPts = extendedPoints(includeAll = true)
+        assertEquals(
+            listOf("u1", "sys1", "be1", "cp1", "bs1", "l1", "m1", "t1", "ce1", "cu1", "si1", "cm1", "a1"),
+            allPts.map { it.entryId },
         )
-        val pts = rewindPointsFromEntries(parseRewindEntries(raw), leafId = "a1")
-        assertEquals(listOf("u1", "cm1", "a1"), pts.map { it.entryId })
-        val cm = pts.first { it.entryId == "cm1" }
+        // usage 永远不列；custom_message 仍 customMessage / before / 既有 labelKey
+        assertFalse("usage 永不列", "us1" in allPts.map { it.entryId })
+        val cm = byId(defaultPts).getValue("cm1")
         assertEquals(REWIND_KIND_CUSTOM, cm.kind)
         assertEquals(REWIND_LANDING_BEFORE, cm.landing)
-        assertEquals("u1", cm.expectedLeaf)
-        assertEquals("rewind.pickerKindCustom", cm.labelKey)
+        assertEquals("us1", cm.expectedLeaf)
+        assertEquals("injected", cm.preview)
+        assertEquals("rewind.pickerKindCustomMessage", cm.labelKey)
     }
 
     @Test
-    fun `阴控 过滤失效（记账条目或 role system 混进列表）必红`() {
-        val raw = listOf(
-            msgEntry("u1", null, "user", text = "hi"),
-            msgEntry("s1", "u1", "system", text = ""),
-            rawEntry("l1", "label", "\"parentId\":\"u1\""),
-            rawEntry("cp1", "compaction", "\"parentId\":\"u1\""),
-            rawEntry("us1", "usage", "\"parentId\":\"u1\""),
-            msgEntry("a1", "u1", "assistant", text = "answer"),
+    fun `扩展类型默认出现且 preview landing expectedLeaf labelKey 正确（bashExecution compaction branchSummary systemEntry）`() {
+        val m = byId(extendedPoints(includeAll = false))
+        // systemEntry：role:system 不再丢弃，landing=at，preview=text
+        val sys = m.getValue("sys1")
+        assertEquals(REWIND_KIND_SYSTEM_ENTRY, sys.kind)
+        assertEquals(REWIND_LANDING_AT, sys.landing)
+        assertEquals("sys1", sys.expectedLeaf)
+        assertEquals("system prompt snapshot", sys.preview)
+        assertEquals("rewind.pickerKindSystemEntry", sys.labelKey)
+        // bashExecution：preview=command
+        val bash = m.getValue("be1")
+        assertEquals(REWIND_KIND_BASH_EXECUTION, bash.kind)
+        assertEquals(REWIND_LANDING_AT, bash.landing)
+        assertEquals("be1", bash.expectedLeaf)
+        assertEquals("ls -la", bash.preview)
+        assertEquals("rewind.pickerKindBashExecution", bash.labelKey)
+        // compaction：preview=summary 首行
+        val compaction = m.getValue("cp1")
+        assertEquals(REWIND_KIND_COMPACTION, compaction.kind)
+        assertEquals(REWIND_LANDING_AT, compaction.landing)
+        assertEquals("cp1", compaction.expectedLeaf)
+        assertEquals("summary of context", compaction.preview)
+        assertEquals("rewind.pickerKindCompaction", compaction.labelKey)
+        // branchSummary：preview=summary
+        val branch = m.getValue("bs1")
+        assertEquals(REWIND_KIND_BRANCH_SUMMARY, branch.kind)
+        assertEquals(REWIND_LANDING_AT, branch.landing)
+        assertEquals("bs1", branch.expectedLeaf)
+        assertEquals("abandoned branch summary", branch.preview)
+        assertEquals("rewind.pickerKindBranchSummary", branch.labelKey)
+        // 既有 user / assistant 不回归
+        assertEquals(REWIND_LANDING_BEFORE, m.getValue("u1").landing)
+        assertEquals(REWIND_KIND_ASSISTANT, m.getValue("a1").kind)
+        assertEquals("answer", m.getValue("a1").preview)
+    }
+
+    @Test
+    fun `settings 类型仅 includeAll 列出且 preview landing expectedLeaf labelKey 正确`() {
+        val m = byId(extendedPoints(includeAll = true))
+        val cases = listOf(
+            Triple("l1", REWIND_KIND_LABEL, "rewind.pickerKindLabel") to "checkpoint",
+            Triple("m1", REWIND_KIND_MODEL_CHANGE, "rewind.pickerKindModelChange") to "gpt-5",
+            Triple("t1", REWIND_KIND_THINKING_LEVEL_CHANGE, "rewind.pickerKindThinkingLevelChange") to "high",
+            Triple("ce1", REWIND_KIND_CONTEXT_EDIT, "rewind.pickerKindContextEdit") to "be1",
+            Triple("cu1", REWIND_KIND_CUSTOM_ENTRY, "rewind.pickerKindCustom") to "my-hook",
+            Triple("si1", REWIND_KIND_SESSION_INFO, "rewind.pickerKindSessionInfo") to "Renamed session",
         )
-        val ids = rewindPointsFromEntries(parseRewindEntries(raw), leafId = "a1").map { it.entryId }
-        for (bad in listOf("s1", "l1", "cp1", "us1")) {
-            assertFalse("过滤失效：$bad 不该被列为可回退点", bad in ids)
+        for ((triple, preview) in cases) {
+            val (id, kind, labelKey) = triple
+            val p = m.getValue(id)
+            assertEquals("$id kind", kind, p.kind)
+            assertEquals("$id preview", preview, p.preview)
+            assertEquals("$id labelKey", labelKey, p.labelKey)
+            assertEquals("$id landing=at", REWIND_LANDING_AT, p.landing)
+            assertEquals("$id expectedLeaf=entry.id", id, p.expectedLeaf)
         }
-        assertEquals(listOf("u1", "a1"), ids)
+        // 默认不出现这些 settings 类型
+        val defaultKinds = extendedPoints(includeAll = false).map { it.kind }.toSet()
+        for (kind in listOf(
+            REWIND_KIND_LABEL,
+            REWIND_KIND_MODEL_CHANGE,
+            REWIND_KIND_THINKING_LEVEL_CHANGE,
+            REWIND_KIND_CONTEXT_EDIT,
+            REWIND_KIND_CUSTOM_ENTRY,
+            REWIND_KIND_SESSION_INFO,
+        )) {
+            assertFalse("默认不得出现 settings kind=$kind", kind in defaultKinds)
+        }
+    }
+
+    @Test
+    fun `阴控 漏新类型或 systemEntry 被丢弃都必红`() {
+        val pts = extendedPoints(includeAll = false)
+        val kinds = pts.map { it.kind }.toSet()
+        for (k in listOf(
+            REWIND_KIND_BASH_EXECUTION,
+            REWIND_KIND_COMPACTION,
+            REWIND_KIND_BRANCH_SUMMARY,
+            REWIND_KIND_SYSTEM_ENTRY,
+        )) {
+            assertTrue("漏 kind=$k 必须红", k in kinds)
+        }
+        val ids = pts.map { it.entryId }
+        for (id in listOf("sys1", "be1", "cp1", "bs1")) assertTrue("漏 $id 必须红", id in ids)
+        assertEquals("漏任一默认新类型都会改大小/顺序（坏实现必红）", 7, pts.size)
+        assertEquals(defaultExtendedIds, ids)
+        assertNotEquals("role:system 不得归普通 user", REWIND_KIND_USER, byId(pts).getValue("sys1").kind)
+    }
+
+    @Test
+    fun `阴控 all 默认泄漏 settings 或 usage 泄漏都必红`() {
+        val defaultIds = extendedPoints(includeAll = false).map { it.entryId }
+        for (bad in settingsExtendedIds) {
+            assertFalse("all 默认泄漏：$bad 不该在默认列表", bad in defaultIds)
+        }
+        assertFalse("usage 默认泄漏", "us1" in defaultIds)
+        val allIds = extendedPoints(includeAll = true).map { it.entryId }
+        assertTrue("includeAll 后 settings 必须可见", allIds.containsAll(settingsExtendedIds))
+        assertFalse("usage 即使 includeAll 也永不列", "us1" in allIds)
+        // 未知 type 永不列（两种开关都一样）
+        val unknownRaw = listOf(
+            msgEntry("u1", null, "user", text = "hi"),
+            rawEntry("x1", "mystery_entry", "\"parentId\":\"u1\""),
+            msgEntry("a1", "x1", "assistant", text = "answer"),
+        )
+        for (all in listOf(false, true)) {
+            val ids = rewindPointsFromEntries(parseRewindEntries(unknownRaw), leafId = "a1", includeAll = all)
+                .map { it.entryId }
+            assertFalse("未知 type 不该列（includeAll=$all）", "x1" in ids)
+        }
+    }
+
+    @Test
+    fun `阴控 新增类型 landing 写错成 before 或 expectedLeaf 用 parentId 必红`() {
+        val m = byId(extendedPoints(includeAll = true))
+        val entryParent = parseRewindEntries(extendedRaw()).associate { it.id to it.parentId }
+        val newIds = listOf("sys1", "be1", "cp1", "bs1", "l1", "m1", "t1", "ce1", "cu1", "si1")
+        for (id in newIds) {
+            val p = m.getValue(id)
+            assertEquals("$id 落点必须 at", REWIND_LANDING_AT, p.landing)
+            assertEquals("$id expectedLeaf 必须 entry 自身", id, p.expectedLeaf)
+            assertNotEquals("$id 坏实现：expectedLeaf 用了 parentId", entryParent.getValue(id), p.expectedLeaf)
+        }
+        // before 仍只 user / custom_message
+        val beforeIds = m.values.filter { it.landing == REWIND_LANDING_BEFORE }.map { it.entryId }.sorted()
+        assertEquals(listOf("cm1", "u1"), beforeIds)
+    }
+
+    @Test
+    fun `warning 对新增 at 类型同样生效（compaction 链上悬空 toolCall 带 warning 补齐后消失）`() {
+        val danglingRaw = listOf(
+            msgEntry("u1", null, "user", text = "q"),
+            msgEntry(
+                "a1",
+                "u1",
+                "assistant",
+                blocks = "[{\"type\":\"toolCall\",\"id\":\"tc1\",\"name\":\"bash\"}]",
+            ),
+            rawEntry("cp1", "compaction", "\"parentId\":\"a1\",\"summary\":\"compacted\""),
+        )
+        val dangling = byId(rewindPointsFromEntries(parseRewindEntries(danglingRaw), leafId = "cp1"))
+        assertEquals(REWIND_WARN_DANGLING_TOOL_CALL, dangling.getValue("a1").warning)
+        assertEquals(REWIND_WARN_DANGLING_TOOL_CALL, dangling.getValue("cp1").warning)
+
+        val pairedRaw = listOf(
+            msgEntry("u1", null, "user", text = "q"),
+            msgEntry(
+                "a1",
+                "u1",
+                "assistant",
+                blocks = "[{\"type\":\"toolCall\",\"id\":\"tc1\",\"name\":\"bash\"}]",
+            ),
+            msgEntry("tr1", "a1", "toolResult", text = "ok", toolCallId = "tc1", toolName = "bash"),
+            rawEntry("cp1", "compaction", "\"parentId\":\"tr1\",\"summary\":\"compacted\""),
+        )
+        val paired = byId(rewindPointsFromEntries(parseRewindEntries(pairedRaw), leafId = "cp1"))
+        // a1 自身路径还没经过 tr1 ⇒ 停在 a1 仍悬空；补齐后的 cp1 落点路径含 tr1 ⇒ 无 warning
+        assertEquals(REWIND_WARN_DANGLING_TOOL_CALL, paired.getValue("a1").warning)
+        assertNull(paired.getValue("cp1").warning)
+        assertNotEquals(
+            "warning 恒有/恒无都必红",
+            dangling.getValue("cp1").warning,
+            paired.getValue("cp1").warning,
+        )
     }
 
     /* ---------- 旧分支开关 ---------- */
@@ -445,6 +658,14 @@ class RewindPointsTest {
         assertFalse("默认不列旧分支", closed.points.any { !it.onActivePath })
         val withBranches = closed.copy(includeOffPath = true)
         assertEquals(9, withBranches.points.size)
+        // includeAll 开关只放开 settings 类型过滤（现算不缓存）
+        val extDefault = RewindPickerState(sessionId = "s1", entries = parseRewindEntries(extendedRaw()), leafId = "a1")
+        assertEquals(defaultExtendedIds, extDefault.points.map { it.entryId })
+        val extAll = extDefault.copy(includeAll = true)
+        assertEquals(13, extAll.points.size)
+        assertTrue("includeAll 后 settings 类型可见", extAll.points.any { it.kind == REWIND_KIND_SESSION_INFO })
+        assertFalse("usage 永不列", extAll.points.any { it.entryId == "us1" })
+        assertFalse("toggle 回来恢复默认", extAll.copy(includeAll = false).points.any { it.kind == REWIND_KIND_LABEL })
         val empty = RewindPickerState(sessionId = "s1")
         assertTrue("空 entries 显示未激活，不假装有点位", empty.inactive)
         assertTrue(empty.points.isEmpty())
@@ -473,6 +694,17 @@ class RewindPointsTest {
             "rewind.pickerKindToolResult" to setOf("name"),
             "rewind.pickerKindToolCall" to setOf("name"),
             "rewind.pickerKindCustom" to emptySet(),
+            "rewind.pickerKindCustomMessage" to emptySet(),
+            "rewind.pickerKindBashExecution" to emptySet(),
+            "rewind.pickerKindCompaction" to emptySet(),
+            "rewind.pickerKindBranchSummary" to emptySet(),
+            "rewind.pickerKindSystemEntry" to emptySet(),
+            "rewind.pickerKindLabel" to emptySet(),
+            "rewind.pickerKindModelChange" to emptySet(),
+            "rewind.pickerKindThinkingLevelChange" to emptySet(),
+            "rewind.pickerKindContextEdit" to emptySet(),
+            "rewind.pickerKindSessionInfo" to emptySet(),
+            "rewind.pickerIncludeAll" to emptySet(),
             "rewind.pickerLandingBefore" to emptySet(),
             "rewind.pickerLandingAt" to emptySet(),
             "rewind.pickerWarnDangling" to emptySet(),
@@ -511,5 +743,24 @@ class RewindPointsTest {
         assertEquals("{warning}\n\nRewind here anyway?", EN["rewind.confirmWarnBody"])
         assertEquals("工具结果：{name}", ZH_CN["rewind.pickerKindToolResult"])
         assertEquals("Tool result: {name}", EN["rewind.pickerKindToolResult"])
+        // rewind-fidelity-r1 新增 12 键冻结值（含拆分键 pickerKindCustomMessage；与 web 同值）
+        val frozen = mapOf(
+            "rewind.pickerKindCustomMessage" to ("注入消息" to "Injected message"),
+            "rewind.pickerKindBashExecution" to ("Shell 执行" to "Shell execution"),
+            "rewind.pickerKindCompaction" to ("上下文压缩" to "Context compaction"),
+            "rewind.pickerKindBranchSummary" to ("分支摘要" to "Branch summary"),
+            "rewind.pickerKindSystemEntry" to ("系统条目" to "System entry"),
+            "rewind.pickerKindLabel" to ("标签" to "Label"),
+            "rewind.pickerKindModelChange" to ("模型切换" to "Model change"),
+            "rewind.pickerKindThinkingLevelChange" to ("思考档位切换" to "Thinking level change"),
+            "rewind.pickerKindContextEdit" to ("上下文编辑" to "Context edit"),
+            "rewind.pickerKindCustom" to ("自定义条目" to "Custom entry"),
+            "rewind.pickerKindSessionInfo" to ("会话信息" to "Session info"),
+            "rewind.pickerIncludeAll" to ("显示全部条目（含记账/设置条目）" to "Show all entries (including bookkeeping/settings)"),
+        )
+        for ((k, pair) in frozen) {
+            assertEquals("$k zh 冻结值", pair.first, ZH_CN[k])
+            assertEquals("$k en 冻结值", pair.second, EN[k])
+        }
     }
 }

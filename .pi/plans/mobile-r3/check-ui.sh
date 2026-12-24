@@ -6735,7 +6735,9 @@ if [ -f "$RW_TEST132" ]; then
   n_rw_tests=$(grep -c '@Test' "$RW_TEST132")
   [ "${n_rw_tests:-0}" -ge 12 ] || missing="$missing RewindPointsTest @Test=$n_rw_tests<12"
   for t in '活动路径顺序 root 到 leaf 且分类正确' '阴控 user 和 system 的落点用 entry id 是坏的' \
-           '阴控 漏 toolResult system 或 aborted 任何一种都必红' '记账条目与 role system 不列' \
+           '阴控 漏 toolResult system 或 aborted 任何一种都必红' \
+           '记账条目默认不列且 settings 仅 includeAll 列 system 归 systemEntry custom_message 列为 customMessage' \
+           '阴控 漏新类型或 systemEntry 被丢弃都必红' '阴控 all 默认泄漏 settings 或 usage 泄漏都必红' \
            '默认只列活动路径 includeOffPath 打开后旧分支按 append 序追加' 'warning：悬空 toolCall 的 assistant' \
            '阴控 warning 恒无或恒有都必红' '环与未知 leaf 不无限循环不崩' 'rewindConfirmPlan 全部状态' \
            'PLAN §3 冻结 rewind 键 zh-CN 与 en 双表齐全且占位符一致'; do
@@ -6860,7 +6862,7 @@ RW_API134="$REPO/app/src/main/java/dev/pi/hub/Api.kt"
 grep -qF 'internal fun rewindHereEntryId(' "$RW_PURE134" || missing="$missing RewindPoints.kt 缺 rewindHereEntryId（缺 entryId 诚实提示的唯一入口）"
 RW_CLASSIFY134=$(awk '/^private fun classifyRewind\(/{b=1} b{print} b && /^}$/{exit}' "$RW_PURE134" 2>/dev/null)
 [ -n "$RW_CLASSIFY134" ] || missing="$missing 抽不到 RewindPoints.classifyRewind 函数体"
-grep -qE 'if \(entry\.type == "custom_message"\) return RewindClass\(REWIND_KIND_CUSTOM, REWIND_LANDING_BEFORE\)' <<< "$RW_CLASSIFY134" || \
+grep -qE '"custom_message" -> return RewindClass\(REWIND_KIND_CUSTOM, REWIND_LANDING_BEFORE\)' <<< "$RW_CLASSIFY134" || \
   missing="$missing custom_message landing 不是 before（应与 pi 原生 resolveTreeNavigationTarget 1:1）"
 grep -qE 'if \(notifyTagOf\(entry\.text\) != null\) REWIND_KIND_SYSTEM else REWIND_KIND_USER,' <<< "$RW_CLASSIFY134" || \
   missing="$missing 系统通知（【pi:…】注入 user）未分到 system"
@@ -7951,6 +7953,149 @@ if [ -z "$missing" ]; then
   pass "#148 2026-12-23 过程行改版：思考/工具正文左右更宽（组体/行头/正文缩进收紧）+ 每条思考与工具调用显示用时（durationMs/elapsedMs/实时计时；工具同 id 不重复建卡）+ 长思考标签/正文只折叠当前思考并走行级回锚（不再收起整组/跳会话顶）"
 else
   fail "#148 过程行改版缺:$missing"
+fi
+
+# ---------- #149 rewind-fidelity-r1（A lane）：回退保真（新粒度类型 + includeAll + 12 i18n 键 + 只读保持服务端判定） ----------
+#   口径（.pi/plans/rewind-fidelity-r1/PLAN.md §2–§4）：
+#   ① RewindPoints.kt：默认新增 bashExecution / compaction / branchSummary / systemEntry（landing=at，
+#      expectedLeaf=entry.id）；includeAll=true 才列 label / modelChange / thinkingLevelChange / contextEdit /
+#      custom / sessionInfo（landing=at）；usage 永不列、未知 type 不列；role:system 归 systemEntry 不再丢弃；
+#      预览字段 summary/label/modelId/thinkingLevel/customType/targetId/sessionName/command 入解析器；
+#      rewindPointsFromEntries(..., includeAll=false)、RewindPickerState.includeAll、toggleRewindIncludeAll()；
+#   ② Ui.kt：RewindPickerDialog 两个复选框（旧分支 + 显示全部条目 rewind.pickerIncludeAll，均 ≥40dp/semantics），
+#      接线 onToggleIncludeAll = { vm.toggleRewindIncludeAll() }；
+#   ③ 只读保持服务端判定：rewindToEntry 仍 readOnly=false 预拦、attach 409 attached_read_only 映射
+#      rewind.confirmReadOnly；不得新增 peeking/attachReadOnly 式客户端预拦；
+#   ④ Strings 双表 12 键（PLAN §4 11 键 + 裁定拆分键 rewind.pickerKindCustomMessage，与 web 同值同占位符）；
+#   ⑤ RewindPointsTest 扩展正控 + 阴控（漏新类型/all 默认泄漏/usage 泄漏/systemEntry 丢掉/landing 写错/warning）。
+#   阴控（实测注入见 evidence/android-mutation.log）：
+#   a) 把 classifyRewind 的 `includeAll` 守卫删掉（settings 默认泄漏）⇒ RewindPointsTest + 本块必红；
+#   b) 把 usage 分支改回列入 / 把 role:system 改回 null / 把 compaction landing 改 before ⇒ 单测必红；
+#   c) 把 toggleRewindIncludeAll 调用点删掉 / 改 rewindToEntry 加 peeking 预拦 ⇒ 本块必红。
+missing=""
+RW149="$REPO/app/src/main/java/dev/pi/hub/RewindPoints.kt"
+RW_TEST149="$HUB_TESTS/RewindPointsTest.kt"
+VM149="$REPO/app/src/main/java/dev/pi/hub/ViewModel.kt"
+# ① 类型常量与分类
+for need in 'internal const val REWIND_KIND_BASH_EXECUTION = "bashExecution"' \
+            'internal const val REWIND_KIND_COMPACTION = "compaction"' \
+            'internal const val REWIND_KIND_BRANCH_SUMMARY = "branchSummary"' \
+            'internal const val REWIND_KIND_SYSTEM_ENTRY = "systemEntry"' \
+            'internal const val REWIND_KIND_LABEL = "label"' \
+            'internal const val REWIND_KIND_MODEL_CHANGE = "modelChange"' \
+            'internal const val REWIND_KIND_THINKING_LEVEL_CHANGE = "thinkingLevelChange"' \
+            'internal const val REWIND_KIND_CONTEXT_EDIT = "contextEdit"' \
+            'internal const val REWIND_KIND_CUSTOM_ENTRY = "custom"' \
+            'internal const val REWIND_KIND_SESSION_INFO = "sessionInfo"'; do
+  grep -qF "$need" "$RW149" || missing="$missing RewindPoints.kt 缺 $need"
+done
+for need in 'private fun classifyRewind(entry: RewindEntry, includeAll: Boolean): RewindClass?' \
+            '"compaction" -> return RewindClass(REWIND_KIND_COMPACTION, REWIND_LANDING_AT)' \
+            '"branch_summary" -> return RewindClass(REWIND_KIND_BRANCH_SUMMARY, REWIND_LANDING_AT)' \
+            '"usage" -> return null' \
+            '"bashExecution" -> RewindClass(REWIND_KIND_BASH_EXECUTION, REWIND_LANDING_AT)' \
+            '"system" -> RewindClass(REWIND_KIND_SYSTEM_ENTRY, REWIND_LANDING_AT)' \
+            '"label" -> RewindClass(REWIND_KIND_LABEL, REWIND_LANDING_AT)' \
+            '"model_change" -> RewindClass(REWIND_KIND_MODEL_CHANGE, REWIND_LANDING_AT)' \
+            '"thinking_level_change" -> RewindClass(REWIND_KIND_THINKING_LEVEL_CHANGE, REWIND_LANDING_AT)' \
+            '"context_edit" -> RewindClass(REWIND_KIND_CONTEXT_EDIT, REWIND_LANDING_AT)' \
+            '"custom" -> RewindClass(REWIND_KIND_CUSTOM_ENTRY, REWIND_LANDING_AT)' \
+            '"session_info" -> RewindClass(REWIND_KIND_SESSION_INFO, REWIND_LANDING_AT)' \
+            'if (!includeAll) return null'; do
+  grep -qF "$need" "$RW149" || missing="$missing RewindPoints.kt 缺 $need"
+done
+# 预览字段解析 + 按 kind 选预览
+for need in 'summary = field("summary") ?: ""' 'label = field("label") ?: ""' 'modelId = field("modelId") ?: ""' \
+            'thinkingLevel = field("thinkingLevel") ?: ""' 'customType = field("customType") ?: ""' \
+            'targetId = field("targetId") ?: ""' 'sessionName = field("name") ?: ""' \
+            'command = field("command") ?: ""' \
+            'private fun rewindPreviewFor(kind: String, entry: RewindEntry): String' \
+            'rewindPreview(entry.summary)' 'rewindPreview(entry.label)' 'rewindPreview(entry.modelId)' \
+            'rewindPreview(entry.thinkingLevel)' 'rewindPreview(entry.targetId)' 'rewindPreview(entry.customType)' \
+            'rewindPreview(entry.sessionName)' 'rewindPreview(entry.command.ifBlank { entry.text })'; do
+  grep -qF "$need" "$RW149" || missing="$missing RewindPoints.kt 缺 $need"
+done
+for lk in rewind.pickerKindBashExecution rewind.pickerKindCompaction rewind.pickerKindBranchSummary \
+          rewind.pickerKindSystemEntry rewind.pickerKindLabel rewind.pickerKindModelChange \
+          rewind.pickerKindThinkingLevelChange rewind.pickerKindContextEdit rewind.pickerKindCustom \
+          rewind.pickerKindSessionInfo; do
+  grep -qF "\"$lk\"" "$RW149" || missing="$missing RewindPoints.kt 缺 labelKey $lk"
+done
+grep -qF 'REWIND_KIND_CUSTOM -> "rewind.pickerKindCustomMessage"' "$RW149" ||
+  missing="$missing customMessage 没用拆分键 rewind.pickerKindCustomMessage"
+# 开关：函数参数 / 状态字段 / 现算传参
+grep -qF 'includeAll: Boolean = false,' "$RW149" || missing="$missing rewindPointsFromEntries 缺 includeAll 参数"
+grep -qF 'val includeAll: Boolean = false' "$RW149" || missing="$missing RewindPickerState 缺 includeAll 字段"
+grep -qF 'rewindPointsFromEntries(entries, leafId, includeOffPath, includeAll)' "$RW149" ||
+  missing="$missing RewindPickerState.points 没把 includeAll 传进纯函数"
+# ② VM：toggle 开关 + 只读保持服务端判定（不得新增 peek 预拦）
+grep -qF 'fun toggleRewindIncludeAll()' "$VM149" || missing="$missing ViewModel 缺 toggleRewindIncludeAll"
+grep -qF 'view.copy(includeAll = !view.includeAll)' "$VM149" || missing="$missing toggleRewindIncludeAll 没切 includeAll"
+RW_TREE149=$(awk '/^    fun rewindToEntry\(/{b=1} b{print} b && /^    }$/{exit}' "$VM149" 2>/dev/null)
+[ -n "$RW_TREE149" ] || missing="$missing 抽不到 VM.rewindToEntry 函数体"
+grep -qF 'readOnly = false' <<< "$RW_TREE149" || missing="$missing rewindToEntry 只读判据被改了（须保持 readOnly=false 服务端判定）"
+grep -qF 'err.errorCode == "attached_read_only"' <<< "$RW_TREE149" ||
+  missing="$missing rewindToEntry 丢了 attach 409 attached_read_only 映射"
+grep -qF 'Strings.t("rewind.confirmReadOnly")' <<< "$RW_TREE149" ||
+  missing="$missing rewindToEntry 丢了 rewind.confirmReadOnly 文案映射"
+for bad in 'peeking' 'attachReadOnly' 'viewer'; do
+  grep -qF "$bad" <<< "$RW_TREE149" && missing="$missing rewindToEntry 出现 $bad（本轮不新增 peek/attach 客户端预拦）"
+done
+grep -qF 'peeking' "$RW149" && missing="$missing RewindPoints.kt 出现 peeking（纯点位逻辑不掺只读判据）"
+# ③ Ui：显示全部条目复选框 + 接线 + ≥40dp/semantics
+grep -qF 'onToggleIncludeAll = { vm.toggleRewindIncludeAll() }' "$UI_MAIN" ||
+  missing="$missing MainScreen 没接 onToggleIncludeAll = vm.toggleRewindIncludeAll()"
+RW_DLG149=$(awk '/^private fun RewindPickerDialog\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
+[ -n "$RW_DLG149" ] || missing="$missing 抽不到 RewindPickerDialog"
+for need in 'onToggleIncludeAll: () -> Unit' 't("rewind.pickerIncludeAll")' 'value = view.includeAll' \
+            'onValueChange = { onToggleIncludeAll() }' 'checked = view.includeAll' \
+            'contentDescription = allLabel' \
+            'rewindPointsFromEntries(view.entries, view.leafId, view.includeOffPath, view.includeAll)'; do
+  grep -qF "$need" <<< "$RW_DLG149" || missing="$missing RewindPickerDialog 缺 $need"
+done
+[ "$(grep -cF 'TOUCH_TARGET_MIN_DP.dp' <<< "$RW_DLG149")" -ge 2 ] ||
+  missing="$missing RewindPickerDialog 两个开关未都走 TOUCH_TARGET_MIN_DP（≥40dp）"
+[ "$(grep -cF 'Role.Checkbox' <<< "$RW_DLG149")" -ge 2 ] ||
+  missing="$missing RewindPickerDialog 两个开关未都标 Role.Checkbox"
+for bad in 'peeking' 'attachReadOnly'; do
+  grep -qF "$bad" <<< "$RW_DLG149" && missing="$missing RewindPickerDialog 出现 $bad（不新增客户端只读预拦）"
+done
+# ④ Strings 双表：12 键（PLAN §4 11 键 + 裁定拆分键 pickerKindCustomMessage）
+n_rw149=0
+for k in rewind.pickerKindBashExecution rewind.pickerKindCompaction rewind.pickerKindBranchSummary \
+         rewind.pickerKindSystemEntry rewind.pickerKindLabel rewind.pickerKindModelChange \
+         rewind.pickerKindThinkingLevelChange rewind.pickerKindContextEdit rewind.pickerKindCustom \
+         rewind.pickerKindSessionInfo rewind.pickerIncludeAll rewind.pickerKindCustomMessage; do
+  n_rw149=$((n_rw149 + 1))
+  grep -qF "\"$k\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k"
+  grep -qF "\"$k\" to " "$STRINGS_EN_KT" || missing="$missing en 缺键 $k"
+done
+[ "$n_rw149" -eq 12 ] || missing="$missing 新键计数 $n_rw149 != 12"
+grep -qF '"rewind.pickerKindCustom" to "自定义条目"' "$STRINGS_ZH_KT" || missing="$missing zh pickerKindCustom 未改「自定义条目」"
+grep -qF '"rewind.pickerKindCustom" to "Custom entry"' "$STRINGS_EN_KT" || missing="$missing en pickerKindCustom 未改 Custom entry"
+grep -qF '"rewind.pickerKindCustomMessage" to "注入消息"' "$STRINGS_ZH_KT" || missing="$missing zh 拆分键不是「注入消息」"
+grep -qF '"rewind.pickerKindCustomMessage" to "Injected message"' "$STRINGS_EN_KT" || missing="$missing en 拆分键不是 Injected message"
+# ⑤ 单测覆盖新类型/all/usage/systemEntry/预览/landing/warning（正控 + 阴控）
+if [ -f "$RW_TEST149" ]; then
+  n_rw149_tests=$(grep -c '@Test' "$RW_TEST149")
+  [ "${n_rw149_tests:-0}" -ge 20 ] || missing="$missing RewindPointsTest @Test=$n_rw149_tests<20"
+  for t in '扩展类型默认出现且 preview landing expectedLeaf labelKey 正确' \
+           'settings 类型仅 includeAll 列出且 preview landing expectedLeaf labelKey 正确' \
+           '阴控 漏新类型或 systemEntry 被丢弃都必红' \
+           '阴控 all 默认泄漏 settings 或 usage 泄漏都必红' \
+           '阴控 新增类型 landing 写错成 before 或 expectedLeaf 用 parentId 必红' \
+           'warning 对新增 at 类型同样生效' \
+           'parseRewindEntry 解析 summary label modelId thinkingLevel customType targetId name command 预览字段' \
+           'RewindPickerState 现算 points 且空 entries 视为 inactive'; do
+    grep -qF "$t" "$RW_TEST149" || missing="$missing RewindPointsTest 缺「$t」用例"
+  done
+else
+  missing="$missing 缺 RewindPointsTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#149 rewind-fidelity-r1 A lane：RewindPoints 新默认类型（bashExecution/compaction/branchSummary/systemEntry）+ includeAll 设置条目（label/modelChange/thinkingLevelChange/contextEdit/custom/sessionInfo）+ usage 永不列 + 预览字段 + 12 i18n 键（含拆分键 pickerKindCustomMessage）+ Ui 显示全部条目复选框（≥40dp/semantics）+ VM toggleRewindIncludeAll + 只读保持服务端判定（无 peek/attach 预拦，attached_read_only 映射不变）+ RewindPointsTest $n_rw149_tests 条（正控+阴控）"
+else
+  fail "#149 rewind-fidelity-r1 A lane 缺:$missing"
 fi
 
 rm -f "$UI_ALL"

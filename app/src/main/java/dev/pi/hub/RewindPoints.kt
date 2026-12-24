@@ -8,13 +8,15 @@ package dev.pi.hub
  * 这里把它算成可回退点列表 + 二次确认判据，口径与网页 `pi-hub-web/rewind-points.js` 一致
  * （PLAN §1 S2/S3、§3 键表）：
  *
- * - 过滤：只列 `type ∈ {message, custom_message}`；`label/context_edit/custom/model_change/
- *   thinking_level_change/session_info/usage/compaction/branch_summary` 记账条目与 pi 内部
- *   `role:"system"`（提示词/工具装载快照）都不列；排队中的消息没有 entry id，天然不进这条入口；
+ * - 过滤（rewind-fidelity-r1 PLAN §3）：默认列 `message` / `custom_message` 标量类型条目 + 默认新增
+ *   `bashExecution`（message role）/ `compaction` / `branch_summary` / `systemEntry`（message role `system`）；
+ *   `includeAll=true` 时再列记账/设置条目 `label` / `model_change` / `thinking_level_change` / `context_edit` /
+ *   `custom` / `session_info`；`usage` 永远不列、未知 type 不列；排队中的消息没有 entry id，天然不进这条入口；
  * - 落点（对齐 pi `resolveTreeNavigationTarget`）：user / custom_message ⇒ `landing:"before"`
- *   （leaf 移到其 `parentId`）；其它（assistant / 中断 / toolResult）⇒ `landing:"at"`（leaf = 该条目）；
+ *   （leaf 移到其 `parentId`）；其它（assistant / 中断 / toolResult / 新增类型）⇒ `landing:"at"`（leaf = 该条目）；
  * - 分类：`user` / `system`（【pi:…】注入的 user 条目，判据复用 [notifyTagOf]）/ `assistant` /
- *   `interrupted`（assistant 且 `stopReason=="aborted"`）/ `toolResult` / `customMessage`；
+ *   `interrupted`（assistant 且 `stopReason=="aborted"`）/ `toolResult` / `customMessage` /
+ *   `bashExecution` / `compaction` / `branchSummary` / `systemEntry`（+ includeAll 的 settings 类型）；
  * - 活动路径：从 `leafId` 沿 `parentId` 回溯（环/缺父安全）；`includeOffPath` 时其余条目按 append 顺序
  *   追加（`onActivePath=false`）；
  * - `warning="dangling_tool_call"`：目标路径（root→该点）上 assistant 的 toolCall id 没有被路径上
@@ -30,6 +32,16 @@ internal const val REWIND_KIND_ASSISTANT = "assistant"
 internal const val REWIND_KIND_INTERRUPTED = "interrupted"
 internal const val REWIND_KIND_TOOL_RESULT = "toolResult"
 internal const val REWIND_KIND_CUSTOM = "customMessage"
+internal const val REWIND_KIND_BASH_EXECUTION = "bashExecution"
+internal const val REWIND_KIND_COMPACTION = "compaction"
+internal const val REWIND_KIND_BRANCH_SUMMARY = "branchSummary"
+internal const val REWIND_KIND_SYSTEM_ENTRY = "systemEntry"
+internal const val REWIND_KIND_LABEL = "label"
+internal const val REWIND_KIND_MODEL_CHANGE = "modelChange"
+internal const val REWIND_KIND_THINKING_LEVEL_CHANGE = "thinkingLevelChange"
+internal const val REWIND_KIND_CONTEXT_EDIT = "contextEdit"
+internal const val REWIND_KIND_CUSTOM_ENTRY = "custom"
+internal const val REWIND_KIND_SESSION_INFO = "sessionInfo"
 
 internal const val REWIND_LANDING_BEFORE = "before"
 internal const val REWIND_LANDING_AT = "at"
@@ -54,6 +66,22 @@ data class RewindEntry(
     val toolCallIds: List<String> = emptyList(),
     /** 与 [toolCallIds] 同序的 toolCall 名称（`pickerKindToolCall` 的 `{name}`）。 */
     val toolCallNames: List<String> = emptyList(),
+    /** `compaction` / `branch_summary` 条目的摘要预览。 */
+    val summary: String = "",
+    /** `label` 条目的标签文本预览。 */
+    val label: String = "",
+    /** `model_change` 条目的模型 id 预览。 */
+    val modelId: String = "",
+    /** `thinking_level_change` 条目的档位预览。 */
+    val thinkingLevel: String = "",
+    /** `custom` 条目的自定义类型预览。 */
+    val customType: String = "",
+    /** `context_edit` 条目的目标 entry id 预览。 */
+    val targetId: String = "",
+    /** `session_info` 条目的会话名预览。 */
+    val sessionName: String = "",
+    /** `bashExecution` 条目的命令预览（缺失时退回正文 text）。 */
+    val command: String = "",
 )
 
 /** 一个可回退点。 */
@@ -138,6 +166,7 @@ data class RewindPickerState(
     val entries: List<RewindEntry> = emptyList(),
     val leafId: String? = null,
     val includeOffPath: Boolean = false,
+    val includeAll: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
 ) {
@@ -145,7 +174,7 @@ data class RewindPickerState(
     val inactive: Boolean get() = entries.isEmpty() && !loading && error == null
 
     /** 当前开关下的可回退点（纯函数现算，不缓存第二份真源）。 */
-    val points: List<RewindPoint> get() = rewindPointsFromEntries(entries, leafId, includeOffPath)
+    val points: List<RewindPoint> get() = rewindPointsFromEntries(entries, leafId, includeOffPath, includeAll)
 }
 
 /** 二次确认弹层状态（`UiState.rewindConfirm`）：非 null 就弹 `RewindConfirmDialog`。 */
@@ -168,21 +197,29 @@ internal fun parseRewindEntry(raw: String): RewindEntry? {
     val msg = obj["message"] as? Map<*, *>
     val content = msg?.get("content") ?: obj["content"]
     val calls = toolCallsOf(content)
+    fun field(key: String): String? =
+        (msg?.get(key) as? String)?.takeIf { it.isNotBlank() }
+            ?: (obj[key] as? String)?.takeIf { it.isNotBlank() }
     return RewindEntry(
         id = id,
         parentId = parentId,
         type = type,
         role = (msg?.get("role") as? String)?.takeIf { it.isNotBlank() },
         text = textOfContent(content),
-        stopReason = (msg?.get("stopReason") as? String)?.takeIf { it.isNotBlank() }
-            ?: (obj["stopReason"] as? String)?.takeIf { it.isNotBlank() },
-        toolCallId = (msg?.get("toolCallId") as? String)?.takeIf { it.isNotBlank() }
-            ?: (obj["toolCallId"] as? String)?.takeIf { it.isNotBlank() },
-        toolName = (msg?.get("toolName") as? String)?.takeIf { it.isNotBlank() }
-            ?: (obj["toolName"] as? String)?.takeIf { it.isNotBlank() },
+        stopReason = field("stopReason"),
+        toolCallId = field("toolCallId"),
+        toolName = field("toolName"),
         isError = (msg?.get("isError") as? Boolean) ?: (obj["isError"] as? Boolean) ?: false,
         toolCallIds = calls.ids,
         toolCallNames = calls.names,
+        summary = field("summary") ?: "",
+        label = field("label") ?: "",
+        modelId = field("modelId") ?: "",
+        thinkingLevel = field("thinkingLevel") ?: "",
+        customType = field("customType") ?: "",
+        targetId = field("targetId") ?: "",
+        sessionName = field("name") ?: "",
+        command = field("command") ?: "",
     )
 }
 
@@ -225,12 +262,14 @@ private fun textOfContent(content: Any?): String =
 
 /**
  * 原始条目树 → 可回退点（纯函数）。活动路径按 root→leaf 顺序在前；`includeOffPath` 时把不在活动
- * 路径上的 message/custom_message 条目按 entries 原顺序追加在后（`onActivePath=false`）。
+ * 路径上的可列条目按 entries 原顺序追加在后（`onActivePath=false`）。`includeAll` 只放开 settings 类型
+ * 过滤（label/model_change/thinking_level_change/context_edit/custom/session_info），不放开 `usage`。
  */
 internal fun rewindPointsFromEntries(
     entries: List<RewindEntry>,
     leafId: String?,
     includeOffPath: Boolean = false,
+    includeAll: Boolean = false,
 ): List<RewindPoint> {
     if (entries.isEmpty()) return emptyList()
     val byId = LinkedHashMap<String, RewindEntry>(entries.size)
@@ -242,7 +281,7 @@ internal fun rewindPointsFromEntries(
 
     fun add(entry: RewindEntry, onActive: Boolean) {
         if (!seen.add(entry.id)) return
-        val cls = classifyRewind(entry) ?: return
+        val cls = classifyRewind(entry, includeAll) ?: return
         val path = pathToRoot(byId, entry)
         val warning = if (cls.landing == REWIND_LANDING_AT && hasDanglingToolCall(path)) {
             REWIND_WARN_DANGLING_TOOL_CALL
@@ -250,13 +289,23 @@ internal fun rewindPointsFromEntries(
             null
         }
         val toolCallOnly = cls.kind == REWIND_KIND_ASSISTANT && entry.text.isBlank() && entry.toolCallIds.isNotEmpty()
-        val labelKey = when {
-            cls.kind == REWIND_KIND_USER -> "rewind.pickerKindUser"
-            cls.kind == REWIND_KIND_SYSTEM -> "rewind.pickerKindSystem"
-            cls.kind == REWIND_KIND_INTERRUPTED -> "rewind.pickerKindInterrupted"
-            cls.kind == REWIND_KIND_TOOL_RESULT -> "rewind.pickerKindToolResult"
-            cls.kind == REWIND_KIND_CUSTOM -> "rewind.pickerKindCustom"
-            toolCallOnly -> "rewind.pickerKindToolCall"
+        val labelKey = when (cls.kind) {
+            REWIND_KIND_USER -> "rewind.pickerKindUser"
+            REWIND_KIND_SYSTEM -> "rewind.pickerKindSystem"
+            REWIND_KIND_INTERRUPTED -> "rewind.pickerKindInterrupted"
+            REWIND_KIND_TOOL_RESULT -> "rewind.pickerKindToolResult"
+            REWIND_KIND_CUSTOM -> "rewind.pickerKindCustomMessage"
+            REWIND_KIND_BASH_EXECUTION -> "rewind.pickerKindBashExecution"
+            REWIND_KIND_COMPACTION -> "rewind.pickerKindCompaction"
+            REWIND_KIND_BRANCH_SUMMARY -> "rewind.pickerKindBranchSummary"
+            REWIND_KIND_SYSTEM_ENTRY -> "rewind.pickerKindSystemEntry"
+            REWIND_KIND_LABEL -> "rewind.pickerKindLabel"
+            REWIND_KIND_MODEL_CHANGE -> "rewind.pickerKindModelChange"
+            REWIND_KIND_THINKING_LEVEL_CHANGE -> "rewind.pickerKindThinkingLevelChange"
+            REWIND_KIND_CONTEXT_EDIT -> "rewind.pickerKindContextEdit"
+            REWIND_KIND_CUSTOM_ENTRY -> "rewind.pickerKindCustom"
+            REWIND_KIND_SESSION_INFO -> "rewind.pickerKindSessionInfo"
+            REWIND_KIND_ASSISTANT -> if (toolCallOnly) "rewind.pickerKindToolCall" else "rewind.pickerKindAssistant"
             else -> "rewind.pickerKindAssistant"
         }
         val toolName = when {
@@ -272,7 +321,7 @@ internal fun rewindPointsFromEntries(
             landing = cls.landing,
             labelKey = labelKey,
             toolName = toolName,
-            preview = rewindPreview(entry.text),
+            preview = rewindPreviewFor(cls.kind, entry),
             onActivePath = onActive,
             warning = warning,
             expectedLeaf = if (cls.landing == REWIND_LANDING_BEFORE) entry.parentId else entry.id,
@@ -288,20 +337,40 @@ internal fun rewindPointsFromEntries(
 
 private data class RewindClass(val kind: String, val landing: String)
 
-/** 过滤 + 分类：记账条目、pi 内部 `role:"system"`、不认识的角色一律不列（返回 null）。 */
-private fun classifyRewind(entry: RewindEntry): RewindClass? {
-    if (entry.type == "custom_message") return RewindClass(REWIND_KIND_CUSTOM, REWIND_LANDING_BEFORE)
-    if (entry.type != "message") return null
-    return when (entry.role) {
-        "user" -> RewindClass(
-            if (notifyTagOf(entry.text) != null) REWIND_KIND_SYSTEM else REWIND_KIND_USER,
-            REWIND_LANDING_BEFORE,
-        )
-        "assistant" -> RewindClass(
-            if (entry.stopReason == "aborted") REWIND_KIND_INTERRUPTED else REWIND_KIND_ASSISTANT,
-            REWIND_LANDING_AT,
-        )
-        "toolResult" -> RewindClass(REWIND_KIND_TOOL_RESULT, REWIND_LANDING_AT)
+/**
+ * 过滤 + 分类（rewind-fidelity-r1 PLAN §3）：默认列 message/custom_message + 新默认类型
+ * （bashExecution/compaction/branchSummary/systemEntry）；`includeAll` 再列 settings 类型
+ * （label/modelChange/thinkingLevelChange/contextEdit/custom/sessionInfo）；`usage` 永不列、未知不列。
+ */
+private fun classifyRewind(entry: RewindEntry, includeAll: Boolean): RewindClass? {
+    when (entry.type) {
+        "custom_message" -> return RewindClass(REWIND_KIND_CUSTOM, REWIND_LANDING_BEFORE)
+        "compaction" -> return RewindClass(REWIND_KIND_COMPACTION, REWIND_LANDING_AT)
+        "branch_summary" -> return RewindClass(REWIND_KIND_BRANCH_SUMMARY, REWIND_LANDING_AT)
+        "usage" -> return null
+        "message" -> return when (entry.role) {
+            "user" -> RewindClass(
+                if (notifyTagOf(entry.text) != null) REWIND_KIND_SYSTEM else REWIND_KIND_USER,
+                REWIND_LANDING_BEFORE,
+            )
+            "assistant" -> RewindClass(
+                if (entry.stopReason == "aborted") REWIND_KIND_INTERRUPTED else REWIND_KIND_ASSISTANT,
+                REWIND_LANDING_AT,
+            )
+            "toolResult" -> RewindClass(REWIND_KIND_TOOL_RESULT, REWIND_LANDING_AT)
+            "bashExecution" -> RewindClass(REWIND_KIND_BASH_EXECUTION, REWIND_LANDING_AT)
+            "system" -> RewindClass(REWIND_KIND_SYSTEM_ENTRY, REWIND_LANDING_AT)
+            else -> null
+        }
+    }
+    if (!includeAll) return null
+    return when (entry.type) {
+        "label" -> RewindClass(REWIND_KIND_LABEL, REWIND_LANDING_AT)
+        "model_change" -> RewindClass(REWIND_KIND_MODEL_CHANGE, REWIND_LANDING_AT)
+        "thinking_level_change" -> RewindClass(REWIND_KIND_THINKING_LEVEL_CHANGE, REWIND_LANDING_AT)
+        "context_edit" -> RewindClass(REWIND_KIND_CONTEXT_EDIT, REWIND_LANDING_AT)
+        "custom" -> RewindClass(REWIND_KIND_CUSTOM_ENTRY, REWIND_LANDING_AT)
+        "session_info" -> RewindClass(REWIND_KIND_SESSION_INFO, REWIND_LANDING_AT)
         else -> null
     }
 }
@@ -358,6 +427,20 @@ private fun toolNameForCallOnPath(path: List<RewindEntry>, toolCallId: String?):
         if (idx >= 0) return e.toolCallNames.getOrNull(idx)?.takeIf { it.isNotBlank() }
     }
     return null
+}
+
+/** 按 kind 选预览字段（PLAN §3）：settings/压缩条取各自字段，bashExecution 取 command 缺则正文。 */
+private fun rewindPreviewFor(kind: String, entry: RewindEntry): String = when (kind) {
+    REWIND_KIND_COMPACTION, REWIND_KIND_BRANCH_SUMMARY -> rewindPreview(entry.summary)
+    REWIND_KIND_LABEL -> rewindPreview(entry.label)
+    REWIND_KIND_MODEL_CHANGE -> rewindPreview(entry.modelId)
+    REWIND_KIND_THINKING_LEVEL_CHANGE -> rewindPreview(entry.thinkingLevel)
+    REWIND_KIND_CONTEXT_EDIT -> rewindPreview(entry.targetId)
+    REWIND_KIND_CUSTOM_ENTRY -> rewindPreview(entry.customType)
+    REWIND_KIND_SESSION_INFO -> rewindPreview(entry.sessionName)
+    REWIND_KIND_BASH_EXECUTION -> rewindPreview(entry.command.ifBlank { entry.text })
+    REWIND_KIND_SYSTEM_ENTRY -> rewindPreview(entry.text)
+    else -> rewindPreview(entry.text)
 }
 
 /** 预览：正文首个非空行，超 [REWIND_PREVIEW_MAX] 截断加 `…`。 */

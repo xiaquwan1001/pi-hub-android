@@ -4438,6 +4438,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 「显示全部条目」开关（记账/设置条目，rewind-fidelity-r1）：只切开关重算（不重新拉网络）。 */
+    fun toggleRewindIncludeAll() {
+        _state.update { st ->
+            val view = st.rewindPicker ?: return@update st
+            st.copy(rewindPicker = view.copy(includeAll = !view.includeAll))
+        }
+    }
+
     fun closeRewindPicker() {
         _state.update { it.copy(rewindPicker = null) }
     }

@@ -1557,6 +1557,7 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         RewindPickerDialog(
             view = picker,
             onToggleIncludeBranches = { vm.toggleRewindIncludeBranches() },
+            onToggleIncludeAll = { vm.toggleRewindIncludeAll() },
             onPick = { point -> vm.requestRewindConfirm(point.entryId, point.warning) },
             onDismiss = { vm.closeRewindPicker() },
         )
@@ -7677,13 +7678,14 @@ private fun SessionEntriesDialog(
 private fun RewindPickerDialog(
     view: RewindPickerState,
     onToggleIncludeBranches: () -> Unit,
+    onToggleIncludeAll: () -> Unit,
     onPick: (RewindPoint) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = LocalPiColors.current
     val aria = t("rewind.pickerAria")
-    val points = remember(view.entries, view.leafId, view.includeOffPath) {
-        rewindPointsFromEntries(view.entries, view.leafId, view.includeOffPath)
+    val points = remember(view.entries, view.leafId, view.includeOffPath, view.includeAll) {
+        rewindPointsFromEntries(view.entries, view.leafId, view.includeOffPath, view.includeAll)
     }
     PiDialog(
         onDismissRequest = onDismiss,
@@ -7707,6 +7709,23 @@ private fun RewindPickerDialog(
             Checkbox(checked = view.includeOffPath, onCheckedChange = null)
             Spacer(Modifier.width(8.dp))
             Text(branchLabel, fontSize = 13.sp, color = c.onBackground)
+        }
+        val allLabel = t("rewind.pickerIncludeAll")
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
+                .toggleable(
+                    value = view.includeAll,
+                    role = Role.Checkbox,
+                    onValueChange = { onToggleIncludeAll() },
+                )
+                .semantics { contentDescription = allLabel },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = view.includeAll, onCheckedChange = null)
+            Spacer(Modifier.width(8.dp))
+            Text(allLabel, fontSize = 13.sp, color = c.onBackground)
         }
         when {
             view.error != null -> Text(

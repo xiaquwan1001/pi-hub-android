@@ -235,7 +235,7 @@ class RewindHereEntryTest {
         assertEquals(REWIND_KIND_CUSTOM, custom.kind)
         assertEquals(REWIND_LANDING_BEFORE, custom.landing)
         assertEquals("custom_message before ⇒ leaf 回 parentId", "sys1", custom.expectedLeaf)
-        assertEquals("rewind.pickerKindCustom", custom.labelKey)
+        assertEquals("rewind.pickerKindCustomMessage", custom.labelKey)
 
         // 对照：assistant / 中断 ⇒ at（leaf=entry 自身）
         assertEquals(REWIND_LANDING_AT, pts.getValue("a1").landing)
