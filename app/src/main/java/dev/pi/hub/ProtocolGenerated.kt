@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 f758a7c5bb6f30578d82d91df6a60da8b81f1e6a0caa9d6b07b3b9208b821fec）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 8a2fee015108b89210cb22175a152bde7e2c1f361b0f188434f0a0ee75cb7764）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -436,7 +436,8 @@ object ProtocolGenerated {
             ProtoField(name = "type", type = "string", required = true, nullable = false),
             ProtoField(name = "since", type = "integer", required = true, nullable = false),
             ProtoField(name = "ts", type = "integer", required = true, nullable = false),
-            ProtoField(name = "epoch", type = "string", required = true, nullable = true)
+            ProtoField(name = "epoch", type = "string", required = true, nullable = true),
+            ProtoField(name = "sessionsDigest", type = "string", required = false, nullable = false)
         ),
         "queue" to listOf(
             ProtoField(name = "type", type = "string", required = true, nullable = false),
@@ -765,6 +766,7 @@ object ProtocolGenerated {
             response = listOf(
                 ProtoField(name = "ok", type = "boolean", required = true, nullable = false),
                 ProtoField(name = "protocolVersion", type = "integer", required = true, nullable = false),
+                ProtoField(name = "capabilities", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
                 ProtoField(name = "version", type = "string", required = true, nullable = false),
                 ProtoField(name = "installedVersion", type = "string", required = true, nullable = true),
                 ProtoField(name = "versionSkew", type = "boolean", required = true, nullable = false),
@@ -926,7 +928,15 @@ object ProtocolGenerated {
             )
         ),
         "sessions-create" to EndpointFields(
-            request = emptyList(),
+            request = listOf(
+                ProtoField(name = "cwd", type = "string", required = true, nullable = false),
+                ProtoField(name = "id", type = "string", required = false, nullable = false),
+                ProtoField(name = "name", type = "string", required = false, nullable = false),
+                ProtoField(name = "model", type = "string", required = false, nullable = false),
+                ProtoField(name = "boot", type = "boolean", required = false, nullable = false),
+                ProtoField(name = "clientRequestId", type = "string", required = false, nullable = false),
+                ProtoField(name = "extensions", type = "string", required = false, nullable = false)
+            ),
             response = listOf(
                 ProtoField(name = "session", type = "object", required = true, nullable = false, fields = listOf(
                         ProtoField(name = "id", type = "string", required = true, nullable = false),
@@ -1303,7 +1313,8 @@ object ProtocolGenerated {
                             ProtoField(name = "data", type = "string", required = true, nullable = false),
                             ProtoField(name = "mimeType", type = "string", required = true, nullable = false)
                         ))),
-                ProtoField(name = "streamingBehavior", type = "string", required = false, nullable = false)
+                ProtoField(name = "streamingBehavior", type = "string", required = false, nullable = false),
+                ProtoField(name = "clientMessageId", type = "string", required = false, nullable = false)
             ),
             response = listOf(
                 ProtoField(name = "disposition", type = "string", required = true, nullable = true),

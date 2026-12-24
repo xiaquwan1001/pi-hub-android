@@ -3105,7 +3105,7 @@ for t in '"subagent.steer.placeholder" to "给这个子代理补一句（本轮�
   grep -qF "$t" "$STRINGS_ZH_KT" || missing="$missing steer 文案 zh-CN 基准:$t"
 done
 [ -n "$STEER_AVAIL78" ] || missing="$missing 抽不到纯函数 subagentSteerAvailable（caps 解析）"
-grep -qF 'equals(SUBAGENT_STEER_CAPABILITY' <<< "$STEER_AVAIL78" || missing="$missing subagentSteerAvailable 没逐位比对能力位（含位判定变了）"
+grep -qF 'it == SUBAGENT_STEER_CAPABILITY' <<< "$STEER_AVAIL78" || missing="$missing subagentSteerAvailable 没逐位比对能力位（含位判定变了）"
 grep -qF 'caps.orEmpty()' <<< "$STEER_AVAIL78" || missing="$missing subagentSteerAvailable 没把 caps 缺字段/空数组当空表"
 [ -n "$STEER_UI78" ] || missing="$missing 抽不到纯函数 subagentSteerUi（caps → 可用性）"
 grep -qF 'subagentSteerAvailable(caps)' <<< "$STEER_UI78" || missing="$missing subagentSteerUi 没按能力位判可用性"

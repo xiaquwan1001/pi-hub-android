@@ -5223,6 +5223,786 @@
       "expected": null
     },
     {
+      "id": "subagent-steer-plan-server-no-steer-missing-caps",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "runId": "run-a",
+        "session": "parent-1",
+        "text": "继续"
+      },
+      "expected": {
+        "ok": false,
+        "reason": "server_no_steer"
+      }
+    },
+    {
+      "id": "subagent-steer-plan-server-no-steer-empty-caps",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "capabilities": [],
+        "runId": "run-a",
+        "session": "parent-1",
+        "text": "继续"
+      },
+      "expected": {
+        "ok": false,
+        "reason": "server_no_steer"
+      }
+    },
+    {
+      "id": "subagent-steer-plan-server-no-steer-junk-caps",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "capabilities": [
+          "subagent-resume",
+          "Subagent-Steer",
+          "SUBAGENT_STEER"
+        ],
+        "runId": "run-a",
+        "session": "parent-1",
+        "text": "继续"
+      },
+      "expected": {
+        "ok": false,
+        "reason": "server_no_steer"
+      }
+    },
+    {
+      "id": "subagent-steer-plan-order-caps-before-empty-text",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "runId": "run-a",
+        "session": "parent-1",
+        "text": "   "
+      },
+      "expected": {
+        "ok": false,
+        "reason": "server_no_steer"
+      }
+    },
+    {
+      "id": "subagent-steer-plan-order-caps-before-bad-run-id",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "runId": "  ",
+        "session": "",
+        "text": ""
+      },
+      "expected": {
+        "ok": false,
+        "reason": "server_no_steer"
+      }
+    },
+    {
+      "id": "subagent-steer-plan-not-steerable-with-empty-text",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "capabilities": [
+          "subagent-steer"
+        ],
+        "runId": "run-a",
+        "session": "parent-1",
+        "text": "   ",
+        "steerable": false
+      },
+      "expected": {
+        "ok": false,
+        "reason": "not_steerable"
+      }
+    },
+    {
+      "id": "subagent-steer-plan-not-steerable",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "capabilities": [
+          "subagent-steer"
+        ],
+        "runId": "run-inherited",
+        "session": "parent-1",
+        "text": "继续",
+        "steerable": false
+      },
+      "expected": {
+        "ok": false,
+        "reason": "not_steerable"
+      }
+    },
+    {
+      "id": "subagent-steer-plan-unknown-run-before-session-text",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "capabilities": [
+          "subagent-steer"
+        ],
+        "runId": "  ",
+        "session": "  ",
+        "text": "  "
+      },
+      "expected": {
+        "ok": false,
+        "reason": "unknown_run"
+      }
+    },
+    {
+      "id": "subagent-steer-plan-invalid-session-before-empty-text",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "capabilities": [
+          "subagent-steer"
+        ],
+        "runId": "run-a",
+        "session": "  ",
+        "text": "  "
+      },
+      "expected": {
+        "ok": false,
+        "reason": "invalid_session"
+      }
+    },
+    {
+      "id": "subagent-steer-plan-empty-text",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "capabilities": [
+          "subagent-steer"
+        ],
+        "runId": "run-a",
+        "session": "parent-1",
+        "text": "   "
+      },
+      "expected": {
+        "ok": false,
+        "reason": "empty_text"
+      }
+    },
+    {
+      "id": "subagent-steer-plan-ok",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "capabilities": [
+          "subagent-resume",
+          "subagent-steer"
+        ],
+        "runId": "run-a",
+        "session": "parent-1",
+        "text": " 继续 "
+      },
+      "expected": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1/subagents/run-a/steer",
+        "body": {
+          "session": "parent-1",
+          "text": "继续"
+        }
+      }
+    },
+    {
+      "id": "subagent-steer-plan-ok-trimmed-path",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "capabilities": [
+          "subagent-steer"
+        ],
+        "runId": " run-9 ",
+        "session": " parent-91 ",
+        "text": " 换个思路 ",
+        "steerable": true
+      },
+      "expected": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1/subagents/run-9/steer",
+        "body": {
+          "session": "parent-91",
+          "text": "换个思路"
+        }
+      }
+    },
+    {
+      "id": "subagent-steer-plan-ok-legacy-steerable-missing",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "plan",
+        "capabilities": [
+          "subagent-steer"
+        ],
+        "runId": "run-legacy",
+        "session": "parent-1",
+        "text": "继续"
+      },
+      "expected": {
+        "ok": true,
+        "method": "POST",
+        "path": "/v1/subagents/run-legacy/steer",
+        "body": {
+          "session": "parent-1",
+          "text": "继续"
+        }
+      }
+    },
+    {
+      "id": "subagent-steer-reply-202-sent",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 202
+      },
+      "expected": {
+        "ok": true,
+        "clear": true,
+        "disable": false,
+        "code": "",
+        "key": "subagent.steer.sent"
+      }
+    },
+    {
+      "id": "subagent-steer-reply-200-not-success",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 200
+      },
+      "expected": {
+        "ok": false,
+        "clear": false,
+        "disable": false,
+        "code": "",
+        "key": "subagent.steer.httpError"
+      }
+    },
+    {
+      "id": "subagent-steer-reply-204-not-success",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 204
+      },
+      "expected": {
+        "ok": false,
+        "clear": false,
+        "disable": false,
+        "code": "",
+        "key": "subagent.steer.httpError"
+      }
+    },
+    {
+      "id": "subagent-steer-reply-409-not-alive",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 409,
+        "code": "not_alive"
+      },
+      "expected": {
+        "ok": false,
+        "clear": false,
+        "disable": false,
+        "code": "not_alive",
+        "key": "subagent.steer.notAlive"
+      }
+    },
+    {
+      "id": "subagent-steer-reply-409-not-steerable",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 409,
+        "code": "not_steerable"
+      },
+      "expected": {
+        "ok": false,
+        "clear": false,
+        "disable": false,
+        "code": "not_steerable",
+        "key": "subagent.steer.notSteerable"
+      }
+    },
+    {
+      "id": "subagent-steer-reply-409-server-no-steer",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 409,
+        "code": "server_no_steer"
+      },
+      "expected": {
+        "ok": false,
+        "clear": false,
+        "disable": true,
+        "code": "server_no_steer",
+        "key": "subagent.steer.disabled"
+      }
+    },
+    {
+      "id": "subagent-steer-reply-400-invalid-text",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 400,
+        "code": "invalid_text"
+      },
+      "expected": {
+        "ok": false,
+        "clear": false,
+        "disable": false,
+        "code": "invalid_text",
+        "key": "subagent.steer.invalidText"
+      }
+    },
+    {
+      "id": "subagent-steer-reply-404-unknown-run",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 404,
+        "code": "unknown_run"
+      },
+      "expected": {
+        "ok": false,
+        "clear": false,
+        "disable": false,
+        "code": "unknown_run",
+        "key": "subagent.steer.unknownRun"
+      }
+    },
+    {
+      "id": "subagent-steer-reply-409-steer-rejected-fallback",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 409,
+        "code": "steer_rejected"
+      },
+      "expected": {
+        "ok": false,
+        "clear": false,
+        "disable": false,
+        "code": "steer_rejected",
+        "key": "subagent.steer.httpErrorCode"
+      }
+    },
+    {
+      "id": "subagent-steer-reply-500-fallback",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 500
+      },
+      "expected": {
+        "ok": false,
+        "clear": false,
+        "disable": false,
+        "code": "",
+        "key": "subagent.steer.httpError"
+      }
+    },
+    {
+      "id": "subagent-steer-reply-network-status-0",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 0
+      },
+      "expected": {
+        "ok": false,
+        "clear": false,
+        "disable": false,
+        "code": "",
+        "key": "subagent.steer.network"
+      }
+    },
+    {
+      "id": "subagent-steer-reply-network-with-code",
+      "domain": "subagent-steer",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "reply",
+        "status": 0,
+        "code": "boom"
+      },
+      "expected": {
+        "ok": false,
+        "clear": false,
+        "disable": false,
+        "code": "boom",
+        "key": "subagent.steer.network"
+      }
+    },
+    {
+      "id": "subagent-switch-ok",
+      "domain": "subagent-switch",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "switch",
+        "agents": [
+          {
+            "runId": "run-a",
+            "label": "甲",
+            "agent": "worker",
+            "state": "running",
+            "stepCount": 1,
+            "childSessionId": "child-a",
+            "alive": true
+          },
+          {
+            "runId": "run-b",
+            "label": "乙",
+            "agent": "worker",
+            "state": "complete",
+            "stepCount": 2,
+            "childSessionId": "child-b",
+            "alive": false
+          },
+          {
+            "runId": "run-c",
+            "label": "丙",
+            "agent": "worker",
+            "state": "complete",
+            "stepCount": 0,
+            "childSessionId": null,
+            "alive": false
+          }
+        ],
+        "currentRunId": "run-a",
+        "runId": "run-b"
+      },
+      "expected": {
+        "ok": true,
+        "childRunId": "run-b",
+        "childSessionId": "child-b",
+        "cancelPoll": true,
+        "bumpGeneration": true,
+        "scrollTop": 0,
+        "keepParentSession": true
+      }
+    },
+    {
+      "id": "subagent-switch-already-open",
+      "domain": "subagent-switch",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "switch",
+        "agents": [
+          {
+            "runId": "run-a",
+            "label": "甲",
+            "agent": "worker",
+            "state": "running",
+            "stepCount": 1,
+            "childSessionId": "child-a",
+            "alive": true
+          },
+          {
+            "runId": "run-b",
+            "label": "乙",
+            "agent": "worker",
+            "state": "complete",
+            "stepCount": 2,
+            "childSessionId": "child-b",
+            "alive": false
+          }
+        ],
+        "currentRunId": "run-a",
+        "runId": "run-a"
+      },
+      "expected": {
+        "ok": false,
+        "reason": "already_open"
+      }
+    },
+    {
+      "id": "subagent-switch-no-child-session",
+      "domain": "subagent-switch",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "switch",
+        "agents": [
+          {
+            "runId": "run-a",
+            "label": "甲",
+            "agent": "worker",
+            "state": "running",
+            "stepCount": 1,
+            "childSessionId": "child-a",
+            "alive": true
+          },
+          {
+            "runId": "run-c",
+            "label": "丙",
+            "agent": "worker",
+            "state": "complete",
+            "stepCount": 0,
+            "childSessionId": null,
+            "alive": false
+          }
+        ],
+        "currentRunId": "run-a",
+        "runId": "run-c"
+      },
+      "expected": {
+        "ok": false,
+        "reason": "no_child_session"
+      }
+    },
+    {
+      "id": "subagent-switch-no-subagents",
+      "domain": "subagent-switch",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "switch",
+        "agents": [],
+        "currentRunId": "run-a",
+        "runId": "run-b"
+      },
+      "expected": {
+        "ok": false,
+        "reason": "no_subagents"
+      }
+    },
+    {
+      "id": "subagent-switch-unknown-run-not-in-list",
+      "domain": "subagent-switch",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "switch",
+        "agents": [
+          {
+            "runId": "run-a",
+            "label": "甲",
+            "agent": "worker",
+            "state": "running",
+            "stepCount": 1,
+            "childSessionId": "child-a",
+            "alive": true
+          }
+        ],
+        "currentRunId": "run-a",
+        "runId": "run-zzz"
+      },
+      "expected": {
+        "ok": false,
+        "reason": "unknown_run"
+      }
+    },
+    {
+      "id": "subagent-switch-unknown-run-before-no-subagents",
+      "domain": "subagent-switch",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "switch",
+        "agents": [],
+        "currentRunId": "run-a",
+        "runId": ""
+      },
+      "expected": {
+        "ok": false,
+        "reason": "unknown_run"
+      }
+    },
+    {
+      "id": "subagent-switch-unknown-run-blank",
+      "domain": "subagent-switch",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "switch",
+        "agents": [
+          {
+            "runId": "run-a",
+            "label": "甲",
+            "agent": "worker",
+            "state": "running",
+            "stepCount": 1,
+            "childSessionId": "child-a",
+            "alive": true
+          }
+        ],
+        "currentRunId": "run-a",
+        "runId": "   "
+      },
+      "expected": {
+        "ok": false,
+        "reason": "unknown_run"
+      }
+    },
+    {
+      "id": "subagent-switch-generation-from-zero",
+      "domain": "subagent-switch",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "generation",
+        "previousToken": 0
+      },
+      "expected": {
+        "token": 1
+      }
+    },
+    {
+      "id": "subagent-switch-generation-increments",
+      "domain": "subagent-switch",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "generation",
+        "previousToken": 7
+      },
+      "expected": {
+        "token": 8
+      }
+    },
+    {
+      "id": "subagent-switch-generation-negative-resets",
+      "domain": "subagent-switch",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "generation",
+        "previousToken": -5
+      },
+      "expected": {
+        "token": 1
+      }
+    },
+    {
       "id": "touch-target-quickkey",
       "domain": "touch-target",
       "sides": [

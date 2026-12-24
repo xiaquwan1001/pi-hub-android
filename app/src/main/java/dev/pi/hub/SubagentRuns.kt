@@ -279,21 +279,29 @@ fun subagentSelectedRunId(runs: List<SubagentRun>, selectedRunId: String?): Stri
 fun subagentRowBlockedReason(run: SubagentRun): String =
     if (subagentRowOpenable(run)) "" else Strings.t("subagent.blocked.notSaved")
 
-/** 一次「就地换正文」的执行单：换到哪一行 + 新世代号（取消旧轮询是调用方的固定动作）。 */
+/** 一次「就地换正文」的结果（client-audit P1-3：与 web `subagentSwitchPlan` 同一 reason 枚举）。
+ * `ok = true` 时 [childRunId]/[childSessionId]/[token] 与四个动作开关有效；否则只看 [reason]。 */
 data class SubagentChildSwitchPlan(
-    val runId: String,
-    val childSessionId: String,
-    val token: Long,
+    val ok: Boolean,
+    val reason: String = "",
+    val childRunId: String = "",
+    val childSessionId: String = "",
+    val token: Long = 0L,
+    val cancelPoll: Boolean = false,
+    val bumpGeneration: Boolean = false,
+    val scrollTop: Int = 0,
+    val keepParentSession: Boolean = false,
 )
 
 /**
- * 列表点一行 → 就地换正文的计划（dispatch-r4 §2.2）。`null` = **什么都不做**（不重进视图、不重启轮询）：
+ * 列表点一行 → 就地换正文的计划（dispatch-r4 §2.2；client-audit P1-3 起与 web `subagentSwitchPlan` 同序同词表）：
  *
- * - 清单为空（含旧服务端没有 `agents[]`）：没有可切换的行；
- * - `runId` 空白 / 不在清单里 / 这一行的 `childSessionId` 缺失（解析不到子会话文件）：不可切；
- * - 点的就是当前选中的那一行：不重启轮询（否则每点一下都多发一次 history）。
+ * 拒绝原因枚举（判定顺序与 web 一致）：`unknown_run`（runId 空白或不在清单里）
+ * → `no_subagents`（清单为空，含旧服务端没有 `agents[]`）
+ * → `already_open`（点的就是当前选中的那一行：不重启轮询）
+ * → `no_child_session`（该行的 `childSessionId` 缺失/解析不到子会话文件）。
  *
- * 给非 `null` 时调用方必须：`stopSubagentPoll()` → `subagentViewToken = plan.token` → 换正文。
+ * `ok = true` 时调用方必须：`stopSubagentPoll()` → `subagentViewToken = plan.token` → 换正文。
  * 世代号只增（[nextSubagentToken]），旧回包的 `takeIf { token == subagentViewToken }` 就永远不过。
  */
 fun subagentChildSwitchPlan(
@@ -301,14 +309,27 @@ fun subagentChildSwitchPlan(
     runId: String?,
     selectedRunId: String?,
     previousToken: Long,
-): SubagentChildSwitchPlan? {
-    if (runs.isEmpty()) return null
-    val id = runId?.trim().orEmpty()
-    if (id.isEmpty()) return null
-    if (id == selectedRunId?.trim()) return null
-    val row = runs.firstOrNull { it.runId == id } ?: return null
-    val child = row.childSessionId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    return SubagentChildSwitchPlan(runId = id, childSessionId = child, token = nextSubagentToken(previousToken))
+): SubagentChildSwitchPlan {
+    val id = runId.orEmpty()
+    if (id.isEmpty()) return SubagentChildSwitchPlan(ok = false, reason = SUBAGENT_UNKNOWN_RUN_REASON)
+    if (runs.isEmpty()) return SubagentChildSwitchPlan(ok = false, reason = SUBAGENT_NO_SUBAGENTS_REASON)
+    val row = runs.firstOrNull { it.runId.isNotEmpty() && it.runId == id }
+        ?: return SubagentChildSwitchPlan(ok = false, reason = SUBAGENT_UNKNOWN_RUN_REASON)
+    if (row.runId == selectedRunId) {
+        return SubagentChildSwitchPlan(ok = false, reason = SUBAGENT_ALREADY_OPEN_REASON)
+    }
+    val child = row.childSessionId?.trim()?.takeIf { it.isNotEmpty() }
+        ?: return SubagentChildSwitchPlan(ok = false, reason = SUBAGENT_NO_CHILD_SESSION_REASON)
+    return SubagentChildSwitchPlan(
+        ok = true,
+        childRunId = row.runId,
+        childSessionId = child,
+        token = nextSubagentToken(previousToken),
+        cancelPoll = true,
+        bumpGeneration = true,
+        scrollTop = 0,
+        keepParentSession = true,
+    )
 }
 
 /** 世代号递增：负数/`Long.MAX_VALUE` 溢出都回到 1（绝不与旧世代相同，旧回包不会被认成新回包）。 */
@@ -330,6 +351,14 @@ const val SUBAGENT_NO_STEER_REASON = "server_no_steer"
 
 /** run 不属于当前会话直接拥有（祖先/交接前旧会话）时的拒绝理由（= 服务端 409 `not_steerable` 的 `error.code`）。 */
 const val SUBAGENT_NOT_STEERABLE_REASON = "not_steerable"
+
+/** steer 计划/切换计划共用的 reason 词表（client-audit P1-2/P1-3：与 web 同名同拼写）。 */
+const val SUBAGENT_UNKNOWN_RUN_REASON = "unknown_run"
+const val SUBAGENT_INVALID_SESSION_REASON = "invalid_session"
+const val SUBAGENT_EMPTY_TEXT_REASON = "empty_text"
+const val SUBAGENT_NO_SUBAGENTS_REASON = "no_subagents"
+const val SUBAGENT_ALREADY_OPEN_REASON = "already_open"
+const val SUBAGENT_NO_CHILD_SESSION_REASON = "no_child_session"
 
 /**
  * 入口禁用时的说明文案（旧服务端 / attach 父会话 / 扩展关闭，dispatch-r6 §2.3）。
@@ -354,23 +383,26 @@ val SUBAGENT_STEER_NETWORK_TEXT: String get() = Strings.t("subagent.steer.networ
 /** steer 端点路径（**唯一拼写**：计划与 `Api.kt#steerSubagent` 都用它，不许各写一份）。 */
 fun subagentSteerPath(runId: String): String = "$SUBAGENT_STEER_PATH_PREFIX/$runId/steer"
 
-/** `caps[]` 里是否声明了 [SUBAGENT_STEER_CAPABILITY]（缺字段 / 空数组 / 坏值 ⇒ false）。 */
+/** `caps[]` 里是否声明了 [SUBAGENT_STEER_CAPABILITY]（缺字段 / 空数组 / 坏值 ⇒ false；精确匹配，与 web `hasSteerCapability` 同口径）。 */
 fun subagentSteerAvailable(caps: List<String>?): Boolean =
-    caps.orEmpty().any { it.trim().equals(SUBAGENT_STEER_CAPABILITY, ignoreCase = true) }
+    caps.orEmpty().any { it == SUBAGENT_STEER_CAPABILITY }
 
-/** steer 请求计划：`ok = true` 才有 [method]/[path]，否则只看 [reason]。 */
+/** steer 请求计划：`ok = true` 才有 [method]/[path]/[body]，否则只看 [reason]。 */
 data class SubagentSteerPlan(
     val ok: Boolean,
     val method: String = "",
     val path: String = "",
+    val body: Map<String, String> = emptyMap(),
     val reason: String = "",
 )
 
 /**
- * `{capabilities, runId, session, text}` → steer 请求计划（dispatch-r6 §2.1/§2.2 的唯一闸门）。
+ * `{capabilities, runId, session, text, steerable}` → steer 请求计划（dispatch-r6 §2.1/§2.2 的唯一闸门；
+ * client-audit P1-2 起与 web `steerPlan` 同顺序同 reason 词表）：
+ * 能力位 → `steerable == false` → runId → session → text。
  *
  * 只有服务端在 `caps` 里声明了 [SUBAGENT_STEER_CAPABILITY] 才给带 path 的 plan，否则一律
- * `ok = false, reason = "server_no_steer"`（客户端不猜端点）。body 的序列化归 `Api.kt#steerSubagent`
+ * `ok = false, reason = "server_no_steer"`（客户端不猜端点）。body 的序列化仍归 `Api.kt#steerSubagent`
  * （org.json 负责转义，纯函数里不再手拼 JSON）。
  */
 fun subagentSteerPlan(
@@ -380,10 +412,6 @@ fun subagentSteerPlan(
     text: String?,
     steerable: Boolean? = null,
 ): SubagentSteerPlan {
-    val id = runId?.trim().orEmpty()
-    if (id.isEmpty()) return SubagentSteerPlan(ok = false, reason = "bad_run_id")
-    if (sessionId?.trim().isNullOrEmpty()) return SubagentSteerPlan(ok = false, reason = "bad_session_id")
-    if (text?.trim().isNullOrEmpty()) return SubagentSteerPlan(ok = false, reason = "empty_text")
     if (!subagentSteerAvailable(capabilities)) {
         return SubagentSteerPlan(ok = false, reason = SUBAGENT_NO_STEER_REASON)
     }
@@ -391,7 +419,18 @@ fun subagentSteerPlan(
     if (steerable == false) {
         return SubagentSteerPlan(ok = false, reason = SUBAGENT_NOT_STEERABLE_REASON)
     }
-    return SubagentSteerPlan(ok = true, method = "POST", path = subagentSteerPath(id))
+    val id = runId?.trim().orEmpty()
+    if (id.isEmpty()) return SubagentSteerPlan(ok = false, reason = SUBAGENT_UNKNOWN_RUN_REASON)
+    val parent = sessionId?.trim().orEmpty()
+    if (parent.isEmpty()) return SubagentSteerPlan(ok = false, reason = SUBAGENT_INVALID_SESSION_REASON)
+    val bodyText = text?.trim().orEmpty()
+    if (bodyText.isEmpty()) return SubagentSteerPlan(ok = false, reason = SUBAGENT_EMPTY_TEXT_REASON)
+    return SubagentSteerPlan(
+        ok = true,
+        method = "POST",
+        path = subagentSteerPath(id),
+        body = mapOf("session" to parent, "text" to bodyText),
+    )
 }
 
 /**
@@ -420,34 +459,63 @@ fun subagentSteerUi(caps: List<String>?, steerable: Boolean? = null): SubagentSt
     }
 
 /**
- * 一次 steer 回执的处置：行内文案 + 是否清空输入 + 是否把能力位丢掉（409 `server_no_steer` ⇒ 入口退回 disabled）。
+ * 一次 steer 回执的处置（client-audit P1-2 起与 web `steerResultText` 同模型同键表）：
+ * 行内文案 + 文案键 [key] + 是否清空输入 + 是否把能力位丢掉（409 `server_no_steer` ⇒ 入口退回 disabled）。
  */
 data class SubagentSteerReply(
     val text: String,
     val clearInput: Boolean = false,
     val dropCapability: Boolean = false,
+    val ok: Boolean = false,
+    val key: String = "",
+    val code: String = "",
 )
 
 /**
- * HTTP 状态码（+ `error.code`）→ 行内文案（dispatch-r6 §2.3 的五个码 + 兜底带码）。**纯函数**：
- * `202` 已发送并清空输入 / `409 not_alive` / `409 server_no_steer`（退回 disabled）/ `400 invalid_text` /
- * `404 unknown_run` / 其它带状态码与 `error.code`。[HubHttpException] 的 `code` 是 HTTP 状态、
- * `errorCode` 是 `error.code`；非 HTTP 失败（断网）传 `status = 0` 走网络错误文案。
+ * HTTP 状态码（+ `error.code`）→ 行内文案（与 web `steerResultText` 同一张键表；**只有 202 算 ok**）：
+ * `202` 已发送并清空输入 / `409 not_alive` / `409 not_steerable` / `409 server_no_steer`（退回 disabled）/
+ * `400 invalid_text` / `404 unknown_run` / 表外带码走 `subagent.steer.httpErrorCode`，无码走 `subagent.steer.httpError`，
+ * 网络失败（`status <= 0`）走 `subagent.steer.network`。[HubHttpException] 的 `code` 是 HTTP 状态、
+ * `errorCode` 是 `error.code`；非 HTTP 失败（断网）传 `status = 0`。
  */
 fun subagentSteerReply(status: Int, errorCode: String? = null): SubagentSteerReply {
     val code = errorCode?.trim().orEmpty()
-    return when {
-        status in 200..299 -> SubagentSteerReply(SUBAGENT_STEER_SENT_TEXT, clearInput = true)
-        status == 409 && code == SUBAGENT_NO_STEER_REASON ->
-            SubagentSteerReply(SUBAGENT_STEER_DISABLED_TEXT, dropCapability = true)
-        status == 409 && code == SUBAGENT_NOT_STEERABLE_REASON -> SubagentSteerReply(SUBAGENT_STEER_NOT_STEERABLE_TEXT)
-        status == 409 && code == "not_alive" -> SubagentSteerReply(SUBAGENT_STEER_NOT_ALIVE_TEXT)
-        status == 400 && code == "invalid_text" -> SubagentSteerReply(SUBAGENT_STEER_INVALID_TEXT_TEXT)
-        status == 404 && code == "unknown_run" -> SubagentSteerReply(SUBAGENT_STEER_UNKNOWN_RUN_TEXT)
-        status <= 0 -> SubagentSteerReply(SUBAGENT_STEER_NETWORK_TEXT)
-        code.isEmpty() -> SubagentSteerReply(Strings.t("subagent.steer.httpError", "status" to status))
-        else -> SubagentSteerReply(Strings.t("subagent.steer.httpErrorCode", "status" to status, "code" to code))
+    val key = if (code.isNotEmpty()) "$status $code" else status.toString()
+    val hitKey = when (key) {
+        "202" -> "subagent.steer.sent"
+        "409 not_alive" -> "subagent.steer.notAlive"
+        "409 not_steerable" -> "subagent.steer.notSteerable"
+        "409 server_no_steer" -> "subagent.steer.disabled"
+        "400 invalid_text" -> "subagent.steer.invalidText"
+        "404 unknown_run" -> "subagent.steer.unknownRun"
+        else -> null
     }
+    if (hitKey == null) {
+        if (status <= 0) {
+            return SubagentSteerReply(
+                text = SUBAGENT_STEER_NETWORK_TEXT,
+                ok = false,
+                key = "subagent.steer.network",
+                code = code,
+            )
+        }
+        val fallbackKey = if (code.isEmpty()) "subagent.steer.httpError" else "subagent.steer.httpErrorCode"
+        val text = if (code.isEmpty()) {
+            Strings.t(fallbackKey, "status" to status)
+        } else {
+            Strings.t(fallbackKey, "status" to status, "code" to code)
+        }
+        return SubagentSteerReply(text = text, ok = false, key = fallbackKey, code = code)
+    }
+    val ok = key == "202"
+    return SubagentSteerReply(
+        text = Strings.t(hitKey),
+        clearInput = ok,
+        dropCapability = key == "409 server_no_steer",
+        ok = ok,
+        key = hitKey,
+        code = code,
+    )
 }
 
 /** `GET /v1/subagents?...&agents=1` 的 `agents[]` → 行清单（坏元素跳过，不抛）。 */

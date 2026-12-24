@@ -1,8 +1,6 @@
 package dev.pi.hub
 
 import android.app.Application
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
@@ -836,13 +834,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (prefs.hasConfig()) connect(silent = true)
     }
 
-    /** 档位 + 系统语言 → 生效 locale 并写进 [Strings]（系统语言取配置里的首个 locale 标签）。 */
+    /** 档位 + 系统语言 → 生效 locale 并写进 [Strings]（系统语言读取走 L3 [systemLanguageTags]）。 */
     private fun applyLocaleMode(mode: String) {
-        Strings.setLocale(Strings.resolveLocale(mode, systemLanguage()))
+        Strings.setLocale(resolveSystemLocale(mode, systemLanguageTags(getApplication())))
     }
-
-    private fun systemLanguage(): String =
-        getApplication<Application>().resources.configuration.locales[0]?.toLanguageTag().orEmpty()
 
     private fun ensureApi(): HubApi {
         val cfg = prefs.config()
@@ -1818,7 +1813,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     HubApi(prefs.config().copy(baseUrl = url)).claimPair(
                         code = digits,
                         name = prefs.deviceName,
-                        platform = "android ${android.os.Build.VERSION.RELEASE}",
+                        platform = devicePlatformTag(),
                         token = token,
                     )
                 }
@@ -2269,7 +2264,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     HubApi(prefs.configFor(hostId).copy(baseUrl = url)).claimPair(
                         code = digits,
                         name = prefs.hostDeviceNameOf(hostId),
-                        platform = "android ${android.os.Build.VERSION.RELEASE}",
+                        platform = devicePlatformTag(),
                         token = token,
                     )
                 }
@@ -3823,7 +3818,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 视图内列表点另一行 = **就地换正文**（dispatch-r4 lane A3）：同一层覆盖层不关不重进。
      *
-     * 判据全在 [subagentChildSwitchPlan] 里（空清单 / 不可点行 / 点当前行 ⇒ `null` = 什么都不做，
+     * 判据全在 [subagentChildSwitchPlan] 里（unknown_run / no_subagents / already_open / no_child_session ⇒ `ok = false` = 什么都不做，
      * 既不重发请求也不重启轮询）。换的时候：停旧轮询（不留双轮询）→ 换新世代号（旧回包晚到不许
      * 画进新行）→ 按新 run 画正文。**不**动 `currentId` / 父会话草稿与流。
      */
@@ -3835,7 +3830,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runId = run.runId,
             selectedRunId = selected,
             previousToken = subagentViewToken,
-        ) ?: return
+        )
+        if (!plan.ok) return
         showSubagentChild(run, plan.childSessionId, parent, plan.token)
     }
 
@@ -3897,10 +3893,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val plan = subagentSteerPlan(_state.value.subagentCaps, view.runId, parent, view.steerDraft, steerable)
         if (!plan.ok) {
             val hint = when (plan.reason) {
-                "empty_text" -> SUBAGENT_STEER_INVALID_TEXT_TEXT
+                SUBAGENT_EMPTY_TEXT_REASON -> SUBAGENT_STEER_INVALID_TEXT_TEXT
+                SUBAGENT_UNKNOWN_RUN_REASON -> SUBAGENT_STEER_UNKNOWN_RUN_TEXT
                 SUBAGENT_NO_STEER_REASON -> SUBAGENT_STEER_DISABLED_TEXT
                 SUBAGENT_NOT_STEERABLE_REASON -> SUBAGENT_STEER_NOT_STEERABLE_TEXT
-                else -> SUBAGENT_STEER_UNKNOWN_RUN_TEXT
+                else -> Strings.t("subagent.steer.reason", "reason" to plan.reason)
             }
             _state.update { st -> st.copy(subagentView = st.subagentView?.copy(steerHint = hint)) }
             return
@@ -3914,7 +3911,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val reply = withContext(Dispatchers.IO) {
                 runCatching { ensureApi().steerSubagent(runId, parent, text) }.fold(
-                    onSuccess = { SubagentSteerReply(SUBAGENT_STEER_SENT_TEXT, clearInput = true) },
+                    onSuccess = { subagentSteerReply(202) },
                     onFailure = { err ->
                         if (err is HubHttpException) subagentSteerReply(err.code, err.errorCode)
                         else subagentSteerReply(0)
@@ -5527,7 +5524,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 命令结果落地：text→剪贴板 / session→打开新会话 / path→下载 / stats→用量弹窗 / 其余 uiNotice。 */
     private suspend fun applyNativeResult(id: String, result: NativeCommandResult) {
         result.text?.let { copied ->
-            copyToClipboard(copied)
+            copyToClipboard(getApplication(), copied)
             _state.update { it.copy(uiNotice = result.message ?: Strings.t("vm.copiedLastReply")) }
             return
         }
@@ -5640,16 +5637,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     updatedAt = row?.updatedAt ?: snap?.lastActivity.orEmpty(),
                 ),
             )
-            val copied = copyToClipboard(text)
-            val message = Strings.t(if (copied) "ui.sessionInfoCopied" else "ui.sessionInfoCopyFailed")
-            Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
+            // 成功反馈走统一 copyToClipboard（Android 13+ 由系统剪贴板预览兜底，不再重复自弹 Toast）；失败才提示。
+            val copied = copyToClipboard(getApplication(), text, Strings.t("ui.sessionInfoCopied"))
+            if (!copied) {
+                Toast.makeText(getApplication(), Strings.t("ui.sessionInfoCopyFailed"), Toast.LENGTH_SHORT).show()
+            }
         }
-    }
-
-    /** `/copy`：写系统剪贴板（Android 13+ 会由系统弹出复制预览）。返回是否写入成功。 */
-    private fun copyToClipboard(text: String): Boolean {
-        val manager = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-        return runCatching { manager.setPrimaryClip(ClipData.newPlainText("pi-hub", text)) }.isSuccess
     }
 
     /** 图片/文档附件 → (promptText, images)。空闲发送与执行中排队发送共用，onStatus 由调用方决定是否显示。 */
@@ -6665,7 +6658,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val job = _state.value.downloadJob ?: return
         val local = job.localPath ?: return
         val file = File(local)
-        if (downloadDestination(android.os.Build.VERSION.SDK_INT) == DownloadTarget.SAF) {
+        if (needsSafPicker()) {
             _state.update { it.copy(downloadJob = job.copy(needsSaf = true)) }
             return
         }

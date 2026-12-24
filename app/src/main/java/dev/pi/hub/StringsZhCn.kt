@@ -142,6 +142,7 @@ internal val ZH_CN: Map<String, String> = mapOf(
     "subagent.steer.network" to "发送失败（网络错误）",
     "subagent.steer.httpError" to "发送失败（HTTP {status}）",
     "subagent.steer.httpErrorCode" to "发送失败（HTTP {status} {code}）",
+    "subagent.steer.reason" to "发送失败（{reason}）",
     "subagent.expand" to "展开",
     "subagent.collapse" to "收起",
     "subagent.expandTask" to "展开子代理任务",

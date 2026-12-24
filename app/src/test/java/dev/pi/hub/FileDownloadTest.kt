@@ -1,6 +1,8 @@
 package dev.pi.hub
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -20,6 +22,19 @@ class FileDownloadTest {
     fun `API 26 到 28 只能走 SAF 让用户选位置`() {
         assertEquals(DownloadTarget.SAF, downloadDestination(26))
         assertEquals(DownloadTarget.SAF, downloadDestination(28))
+    }
+
+    @Test
+    fun `L-A2 语义问句 destinationRequiresPicker 在 28 与 29 之间分界`() {
+        assertTrue(destinationRequiresPicker(26))
+        assertTrue(destinationRequiresPicker(28))
+        assertFalse(destinationRequiresPicker(29))
+        assertFalse(destinationRequiresPicker(35))
+        // 阴控：把分界写成 <= 29 的坏样本必须与好样本分道
+        val bad = { sdkInt: Int -> sdkInt <= 29 }
+        assertFalse("好样本 API 29 不需要选择器", destinationRequiresPicker(29))
+        assertTrue("坏样本 API 29 误判需要选择器", bad(29))
+        assertTrue("坏样本必须与好样本分道", bad(29) != destinationRequiresPicker(29))
     }
 
     @Test

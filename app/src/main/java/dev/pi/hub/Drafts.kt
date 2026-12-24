@@ -53,7 +53,7 @@ internal const val DRAFT_MAX_ENTRIES = 40
 internal fun encodeDrafts(map: Map<String, String>): String {
     if (map.isEmpty()) return ""
     val kept = map.entries.filter { it.value.isNotBlank() }.takeLast(DRAFT_MAX_ENTRIES)
-    return kept.joinToString("\n") { (k, v) -> "${escapeDraft(k)}\t${escapeDraft(v)}" }
+    return kept.joinToString("\n") { (k, v) -> "${escapeLineField(k)}\t${escapeLineField(v)}" }
 }
 
 internal fun decodeDrafts(raw: String): Map<String, String> {
@@ -62,46 +62,14 @@ internal fun decodeDrafts(raw: String): Map<String, String> {
     for (line in raw.split("\n")) {
         val i = line.indexOf('\t')
         if (i <= 0) continue
-        val key = unescapeDraft(line.substring(0, i))
-        val text = unescapeDraft(line.substring(i + 1))
+        val key = unescapeLineField(line.substring(0, i))
+        val text = unescapeLineField(line.substring(i + 1))
         if (key.isNotEmpty() && text.isNotBlank()) out[key] = text
     }
     return out
 }
 
-private fun escapeDraft(s: String): String {
-    val sb = StringBuilder(s.length + 8)
-    for (ch in s) {
-        when (ch) {
-            '\\' -> sb.append("\\\\")
-            '\n' -> sb.append("\\n")
-            '\t' -> sb.append("\\t")
-            '\r' -> sb.append("\\r")
-            else -> sb.append(ch)
-        }
-    }
-    return sb.toString()
-}
-
-private fun unescapeDraft(s: String): String {
-    val sb = StringBuilder(s.length)
-    var i = 0
-    while (i < s.length) {
-        val ch = s[i]
-        if (ch != '\\' || i + 1 >= s.length) {
-            sb.append(ch); i++; continue
-        }
-        when (val n = s[i + 1]) {
-            'n' -> sb.append('\n')
-            't' -> sb.append('\t')
-            'r' -> sb.append('\r')
-            '\\' -> sb.append('\\')
-            else -> sb.append(n)
-        }
-        i += 2
-    }
-    return sb.toString()
-}
+// 行式键值转义（原 escapeDraft/unescapeDraft）已收敛到 JsonText.kt：escapeLineField/unescapeLineField。
 
 /**
  * 切主机（selectHost）前是否把内存 `_drafts` 落盘到旧主机的 scope。

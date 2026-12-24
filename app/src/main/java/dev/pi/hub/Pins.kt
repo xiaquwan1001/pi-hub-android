@@ -126,22 +126,4 @@ fun parsePinned(raw: String?): List<String> {
 
 /** [parsePinned] 的逆：写成 JSON 字符串数组（去重保序，与写入侧同一口径）。 */
 fun serializePinned(list: List<String>): String =
-    list.distinct().joinToString(separator = ",", prefix = "[", postfix = "]") { escapeJsonString(it) }
-
-private fun escapeJsonString(value: String): String {
-    val sb = StringBuilder(value.length + 2)
-    sb.append('"')
-    value.forEach { c ->
-        when {
-            c == '"' -> sb.append("\\\"")
-            c == '\\' -> sb.append("\\\\")
-            c == '\n' -> sb.append("\\n")
-            c == '\r' -> sb.append("\\r")
-            c == '\t' -> sb.append("\\t")
-            c < ' ' -> sb.append("\\u").append(c.code.toString(16).padStart(4, '0'))
-            else -> sb.append(c)
-        }
-    }
-    sb.append('"')
-    return sb.toString()
-}
+    list.distinct().joinToString(separator = ",", prefix = "[", postfix = "]") { jsonString(it) }

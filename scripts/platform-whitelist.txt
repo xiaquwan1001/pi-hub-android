@@ -7,6 +7,8 @@
 Api.kt | 网络与设备身份层：okhttp3 发请求 + SharedPreferences/Base64 存会话令牌与设备 id（L3 合法平台绑定）
 Attachments.kt | 附件选择与图片解码：ContentResolver/Bitmap/Exif + Compose 渲染附件卡片
 ChatScrollBar.kt | 自定义聊天滚动条：Compose Canvas/手势（awaitEachGesture）与动画
+Clipboard.kt | 剪贴板 L3 适配（审计 03 L-A1/L-A5/A14）：ClipboardManager 读写 + shouldShowCopyToast（API 33 分界）；全仓唯一剪贴板出口
+DeviceInfo.kt | 设备身份 L3 适配（审计 03 L-A3）：Build.VERSION.RELEASE → 协议 platform 串（devicePlatformTag/platformTag）
 DialogScroll.kt | 长内容弹层滚动容器：ScrollableDialogBody Compose 布局（标题固定/正文可滚/按钮固定）
 FileBrowser.kt | 文件浏览器页：Compose 列表 UI + LocalContext 读目录
 FileDownload.kt | 下载落盘：MediaStore/FileProvider/Intent 打开系统下载目录
@@ -21,6 +23,7 @@ SessionCache.kt | 会话列表缓存：SharedPreferences 持久化
 Settings.kt | 设置页：Compose 页面（状态逻辑混居，属 A5 待抽离的主要债）
 Share.kt | 系统分享：Intent + FileProvider
 SubagentUi.kt | 子代理页：Compose 渲染 + Toast
+SystemLocale.kt | 系统语言 L3 适配（审计 03 L-A4）：读 configuration.locales 标签 + 与 web platform-locale 同口径的 resolveSystemLocale
 Theme.kt | Compose 主题：MaterialTheme/配色/CompositionLocal
 Tts.kt | 语音播报：android.speech.tts.TextToSpeech + AudioFocus
 Tutorial.kt | 教程页：Compose 页面 + Toast

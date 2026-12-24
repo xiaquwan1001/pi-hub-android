@@ -1,11 +1,11 @@
 package dev.pi.hub
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Surface
@@ -17,12 +17,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -67,7 +71,6 @@ private class InlineTextToolbarState(
  */
 private class InlineTextToolbar(
     private val context: Context,
-    private val clipboard: ClipboardManager?,
 ) : TextToolbar {
     var onShare: (String) -> Unit = {}
     private var currentStatus = TextToolbarStatus.Hidden
@@ -91,24 +94,10 @@ private class InlineTextToolbar(
         currentStatus = TextToolbarStatus.Hidden
     }
 
+    /** 剪贴板取选区走 L3 `Clipboard.kt` 同一份读写（不再在本文件持有 ClipboardManager）。 */
     private fun selectedTextViaCopy(state: InlineTextToolbarState): String {
-        val cb = clipboard ?: return ""
-        val before = runCatching { cb.primaryClip }.getOrNull()
         val copy = state.onCopyRequested ?: return ""
-        copy()
-        val after = runCatching { cb.primaryClip }.getOrNull() ?: return ""
-        // 写入失败/被限流时剪贴板仍是旧对象：绝不把用户旧剪贴板内容当摘录分享（隐私面）。
-        if (after === before) return ""
-        val text = runCatching {
-            after.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
-        }.getOrDefault("")
-        // 分享不该覆盖用户原剪贴板：读完选中文本后恢复旧内容（原来为空则保留本次选区）。
-        if (before != null && before !== after) runCatching { cb.setPrimaryClip(before) }
-        return text
-    }
-
-    private fun copyPlain(text: String) {
-        clipboard?.setPrimaryClip(ClipData.newPlainText("pi", text))
+        return readSelectionViaCopy(context) { copy() }
     }
 
     @Composable
@@ -170,8 +159,11 @@ private class InlineTextToolbar(
             label,
             color = LocalPiColors.current.onBackground,
             modifier = Modifier
+                .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
+                .wrapContentHeight(Alignment.CenterVertically)
+                .semantics { role = Role.Button }
                 .clickable(onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp),
             fontSize = 14.sp,
         )
     }
@@ -181,10 +173,7 @@ private class InlineTextToolbar(
 @Composable
 internal fun InlineSelectableText(onShare: (String) -> Unit, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val clipboard = remember(context) {
-        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    }
-    val toolbar = remember(context) { InlineTextToolbar(context, clipboard) }
+    val toolbar = remember(context) { InlineTextToolbar(context) }
     SideEffect { toolbar.onShare = onShare }
     CompositionLocalProvider(LocalTextToolbar provides toolbar) {
         SelectionContainer { content() }

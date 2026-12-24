@@ -7,6 +7,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -173,7 +178,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -4132,26 +4136,6 @@ private fun QuickKey(
 }
 
 /**
- * 应用是否该自己弹「已复制」Toast（A-3）：Android 13（API 33）起系统自带剪贴板预览浮层，
- * 应用再弹一次就是重复反馈。纯函数（JVM 单测 `CopyClipboardTest`）。
- */
-internal fun shouldShowCopyToast(sdkInt: Int): Boolean = sdkInt < 33
-
-/**
- * 复制文本到系统剪贴板（全仓唯一实现，A-3：回答末尾「复制」/长按菜单/代码块/教程/路径复制都走这里）。
- * 内部走系统 ClipboardManager；`toastMessage` 非空且 [shouldShowCopyToast] 允许时才自弹 Toast。
- */
-internal fun copyToClipboard(context: android.content.Context, text: String, toastMessage: String? = null) {
-    if (text.isBlank()) return
-    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-        ?: return
-    cm.setPrimaryClip(android.content.ClipData.newPlainText("pi", text))
-    if (toastMessage != null && shouldShowCopyToast(android.os.Build.VERSION.SDK_INT)) {
-        Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
-    }
-}
-
-/**
  * 「回滚编辑」对话框（mobile-r12 F1 + dispatch-r13 A-ATT）：预填该轮 user 原文与附件卡片；
  * 附件卡片与输入区共用 [AttachmentCard]（可点预览/下载、可移除），提交 = 按那条 entryId 同会话回滚后重发。
  */
@@ -4285,10 +4269,28 @@ private fun MessageEditBox(
 }
 
 
+/**
+ * 「生成中」指示：三颗依次呼吸的圆点（A13：原静态 `Text("•••")` 换成 Compose 无限动画，
+ * 走平台 `rememberInfiniteTransition`/`animateFloat`，不再是一帧不动的占位字符）。
+ */
 @Composable
 private fun TypingDots() {
     val c = LocalPiColors.current
-    Text("•••", fontSize = 18.sp, color = c.secondary, letterSpacing = 2.sp)
+    val transition = rememberInfiniteTransition(label = "typingDots")
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        repeat(3) { index ->
+            val alpha by transition.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 420, delayMillis = index * 140),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "typingDot$index",
+            )
+            Box(Modifier.size(6.dp).clip(CircleShape).background(c.secondary.copy(alpha = alpha)))
+        }
+    }
 }
 
 /**
@@ -8696,7 +8698,7 @@ private fun PathField(
     listMaxHeight: Dp = 212.dp,
 ) {
     val c = LocalPiColors.current
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var pickerOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         OutlinedTextField(
@@ -8712,7 +8714,7 @@ private fun PathField(
             modifier = Modifier.fillMaxWidth(),
             trailingIcon = {
                 IconButton(onClick = {
-                    val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                    val pasted = readClipboardText(context).trim()
                     if (pasted.isNotEmpty()) {
                         onValueChange(pasted)
                         onRequestListing(pasted)

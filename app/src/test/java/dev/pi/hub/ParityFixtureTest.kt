@@ -732,6 +732,76 @@ class ParityFixtureTest {
                 else -> throw IllegalArgumentException("安卓 ui-request 无 op $op")
             }
         }
+        // B-41：子代理 steer 计划与回执（client-audit P1-2）——与 web `subagent.js` 同顺序/同 reason 词表/同回复键表。
+        "subagent-steer" -> {
+            val op = input["op"] as? String ?: "plan"
+            when (op) {
+                "plan" -> {
+                    val caps = if (input.containsKey("capabilities")) {
+                        (input["capabilities"] as? List<*>)?.mapNotNull { it as? String }
+                    } else null
+                    val plan = subagentSteerPlan(
+                        capabilities = caps,
+                        runId = input["runId"] as? String,
+                        sessionId = input["session"] as? String,
+                        text = input["text"] as? String,
+                        steerable = input["steerable"] as? Boolean,
+                    )
+                    if (!plan.ok) mapOf("ok" to false, "reason" to plan.reason)
+                    else mapOf("ok" to true, "method" to plan.method, "path" to plan.path, "body" to plan.body)
+                }
+                "reply" -> {
+                    val reply = subagentSteerReply(input.int("status"), input["code"] as? String)
+                    mapOf(
+                        "ok" to reply.ok,
+                        "clear" to reply.clearInput,
+                        "disable" to reply.dropCapability,
+                        "code" to reply.code,
+                        "key" to reply.key,
+                    )
+                }
+                else -> throw IllegalArgumentException("安卓 subagent-steer 无 op $op")
+            }
+        }
+        // B-42：子代理切换计划（client-audit P1-3）——与 web `subagentSwitchPlan` 同 reason 枚举 + 世代号。
+        "subagent-switch" -> {
+            val op = input["op"] as? String ?: "switch"
+            when (op) {
+                "generation" -> mapOf("token" to nextSubagentToken(input.long("previousToken")))
+                "switch" -> {
+                    val agents = (input["agents"] as? List<*>) ?: emptyList<Any?>()
+                    val runs = agents.map { raw ->
+                        val m = raw.asObj()
+                        subagentRowOf(
+                            runId = m["runId"] as? String,
+                            label = m["label"] as? String,
+                            agent = m["agent"] as? String,
+                            state = m["state"] as? String,
+                            stepCount = m.intOrNull("stepCount"),
+                            childSessionId = m["childSessionId"] as? String,
+                            alive = m["alive"] as? Boolean,
+                        )
+                    }
+                    val plan = subagentChildSwitchPlan(
+                        runs = runs,
+                        runId = input["runId"] as? String,
+                        selectedRunId = input["currentRunId"] as? String,
+                        previousToken = 0L,
+                    )
+                    if (!plan.ok) mapOf("ok" to false, "reason" to plan.reason)
+                    else mapOf(
+                        "ok" to true,
+                        "childRunId" to plan.childRunId,
+                        "childSessionId" to plan.childSessionId,
+                        "cancelPoll" to plan.cancelPoll,
+                        "bumpGeneration" to plan.bumpGeneration,
+                        "scrollTop" to plan.scrollTop,
+                        "keepParentSession" to plan.keepParentSession,
+                    )
+                }
+                else -> throw IllegalArgumentException("安卓 subagent-switch 无 op $op")
+            }
+        }
         else -> throw IllegalArgumentException("安卓无域 $domain 的对应纯函数")
     }
 

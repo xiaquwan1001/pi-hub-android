@@ -142,6 +142,7 @@ internal val EN: Map<String, String> = mapOf(
     "subagent.steer.network" to "Send failed (network error)",
     "subagent.steer.httpError" to "Send failed (HTTP {status})",
     "subagent.steer.httpErrorCode" to "Send failed (HTTP {status} {code})",
+    "subagent.steer.reason" to "Send failed ({reason})",
     "subagent.expand" to "Expand",
     "subagent.collapse" to "Collapse",
     "subagent.expandTask" to "Expand subagent task",

@@ -150,36 +150,52 @@ class SubagentRunsTest {
     @Test
     fun `切换计划：a→b 给新世代号并指明新子会话`() {
         val plan = subagentChildSwitchPlan(rows(), "b", "a", previousToken = 7L)
-        assertTrue(plan != null)
-        assertEquals("b", plan!!.runId)
+        assertTrue(plan.ok)
+        assertEquals("", plan.reason)
+        assertEquals("b", plan.childRunId)
         assertEquals("child-b", plan.childSessionId)
         assertEquals(8L, plan.token) // 旧 token 7 → 新 8，旧响应晚到会被世代号挡掉
+        assertTrue(plan.cancelPoll)
+        assertTrue(plan.bumpGeneration)
+        assertEquals(0, plan.scrollTop)
+        assertTrue(plan.keepParentSession)
     }
 
     @Test
     fun `切换计划：点当前行返回 null（不重启轮询）`() {
-        assertNull(subagentChildSwitchPlan(rows(), "a", "a", previousToken = 3L))
+        val plan = subagentChildSwitchPlan(rows(), "a", "a", previousToken = 3L)
+        assertFalse(plan.ok)
+        assertEquals(SUBAGENT_ALREADY_OPEN_REASON, plan.reason)
+        assertEquals("already_open", plan.reason)
+        assertEquals(0L, plan.token)
     }
 
     @Test
     fun `切换计划：空清单（含旧服务端无 agents）返回 null`() {
-        assertNull(subagentChildSwitchPlan(emptyList(), "b", "a", previousToken = 1L))
-        assertNull(subagentChildSwitchPlan(emptyList(), null, null, previousToken = 0L))
+        val noRows = subagentChildSwitchPlan(emptyList(), "b", "a", previousToken = 1L)
+        assertFalse(noRows.ok)
+        assertEquals(SUBAGENT_NO_SUBAGENTS_REASON, noRows.reason)
+        assertEquals("no_subagents", noRows.reason)
+        // 判定顺序与 web 一致：runId 空白先于空清单
+        assertEquals("unknown_run", subagentChildSwitchPlan(emptyList(), null, null, previousToken = 0L).reason)
     }
 
     @Test
     fun `切换计划：childSessionId 缺失的行不可切`() {
-        assertNull(subagentChildSwitchPlan(rows(), "c", "a", previousToken = 2L))
+        val blocked = subagentChildSwitchPlan(rows(), "c", "a", previousToken = 2L)
+        assertFalse(blocked.ok)
+        assertEquals(SUBAGENT_NO_CHILD_SESSION_REASON, blocked.reason)
+        assertEquals("no_child_session", blocked.reason)
         val blank = listOf(run(runId = "d", childSessionId = "   "))
-        assertNull(subagentChildSwitchPlan(blank, "d", "a", previousToken = 2L))
+        assertEquals("no_child_session", subagentChildSwitchPlan(blank, "d", "a", previousToken = 2L).reason)
     }
 
     @Test
     fun `切换计划：坏入参不抛且一律不切`() {
         val three = rows()
-        assertNull(subagentChildSwitchPlan(three, null, "a", previousToken = 0L))
-        assertNull(subagentChildSwitchPlan(three, "   ", "a", previousToken = 0L))
-        assertNull(subagentChildSwitchPlan(three, "不存在的行", "a", previousToken = 0L))
+        assertEquals("unknown_run", subagentChildSwitchPlan(three, null, "a", previousToken = 0L).reason)
+        assertEquals("unknown_run", subagentChildSwitchPlan(three, "   ", "a", previousToken = 0L).reason)
+        assertEquals("unknown_run", subagentChildSwitchPlan(three, "不存在的行", "a", previousToken = 0L).reason)
     }
 
     @Test
@@ -216,20 +232,32 @@ class SubagentRunsTest {
         assertEquals("POST", plan.method)
         assertEquals("/v1/subagents/run-9/steer", plan.path)
         assertEquals("", plan.reason)
-        // 能力位大小写/空白不影响判定
-        assertTrue(subagentSteerPlan(listOf(" Subagent-Steer "), "run-9", "sess-1", "x").ok)
+        assertEquals(mapOf("session" to "sess-1", "text" to "换个思路"), plan.body)
+        // 与 web hasSteerCapability 同口径：能力位精确匹配（大小写/空白不认）
+        assertFalse(subagentSteerPlan(listOf(" Subagent-Steer "), "run-9", "sess-1", "x").ok)
+        assertEquals(SUBAGENT_NO_STEER_REASON, subagentSteerPlan(listOf(" Subagent-Steer "), "run-9", "sess-1", "x").reason)
     }
 
     @Test
-    fun `steer：坏入参先于能力位拦（空 runId、空 session、空正文）`() {
-        assertEquals("bad_run_id", subagentSteerPlan(listOf("subagent-steer"), null, "sess-1", "x").reason)
-        assertEquals("bad_run_id", subagentSteerPlan(listOf("subagent-steer"), "  ", "sess-1", "x").reason)
+    fun `steer：判定顺序与 web 一致（能力位→steerable→runId→session→text）`() {
+        val caps = listOf("subagent-steer")
+        // 能力位先于坏入参：缺 caps + 全空 ⇒ server_no_steer（与 web 同结果）
+        assertEquals(SUBAGENT_NO_STEER_REASON, subagentSteerPlan(null, null, null, null).reason)
+        // steerable 先于 runId/session/text
         assertEquals(
-            "bad_session_id",
-            subagentSteerPlan(listOf("subagent-steer"), "run-1", "  ", "x").reason,
+            SUBAGENT_NOT_STEERABLE_REASON,
+            subagentSteerPlan(caps, null, null, null, steerable = false).reason,
         )
-        assertEquals("empty_text", subagentSteerPlan(listOf("subagent-steer"), "run-1", "sess-1", "   ").reason)
-        assertEquals("empty_text", subagentSteerPlan(listOf("subagent-steer"), "run-1", "sess-1", null).reason)
+        // runId 先于 session/text
+        assertEquals("unknown_run", subagentSteerPlan(caps, null, "sess-1", "x").reason)
+        assertEquals("unknown_run", subagentSteerPlan(caps, "  ", "sess-1", "x").reason)
+        assertEquals("unknown_run", subagentSteerPlan(caps, "  ", null, null).reason)
+        // session 先于 text
+        assertEquals("invalid_session", subagentSteerPlan(caps, "run-1", "  ", "x").reason)
+        assertEquals("invalid_session", subagentSteerPlan(caps, "run-1", "  ", "   ").reason)
+        assertEquals("invalid_session", subagentSteerPlan(caps, "run-1", null, null).reason)
+        assertEquals("empty_text", subagentSteerPlan(caps, "run-1", "sess-1", "   ").reason)
+        assertEquals("empty_text", subagentSteerPlan(caps, "run-1", "sess-1", null).reason)
     }
 
     /** 路径只有一处拼写（`Api.kt#steerSubagent` 用的就是它）；旧的 `plan.body` 手拼 JSON 已删。 */
@@ -275,17 +303,27 @@ class SubagentRunsTest {
     // HTTP 状态（+ error.code）⇒ 行内文案（§2.3 五个码 + 兜底）
     @Test
     fun `steer 文案：202 已发送且清空输入`() {
-        for (status in listOf(200, 202, 204)) {
-            val reply = subagentSteerReply(status)
-            assertEquals(ZH_CN.getValue("subagent.steer.sent"), reply.text)
-            assertTrue(reply.clearInput)
-            assertFalse(reply.dropCapability)
+        val reply = subagentSteerReply(202)
+        assertTrue(reply.ok)
+        assertEquals("subagent.steer.sent", reply.key)
+        assertEquals(ZH_CN.getValue("subagent.steer.sent"), reply.text)
+        assertTrue(reply.clearInput)
+        assertFalse(reply.dropCapability)
+        // 成功判据与 web 一致：只有 202 算成功；200/204 落表外通用失败
+        for (status in listOf(200, 204)) {
+            val other = subagentSteerReply(status)
+            assertFalse(other.ok)
+            assertFalse(other.clearInput)
+            assertEquals("subagent.steer.httpError", other.key)
         }
     }
 
     @Test
     fun `steer 文案：409 not_alive 说这个子代理已经结束了`() {
         val reply = subagentSteerReply(409, "not_alive")
+        assertFalse(reply.ok)
+        assertEquals("subagent.steer.notAlive", reply.key)
+        assertEquals(ZH_CN.getValue("error.not_alive"), ZH_CN.getValue("subagent.steer.notAlive"))
         assertEquals(ZH_CN.getValue("error.not_alive"), reply.text)
         assertFalse(reply.clearInput) // 草稿留着，用户可复制
         assertFalse(reply.dropCapability)
@@ -294,6 +332,8 @@ class SubagentRunsTest {
     @Test
     fun `steer 文案：409 server_no_steer 退回 disabled`() {
         val reply = subagentSteerReply(409, SUBAGENT_NO_STEER_REASON)
+        assertFalse(reply.ok)
+        assertEquals("subagent.steer.disabled", reply.key)
         assertEquals(SUBAGENT_STEER_DISABLED_TEXT, reply.text)
         assertTrue(reply.dropCapability) // VM 拿到后清空 caps ⇒ 入口退回 disabled
         assertFalse(reply.clearInput)
@@ -301,23 +341,41 @@ class SubagentRunsTest {
 
     @Test
     fun `steer 文案：400 invalid_text 内容不能为空`() {
-        assertEquals(ZH_CN.getValue("error.invalid_text"), subagentSteerReply(400, "invalid_text").text)
+        val reply = subagentSteerReply(400, "invalid_text")
+        assertEquals("subagent.steer.invalidText", reply.key)
+        assertEquals(ZH_CN.getValue("error.invalid_text"), ZH_CN.getValue("subagent.steer.invalidText"))
+        assertEquals(ZH_CN.getValue("error.invalid_text"), reply.text)
+        assertFalse(reply.ok)
     }
 
     @Test
     fun `steer 文案：404 unknown_run 找不到这个子代理 run`() {
-        assertEquals(ZH_CN.getValue("error.unknown_run"), subagentSteerReply(404, "unknown_run").text)
+        val reply = subagentSteerReply(404, "unknown_run")
+        assertEquals("subagent.steer.unknownRun", reply.key)
+        assertEquals(ZH_CN.getValue("error.unknown_run"), ZH_CN.getValue("subagent.steer.unknownRun"))
+        assertEquals(ZH_CN.getValue("error.unknown_run"), reply.text)
+        assertFalse(reply.ok)
     }
 
     @Test
     fun `steer 文案：其它码与断网兜底带状态码`() {
-        assertEquals(Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.steer.httpError", "status" to 500), subagentSteerReply(500).text)
+        val noCode = subagentSteerReply(500)
+        assertEquals("subagent.steer.httpError", noCode.key)
+        assertFalse(noCode.ok)
+        assertEquals(Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.steer.httpError", "status" to 500), noCode.text)
+        val withCode = subagentSteerReply(502, "upstream_error")
+        assertEquals("subagent.steer.httpErrorCode", withCode.key)
+        assertEquals("upstream_error", withCode.code)
         assertEquals(
             Strings.tAt(LOCALE_MODE_ZH_CN, "subagent.steer.httpErrorCode", "status" to 502, "code" to "upstream_error"),
-            subagentSteerReply(502, "upstream_error").text,
+            withCode.text,
         )
-        assertEquals(ZH_CN.getValue("subagent.steer.network"), subagentSteerReply(0).text)
-        // 五个码的文案互不相同（表不许退化成一句通用话）
+        val net = subagentSteerReply(0)
+        assertEquals("subagent.steer.network", net.key)
+        assertEquals(ZH_CN.getValue("subagent.steer.network"), net.text)
+        assertEquals("subagent.steer.network", subagentSteerReply(0, "boom").key)
+        assertEquals("boom", subagentSteerReply(0, "boom").code)
+        // 表内码的文案互不相同（表不许退化成一句通用话）
         val five = listOf(
             subagentSteerReply(202).text,
             subagentSteerReply(409, "not_alive").text,
@@ -462,8 +520,8 @@ class SubagentRunsTest {
                 live[token] = 1 // 新循环的第一发 = 一次 GET /history
             }
 
-            fun switch(plan: SubagentChildSwitchPlan?) {
-                if (plan == null) return
+            fun switch(plan: SubagentChildSwitchPlan) {
+                if (!plan.ok) return
                 cancelCount += live.size // stopSubagentPoll()：旧循环全部 cancel
                 live.clear()
                 open(plan.token)
@@ -479,18 +537,21 @@ class SubagentRunsTest {
         assertEquals(1, sim.live.size) // 打开 a：一条轮询
 
         val plan = subagentChildSwitchPlan(rows(), "b", "a", previousToken = sim.generation)
+        assertTrue(plan.ok)
         sim.switch(plan)
 
         assertEquals(1, sim.cancelCount) // 旧定时器被清（恰好一条）
         assertEquals(1, sim.live.size) // 仍然只有一条在跑（没有双轮询）
-        assertEquals(2L, plan!!.token)
+        assertEquals(2L, plan.token)
         assertEquals(1, sim.live[plan.token]) // child-b 的 history 只发了一次
         // a 的循环（token 1）晚到的回包不许画进 b 的正文
         assertFalse(sim.accepts(token = 1L, childId = "child-a", currentChildId = "child-b"))
         assertTrue(sim.accepts(token = 2L, childId = "child-b", currentChildId = "child-b"))
         // 再点一次当前行（b）⇒ 不重启轮询，也不多发请求
-        assertNull(subagentChildSwitchPlan(rows(), "b", "b", previousToken = sim.generation))
-        sim.switch(subagentChildSwitchPlan(rows(), "b", "b", previousToken = sim.generation))
+        val reopened = subagentChildSwitchPlan(rows(), "b", "b", previousToken = sim.generation)
+        assertFalse(reopened.ok)
+        assertEquals("already_open", reopened.reason)
+        sim.switch(reopened)
         assertEquals(1, sim.cancelCount)
         assertEquals(1, sim.live[plan.token])
     }
@@ -561,6 +622,8 @@ class SubagentRunsTest {
     @Test
     fun `steer 文案：409 not_steerable 提示旧会话不能指挥`() {
         val reply = subagentSteerReply(409, SUBAGENT_NOT_STEERABLE_REASON)
+        assertFalse(reply.ok)
+        assertEquals("subagent.steer.notSteerable", reply.key)
         assertEquals(ZH_CN.getValue("subagent.steer.notSteerable"), reply.text)
         assertEquals("该子代理属于已交接的旧会话，当前会话不能继续指挥", reply.text)
         assertFalse(reply.clearInput)

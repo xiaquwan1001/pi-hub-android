@@ -69,23 +69,7 @@ internal fun serializeWorkspaceGroups(groups: List<WorkspaceGroupEntry>): String
     return sb.toString()
 }
 
-private fun jsonString(value: String): String {
-    val sb = StringBuilder(value.length + 2)
-    sb.append('"')
-    value.forEach { c ->
-        when {
-            c == '"' -> sb.append("\\\"")
-            c == '\\' -> sb.append("\\\\")
-            c == '\n' -> sb.append("\\n")
-            c == '\r' -> sb.append("\\r")
-            c == '\t' -> sb.append("\\t")
-            c < ' ' -> sb.append("\\u").append(c.code.toString(16).padStart(4, '0'))
-            else -> sb.append(c)
-        }
-    }
-    sb.append('"')
-    return sb.toString()
-}
+// JSON 字符串字面量转义（原私有 jsonString）已收敛到 JsonText.kt：jsonString。
 
 /** 该工作区路径所属分组 id；未归属 / 空路径 → `""`。 */
 internal fun groupOfWorkspace(groups: List<WorkspaceGroupEntry>, rawPath: String?): String {

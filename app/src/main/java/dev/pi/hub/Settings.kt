@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -69,9 +70,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -377,6 +380,7 @@ private fun PiTextField(
     maxLines: Int = 1,
 ) {
     val c = LocalPiColors.current
+    val keyboard = LocalSoftwareKeyboardController.current
     // secret 字段默认密文显示，点眼睛临时看到明文（A2-P0-4：截图/肩萨带不走 token）
     var reveal by rememberSaveable { mutableStateOf(false) }
     OutlinedTextField(
@@ -387,7 +391,12 @@ private fun PiTextField(
         singleLine = maxLines == 1,
         maxLines = maxLines,
         shape = RoundedCornerShape(SettingsDimens.RadiusControl),
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        // A12/IME：单行输入默认给「完成」动作（收键盘）；多行输入（如地址 maxLines=3）保持换行。
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = if (maxLines == 1) ImeAction.Done else ImeAction.Default,
+        ),
+        keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
         visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
         placeholder = placeholder?.let { text ->
             {

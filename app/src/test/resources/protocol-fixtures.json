@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "f758a7c5bb6f30578d82d91df6a60da8b81f1e6a0caa9d6b07b3b9208b821fec",
+  "sha256": "8a2fee015108b89210cb22175a152bde7e2c1f361b0f188434f0a0ee75cb7764",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -222,10 +222,20 @@
     },
     {
       "path": "endpoints/health.json",
-      "why": "GET /v1/health 成功响应（TLS 开启分支：tls 的 fingerprint256/subject/validTo/selfSigned 都在）",
+      "why": "GET /v1/health 成功响应（TLS 开启分支：tls 的 fingerprint256/subject/validTo/selfSigned 都在；capabilities = 服务端能力协商清单）",
       "response": {
         "ok": true,
         "protocolVersion": 1,
+        "capabilities": [
+          "queue-rewrite",
+          "bridge-answer",
+          "session-inactive",
+          "global-sse",
+          "handoff",
+          "session-create-idempotency",
+          "prompt-idempotency",
+          "error-retry"
+        ],
         "version": "0.56.0",
         "installedVersion": "0.56.0",
         "versionSkew": false,
@@ -601,7 +611,8 @@
             "mimeType": "image/png"
           }
         ],
-        "streamingBehavior": "steer"
+        "streamingBehavior": "steer",
+        "clientMessageId": "msg-5c2e9a10"
       },
       "response": {
         "disposition": "started",
@@ -811,7 +822,15 @@
     },
     {
       "path": "endpoints/sessions-create.json",
-      "why": "POST /v1/sessions 成功响应（201）：session 快照 + boot 回显 + 实际生效的 extensions 口径",
+      "why": "POST /v1/sessions 请求体样本（cwd + 可选 name/model/boot/clientRequestId/extensions）与 201 成功响应：session 快照 + boot 回显 + 实际生效的 extensions 口径",
+      "request": {
+        "cwd": "/home/u/proj",
+        "name": "协议三期",
+        "model": "deepseek/deepseek-chat",
+        "boot": false,
+        "clientRequestId": "create-7f3a2b1c",
+        "extensions": "none"
+      },
       "response": {
         "session": {
           "id": "6f0d5b2c-1a44-4f7e-9a51-9ad6f0c1b2d3",
@@ -2006,7 +2025,12 @@
       "http": 429,
       "body": {
         "error": "请求过于频繁",
-        "code": "rate_limited"
+        "code": "rate_limited",
+        "retryable": true,
+        "retryAfterMs": 5000
+      },
+      "headers": {
+        "retry-after": "5"
       }
     },
     {
@@ -2478,7 +2502,8 @@
         "type": "live",
         "since": 2400,
         "ts": 1765533600000,
-        "epoch": "abc-1"
+        "epoch": "abc-1",
+        "sessionsDigest": "3f2a9c1b7d4e6a8c0b1d3f5e7a9c1b3d5f7a9c1b3d5f7a9c1b3d5f7a9c1b3d5"
       }
     },
     {

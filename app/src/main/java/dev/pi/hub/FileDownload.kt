@@ -23,6 +23,13 @@ enum class DownloadTarget { MEDIA_STORE, SAF }
 fun downloadDestination(sdkInt: Int): DownloadTarget =
     if (sdkInt >= Build.VERSION_CODES.Q) DownloadTarget.MEDIA_STORE else DownloadTarget.SAF
 
+/** 语义问句（L-A2）：这个 SDK 版本落盘是否必须让用户走 SAF 选位置（纯函数，28/29 分界）。 */
+fun destinationRequiresPicker(sdkInt: Int): Boolean =
+    downloadDestination(sdkInt) == DownloadTarget.SAF
+
+/** 语义问句（L-A2）：当前设备落盘是否必须拉起 SAF 选择器（状态层只问语义，不读 SDK_INT）。 */
+fun needsSafPicker(): Boolean = destinationRequiresPicker(Build.VERSION.SDK_INT)
+
 /**
  * 同名文件已存在时自动加 `(1)`/`(2)`…（扩展名留在最后）：`a.md` → `a(1).md`。
  * [exists] 由调用方给（MediaStore 查重 / cache 目录列目录），本函数不碰文件系统。

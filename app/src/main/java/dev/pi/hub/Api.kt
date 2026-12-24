@@ -2708,7 +2708,7 @@ internal fun encodeReadAt(map: Map<String, Long>): String {
         .sortedByDescending { it.value }
         .take(READ_AT_MAX_ENTRIES)
         .sortedBy { it.key }
-    return kept.joinToString("\n") { (k, v) -> "${escapeReadAt(k)}\t$v" }
+    return kept.joinToString("\n") { (k, v) -> "${escapeLineField(k)}\t$v" }
 }
 
 internal fun decodeReadAt(raw: String): Map<String, Long> {
@@ -2717,7 +2717,7 @@ internal fun decodeReadAt(raw: String): Map<String, Long> {
     for (line in raw.split("\n")) {
         val i = line.indexOf('\t')
         if (i <= 0) continue
-        val key = unescapeReadAt(line.substring(0, i))
+        val key = unescapeLineField(line.substring(0, i))
         val ms = line.substring(i + 1).trim().toLongOrNull() ?: continue
         if (key.isNotEmpty() && ms > 0L) out[key] = ms
     }
@@ -2770,39 +2770,7 @@ internal fun withReadAt(map: Map<String, Long>, id: String, nowMs: Long): Map<St
         .associateTo(LinkedHashMap()) { it.key to it.value }
 }
 
-private fun escapeReadAt(s: String): String {
-    val sb = StringBuilder(s.length + 8)
-    for (ch in s) {
-        when (ch) {
-            '\\' -> sb.append("\\\\")
-            '\n' -> sb.append("\\n")
-            '\t' -> sb.append("\\t")
-            '\r' -> sb.append("\\r")
-            else -> sb.append(ch)
-        }
-    }
-    return sb.toString()
-}
-
-private fun unescapeReadAt(s: String): String {
-    val sb = StringBuilder(s.length)
-    var i = 0
-    while (i < s.length) {
-        val ch = s[i]
-        if (ch != '\\' || i + 1 >= s.length) {
-            sb.append(ch); i++; continue
-        }
-        when (val n = s[i + 1]) {
-            'n' -> sb.append('\n')
-            't' -> sb.append('\t')
-            'r' -> sb.append('\r')
-            '\\' -> sb.append('\\')
-            else -> sb.append(n)
-        }
-        i += 2
-    }
-    return sb.toString()
-}
+// 行式键值转义（原 escapeReadAt/unescapeReadAt）已收敛到 JsonText.kt：escapeLineField/unescapeLineField。
 
 /** 主题三档（PLAN update-settings-r1 §2.7 P0-2）：`system` = 跟随系统深浅色。 */
 const val THEME_MODE_SYSTEM = "system"
