@@ -292,6 +292,42 @@ class HostPrefsIsolationTest {
         assertEquals(".._evil", weird[0].name)
     }
 
+    // ---------- 3b. 旧版本 prefs 升级后客户端交互排序不重置（Bug2 回归） ----------
+
+    @Test
+    fun `旧版 prefs 升级后交互排序与排序档不重置（旧全局 recentCwds 迁首主机，坏值有阴控）`() {
+        val kv = FakeKv()
+        // 旧版本只有全局键：排序档 interaction + 最近交互顺序 + 当前工作区
+        kv.putString("drawerSortMode", "interaction")
+        kv.putString("recentCwds", "/home/old/pi-hub\n/home/old/gopeed")
+        kv.putString("activeCwd", "/home/old/pi-hub")
+        val hosts = FakeHosts(listOf(host("default")), active = "default")
+        val scoped = hosts.scoped(kv)
+        val recent = scoped.lines("recentCwds")
+        val active = scoped.raw("activeCwd")
+        assertEquals("旧全局 recentCwds 必须迁给首主机（升级不重置）", listOf("/home/old/pi-hub", "/home/old/gopeed"), recent)
+        assertEquals("/home/old/pi-hub", active)
+        assertEquals("旧排序档 interaction 保留", WorkspaceSortMode.INTERACTION, workspaceSortModeOf(kv.strings["drawerSortMode"]))
+        // 交互顺序参与 INTERACTION 档：两个真实工作区在零星测试工作区前面
+        val interaction = workspaceInteractionOrder(active, recent, home = null)
+        val items = listOf(
+            WorkspaceSortInput(path = "/home/old/.scratch/pi-2860", interactionIndex = interaction.indexOf("/home/old/.scratch/pi-2860").takeIf { it >= 0 }),
+            WorkspaceSortInput(path = "/home/old/gopeed", interactionIndex = interaction.indexOf("/home/old/gopeed").takeIf { it >= 0 }),
+            WorkspaceSortInput(path = "/home/old/pi-hub", interactionIndex = interaction.indexOf("/home/old/pi-hub").takeIf { it >= 0 }),
+        )
+        assertEquals(
+            listOf("/home/old/pi-hub", "/home/old/gopeed", "/home/old/.scratch/pi-2860"),
+            orderWorkspacePaths(WorkspaceSortMode.INTERACTION, items),
+        )
+        // 阴控：把旧 recentCwds 丢掉（升级重置）⇒ 交互索引全空，旧退化按 path 会把 `.scratch` 顶到第一
+        val resetItems = items.map { it.copy(interactionIndex = null, previousIndex = Int.MAX_VALUE) }
+        assertEquals("/home/old/.scratch/pi-2860", orderWorkspacePaths(WorkspaceSortMode.INTERACTION, resetItems).first())
+        // 坏值阴控：坏排序档回落 interaction，但 recentCwds 仍保留（坏一个键不清别的键）
+        kv.putString("drawerSortMode", "bogus-mode")
+        assertEquals(WorkspaceSortMode.INTERACTION, workspaceSortModeOf(kv.strings["drawerSortMode"]))
+        assertEquals(recent, hosts.scoped(kv).lines("recentCwds"))
+    }
+
     // ---------- 4b. deleteHost → selectHost 状态机（REVIEW P1/P2 回归） ----------
 
     @Test

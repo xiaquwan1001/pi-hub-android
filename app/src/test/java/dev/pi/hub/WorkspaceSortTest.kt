@@ -197,6 +197,63 @@ class WorkspaceSortTest {
         assertEquals(listOf("/c", "/a", "/b", "/0new"), orderWorkspacePaths(WorkspaceSortMode.SIZE, withNew))
     }
 
+    /**
+     * 15. 初始兜底序（升级后首次加载/无持久交互历史）：体积高的真实工作区压过刚建/零星测试工作区，
+     * 不退化成 path 字典序（Bug2 回归；与 web `workspaces.js#initialWorkspaceOrder` 同口径）。
+     */
+    @Test
+    fun initialOrderPrefersHighFrequencyOverSparseTestWorkspaces() {
+        val items = listOf(
+            item("/home/x/.pi/agent/pi-2860-test", lastUsedMs = 9_000L, sessionCount = 1),
+            item("/home/x/pi-hub", lastUsedMs = 1_000L, sessionCount = 65),
+            item("/home/x/gopeed", lastUsedMs = 5_000L, sessionCount = 26),
+            item("/home/x/home", lastUsedMs = 2_000L, sessionCount = 2),
+        )
+        assertEquals(
+            listOf("/home/x/pi-hub", "/home/x/gopeed", "/home/x/home", "/home/x/.pi/agent/pi-2860-test"),
+            initialWorkspaceOrder(items),
+        )
+        // 阴控：按 path 字典序的旧退化结果会把 `.pi/.../pi-2860-test` 顶到第一（与期望相反）
+        assertEquals("/home/x/.pi/agent/pi-2860-test", items.map { it.path }.sorted().first())
+        // 同会话数按 lastUsed 降序，再同按 path；未分类固定最后
+        assertEquals(
+            listOf("/b", "/a", "/c", ""),
+            initialWorkspaceOrder(
+                listOf(
+                    item("", lastUsedMs = 9_999L, sessionCount = 99),
+                    item("/a", lastUsedMs = 100L, sessionCount = 2),
+                    item("/c", lastUsedMs = 100L, sessionCount = 2),
+                    item("/b", lastUsedMs = 900L, sessionCount = 2),
+                ),
+            ),
+        )
+    }
+
+    /** 16. 交互档缺「上一版」时按初始兜底序补全，已有上一版相对位置不变。 */
+    @Test
+    fun seededInteractionPreviousOrderKeepsExistingAndUsesInitialFallback() {
+        assertEquals(
+            listOf("/old", "/high", "/mid"),
+            seedInteractionPrevOrder(listOf("/old"), listOf("/high", "/mid", "/old")),
+        )
+        val items = listOf(
+            item("/home/x/.pi/agent/pi-2860-test", lastUsedMs = 9_000L, sessionCount = 1),
+            item("/home/x/pi-hub", lastUsedMs = 1_000L, sessionCount = 65),
+        )
+        val initial = initialWorkspaceOrder(items)
+        val seeded = seedInteractionPrevOrder(emptyList(), initial)
+        val sortInputs = items.map { item ->
+            item.copy(
+                interactionIndex = null,
+                previousIndex = seeded.indexOf(item.path).takeIf { it >= 0 } ?: Int.MAX_VALUE,
+            )
+        }
+        assertEquals(
+            listOf("/home/x/pi-hub", "/home/x/.pi/agent/pi-2860-test"),
+            orderWorkspacePaths(WorkspaceSortMode.INTERACTION, sortInputs),
+        )
+    }
+
     /* ---------- dual-client-align-r2 B-17（U9=web 补；android 抽同参纯函数对照）：mergeWorkspaces ---------- */
 
     private fun merge(

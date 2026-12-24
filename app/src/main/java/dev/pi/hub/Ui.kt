@@ -6891,18 +6891,28 @@ private fun buildWorkspaceGroups(
         val canonical = canonicalWorkspacePath(ws.path, home).ifBlank { ws.path }
         if (ws.sessions > (serverCount[canonical] ?: 0)) serverCount[canonical] = ws.sessions
     }
-    val prevIndex = HashMap<String, Int>(prevGroupOrder.size)
-    prevGroupOrder.forEachIndexed { i, path -> if (path !in prevIndex) prevIndex[path] = i }
-    val sortInputs = groupRanks.keys.map { path ->
+    val basePrevIndex = HashMap<String, Int>(prevGroupOrder.size)
+    prevGroupOrder.forEachIndexed { i, path -> if (path !in basePrevIndex) basePrevIndex[path] = i }
+    // 升级/首载缺历史时，INTERACTION 档用体积优先的初始序补全「上一版组序」缺项（对齐 web），
+    // 不退化成 path 字典序把零星测试/低频工作区顶到高频真实工作区前。
+    val baseSortInputs = groupRanks.keys.map { path ->
         val localCount = buckets[path].orEmpty().size
         WorkspaceSortInput(
             path = path,
             lastUsedMs = if (sortMode == WorkspaceSortMode.RECENT) (recentReport.workspaceRanks[path] ?: groupRanks.getValue(path)) else groupRanks.getValue(path),
             sessionCount = maxOf(serverCount[path] ?: 0, localCount),
             interactionIndex = interactionIndex[path],
-            previousIndex = prevIndex[path] ?: Int.MAX_VALUE,
+            previousIndex = basePrevIndex[path] ?: Int.MAX_VALUE,
         )
     }
+    val effectivePrevGroupOrder = if (sortMode == WorkspaceSortMode.INTERACTION) {
+        seedInteractionPrevOrder(prevGroupOrder, initialWorkspaceOrder(baseSortInputs))
+    } else {
+        prevGroupOrder
+    }
+    val prevIndex = HashMap<String, Int>(effectivePrevGroupOrder.size)
+    effectivePrevGroupOrder.forEachIndexed { i, path -> if (path !in prevIndex) prevIndex[path] = i }
+    val sortInputs = baseSortInputs.map { item -> item.copy(previousIndex = prevIndex[item.path] ?: Int.MAX_VALUE) }
     val orderedPaths = orderWorkspacePaths(sortMode, sortInputs)
     val groups = ArrayList<WorkspaceGroup>(orderedPaths.size)
     orderedPaths.forEach { path ->

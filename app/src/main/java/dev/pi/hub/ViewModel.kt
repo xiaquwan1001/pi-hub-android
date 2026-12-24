@@ -902,9 +902,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             result.onSuccess { data ->
                 if (epoch != hostEpoch) return@onSuccess
                 lastWorkspacesFetchAt = System.currentTimeMillis()
+                val cur = _state.value
+                // 首连快照也同步建稳定排序/最近活跃基线：否则 sessionOrder 为空时组序/行序回落成
+                // path 字典序 + 会话 id，升级/重启首屏会把零星测试会话/低频工作区顶到前面。
+                val nextOrder = insertNewSessions(cur.sessionOrder, orderEntries(data.sessions))
+                val nextRecent = commitRecentReports(
+                    cur.recentReport, data.sessions, cur.readAt, cur.home, cur.currentId,
+                ).state
                 _state.update {
                     it.copy(
                         checking = false, serverOk = true, sessions = data.sessions,
+                        sessionOrder = nextOrder,
+                        recentReport = nextRecent,
                         sessionsTotal = data.sessionsTotal,
                         sessionsFull = !data.sessionsTruncated,
                         models = data.models,

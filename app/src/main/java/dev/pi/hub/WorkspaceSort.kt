@@ -112,6 +112,26 @@ fun orderWorkspacePaths(
 }
 
 /**
+ * 升级后首次加载 / 没有持久交互历史时的初始组序（与网页 `workspaces.js#initialWorkspaceOrder` 同口径）：
+ * 组会话数降序 → 最近使用（`lastUsedMs`）降序 → path 升序；未分类固定最后。
+ * 复用 SIZE 档比较器并忽略上一版位置（`previousIndex`），避免退化成 path 字典序把零星测试会话/低频工作区
+ * （如 `~/.pi/.../pi-2860-*`）顶到高频真实工作区之前。
+ */
+fun initialWorkspaceOrder(items: List<WorkspaceSortInput>): List<String> =
+    orderWorkspacePaths(WorkspaceSortMode.SIZE, items.map { it.copy(previousIndex = Int.MAX_VALUE) })
+
+/**
+ * INTERACTION 档的「上一版相对位置」补全：上一版组序里没有的组（升级后无历史 / 新组）按 [initialOrder]
+ * 接在后面，已有组的相对位置不变。避免升级/首载时缺项退化成 path 字典序。
+ */
+fun seedInteractionPrevOrder(prevGroupOrder: List<String>, initialOrder: List<String>): List<String> {
+    val out = LinkedHashSet<String>()
+    prevGroupOrder.forEach { if (it.isNotBlank()) out += it }
+    initialOrder.forEach { if (it.isNotBlank()) out += it }
+    return out.toList()
+}
+
+/**
  * 本地工作区合并（dual-client-align-r2 B-17 / R2-07；U9=web 补，android 抽同参纯函数对照，仅单测）。
  *
  * 与网页 `pi-hub-web/workspaces.js#mergeWorkspaces` 同值（跨端夹具 `workspace-merge-*`）：
