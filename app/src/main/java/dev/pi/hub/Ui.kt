@@ -6840,9 +6840,10 @@ private fun buildWorkspaceGroups(
     val orderIndex = HashMap<String, Int>(activeOrder.size)
     activeOrder.forEachIndexed { i, id -> orderIndex[id] = i }
     // 搜索判据唯一一份 = searchRowMatches（三字段，对齐 web）；相关度档位只排本次临时顺序，不改 ranks/ids（PLAN §1.7）。
+    // 已移动/已删除工作区的旧会话（cwdExists=false）不参与列表与搜索命中（旧服务端缺字段 = true，不滤旧行为）。
     val relevance = HashMap<String, Int>()
-    val filtered = if (!searching) sessions else sessions.filter { s ->
-        val ok = searchRowMatches(s.name, s.preview, s.cwd, q)
+    val filtered = if (!searching) sessions.filter { it.cwdExists } else sessions.filter { s ->
+        val ok = s.cwdExists && searchRowMatches(s.name, s.preview, s.cwd, q)
         if (ok) relevance[s.id] = searchRelevance(s.title, s.preview, s.cwd, s.name, q) ?: 2
         ok
     }
@@ -6863,6 +6864,7 @@ private fun buildWorkspaceGroups(
     // —— 同一个目录在抽屉里只能出现一行。
     val byPath = LinkedHashMap<String, Workspace>()
     workspaces.forEach { ws ->
+        if (!ws.exists) return@forEach // 已移动/已删除的旧工作区不列组（旧服务端缺字段 = true）
         val canonical = canonicalWorkspacePath(ws.path, home)
         val row = if (canonical.isBlank()) ws else ws.copy(path = canonical)
         val prev = byPath[row.path]

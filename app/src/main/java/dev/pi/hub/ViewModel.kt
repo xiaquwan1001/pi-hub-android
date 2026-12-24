@@ -8549,9 +8549,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
         // 契约 A：inactive 只信服务端 `/v1/workspaces`（旧服务端缺字段 ⇒ 空集 ⇒ 全 false）。
         val inactive = inactiveWorkspacePaths(server, home)
-        if (inactive.isEmpty()) return ordered
+        // 只增字段：服务端说目录已不存在（exists=false）的工作区标到 Workspace 上（旧服务端缺字段 = true）。
+        val missing = server.filter { !it.exists }
+            .map { canonicalWorkspacePath(it.path, home).ifBlank { it.path } }
+            .toSet()
+        if (inactive.isEmpty() && missing.isEmpty()) return ordered
         return ordered.map { ws ->
-            if (canonicalWorkspacePath(ws.path, home) in inactive) ws.copy(inactive = true) else ws
+            val path = canonicalWorkspacePath(ws.path, home)
+            val nextInactive = if (path in inactive) true else ws.inactive
+            val nextExists = if (path in missing) false else ws.exists
+            if (nextInactive == ws.inactive && nextExists == ws.exists) ws else ws.copy(inactive = nextInactive, exists = nextExists)
         }
     }
 

@@ -83,6 +83,11 @@ data class SessionItem(
     val isStreaming: Boolean = false,
     /** live 行 / `session_live` 帧的压缩位（旧服务端缺字段 ⇒ false）。 */
     val isCompacting: Boolean = false,
+    /**
+     * 会话头里的工作区目录是否仍真实存在（只增字段；`false` = 已移动/已删除的旧工作区）。
+     * 旧服务端缺字段 ⇒ `true`（不滤旧行为）。抽屉搜索/分组据此不把旧工作区会话当命中。
+     */
+    val cwdExists: Boolean = true,
 ) {
     /**
      * 列表标题回退链 `name → preview → 新会话`（PLAN ui-r10 F2）：没命名的会话显示首条用户发言
@@ -218,6 +223,8 @@ data class Workspace(
     val lastUsedMs: Long = 0L,
     /** 服务端 `/v1/workspaces` 的 `inactive`（PLAN mobile-ux-r1 契约 A）；旧服务端缺字段 = false。 */
     val inactive: Boolean = false,
+    /** 服务端 `/v1/workspaces` 的 `exists`（只增；false = 目录已不存在/已移动）；旧服务端缺字段 = true。 */
+    val exists: Boolean = true,
 )
 
 /**
@@ -232,6 +239,8 @@ data class ServerWorkspace(
     val lastUsedMs: Long,
     /** 用户主动标记的「不活跃」（PLAN mobile-ux-r1 契约 A）；旧服务端缺字段 = false。 */
     val inactive: Boolean = false,
+    /** 服务端 `/v1/workspaces` 的 `exists`（只增；false = 目录已不存在/已移动）；旧服务端缺字段 = true。 */
+    val exists: Boolean = true,
 )
 
 /** `POST /v1/workspaces/inactive` 的返回（契约 A）：`ok/path/inactive/stopped/failed`。 */
@@ -1352,6 +1361,8 @@ class HubApi(@Volatile var cfg: HubConfig) {
                     ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L,
                 // 契约 A：旧服务端缺 inactive 字段 ⇒ optBoolean 回落 false（不崩、不隐藏）。
                 inactive = w.optBoolean("inactive", false),
+                // 只增字段：旧服务端缺 exists 字段 ⇒ 默认 true（不把未知当不存在）。
+                exists = w.optBoolean("exists", true),
             )
         }
         return WorkspacesPage(out, supported = true)
@@ -1848,6 +1859,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         live = true,
         status = s.optStringOrNull("status"),
         lineage = parseLineage(s.optJSONObject("lineage")),
+        cwdExists = s.optBoolean("cwdExists", true),
     )
 
     fun commands(): List<SlashCommand> {
@@ -2624,6 +2636,7 @@ internal fun sessionRowOf(s: JSONObject): SessionItem = SessionItem(
         ?: s.optStringOrNull("parentId")?.let {
             SessionLineage(parentId = it, relation = "handoff", source = "hub")
         },
+    cwdExists = s.optBoolean("cwdExists", true),
 )
 
 /**

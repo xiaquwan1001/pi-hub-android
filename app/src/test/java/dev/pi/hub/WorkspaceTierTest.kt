@@ -129,4 +129,14 @@ class WorkspaceTierTest {
         val list = listOf(Workspace("/home/me/文档/编译原理", "编译原理"))
         assertEquals(listOf("编译原理"), searchWorkspaceMatches(list, "编译").map { it.name })
     }
+
+    @Test
+    fun searchSkipsMissingWorkspaces() {
+        // 2026-12-24 Bug 1：已移动/已删除的工作区（exists=false）不当作搜索命中；旧服务端缺字段 = true
+        val list = listOf(
+            Workspace("/old/pi-hub-suite", "pi-hub-suite", exists = false),
+            Workspace("/home/me/pi-hub", "pi-hub"),
+        )
+        assertEquals(listOf("/home/me/pi-hub"), searchWorkspaceMatches(list, "pi-hub").map { it.path })
+    }
 }

@@ -77,5 +77,6 @@ internal fun searchWorkspaceMatches(
         val prev = byPath[path]
         byPath[path] = if (prev == null || row.lastUsedMs > prev.lastUsedMs) row else prev
     }
-    return byPath.values.filter { it.name.lowercase().contains(q) || it.path.lowercase().contains(q) }
+    // exists=false（已移动/已删除的旧工作区）不算搜索命中（旧服务端缺字段 = true，不滤旧行为）。
+    return byPath.values.filter { it.exists && (it.name.lowercase().contains(q) || it.path.lowercase().contains(q)) }
 }

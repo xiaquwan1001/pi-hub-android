@@ -318,7 +318,7 @@ fun recordSearchBackfillPage(
     var hits = 0
     var added = 0
     pageRows.forEach { row ->
-        if (!searchRowMatches(row.name, row.preview, row.cwd, progress.query)) return@forEach
+        if (!row.cwdExists || !searchRowMatches(row.name, row.preview, row.cwd, progress.query)) return@forEach
         hits++
         if (row.id.isNotEmpty() && row.id !in known) added++
     }

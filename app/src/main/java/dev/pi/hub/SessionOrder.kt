@@ -202,16 +202,62 @@ fun groupRank(ranks: Map<String, Long>, members: Iterable<String>, fallbackMs: L
     return best ?: fallbackMs
 }
 
+private val ATTACHMENT_PATH_PREFIX: String get() = Strings.t("protocol.attachmentPrefix")
+private const val ATTACHMENT_THUMB_PREFIX = "📎"
+
+/**
+ * 搜索用的摘要文本：剥掉尾部 hub 附件尾注行（`[附件] <path>` / `📎 <name>` 及其前空行）。
+ * 与三端同口径（web `drawer-search.js#searchablePreview` / server `attachments.mjs#stripAttachmentTail`）：
+ * 尾注路径落在 `UPLOAD_DIR`（如 `~/.cache/pi-hub/uploads/...`），是 hub 元数据不是用户聊过的内容；
+ * 不剥的话搜 `pi-hub` 会把毫不相干的会话（只是带了附件）全匹配出来。展示用 `preview` 不动。
+ */
+internal fun searchablePreview(preview: String?): String {
+    if (preview.isNullOrEmpty()) return ""
+    val lines = preview.split("\n")
+    var end = lines.size
+    var stripped = false
+    while (end > 0) {
+        val line = lines[end - 1].trim()
+        val isAttachment = line == ATTACHMENT_PATH_PREFIX ||
+            line.startsWith("$ATTACHMENT_PATH_PREFIX ") ||
+            line == ATTACHMENT_THUMB_PREFIX ||
+            line.startsWith("$ATTACHMENT_THUMB_PREFIX ")
+        if (isAttachment) {
+            end -= 1
+            stripped = true
+            continue
+        }
+        if (stripped && line.isEmpty()) {
+            end -= 1
+            continue
+        }
+        break
+    }
+    return lines.subList(0, end).joinToString("\n")
+}
+
 /**
  * 抽屉搜索的命中判据（**唯一**一份，android-search-backfill-r1 对齐 web `drawer.js#searchRowMatches`）：
- * 会话名 / 首条用户消息摘要（`preview`）/ 工作区路径（`cwd`）三个字段的大小写不敏感子串匹配；
- * 搜索词首尾空白忽略，空搜索词不算命中。列表过滤与补拉页的「新增命中」计数都走它。
+ * 会话名 / 首条用户消息摘要（`preview`，先剥尾部附件尾注）/ 工作区路径（`cwd`）三个字段的大小写不敏感子串匹配；
+ * 搜索词首尾空白忽略，空搜索词不算命中；`cwdExists=false`（已移动/已删除的旧工作区会话）不算命中
+ * （旧服务端缺字段 = true，不滤旧行为）。列表过滤与补拉页的「新增命中」计数都走它。
  */
 fun searchRowMatches(name: String?, preview: String?, cwd: String?, query: String): Boolean {
     val needle = query.trim().lowercase()
     if (needle.isEmpty()) return false
-    return listOfNotNull(name, preview, cwd).any { it.lowercase().contains(needle) }
+    val body = preview
+    return run {
+        val preview = searchablePreview(body)
+        listOfNotNull(name, preview, cwd).any { it.lowercase().contains(needle) }
+    }
 }
+
+/**
+ * 同 [searchRowMatches] + 工作区存在性门：`cwdExists=false`（已移动/已删除的旧工作区会话）不算命中。
+ * 旧服务端缺字段 ⇒ 调用方传默认 `true`，不滤旧行为。
+ */
+fun searchRowMatches(name: String?, preview: String?, cwd: String?, query: String, cwdExists: Boolean): Boolean =
+    cwdExists && searchRowMatches(name, preview, cwd, query)
 
 /**
  * 搜索相关度档位（PLAN §1.7，纯函数）：0 = 标题命中（`title` 已含 name 回退链），1 = 正文/preview 命中，
@@ -228,7 +274,7 @@ fun searchRelevance(
     if (!searchRowMatches(name, preview, cwd, query)) return null
     val q = query.trim().lowercase()
     if (title.lowercase().contains(q)) return 0
-    if ((preview ?: "").lowercase().contains(q)) return 1
+    if (searchablePreview(preview).lowercase().contains(q)) return 1
     return 2
 }
 

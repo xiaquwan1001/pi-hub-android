@@ -63,6 +63,26 @@ class SearchBackfillTest {
     }
 
     @Test
+    fun `searchRowMatches 剥掉摘要尾部附件尾注（hub 元数据路径不算命中）`() {
+        // 2026-12-24 Bug 1：搜 pi-hub 不能命中只是带了 ~/.cache/pi-hub/uploads 附件的无关会话
+        assertFalse(searchRowMatches(null, "这个按钮是什么\n\n[附件] /home/u/.cache/pi-hub/uploads/x.png", "/w/bettbox", "pi-hub"))
+        assertTrue(searchRowMatches(null, "这个按钮是什么\n\n[附件] /home/u/.cache/pi-hub/uploads/x.png", "/w/bettbox", "按钮"))
+        assertFalse(searchRowMatches(null, "看下这个\n📎 /home/u/.cache/pi-hub/uploads/y.png", "/w/a", "pi-hub"))
+        // 正文中间的 [附件] 不被误剥（仍按原文匹配）
+        assertTrue(searchRowMatches(null, "讨论 [附件] 这个标记的写法", "/w/a", "[附件]"))
+        assertEquals("看下这个", searchablePreview("看下这个\n\n[附件] /x.png"))
+        assertEquals("讨论 [附件] 的写法", searchablePreview("讨论 [附件] 的写法"))
+    }
+
+    @Test
+    fun `searchRowMatches 排除已移动或已删除工作区的旧会话（cwdExists=false）`() {
+        // 2026-12-24 Bug 1：旧工作区（目录已不存在）的会话不当作搜索命中；旧服务端缺字段 = 默认 true
+        assertFalse(searchRowMatches("pi-hub", "pi-hub", "/old/pi-hub", "pi-hub", false))
+        assertTrue(searchRowMatches("pi-hub", "pi-hub", "/old/pi-hub", "pi-hub", true))
+        assertTrue(searchRowMatches("pi-hub", "pi-hub", "/old/pi-hub", "pi-hub"))
+    }
+
+    @Test
     fun `初始进度：页行命中零新增全 0、未停、可带起链游标`() {
         val fresh = initialSearchBackfill("netease")
         assertEquals(0, fresh.pages)
