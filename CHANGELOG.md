@@ -1,5 +1,14 @@
 # 变更记录（pi-hub-android）
 
+## v0.66.0 — 2026-12-24（versionCode 103）
+
+- **回退保真**：`RewindPoints.kt` 默认新增 `bashExecution`/`compaction`/`branchSummary`/`systemEntry` 点位（landing=at，expectedLeaf=entry.id）；新增 `includeAll`（`RewindPickerState.includeAll` + `toggleRewindIncludeAll`）与选择器「显示全部条目」复选框（≥40dp / Role.Checkbox / semantics），打开后列出 `label`/`modelChange`/`thinkingLevelChange`/`contextEdit`/`custom`/`sessionInfo`；`usage` 与未知类型永不列；补齐 summary/label/modelId/thinkingLevel/targetId/customType/name/command 预览字段。
+- **文案与只读**：`Strings` 双表新增 11 键（含拆分键 `rewind.pickerKindCustomMessage`=注入消息，`pickerKindCustom` 改绑 custom 条目），共 46 键与 web 同名同值；只读保持服务端判定（`rewindToEntry` 仍 readOnly=false 预拦、attach 409 `attached_read_only` 映射不变，不新增客户端 peek/attach 预拦）。
+- **多端适配 r1**：剪贴板统一 `copyToClipboard`（API 33+ 不自弹 Toast）；无障碍/触控目标 ≥40dp；浅色主题 token 补齐与 CJK 标点双表化；新建工作区弹窗减负（候选限高 320dp）。
+- **审计批次语义对齐**：UI 请求状态机 `UiRequestState` + M3 `AlertDialog`；斜杠命令语义对齐 web 并接入子命令补全；子代理语义 `SubagentRuns` 归一；草稿本地持久化编辑恢复；sudo bridge 掩码审批（PasswordVisualTransformation）；路径/格式纯函数对齐 web；目录浏览器 `HostDirBrowser` 单实现 + `PiDialog` 共享壳 + Insets 单出口；`ProtocolClient` 能力协商/重试/幂等/摘要；消费 `health.capabilities` 门控 prompt 幂等键；协议锁/生成物同步 1.19.0。
+- **搜索/排序修复**：搜索与抽屉过滤不存在工作区并剥附件尾注；首屏建立排序基线并补齐交互档上一版组序。
+- **测试/门**：`RewindPointsTest` 扩到 25 条正控+阴控，`RewindHereEntryTest` 同步；`:app:testDebugUnitTest` 1606 tests / 0 failed；`check-ui.sh` 161 PASS（含 #149）；`check-i18n --android --strict-zero` 与 `--shared` PASS。
+
 ## v0.65.1 — 2026-12-23（versionCode 102）
 
 - **思考正文对齐**：`ProcessReasoning` 正文与「全文」按钮起点由 16dp 改为 14dp，与工具行展开内容（4dp 行缩进 + 10dp 内容缩进）同一文字起点；r13 静态门 B6 回归绿。
