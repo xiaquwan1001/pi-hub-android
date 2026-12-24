@@ -229,6 +229,7 @@ internal val ZH_CN: Map<String, String> = mapOf(
 
     // ---------- error.client.*（客户端自有错误，非服务端 code） ----------
     "error.client.unknown" to "未知错误",
+    "error.client.rateLimitedWait" to "请求太频繁，请 {seconds} 秒后再试",
     "error.client.pairingFailed" to "配对失败",
     "error.client.loadAroundFailed" to "跳到该检查点失败：{message}",
     "error.client.exportPathNotAllowed" to "服务端拒绝访问导出文件（路径不在上传目录内）",
@@ -442,6 +443,7 @@ internal val ZH_CN: Map<String, String> = mapOf(
     // ---------- viewmodel: connection / host ----------
     "vm.warnNoToken" to "这台主机还没有访问令牌：去 设置 → 连接与配对 填入",
     "vm.warnProtocolNewer" to "服务端协议版本 {server} 比本机（{app}）新：升级 App 后再用新能力",
+    "vm.warnProtocolOlder" to "服务端协议版本 {server} 比本机（{app}）旧：部分能力可能不可用，请更新服务端",
     "vm.connectFailed" to "连接失败",
     "vm.noServerConfig" to "未配置服务器地址或令牌",
     "vm.reachUnsupported" to "服务端不支持（需要 pi-hub ≥ 0.13.0，升级后重启 hub）",

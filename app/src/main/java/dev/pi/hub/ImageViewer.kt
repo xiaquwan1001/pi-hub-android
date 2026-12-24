@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
@@ -70,6 +69,9 @@ private const val MAX_SCALE = 8f
  * [uri] 为 null / 读不到（跨进程重启后相册授权失效）不崩：给一行「图片已失效」，仍然能关掉。
  * [hubPath] 非空且无本地 uri（服务端 `attachments[]` 下发的 `/v1/files` 图片）时用 Bearer token
  * 下载到 cache 再解码（[HubImageStore]）；403/404/超时同样落「图片已失效」文案，不崩。
+ *
+ * 保留全屏自绘 Dialog（不进 PiDialog）：它是无标题栏/无 body 槽的全屏图片查看器（双指缩放/点空白关闭），
+ * 与列表弹层壳不同构；只把右上关闭键的 inset 收进 `Insets.kt`（`statusBarInset()`）。
  */
 @Composable
 fun FullScreenImage(
@@ -145,7 +147,7 @@ fun FullScreenImage(
                 onClick = onDismiss,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .statusBarsPadding(),
+                    .statusBarInset(),
             ) {
                 Icon(
                     Icons.Outlined.Close,

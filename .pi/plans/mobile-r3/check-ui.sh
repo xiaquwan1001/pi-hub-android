@@ -1031,11 +1031,15 @@ fi
 # ---------- 35 抽屉 footer 贴底（真机反馈「服务器状态栏悬空」） ----------
 # inset 正常报数的机器上，固定 48dp 底边距 = 底栏悬空 + 列表白少 48dp；inset 报 0 的 EMUI
 # 又需要这层兜底 ⇒ 只允许走 bottomNavInset()，不允许再写死 padding(bottom = 48.dp)。
+# 2026-12-24（client-audit-20261224 A11）：inset 平台读收进 L3 适配文件 Insets.kt，锚点跟到新落点
+#（意图不变：兜底唯一实现 + 抽屉真调用 + 系统导航条读数来自 Insets.kt，不许散回 Ui.kt 写死）。
+INSETS_KT="$REPO/app/src/main/java/dev/pi/hub/Insets.kt"
 missing=""
-grep -qF 'internal fun Modifier.bottomNavInset(' "$UI_MAIN" || missing="$missing Ui:bottomNavInset 缺失"
+grep -qF 'internal fun Modifier.bottomNavInset(' "$INSETS_KT" || missing="$missing Insets:bottomNavInset 缺失"
 grep -qF 'Column(Modifier.fillMaxSize().bottomNavInset()) {' "$UI_MAIN" || missing="$missing Ui:抽屉未用 bottomNavInset"
-grep -qF 'WindowInsets.navigationBars.getBottom(LocalDensity.current)' "$UI_MAIN" || missing="$missing Ui:未读系统导航条 inset"
+grep -qF 'WindowInsets.navigationBars.getBottom(LocalDensity.current)' "$INSETS_KT" || missing="$missing Insets:未读系统导航条 inset"
 grep -qF 'padding(bottom = 48.dp)' "$UI_MAIN" && missing="$missing Ui:仍有写死 48dp 底边距"
+grep -qF 'padding(bottom = 48.dp)' "$INSETS_KT" && missing="$missing Insets:有写死 48dp 底边距"
 if [ -z "$missing" ]; then
   pass "35 抽屉 footer 贴底（inset 优先 + 0 时报 48dp 兜底，无写死 padding）"
 else
@@ -1525,13 +1529,13 @@ grep -qF 'BannerLevel.WARN' <<< "$NO_SESSION" && missing="$missing 无会话仍�
 grep -q 'ensureApi()' <<< "$NO_SESSION" && missing="$missing 无会话分支仍发请求"
 grep -qF 'vm.modelSelected' <<< "$NO_SESSION" || missing="$missing 无会话 INFO 横幅文案"
 grep -qF '先开一个会话再切换模型' "$VM" && missing="$missing 旧的「先开一个会话」WARN 仍在"
-grep -qF 'fun createSession(cwd: String, model: String? = null): SessionItem' "$API" || missing="$missing Api.createSession(cwd, model?)"
+grep -qF 'fun createSession(cwd: String, model: String? = null, clientRequestId: String? = null): SessionItem' "$API" || missing="$missing Api.createSession(cwd, model?, clientRequestId?)"
 grep -qF 'body.put("model", model)' "$API" || missing="$missing createSession 未带 body.model"
 # ② 实参来自 state.pendingModel（改成恒 null 就红）
 grep -qF 'val pending = _state.value.pendingModel.takeIf { it.isNotBlank() }' "$VM" || missing="$missing 建会话的 pending 不是取自 _state.value.pendingModel"
-grep -qF 'apiNow.createSession(cwd, pending)' "$VM" || missing="$missing 发送路径没带 pending"
+grep -qF 'apiNow.createSession(cwd, pending' "$VM" || missing="$missing 发送路径没带 pending"
 # ③ 成功块位置敏感地清盘
-CREATED=$(awk '/apiNow.createSession\(cwd, pending\)/{b=1} b{print} b && /startSse\(id\)/{exit}' "$VM")
+CREATED=$(awk '/apiNow.createSession\(cwd, pending/{b=1} b{print} b && /startSse\(id\)/{exit}' "$VM")
 grep -qF 'prefs.pendingModel = ""' <<< "$CREATED" || missing="$missing 建会话成功块里没清 prefs.pendingModel"
 grep -qF 'pendingModel = "",' <<< "$CREATED" || missing="$missing 建会话成功块里没清 UiState.pendingModel"
 # 已断言「建会话成功块」清盘；「有会话切换成功」那半句另算（复核 P2-e②，限定在 setModel 体内）
@@ -4387,9 +4391,9 @@ fi
 #     a) 把 onLive 里的 planEpochReset 换回 `lastSeq`（不比 epoch）⇒ 本判据 (b) + EpochResetTest 红；
 #     b) 把 flushPendingDeltas 的占位改回 `lastOrNull { it.role == "assistant" && it.streaming }` ⇒ 本判据 (c) 红。
 missing=""
-grep -qF 'data class Live(val since: Long? = null, val epoch: String? = null) : SseStreamFrame' "$API" ||
+grep -qF 'data class Live(' "$API" && grep -qF 'val since: Long? = null,' "$API" && grep -qF 'val epoch: String? = null,' "$API" ||
   missing="$missing Api.kt 的 SseStreamFrame.Live 没带 since/epoch（解析层又丢命名空间字段）"
-grep -qF 'is SseStreamFrame.Live -> onLive(frame.since, frame.epoch)' "$API" ||
+grep -qF 'is SseStreamFrame.Live -> onLive(frame.since, frame.epoch, frame.sessionsDigest)' "$API" ||
   missing="$missing Api.kt 没把 live 的 since/epoch 交给 onLive"
 grep -qF 'epoch = sseStringField(raw, "epoch")' "$API" ||
   missing="$missing Api.kt 解析层没取出 live 帧的 epoch"

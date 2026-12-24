@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -267,7 +266,13 @@ internal fun saveShareCardPng(context: Context, bitmap: Bitmap, now: Long = Syst
     }.getOrDefault(false)
 }
 
-/** 分享摘录图片预览：底部弹层（卡片位图预览 + 分享 / 保存图片），对齐官方分享页结构。 */
+/**
+ * 分享摘录图片预览：底部弹层（卡片位图预览 + 分享 / 保存图片），对齐官方分享页结构。
+ *
+ * 保留手写 Dialog（未改用 PiDialog/ModalBottomSheet）：它是自绘 scrim + 圆角底部面板 + 深色品牌样式，
+ * 且 check-ui #15 锁全场 `ModalBottomSheet(` ≤ 1（排队面板独占）、#140 锚定 `ShareCardDialog(text = text`；
+ * 只有 inset 收进 `Insets.kt`（`navigationBarInset()`）。
+ */
 @Composable
 internal fun ShareCardDialog(text: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
@@ -304,7 +309,7 @@ internal fun ShareCardDialog(text: String, onDismiss: () -> Unit) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
+                        .navigationBarInset()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {

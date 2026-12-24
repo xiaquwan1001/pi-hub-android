@@ -229,6 +229,7 @@ internal val EN: Map<String, String> = mapOf(
 
     // ---------- error.client.* ----------
     "error.client.unknown" to "Unknown error",
+    "error.client.rateLimitedWait" to "Too many requests; retry in {seconds}s",
     "error.client.pairingFailed" to "Pairing failed",
     "error.client.loadAroundFailed" to "Failed to jump to that checkpoint: {message}",
     "error.client.exportPathNotAllowed" to "Server denied access to the export (path outside the upload directory)",
@@ -442,6 +443,7 @@ internal val EN: Map<String, String> = mapOf(
     // ---------- viewmodel: connection / host ----------
     "vm.warnNoToken" to "This host has no access token yet: go to Settings → Connection & pairing and fill it in",
     "vm.warnProtocolNewer" to "Server protocol version {server} is newer than this app ({app}): upgrade the app to use the new capabilities",
+    "vm.warnProtocolOlder" to "Server protocol version {server} is older than this app ({app}): some capabilities may be unavailable; update the server",
     "vm.connectFailed" to "Connection failed",
     "vm.noServerConfig" to "Server address or token not configured",
     "vm.reachUnsupported" to "Server does not support this (requires pi-hub ≥ 0.13.0; upgrade and restart hub)",

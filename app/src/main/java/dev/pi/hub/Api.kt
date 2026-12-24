@@ -706,6 +706,10 @@ class HubHttpException(
     val hint: String? = null,
     /** 错误响应里的可选 `error.data`（queue-reorder-r1：409 `queue_conflict` 带 `current` 权威快照）。 */
     val data: JSONObject? = null,
+    /** 契约 errorEnvelope `error.retryable`（缺字段 = null，由状态码 429/5xx 兜底）。 */
+    val retryable: Boolean? = null,
+    /** `error.retryAfterMs` 或 `Retry-After` 头折算的毫秒（缺字段 = null）。 */
+    val retryAfterMs: Long? = null,
 ) : IOException(message)
 
 /**
@@ -801,16 +805,26 @@ fun newDeviceToken(): String {
     return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 }
 
-/** 解析 `{"error":{"message","code"}}`，拿不到就退回状态码。 */
-private fun httpError(code: Int, raw: String): HubHttpException {
+/** 解析 `{"error":{"message","code"}}`，拿不到就退回状态码；顺带读取 E8 的 retryable/retryAfterMs。 */
+private fun httpError(code: Int, raw: String, retryAfterHeader: String? = null): HubHttpException {
     val err = runCatching { JSONObject(raw).optJSONObject("error") }.getOrNull()
-    val msg = err?.optString("message")?.takeIf { it.isNotBlank() } ?: "HTTP $code"
+    val rawMsg = err?.optString("message")?.takeIf { it.isNotBlank() } ?: "HTTP $code"
     val name = err?.optString("code")?.takeIf { it.isNotBlank() }
     // `hint` = 「你得在电脑上执行这个」（§2.3 的 update 403）；原样带出去，UI 直接显示。
     val hint = err?.optString("hint")?.takeIf { it.isNotBlank() }
     // `data` = 可选结构化错误附加数据（queue-reorder-r1：409 queue_conflict 的 current 快照）。
     val data = err?.optJSONObject("data")
-    return HubHttpException(code, msg, name, hint, data)
+    // client-audit 04 E8：契约 errorEnvelope 的 retryable/retryAfterMs（body 优先，Retry-After 头兜底）。
+    val retryable = if (err != null && err.has("retryable") && !err.isNull("retryable")) err.optBoolean("retryable") else null
+    val bodyRetryMs = if (err != null && err.has("retryAfterMs") && !err.isNull("retryAfterMs")) {
+        err.optLong("retryAfterMs").takeIf { it >= 0L }
+    } else null
+    val retryAfterMs = bodyRetryMs ?: parseRetryAfterHeaderMs(retryAfterHeader)
+    // 429 统一提示：按等待秒数本地化（服务端 message 可能是英文/端点专有文案）。
+    val msg = if (code == 429) {
+        Strings.t("error.client.rateLimitedWait", "seconds" to retryAfterSeconds(retryAfterMs).toString())
+    } else rawMsg
+    return HubHttpException(code, msg, name, hint, data, retryable, retryAfterMs)
 }
 
 /** `org.json` 值 → 纯 Kotlin Map/List（[PiConfig.kt] 的纯函数不吃 `org.json`，JVM 单测可直接喂夹具）。 */
@@ -892,18 +906,37 @@ class HubApi(@Volatile var cfg: HubConfig) {
         return b.build()
     }
 
-    private fun execute(request: Request, client: OkHttpClient = http): JSONObject =
-        try {
-            client.newCall(request).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
-                val obj = runCatching { JSONObject(text) }.getOrNull()
-                if (!resp.isSuccessful) throw httpError(resp.code, text)
-                obj ?: JSONObject()
+    /**
+     * 发一次 HTTP 请求并解析 JSON；按 E8 契约对**安全方法（GET/HEAD）**的 retryable 错误重试一次
+     * （等待 retryAfterMs / Retry-After），非幂等写（prompt / create 等）绝不重试。
+     */
+    private fun execute(request: Request, client: OkHttpClient = http): JSONObject {
+        var attempt = 0
+        while (true) {
+            try {
+                client.newCall(request).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    val obj = runCatching { JSONObject(text) }.getOrNull()
+                    if (!resp.isSuccessful) throw httpError(resp.code, text, resp.header("retry-after"))
+                    return obj ?: JSONObject()
+                }
+            } catch (err: javax.net.ssl.SSLPeerUnverifiedException) {
+                // 证书不符是安全事件：必须原样透出（[HubTlsPinException] 的 message 自带核对办法）。
+                throw tlsPinError(cfg.baseUrl, err)
+            } catch (err: HubHttpException) {
+                val plan = planHttpRetry(
+                    method = request.method,
+                    status = err.code,
+                    retryable = err.retryable,
+                    retryAfterMs = err.retryAfterMs,
+                    attempt = attempt,
+                )
+                if (!plan.retry) throw err
+                if (plan.delayMs > 0L) Thread.sleep(plan.delayMs)
+                attempt += 1
             }
-        } catch (err: javax.net.ssl.SSLPeerUnverifiedException) {
-            // 证书不符是安全事件：必须原样透出（[HubTlsPinException] 的 message 自带核对办法）。
-            throw tlsPinError(cfg.baseUrl, err)
         }
+    }
 
     fun health(): JSONObject = execute(req(ProtocolPaths.path("health")))
 
@@ -914,6 +947,16 @@ class HubApi(@Volatile var cfg: HubConfig) {
      */
     fun protocolVersion(health: JSONObject): Int =
         health.optInt("protocolVersion", ProtocolGenerated.VERSION)
+
+    /** 同 [protocolVersion] 但缺字段/非法时回 null（版本门据此区分「旧服务端不提示」与「真的同版本」）。 */
+    fun protocolVersionOrNull(health: JSONObject): Int? =
+        if (health.has(PROTOCOL_VERSION_FIELD) && !health.isNull(PROTOCOL_VERSION_FIELD)) {
+            health.optInt(PROTOCOL_VERSION_FIELD, -1).takeIf { it >= 0 }
+        } else null
+
+    /** `/v1/health.capabilities`（E7 能力协商）：走与 SSE 同口径的纯 JSON 扫描，缺字段/坏值 ⇒ 空集。 */
+    fun healthCapabilities(health: JSONObject): Set<String> =
+        capabilitiesOf(sseStringArrayField(health.toString(), PROTOCOL_CAPABILITIES_FIELD)).values
 
     /**
      * `GET /v1/update`（见 [UpdateInfo]）。非 2xx / 断网一律抛 IOException（[HubHttpException] 也是
@@ -1600,9 +1643,11 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 新建会话。[model] 非空就带 `body.model`（`provider/id`）：服务端 `POST /v1/sessions` 已支持，
      * 无会话时选的「待生效模型」靠这里落地（PLAN r13 C3）。
      */
-    fun createSession(cwd: String, model: String? = null): SessionItem {
+    fun createSession(cwd: String, model: String? = null, clientRequestId: String? = null): SessionItem {
         val body = JSONObject().put("cwd", cwd)
         if (!model.isNullOrBlank()) body.put("model", model)
+        // E9：建会话幂等键（同 auth+key 短窗口去重；失败不缓存）。
+        if (!clientRequestId.isNullOrBlank()) body.put("clientRequestId", clientRequestId)
         val obj = execute(req(ProtocolPaths.path("sessions-create"), "POST", body))
         return sessionFrom(obj.getJSONObject("session"))
     }
@@ -1617,9 +1662,12 @@ class HubApi(@Volatile var cfg: HubConfig) {
         text: String,
         images: List<ImagePayload> = emptyList(),
         streamingBehavior: String? = null,
+        clientMessageId: String? = null,
     ): JSONObject {
         val body = JSONObject().put("text", text)
         if (streamingBehavior != null) body.put("streamingBehavior", streamingBehavior)
+        // E9：prompt 幂等键（同 (auth,session,id) 10 min 短窗口去重；失败不缓存）。
+        if (!clientMessageId.isNullOrBlank()) body.put("clientMessageId", clientMessageId)
         if (images.isNotEmpty()) {
             val arr = JSONArray()
             images.forEach { img ->
@@ -2260,7 +2308,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
         id: String,
         since: Long,
         firstConnect: Boolean,
-        onLive: (since: Long?, epoch: String?) -> Unit,
+        onLive: (since: Long?, epoch: String?, sessionsDigest: String?) -> Unit,
         onEvent: (Long, JSONObject) -> Unit,
         onGap: (JSONObject) -> Unit = {},
         onFrame: () -> Unit = {},
@@ -2286,7 +2334,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
      * 连接 / 超时 / 认证 / 解析全部复用 [readSseStream]；`firstConnect=true` 保证边界之后才交付帧。
      */
     suspend fun globalEvents(
-        onLive: (since: Long?, epoch: String?) -> Unit = { _, _ -> },
+        onLive: (since: Long?, epoch: String?, sessionsDigest: String?) -> Unit = { _, _, _ -> },
         onEvent: (Long, JSONObject) -> Unit,
         onGap: (JSONObject) -> Unit = {},
         onFrame: () -> Unit = {},
@@ -2305,7 +2353,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
     private suspend fun readSseStream(
         pathAndQuery: String,
         firstConnect: Boolean,
-        onLive: (since: Long?, epoch: String?) -> Unit,
+        onLive: (since: Long?, epoch: String?, sessionsDigest: String?) -> Unit,
         onEvent: (Long, JSONObject) -> Unit,
         onGap: (JSONObject) -> Unit,
         onFrame: () -> Unit,
@@ -2353,7 +2401,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
                     onFrame()
                     when (val frame = parser.line(line)) {
                         null -> Unit
-                        is SseStreamFrame.Live -> onLive(frame.since, frame.epoch)
+                        is SseStreamFrame.Live -> onLive(frame.since, frame.epoch, frame.sessionsDigest)
                         is SseStreamFrame.Gap ->
                             runCatching { JSONObject(frame.raw) }.getOrNull()?.let(onGap)
                         is SseStreamFrame.Event ->
@@ -2385,7 +2433,12 @@ internal sealed interface SseStreamFrame {
      * 变了 = 服务端换了 seq 命名空间 ⇒ 客户端必须把游标归零）。老服务端/legacy 注释帧不给 ⇒ 诚实 null
      * （不编造；调用方见 [planEpochReset]）。
      */
-    data class Live(val since: Long? = null, val epoch: String? = null) : SseStreamFrame
+    data class Live(
+        val since: Long? = null,
+        val epoch: String? = null,
+        /** 全局流 `live` 边界帧的会话摘要（契约 `connection.globalStream.cursorField`；无则 null）。 */
+        val sessionsDigest: String? = null,
+    ) : SseStreamFrame
 
     /** 回放窗口已滚掉客户端游标（`{"type":"gap",…}`）：无回放，调用方必须归零游标 + 全量重拉。 */
     data class Gap(val raw: String) : SseStreamFrame
@@ -2447,6 +2500,7 @@ internal class SseStreamParser(firstConnect: Boolean) {
                 return SseStreamFrame.Live(
                     since = sseLongField(raw, "since"),
                     epoch = sseStringField(raw, "epoch")?.takeIf { it.isNotBlank() },
+                    sessionsDigest = sseStringField(raw, "sessionsDigest")?.takeIf { it.isNotBlank() },
                 )
             }
             else -> return if (boundarySeen) {
@@ -2474,6 +2528,58 @@ internal fun sseLongField(raw: String, name: String): Long? =
 
 /** 取一帧 data 正文的顶层 `"type"` 值；非对象/非法 JSON/无 type ⇒ null（调用方当普通帧处理）。 */
 internal fun sseFrameType(raw: String): String? = sseStringField(raw, "type")
+
+/**
+ * 取一帧 data 正文顶层 `"name":["a","b"]` 的字符串数组（契约 `health.capabilities`）。
+ * 与 [sseStringField] 同一套手扫口径（不碰 org.json，JVM 单测可直调）：缺失/非数组/非法⇒ null；
+ * 数组内的非字符串元素跳过（不把坏值当能力位）。
+ */
+internal fun sseStringArrayField(raw: String, name: String): List<String>? {
+    var depth = 0
+    var i = 0
+    while (i < raw.length) {
+        val c = raw[i]
+        if (c == '"') {
+            val end = stringEnd(raw, i + 1)
+            if (end < 0) return null
+            val token = raw.substring(i + 1, end)
+            i = end + 1
+            if (depth != 1 || token != name) continue
+            var j = i
+            while (j < raw.length && raw[j].isWhitespace()) j++
+            if (j >= raw.length || raw[j] != ':') continue
+            j++
+            while (j < raw.length && raw[j].isWhitespace()) j++
+            if (j >= raw.length || raw[j] != '[') return null
+            val out = ArrayList<String>()
+            var k = j + 1
+            while (k < raw.length) {
+                while (k < raw.length && (raw[k].isWhitespace() || raw[k] == ',')) k++
+                if (k >= raw.length) return null
+                if (raw[k] == ']') return out
+                if (raw[k] == '"') {
+                    val valueEnd = stringEnd(raw, k + 1)
+                    if (valueEnd < 0) return null
+                    out.add(raw.substring(k + 1, valueEnd))
+                    k = valueEnd + 1
+                    continue
+                }
+                // 数组里出现非字符串元素：跳过一个裸 token（不当作能力位）
+                var skip = k
+                while (skip < raw.length && raw[skip] != ',' && raw[skip] != ']' && raw[skip] != '"') skip++
+                if (skip == k) return null
+                k = skip
+            }
+            return null
+        }
+        when (c) {
+            '{', '[' -> depth++
+            '}', ']' -> depth--
+        }
+        i++
+    }
+    return null
+}
 
 private data class SseField(val text: String, val quoted: Boolean)
 

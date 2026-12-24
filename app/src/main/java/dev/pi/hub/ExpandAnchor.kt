@@ -45,6 +45,11 @@ internal fun expandCompensationPx(before: Float, after: Float): Float = before -
 /**
  * 1px 探针的符号：朝 `scrollBy(+1f)` 滚一帧后组头 y 变大（下移）⇒ 正号让组头向下，补偿用正号；
  * 否则取反。`reverseLayout` 下 `scrollBy` 的正负与直觉相反，PLAN 要求实测不猜。
+ *
+ * A10 保留说明（client-audit 20261224）：当前 Compose BOM 2024.10.01（Foundation 1.7.x）虽有
+ * `LazyListState.requestScrollToItem(index, offset)`，但它只能按 item 位置滚动，不能替代
+ * 「reverseLayout 下 scrollBy 正向到底是往哪边」与「是否被钳死」的判定；check-ui #37 也冻结了
+ * [probeCompensation]/[compensationScrollPx] 口径，故保留 1px 几何探针。
  */
 internal fun compensationSign(probedHeaderDeltaY: Float): Float = if (probedHeaderDeltaY > 0f) 1f else -1f
 

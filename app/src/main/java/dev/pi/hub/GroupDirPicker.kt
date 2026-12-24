@@ -22,6 +22,18 @@ internal fun pickerJoinDir(dir: String, name: String): String {
     return if (base.isEmpty()) "/$leaf" else "$base/$leaf"
 }
 
+/**
+ * 上级目录（绝对路径）；根或单段返回空串。
+ *
+ * 与 [pickerJoinDir] 同住本文件（client-audit 20261224 R1/A2）：上溯与拼接是同一套路径语义的两向，
+ * 全仓只此一份定义（Ui.kt 的目录浏览器经 `HostDirBrowser` 转调，不再另写一套）。
+ */
+internal fun pathParent(path: String): String {
+    val p = path.trim().trimEnd('/')
+    val i = p.lastIndexOf('/')
+    return if (i <= 0) "" else p.substring(0, i)
+}
+
 /** 勾选/取消勾选一个目录（归一 + 去重，保持选择顺序；空路径不改表）。 */
 internal fun togglePickedDir(selected: List<String>, rawPath: String): List<String> {
     val path = normalizeCwd(rawPath)

@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,12 +35,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -164,8 +162,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.Key
@@ -555,8 +551,7 @@ fun ConnectScreen(
         Modifier
             .fillMaxSize()
             .background(c.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .systemBarInsets()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp),
     ) {
@@ -690,8 +685,7 @@ fun AboutScreen(
         Modifier
             .fillMaxSize()
             .background(c.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .systemBarInsets()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp)
     ) {
@@ -1861,7 +1855,7 @@ private fun ChatTopBar(
     // 状态 spinner）整行删除：它是常驻固定栏，把首屏消息区挤掉一行多的高度；
     // mobile-r12 F2：全局自动朗读开关回到顶栏（新建对话左边），不再只能从抽屉 ⋯ 菜单进——
     // 它是「每次回答都念出来」的高频开关，藏在两层菜单后面等于不可用。
-    Column(Modifier.fillMaxWidth().background(c.surface).statusBarsPadding()) {
+    Column(Modifier.fillMaxWidth().background(c.surface).statusBarInset()) {
         Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2855,6 +2849,10 @@ private fun MessageList(
                     }
                 }
                 // 3) 方向不猜：先滚 1px 看组头往哪边走，再发主补偿（总量扣掉探针那 1px）。
+                // A10 保留探针（client-audit 20261224）：Compose BOM 2024.10.01（Foundation 1.7.x）的
+                // `LazyListState.requestScrollToItem(index, offset)` 只能按 item index 定位，拿不到
+                // reverseLayout 下 `scrollBy` 的真实符号/钳位结果；且 check-ui #37 冻结了
+                // `probeCompensation`/`compensationScrollPx` 口径，故继续用几何读数判定方向。
                 runCatching { listState.scrollBy(1f) }
                 withFrameNanos { }
                 val probed = headerTopY[key] ?: return@launch
@@ -2927,6 +2925,7 @@ private fun MessageList(
                         return@launch
                     }
                 }
+                // 同 toggleGroup：A10 保留 1px 方向探针（见上）；requestScrollToItem 不能替代方向判定。
                 runCatching { listState.scrollBy(1f) }
                 withFrameNanos { }
                 val probed = reasoningTopY[key] ?: return@launch
@@ -3059,39 +3058,22 @@ private fun MessageList(
     // 两个跳转 pill 都是 Box 叠层子项（行容器零高），列表不动，右侧 18dp 竖条接手势，正文不被挤占。
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            // S5（chat-scroll-r1）用户滚动手势意图（client-audit 20261224 A2）：用 LazyListState 自带的
+            // interactionSource 拖动态（框架手势语义），不再用原始 pointerInput 自己判 touchSlop。
+            // 手势一开始（内容还没加载完/根本不可滚时位置快照看不出来）就先关闸；点击不是滚动意图。
+            val listDragged by listState.interactionSource.collectIsDraggedAsState()
+            LaunchedEffect(listDragged) {
+                if (!listDragged) return@LaunchedEffect
+                // 新触摸接管（mobile-r15 AD3）：正在跑的展开补偿必须立刻作废，
+                // 不许补偿自己发的 `scrollBy` 与用户手势抢这个列表。
+                expandJob.value?.cancel()
+                gate.onUserScroll(currentPos(), movedTowardsNew = false)
+                followingUi = gate.following
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
-                    .fillMaxSize()
-                    // S5（chat-scroll-r1）：**手势级**的用户意图闩锁 —— 内容还没加载完/根本不可滚时，
-                    // 位置快照看不出「用户已经在往上翻」，两帧后的 history 贴底会把这一翻吃掉。
-                    // 这里只观察不消费（不调用 consume），不干扰列表自己的滚动。
-                    .pointerInput(st.currentId) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val slop = viewConfiguration.touchSlop
-                            var moved = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) break
-                                if (abs(change.position.y - down.position.y) > slop) {
-                                    moved = true
-                                    break
-                                }
-                            }
-                            // 手势级意图：真动了就先关闸（位置快照在“内容还没可滚”时看不出来）。
-                            // 点击**不是**滚动意图，所以这里不再有「点一下且贴底 ⇒ 重开跟随」的分支
-                            //（R2 方案 4）——开闸只认精确贴底 + 真的滚动（`FollowGate.onUserScroll`）。
-                            if (moved) {
-                                // 新触摸接管（mobile-r15 AD3）：正在跑的展开补偿必须立刻作废，
-                                // 不许补偿自己发的 `scrollBy` 与用户手势抢这个列表。
-                                expandJob.value?.cancel()
-                                gate.onUserScroll(currentPos(), movedTowardsNew = false)
-                                followingUi = gate.following
-                            }
-                        }
-                    },
+                    .fillMaxSize(),
                 reverseLayout = true,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 56.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -5079,7 +5061,7 @@ private fun InputBar(
             .fillMaxWidth()
             .background(c.surface)
             .imePadding()
-            .navigationBarsPadding()
+            .navigationBarInset()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         if (attachments.isNotEmpty()) {
@@ -5883,20 +5865,6 @@ private fun ModeHintBubble(text: String) {
 }
 
 /* ------------------------------- Drawer ------------------------------- */
-
-/**
- * 底部安全区：优先用系统给的导航条 inset（一次，不多叠）；inset 报 0 时退回 [fallback]。
- *
- * 两个方向都踩过坑：
- *   · 只 `navigationBarsPadding()`：EMUI 手势导航把窗口铺到屏幕最底、所有 inset 都报 0
- *     （HUAWEI ELS-AN00 实测 nav/system/systemGestures/tappable 全 0），最后一行就压在手势条下面；
- *   · 再叠死 48dp：inset 正常报数的机器（Android 15）上底栏悬空 48dp，列表还白少 48dp 高度。
- */
-@Composable
-internal fun Modifier.bottomNavInset(fallback: Dp = 48.dp): Modifier {
-    val navPx = WindowInsets.navigationBars.getBottom(LocalDensity.current)
-    return this.navigationBarsPadding().padding(bottom = if (navPx > 0) 0.dp else fallback)
-}
 
 /** 抽屉列表一帧的滚动/布局快照：滚动态 + 首可见位置 + 可达滚动余量（供纯状态机消费）。 */
 private data class DrawerScrollTick(
@@ -7448,80 +7416,60 @@ private fun GroupDirPickerSection(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(t("drawer.groupPickTitle"), fontSize = 13.sp, color = c.onBackground, fontWeight = FontWeight.SemiBold)
         Text(t("drawer.groupPickMultiHint"), fontSize = 11.sp, color = c.secondary)
-        Text(
-            shortenPath(currentDir, home),
-            fontSize = 12.sp,
-            color = c.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(
-                onClick = { pathParent(currentDir).takeIf { it.isNotEmpty() }?.let { vm.listPathDir(it) } },
-                enabled = pathParent(currentDir).isNotEmpty(),
-                modifier = Modifier.heightIn(min = 40.dp),
-            ) { Text(t("cwdPicker.up"), fontSize = 12.sp, color = c.primary) }
-            TextButton(
-                onClick = { vm.listPathDir("~") },
-                modifier = Modifier.heightIn(min = 40.dp),
-            ) { Text(t("cwdPicker.home"), fontSize = 12.sp, color = c.primary) }
-            TextButton(
-                onClick = { onSelectedChange(addPickedDir(selected, currentDir)) },
-                enabled = currentDir.isNotBlank(),
-                modifier = Modifier.heightIn(min = 40.dp),
-            ) { Text(t("drawer.groupAddCurrentDir"), fontSize = 12.sp, color = c.primary) }
-        }
-        Text(t("drawer.groupPickDirs"), fontSize = 11.sp, color = c.secondary)
-        when {
-            listing.loading -> Text(t("ui.listingHostDir"), fontSize = 12.sp, color = c.secondary)
-            listing.error != null -> Text(
-                t("drawer.groupPickLoadFailed", "message" to listing.error),
-                fontSize = 12.sp,
-                color = c.danger,
-            )
-            listing.unsupported -> Text(t("ui.listingHostDisabled"), fontSize = 12.sp, color = c.secondary)
-            subdirs.isEmpty() -> Text(t("drawer.groupPickEmpty"), fontSize = 12.sp, color = c.secondary)
-            else -> Column(
-                Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+        HostDirBrowser(
+            currentDir = currentDir,
+            home = home,
+            subdirs = subdirs,
+            loading = listing.loading,
+            error = listing.error,
+            unsupported = listing.unsupported,
+            upLabel = t("cwdPicker.up"),
+            homeLabel = t("cwdPicker.home"),
+            emptyText = t("drawer.groupPickEmpty"),
+            loadFailed = { t("drawer.groupPickLoadFailed", "message" to it) },
+            onNavigate = { vm.listPathDir(it) },
+            listMaxHeight = 180.dp,
+            listSpacing = 2.dp,
+            loadingText = t("ui.listingHostDir"),
+            actions = {
+                TextButton(
+                    onClick = { onSelectedChange(addPickedDir(selected, currentDir)) },
+                    enabled = currentDir.isNotBlank(),
+                    modifier = Modifier.heightIn(min = 40.dp),
+                ) { Text(t("drawer.groupAddCurrentDir"), fontSize = 12.sp, color = c.primary) }
+            },
+            listHeader = {
+                Text(t("drawer.groupPickDirs"), fontSize = 11.sp, color = c.secondary)
+            },
+        ) { entry, childPath ->
+            val checked = selected.any { normalizeCwd(it) == normalizeCwd(childPath) }
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 40.dp)
+                    .toggleable(
+                        value = checked,
+                        role = Role.Checkbox,
+                        onValueChange = { onSelectedChange(togglePickedDir(selected, childPath)) },
+                    )
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                subdirs.forEach { entry ->
-                    val childPath = pickerJoinDir(currentDir, entry.name)
-                    val checked = selected.any { normalizeCwd(it) == normalizeCwd(childPath) }
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .heightIn(min = 40.dp)
-                            .toggleable(
-                                value = checked,
-                                role = Role.Checkbox,
-                                onValueChange = { onSelectedChange(togglePickedDir(selected, childPath)) },
-                            )
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked = checked, onCheckedChange = null)
-                        Text(
-                            entry.name,
-                            fontSize = 13.sp,
-                            color = c.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = { vm.listPathDir(childPath) },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .semantics { contentDescription = entry.name },
-                        ) {
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary, modifier = Modifier.size(18.dp))
-                        }
-                    }
+                Checkbox(checked = checked, onCheckedChange = null)
+                Text(
+                    entry.name,
+                    fontSize = 13.sp,
+                    color = c.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = { vm.listPathDir(childPath) },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .semantics { contentDescription = entry.name },
+                ) {
+                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.secondary, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -7667,73 +7615,53 @@ private fun SessionEntriesDialog(
     onDismiss: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = c.surface,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
-        ) {
-            Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+    PiDialog(
+        onDismissRequest = onDismiss,
+        title = t("ui.preCompactHistory"),
+        subtitle = t("ui.entriesMeta", "n" to view.entries.size),
+    ) {
+        when {
+            view.error != null -> Text(
+                view.error,
+                fontSize = 13.sp,
+                color = c.danger,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+            view.loading -> Box(
+                Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator(Modifier.size(22.dp), color = c.primary, strokeWidth = 2.dp) }
+            view.entries.isEmpty() -> Text(
+                t("ui.entriesEmpty"),
+                fontSize = 13.sp,
+                color = c.secondary,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+            // 不给 key：只读、append-only 的列表（不重排、不删项、无每项状态），
+            // 而 entry id 不属于 .pi/plans/ui-r2/check-lazy-keys.sh 的命名空间白名单。
+            else -> LazyColumn(Modifier.weight(1f, fill = false)) {
+                items(view.entries) { entry ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         Text(
-                            t("ui.preCompactHistory"),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Medium,
+                            entryTypeLabel(entry.type),
+                            fontSize = 10.sp,
+                            color = c.primary,
+                        )
+                        Text(
+                            entry.preview.ifBlank { entry.id },
+                            fontSize = 13.sp,
                             color = c.onBackground,
-                        )
-                        Text(
-                            t("ui.entriesMeta", "n" to view.entries.size),
-                            fontSize = 11.sp,
-                            color = c.secondary,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    TextButton(onClick = onDismiss) { Text(t("common.close"), color = c.primary) }
+                    HorizontalDivider(color = c.outline)
                 }
-                when {
-                    view.error != null -> Text(
-                        view.error,
-                        fontSize = 13.sp,
-                        color = c.danger,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                    view.loading -> Box(
-                        Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { CircularProgressIndicator(Modifier.size(22.dp), color = c.primary, strokeWidth = 2.dp) }
-                    view.entries.isEmpty() -> Text(
-                        t("ui.entriesEmpty"),
-                        fontSize = 13.sp,
-                        color = c.secondary,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                    // 不给 key：只读、append-only 的列表（不重排、不删项、无每项状态），
-                    // 而 entry id 不属于 .pi/plans/ui-r2/check-lazy-keys.sh 的命名空间白名单。
-                    else -> LazyColumn(Modifier.weight(1f, fill = false)) {
-                        items(view.entries) { entry ->
-                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                                Text(
-                                    entryTypeLabel(entry.type),
-                                    fontSize = 10.sp,
-                                    color = c.primary,
-                                )
-                                Text(
-                                    entry.preview.ifBlank { entry.id },
-                                    fontSize = 13.sp,
-                                    color = c.onBackground,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            HorizontalDivider(color = c.outline)
-                        }
-                    }
-                }
-                if (view.nextSince != null && !view.loading) {
-                    TextButton(onClick = onLoadMore, enabled = !view.loadingMore) {
-                        Text(if (view.loadingMore) t("ui.loadingEllipsis") else t("ui.loadMoreEntries"), color = c.primary)
-                    }
-                }
+            }
+        }
+        if (view.nextSince != null && !view.loading) {
+            TextButton(onClick = onLoadMore, enabled = !view.loadingMore) {
+                Text(if (view.loadingMore) t("ui.loadingEllipsis") else t("ui.loadMoreEntries"), color = c.primary)
             }
         }
     }
@@ -7759,73 +7687,58 @@ private fun RewindPickerDialog(
     val points = remember(view.entries, view.leafId, view.includeOffPath) {
         rewindPointsFromEntries(view.entries, view.leafId, view.includeOffPath)
     }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = c.surface,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).semantics { contentDescription = aria },
+    PiDialog(
+        onDismissRequest = onDismiss,
+        title = t("rewind.pickerTitle"),
+        subtitle = t("rewind.pickerSubtitle"),
+        contentDescription = aria,
+    ) {
+        val branchLabel = t("rewind.pickerIncludeBranches")
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
+                .toggleable(
+                    value = view.includeOffPath,
+                    role = Role.Checkbox,
+                    onValueChange = { onToggleIncludeBranches() },
+                )
+                .semantics { contentDescription = branchLabel },
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            t("rewind.pickerTitle"),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = c.onBackground,
-                        )
-                        Text(t("rewind.pickerSubtitle"), fontSize = 11.sp, color = c.secondary)
-                    }
-                    TextButton(onClick = onDismiss) { Text(t("common.close"), color = c.primary) }
-                }
-                val branchLabel = t("rewind.pickerIncludeBranches")
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
-                        .toggleable(
-                            value = view.includeOffPath,
-                            role = Role.Checkbox,
-                            onValueChange = { onToggleIncludeBranches() },
-                        )
-                        .semantics { contentDescription = branchLabel },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = view.includeOffPath, onCheckedChange = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(branchLabel, fontSize = 13.sp, color = c.onBackground)
-                }
-                when {
-                    view.error != null -> Text(
-                        view.error,
-                        fontSize = 13.sp,
-                        color = c.danger,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                    view.loading -> Box(
-                        Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { CircularProgressIndicator(Modifier.size(22.dp), color = c.primary, strokeWidth = 2.dp) }
-                    view.inactive -> Text(
-                        t("rewind.pickerInactive"),
-                        fontSize = 13.sp,
-                        color = c.secondary,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                    points.isEmpty() -> Text(
-                        t("rewind.pickerEmpty"),
-                        fontSize = 13.sp,
-                        color = c.secondary,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                    // 不给 key：会话内点位列表只读、不重排不删项（与 SessionEntriesDialog 同口径；
-                    // entryId 不属于 .pi/plans/ui-r2/check-lazy-keys.sh 的命名空间白名单）。
-                    else -> LazyColumn(Modifier.weight(1f, fill = false)) {
-                        items(points) { point ->
-                            RewindPointRow(point = point, leafId = view.leafId, onClick = { onPick(point) })
-                            HorizontalDivider(color = c.outline)
-                        }
-                    }
+            Checkbox(checked = view.includeOffPath, onCheckedChange = null)
+            Spacer(Modifier.width(8.dp))
+            Text(branchLabel, fontSize = 13.sp, color = c.onBackground)
+        }
+        when {
+            view.error != null -> Text(
+                view.error,
+                fontSize = 13.sp,
+                color = c.danger,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+            view.loading -> Box(
+                Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator(Modifier.size(22.dp), color = c.primary, strokeWidth = 2.dp) }
+            view.inactive -> Text(
+                t("rewind.pickerInactive"),
+                fontSize = 13.sp,
+                color = c.secondary,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+            points.isEmpty() -> Text(
+                t("rewind.pickerEmpty"),
+                fontSize = 13.sp,
+                color = c.secondary,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+            // 不给 key：会话内点位列表只读、不重排不删项（与 SessionEntriesDialog 同口径；
+            // entryId 不属于 .pi/plans/ui-r2/check-lazy-keys.sh 的命名空间白名单）。
+            else -> LazyColumn(Modifier.weight(1f, fill = false)) {
+                items(points) { point ->
+                    RewindPointRow(point = point, leafId = view.leafId, onClick = { onPick(point) })
+                    HorizontalDivider(color = c.outline)
                 }
             }
         }
@@ -8386,7 +8299,7 @@ private fun WorkspaceSessionsOverlay(
         newestIdsByWorkspace(st.sessions, st.home)
     }
     Surface(color = c.background, modifier = Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize().systemBarInsets()) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -8526,13 +8439,6 @@ internal fun pathLeaf(path: String): String {
     if (p.isEmpty()) return path.trim()
     val i = p.lastIndexOf('/')
     return if (i < 0) p else p.substring(i + 1)
-}
-
-/** 上级目录（绝对路径）；根或单段返回空串。 */
-internal fun pathParent(path: String): String {
-    val p = path.trim().trimEnd('/')
-    val i = p.lastIndexOf('/')
-    return if (i <= 0) "" else p.substring(0, i)
 }
 
 /**
@@ -8812,77 +8718,51 @@ private fun FolderPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(t("cwdPicker.title"), fontSize = 16.sp) },
         text = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (displayHome != null) {
-                    Text(t("cwdPicker.home") + " · " + displayHome, fontSize = 11.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(
-                    shortenPath(currentDir, displayHome).ifBlank { t("cwdPicker.home") },
-                    fontSize = 12.sp,
-                    color = c.onBackground,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            HostDirBrowser(
+                currentDir = currentDir,
+                home = displayHome,
+                subdirs = subdirs,
+                loading = listing.loading,
+                error = listing.error,
+                unsupported = listing.unsupported,
+                upLabel = t("cwdPicker.up"),
+                homeLabel = t("cwdPicker.home"),
+                emptyText = t("cwdPicker.empty"),
+                loadFailed = { t("cwdPicker.loadFailed", "message" to it) },
+                onNavigate = onRequestListing,
+                listMaxHeight = 280.dp,
+                pathMaxLines = 2,
+                pathFallback = t("cwdPicker.home"),
+                header = {
+                    if (displayHome != null) {
+                        Text(t("cwdPicker.home") + " · " + displayHome, fontSize = 11.sp, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                listHeader = { HorizontalDivider(color = c.outline.copy(alpha = 0.5f)) },
+            ) { entry, childPath ->
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onRequestListing(childPath) }
+                        .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(
-                        onClick = { pathParent(currentDir).takeIf { it.isNotEmpty() }?.let { onRequestListing(it) } },
-                        enabled = pathParent(currentDir).isNotEmpty(),
-                        modifier = Modifier.heightIn(min = 40.dp),
-                    ) { Text(t("cwdPicker.up"), fontSize = 12.sp, color = c.primary) }
-                    TextButton(
-                        onClick = { onRequestListing("~") },
-                        modifier = Modifier.heightIn(min = 40.dp),
-                    ) { Text(t("cwdPicker.home"), fontSize = 12.sp, color = c.primary) }
-                }
-                HorizontalDivider(color = c.outline.copy(alpha = 0.5f))
-                when {
-                    listing.loading -> Row(
-                        Modifier.fillMaxWidth().padding(vertical = 14.dp),
-                        horizontalArrangement = Arrangement.Center,
-                    ) { CircularProgressIndicator(Modifier.size(18.dp), color = c.primary, strokeWidth = 2.dp) }
-                    listing.error != null -> Text(
-                        t("cwdPicker.loadFailed", "message" to listing.error),
-                        fontSize = 12.sp,
-                        color = c.danger,
+                    Text(
+                        entry.name,
+                        fontSize = 13.sp,
+                        color = c.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    listing.unsupported -> Text(t("ui.listingHostDisabled"), fontSize = 12.sp, color = c.secondary)
-                    subdirs.isEmpty() -> Text(t("cwdPicker.empty"), fontSize = 12.sp, color = c.secondary)
-                    else -> Column(
-                        Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
-                    ) {
-                        subdirs.forEach { entry ->
-                            val childPath = pickerJoinDir(currentDir, entry.name)
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 40.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onRequestListing(childPath) }
-                                    .padding(horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    entry.name,
-                                    fontSize = 13.sp,
-                                    color = c.onBackground,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Icon(
-                                    Icons.Outlined.ChevronRight,
-                                    contentDescription = null,
-                                    tint = c.secondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
+                    Icon(
+                        Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = c.secondary,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
         },

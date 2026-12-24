@@ -286,6 +286,8 @@ data class UiState(
      * （老服务端上按空表裁会把用户的工作区全删掉）。切主机时归零（`HostSwitch.kt`）。
      */
     val serverWorkspacesSupported: Boolean = false,
+    /** `/v1/health.capabilities`（E7 能力协商）：旧服务端缺字段 ⇒ 空集；至少解析并传递到状态层。 */
+    val serverCapabilities: Set<String> = emptySet(),
     /** 用户显式隐藏的工作区（归一化后的绝对路径）；设置页可逐条「取消隐藏」。 */
     val hiddenWorkspaces: List<String> = emptyList(),
     val activeCwd: String = "",
@@ -709,6 +711,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var globalSseLastFrameAt: Long = 0L
     /** 全局流归属的主机世代（-1 = 无连接）：切主机/退出后旧流的迟到帧与重连一律作废。 */
     private var globalSseEpoch = -1
+    /** 全局流 live 边界帧的 sessionsDigest 基线（E4）：摘要变化或重连后重拉会话列表。 */
+    private var globalSessionsDigest: String? = null
+    /** 是否已见过一次全局 live 边界（首个边界只记基线；之后即视为重连）。 */
+    private var globalBoundarySeen = false
+    /** E9 幂等尝试（建会话 clientRequestId / prompt clientMessageId）：失败重试复用、成功后清除。 */
+    private var sessionCreateAttempt: IdempotencyAttempt? = null
+    private var promptIdempotencyAttempt: IdempotencyAttempt? = null
     /** 联想请求代次（连打输入框时只应用最后一次的结果）。 */
     private var pathListingSeq = 0
     private var pathListingJob: Job? = null
@@ -922,7 +931,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         models = runCatching { a.models() }.getOrDefault(emptyList()),
                         thinking = runCatching { a.thinking(null) }.getOrNull(),
                         serverVersion = health.optString("version").takeIf { it.isNotBlank() },
-                        protocolVersion = a.protocolVersion(health),
+                        protocolVersion = a.protocolVersionOrNull(health),
+                        capabilities = a.healthCapabilities(health),
                         // 新服务端：抽屉/新建候选靠它把「手机没打开过但主机上活跃」的工作区带进来。
                         // 旧服务端 404 已在 HubApi.workspaces() 里退化成空表（supported=false），失败也只静默降级。
                         serverWorkspaces = ws.workspaces,
@@ -953,6 +963,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         thinkingLevels = data.thinking?.levels ?: it.thinkingLevels,
                         serverWorkspaces = data.serverWorkspaces,
                         serverWorkspacesSupported = data.serverWorkspacesSupported,
+                        serverCapabilities = data.capabilities,
                         workspaces = mergeWorkspaces(
                             data.sessions,
                             prefs.workspaces,
@@ -965,10 +976,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         appInfo = it.appInfo.copy(serverVersion = data.serverVersion),
                     ).rekeyAttachments()
                 }
-                if (data.protocolVersion > ProtocolGenerated.VERSION) {
+                val negotiation = negotiateProtocol(data.protocolVersion, ProtocolGenerated.VERSION)
+                if (!negotiation.compatible) {
+                    val key = if (negotiation.status == ProtocolNegotiationStatus.SERVER_NEWER) "vm.warnProtocolNewer" else "vm.warnProtocolOlder"
                     _state.update {
                         it.copy(
-                            warnBanner = Strings.t("vm.warnProtocolNewer", "server" to data.protocolVersion, "app" to ProtocolGenerated.VERSION),
+                            warnBanner = Strings.t(key, "server" to negotiation.serverVersion, "app" to negotiation.appVersion),
                             warnLevel = BannerLevel.WARN,
                         )
                     }
@@ -1218,6 +1231,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         resetPendingDeltas()
         lastSeq = 0L
         liveEpoch = null
+        sessionCreateAttempt = null
+        promptIdempotencyAttempt = null
         nextKey.set(1L)
         sessionRaw = ArrayList()
         olderKeyFloor = OLDER_KEY_BASE
@@ -4764,9 +4779,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             while (isActive && globalSseEpoch == hostEpoch) {
                 val apiNow = ensureApi()
                 globalSseLastFrameAt = System.currentTimeMillis()
+                // 一次连接可能连发两帧 Live（`: live` 注释 + data live）：边界只处理第一次，
+                // 第二帧（data live）的 sessionsDigest 补给基线（不重复重拉）。
+                var boundaryHandled = false
+                val handleLive: (Long?, String?, String?) -> Unit = { _, _, digest ->
+                    if (!boundaryHandled) {
+                        boundaryHandled = true
+                        val plan = planGlobalLiveSync(globalSessionsDigest, digest, reconnect = globalBoundarySeen)
+                        globalSessionsDigest = plan.nextDigest
+                        globalBoundarySeen = true
+                        // E4：摘要变化或重连后重拉会话列表（外部 TUI 新建的会话不在推送集合里）。
+                        if (plan.reload) refreshSessions(quiet = true)
+                    } else if (digest != null) {
+                        globalSessionsDigest = digest
+                    }
+                }
                 try {
                     // 全局流无 since/seq/回放：每次重连只要新的边界 + live_sessions 快照。
                     apiNow.globalEvents(
+                        onLive = handleLive,
                         onEvent = { _, obj -> applyGlobalEvent(obj) },
                         onFrame = { globalSseLastFrameAt = System.currentTimeMillis() },
                         onCallStarted = { call -> globalSseCall = call },
@@ -4859,7 +4890,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             // 首连 `live` 边界前的回放帧：不能整段丢弃（快照与连流之间的增量/收尾只在这里）。
                             if (first) synchronized(session.lock) { session.replayFrames.add(seq to obj) }
                         },
-                        onLive = { _, nextEpoch ->
+                        onLive = { _, nextEpoch, _ ->
                             // 契约 C-CONN §2（`docs/PROTOCOL.md` 「命名空间」）：`live.epoch` 变了 = 服务端换了
                             // seq 命名空间（hub 重启 / 会话对象重建）⇒ 游标必须归零，不得再按旧 seq 去重。
                             val prevEpoch = liveEpoch
@@ -5480,7 +5511,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val cwd = _state.value.activeCwd.ifBlank { prefs.cwd }
                     // 无会话时选的模型（r13 C3）随建会话一起落生效：服务端 POST /v1/sessions 支持 body.model。
                     val pending = _state.value.pendingModel.takeIf { it.isNotBlank() }
-                    val created = withContext(Dispatchers.IO) { apiNow.createSession(cwd, pending) }
+                    // E9：建会话幂等键（同 cwd+model 的失败重试复用；成功后清除）。
+                    val createSignature = "$cwd\n${pending.orEmpty()}"
+                    val createAttempt = resolveIdempotencyAttempt(sessionCreateAttempt, createSignature) {
+                        newClientId("android-create")
+                    }
+                    sessionCreateAttempt = createAttempt
+                    val created = withContext(Dispatchers.IO) {
+                        apiNow.createSession(cwd, pending, clientRequestId = createAttempt.key)
+                    }
+                    sessionCreateAttempt = clearIdempotencyAttempt(sessionCreateAttempt, createAttempt.key)
                     id = created.id
                     prefs.pendingModel = ""
                     _state.update {
@@ -5510,8 +5550,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 文档已上传 ⇒ 把 hub 路径回填到索引与气泡（chip 点开走现有下载/打开链路）
                 applyHubPaths(body, atts, composed.docPaths)
                 persistSentAttachments(id)
+                // E9：每条新消息一个 clientMessageId；失败/超时后重发同一条（同会话+正文）复用同 id。
+                val promptSignature = "$id\n${composed.text}"
+                val promptAttempt = resolveIdempotencyAttempt(promptIdempotencyAttempt, promptSignature) {
+                    newClientId("android-msg")
+                }
+                promptIdempotencyAttempt = promptAttempt
                 withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
-                    withContext(Dispatchers.IO) { apiNow.prompt(id, composed.text, composed.images) }
+                    withContext(Dispatchers.IO) {
+                        apiNow.prompt(id, composed.text, composed.images, clientMessageId = promptAttempt.key)
+                    }
                 } ?: run {
                     _state.update {
                         it.copy(
@@ -5521,6 +5569,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     return@launch
                 }
+                promptIdempotencyAttempt = clearIdempotencyAttempt(promptIdempotencyAttempt, promptAttempt.key)
                 // peek-mode-r1：服务端回 `claimed:true` = 这条写已被接住（可能刚把活 viewer 指针 auto-upgrade 成
                 // owner）⇒ 本端从此是写者：收掉只读提示、接上流（已实时就不重连）。
                 claimLive(id)
@@ -5850,10 +5899,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val composed = composePrompt(apiNow, body, atts) { }
                 applyHubPaths(body, atts, composed.docPaths)
                 persistSentAttachments(id)
+                // E9：排队发送同样带 clientMessageId（同会话+正文+发送模式失败重试复用）。
+                val promptSignature = "$id\n${composed.text}\n$sendMode"
+                val promptAttempt = resolveIdempotencyAttempt(promptIdempotencyAttempt, promptSignature) {
+                    newClientId("android-msg")
+                }
+                promptIdempotencyAttempt = promptAttempt
                 val response = withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
                     // 执行中发送：必须带 streamingBehavior（服务端只认 steer/followUp，不传 409 prompt_rejected）。
                     withContext(Dispatchers.IO) {
-                        apiNow.prompt(id, composed.text, composed.images, streamingBehavior = sendMode)
+                        apiNow.prompt(
+                            id,
+                            composed.text,
+                            composed.images,
+                            streamingBehavior = sendMode,
+                            clientMessageId = promptAttempt.key,
+                        )
                     }
                 }
                 if (response == null) {
@@ -5869,6 +5930,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     restorePendingAttachments(atts)
                     return@launch
                 }
+                promptIdempotencyAttempt = clearIdempotencyAttempt(promptIdempotencyAttempt, promptAttempt.key)
                 // 真的进了队列才登记附件（对齐 web composer.js：`disposition === "queued"`）；
                 // `queue` 帧只带文本，撤回编辑时靠这份登记把附件放回输入区（R12-1）。
                 if (response.optString("disposition") == "queued") {
@@ -9332,7 +9394,9 @@ private data class ConnectData(
      * `/v1/health` 的 `protocolVersion`（契约 `negotiation.field`；旧服务端缺字段 = 本机版本）。
      * 高于本机 [ProtocolGenerated.VERSION] ⇒ 对面契约比 App 新，给一条可操作的升级提示。
      */
-    val protocolVersion: Int = ProtocolGenerated.VERSION,
+    val protocolVersion: Int? = null,
+    /** `/v1/health.capabilities`（E7 能力协商；缺字段/旧服务端 ⇒ 空集）。 */
+    val capabilities: Set<String> = emptySet(),
     /** `/v1/workspaces` 的聚合结果（旧服务端 404 ⇒ 空表，UI 退化为只靠本地线索）。 */
     val serverWorkspaces: List<ServerWorkspace> = emptyList(),
     /** 本机 `/v1/workspaces` 是否真回了 200（反向校验的可信证据面守卫，见 [reverseWorkspaceCheck]）。 */
