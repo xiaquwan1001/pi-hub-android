@@ -77,6 +77,22 @@ data class FileSheetTarget(val ref: FileRef, val entry: FileEntry? = null)
 data class StreamDraft(val key: Long, val text: String, val reasoning: String)
 
 /**
+ * 行内编辑 / 回滚编辑的预填态（client-audit P0 draftEdits）：由 [AppViewModel] 按 recordKey
+ * 从 `prefs.draftEdits` 恢复（fresh/stale-source 预填草稿，其余按源消息原文）；编辑器输入回写
+ * 同一个 draftEdits 表（独立 20 条配额，不碰 composer 草稿）。
+ */
+data class EditDraftUi(
+    val kind: String,
+    val targetId: String,
+    val text: String,
+    val attachments: List<MessageAttachment> = emptyList(),
+    val status: String = "missing",
+    val sourceHash: String = "",
+    /** 恢复提示的 i18n key（draft.restored / draft.staleSource）；null = 不挂横幅。 */
+    val notice: String? = null,
+)
+
+/**
  * 一次 SSE 订阅的归属对象（A2-P0-1）：帧时间戳、增量缓冲、当前 Call 都挂在它上面。
  * 旧连接被 [AppViewModel.stopSse] 取消后，它的迟到帧既读不到新连接的缓冲，也刷新不了新连接的判死计时。
  */
@@ -440,6 +456,10 @@ data class UiState(
     val draftRestore: String? = null,
     /** 长按「编辑并发送」进入内联编辑态的那条消息 key（null = 没有在编辑；同一时刻只允许一条）。 */
     val editingMessageKey: Long? = null,
+    /** 当前 message-edit 行内编辑的草稿预填（含 targetId=entryId 与恢复态）；null = 不在编辑。 */
+    val editDraft: EditDraftUi? = null,
+    /** 当前 rewind-edit 回滚重编的草稿预填；null = 无。 */
+    val rewindEditDraft: EditDraftUi? = null,
     /**
      * 「更早一页」成功插到列表前面的次数（只增不减）。MessageList 用它当触发点恢复滚动锚点：
      * 全量重拉（[reloadAllHistory]，key 会重排）不算一页，不参与锚点恢复。
@@ -728,6 +748,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _drafts = MutableStateFlow(prefs.drafts)
     val drafts: StateFlow<Map<String, String>> = _drafts.asStateFlow()
     private var draftsSaveJob: Job? = null
+    /** 内容编辑草稿（message-edit / rewind-edit）：内存权威 + 300ms 去抖落 prefs.draftEdits。 */
+    private val _draftEdits = MutableStateFlow(prefs.draftEdits)
+    private var draftEditsSaveJob: Job? = null
     /** 前台标记（见 setAppResumed）：后台收到 settled 不算已读。 */
     private var appResumed: Boolean = true
     /**
@@ -1160,8 +1183,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 被删主机的草稿表落到幸存主机（activeHostProfile() 失效退第一台）的 scope 上，覆盖它的草稿。
         draftsSaveJob?.cancel()
         draftsSaveJob = null
+        draftEditsSaveJob?.cancel()
+        draftEditsSaveJob = null
         if (shouldFlushDraftsOnHostSwitch(_state.value.activeHostId, prefs.hosts)) {
             prefs.drafts = _drafts.value
+            prefs.draftEdits = _draftEdits.value
         }
         prefs.activeHost = id
         // 在途的旧主机响应（connect / 会话列表 / 模型表）从这一代起作废（P2-10）。
@@ -1252,6 +1278,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 piConfigNoticeError = false,
                 piConfigSavedTick = 0,
                 serverUpdateNotice = null,
+                editDraft = null,
+                rewindEditDraft = null,
                 sessionEntries = null,
                 rewindPicker = null,
                 rewindConfirm = null,
@@ -1367,6 +1395,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         draftsSaveJob?.cancel()
         draftsSaveJob = null
         _drafts.value = prefs.drafts
+        draftEditsSaveJob?.cancel()
+        draftEditsSaveJob = null
+        _draftEdits.value = prefs.draftEdits
         // 会话级内存索引（id 只在单台主机内有意义）：切主机整批作废。
         sentAttachments = emptyMap()
         queuedAttachments = emptyMap()
@@ -1454,6 +1485,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // P2：删主机连**内存残留**一起清（REVIEW）—— 被删 hostId 的草稿与附件键（`s@<id>:` / `n@<id>:`）丢干净；
         // prefs 与磁盘缓存已经由 clearHostData + clearHostCacheDirs 处理。
         _drafts.value = withoutHostDraftKeys(_drafts.value, id)
+        _draftEdits.value = withoutHostDraftKeys(_draftEdits.value, id)
         _state.update {
             it.copy(attachmentsByKey = withoutHostDraftKeys(it.attachmentsByKey, id)).rekeyAttachments()
         }
@@ -1523,6 +1555,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             draftsSaveJob?.cancel()
             draftsSaveJob = null
             _drafts.value = emptyMap()
+            draftEditsSaveJob?.cancel()
+            draftEditsSaveJob = null
+            _draftEdits.value = emptyMap()
             lastSeq = 0L
             liveEpoch = null
             sessionRaw = ArrayList()
@@ -3655,6 +3690,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 collapsedUserKeys = emptySet(),
                 expandedWorkspace = null,
                 editingMessageKey = null,
+                editDraft = null,
+                rewindEditDraft = null,
                 rewindPicker = null,
                 rewindConfirm = null,
                 // 附件按草稿键换（R6）：A 挂着的附件不会出现在 B 的输入区。
@@ -4455,6 +4492,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 editingMessageKey = null,
+                editDraft = null,
+                rewindEditDraft = null,
                 statusText = Strings.t("vm.rewinding"),
                 warnBanner = null,
                 error = null,
@@ -4658,6 +4697,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 turnSelection = false, selectedTurnKeys = emptySet(),
                 collapsedUserKeys = emptySet(),
                 expandedWorkspace = null,
+                editingMessageKey = null,
+                editDraft = null,
+                rewindEditDraft = null,
                 // 回「新会话窗口」按工作区键取附件（与草稿同口径），同一项目切回来附件还在。
             ).rekeyAttachments()
         }
@@ -7655,7 +7697,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun startEditMessage(msg: ChatMessage) {
         if (!_state.value.streaming && msg.role == "user" && !msg.entryId.isNullOrBlank()) {
-            _state.update { it.copy(editingMessageKey = msg.key, error = null) }
+            openMessageEdit(msg)
             return
         }
         if (msg.role != "user") {
@@ -7679,15 +7721,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val refreshed = _state.value.messages.firstOrNull { it.key == msg.key } ?: msg
             val plan = editResendPlan(refreshed.role, refreshed.entryId, _state.value.streaming, rewound = false)
             if (plan.mode == EditResendMode.REWIND) {
-                _state.update { it.copy(editingMessageKey = refreshed.key, error = null) }
+                val entryId = refreshed.entryId?.trim().orEmpty()
+                val draft = buildEditDraftUi("message-edit", entryId, refreshed.text, refreshed.attachments)
+                _state.update { it.copy(editingMessageKey = refreshed.key, editDraft = draft, error = null) }
             } else {
                 _state.update { it.copy(warnBanner = plan.hint, warnLevel = BannerLevel.WARN) }
             }
         }
     }
 
+    /** 进入 message-edit 行内编辑：先按 recordKey 读 draftEdits 预填（fresh/stale-source 用草稿，其余用原文）。 */
+    private fun openMessageEdit(msg: ChatMessage) {
+        val entryId = msg.entryId?.trim().orEmpty()
+        val draft = buildEditDraftUi("message-edit", entryId, msg.text, msg.attachments)
+        _state.update { it.copy(editingMessageKey = msg.key, editDraft = draft, error = null) }
+    }
+
     fun cancelEditMessage() {
-        _state.update { it.copy(editingMessageKey = null) }
+        val draft = _state.value.editDraft
+        if (draft != null) dropEditDraft("message-edit", draft.targetId)
+        _state.update { it.copy(editingMessageKey = null, editDraft = null) }
+    }
+
+    /** 回滚重编（rewind-edit）入口：读草稿并预填（与 message-edit 共享底层，只差 kind/targetRef）。 */
+    fun openRewindEditDraft(entryId: String?, sourceText: String, sourceAttachments: List<MessageAttachment>) {
+        val target = entryId?.trim().orEmpty()
+        if (target.isEmpty()) return
+        val draft = buildEditDraftUi("rewind-edit", target, sourceText, sourceAttachments)
+        _state.update { it.copy(rewindEditDraft = draft) }
+    }
+
+    fun cancelRewindEditDraft() {
+        val draft = _state.value.rewindEditDraft
+        if (draft != null) dropEditDraft("rewind-edit", draft.targetId)
+        _state.update { it.copy(rewindEditDraft = null) }
     }
 
     /**
@@ -7702,6 +7769,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (typed.isEmpty()) return
         // 草稿键先记下：回滚失败时 currentId 还是这个会话，文本才能回到用户刚才打字的那个输入框。
         val draftKeyBefore = draftKey()
+        val targetEntryId = entryId?.trim().orEmpty()
         // N3：记下被编辑消息的正文键 —— 编辑重发成功后清掉它的已发附件索引（旧图不随历史/同文本回显复现）。
         val oldText = _state.value.messages
             .firstOrNull { it.role == "user" && it.entryId != null && it.entryId == entryId?.trim() }
@@ -7712,8 +7780,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (plan.mode != EditResendMode.REWIND || !plan.needRewind) {
             setDraft(draftKeyBefore, typed)
             restorePendingAttachments(editPending)
+            dropEditDraftsForTarget(draftKeyBefore, targetEntryId)
             _state.update {
-                it.copy(editingMessageKey = null, warnBanner = plan.hint, warnLevel = BannerLevel.WARN)
+                it.copy(editingMessageKey = null, editDraft = null, rewindEditDraft = null, warnBanner = plan.hint, warnLevel = BannerLevel.WARN)
             }
             return
         }
@@ -7721,9 +7790,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (id == null) {
             setDraft(draftKeyBefore, typed)
             restorePendingAttachments(editPending)
+            dropEditDraftsForTarget(draftKeyBefore, targetEntryId)
             _state.update {
                 it.copy(
                     editingMessageKey = null,
+                    editDraft = null,
+                    rewindEditDraft = null,
                     warnBanner = EDIT_RESEND_NO_ENTRY_HINT,
                     warnLevel = BannerLevel.WARN,
                 )
@@ -7731,14 +7803,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val epoch = hostEpoch
-        val targetEntryId = entryId?.trim().orEmpty()
-        _state.update { it.copy(editingMessageKey = null, statusText = Strings.t("vm.rewinding"), warnBanner = null) }
+        _state.update {
+            it.copy(editingMessageKey = null, editDraft = null, rewindEditDraft = null, statusText = Strings.t("vm.rewinding"), warnBanner = null)
+        }
         viewModelScope.launch {
             // D1：提交时仍在生成中 ⇒ 先 abort 当前 run、等至非 streaming/settled 再发 /tree；
             // abort 失败/等超时就把文本放回输入框并诚实提示（不往还在跑的轮次上发 /tree）。
             if (plan.abortFirst && !abortAndAwaitSettled(id)) {
                 setDraft(draftKeyBefore, typed)
                 restorePendingAttachments(editPending)
+                dropEditDraftsForTarget(draftKeyBefore, targetEntryId)
                 _state.update {
                     it.copy(
                         statusText = null,
@@ -7767,6 +7841,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 setDraft(draftKeyBefore, typed)
                 restorePendingAttachments(editPending)
+                dropEditDraftsForTarget(draftKeyBefore, targetEntryId)
                 _state.update {
                     it.copy(
                         statusText = null,
@@ -7778,6 +7853,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 等回包期间切了主机/会话：不能把结果落到别的会话上，文本仍回原会话草稿。
             if (epoch != hostEpoch || _state.value.currentId != id) {
                 setDraft(draftKeyBefore, typed)
+                dropEditDraftsForTarget(draftKeyBefore, targetEntryId)
                 return@launch
             }
             // 同会话原地换叶：session id 不变（不 openSession），只重载当前会话历史。
@@ -7786,6 +7862,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (epoch != hostEpoch || _state.value.currentId != id) {
                 setDraft(draftKeyBefore, typed)
+                dropEditDraftsForTarget(draftKeyBefore, targetEntryId)
                 return@launch
             }
             refreshed.onSuccess { page ->
@@ -7800,6 +7877,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.setPendingAttachments(editPending) }
             send(typed)
             _state.update { it.setPendingAttachments(savedPending) }
+            // 发送成功：删这条编辑草稿（message-edit / rewind-edit 都清）。
+            dropEditDraftsForTarget(draftKeyBefore, targetEntryId)
         }
     }
 
@@ -8007,6 +8086,123 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearDraft(key: String) = setDraft(key, "")
+
+    /* -------------------- 内容编辑草稿（draftEdits：message-edit / rewind-edit） -------------------- */
+
+    private var editDraftSeq: Long = 0L
+
+    /** 草稿记录里只存文档 {name,path}（不落盘图片位图/本地 uri，N3 口径）。 */
+    private fun draftEditAttachmentsOf(list: List<MessageAttachment>): List<DraftEditAttachment> =
+        list.filter { !it.isImage }
+            .map { DraftEditAttachment(name = it.name, path = it.hubPath.orEmpty()) }
+            .filter { it.name.isNotBlank() || it.path.isNotBlank() }
+
+    /** 草稿里的文档附件 → 编辑器附件条目（path 空 = 老式 📎 name）。 */
+    private fun restoreDraftEditAttachments(list: List<DraftEditAttachment>): List<MessageAttachment> =
+        list.map { MessageAttachment(name = it.name, hubPath = it.path.takeIf { p -> p.isNotBlank() }, isImage = false) }
+
+    /** 读一条编辑草稿并定初始文本/附件（fresh/stale-source 预填草稿；其余走原文）。 */
+    private fun buildEditDraftUi(
+        kind: String,
+        targetId: String,
+        sourceText: String,
+        sourceAttachments: List<MessageAttachment>,
+    ): EditDraftUi {
+        val key = draftRecordKey(draftKey(), kind, targetId)
+        val record = key?.let { _draftEdits.value[it]?.let { raw -> parseDraftEditRecord(raw) } }
+        val status = draftStatus(
+            record,
+            DraftEditSource(exists = true, text = sourceText, onActivePath = true),
+            System.currentTimeMillis(),
+        )
+        if (status.status == "expired" && key != null) dropContentEditDraft(key)
+        val useDraft = (status.status == DRAFT_STATUS_FRESH || status.status == DRAFT_STATUS_STALE_SOURCE) && record != null
+        val notice = if (status.status == DRAFT_STATUS_FRESH) "draft.restored"
+            else if (status.status == DRAFT_STATUS_STALE_SOURCE) "draft.staleSource"
+            else null
+        return EditDraftUi(
+            kind = kind,
+            targetId = targetId,
+            text = if (useDraft) record!!.text else sourceText,
+            attachments = if (useDraft) restoreDraftEditAttachments(record!!.attachments) else sourceAttachments,
+            status = status.status,
+            sourceHash = draftSourceHash(sourceText),
+            notice = notice,
+        )
+    }
+
+    /** 写当前编辑草稿（UI 每次输入/改附件调用）：内存立即更新，prefs 300ms 去抖。 */
+    fun setEditDraftDraft(kind: String, text: String, attachments: List<MessageAttachment>) {
+        val st = _state.value
+        val current = if (kind == "rewind-edit") st.rewindEditDraft else st.editDraft
+        if (current == null || current.kind != kind) return
+        val targetId = current.targetId
+        if (targetId.isBlank()) return
+        if (text.length > DRAFT_EDIT_MAX_TEXT) return
+        val key = draftRecordKey(draftKey(), kind, targetId) ?: return
+        val sessionId = st.currentId.orEmpty()
+        if (sessionId.isEmpty()) return
+        // 与 web inline-edit.js persistNow 同口径：正文空白且无附件才删草稿
+        if (text.isBlank() && attachments.isEmpty()) {
+            dropContentEditDraft(key)
+            return
+        }
+        val record = DraftEditRecord(
+            kind = kind,
+            sessionId = sessionId,
+            targetId = targetId,
+            text = text,
+            attachments = draftEditAttachmentsOf(attachments),
+            sourceHash = current.sourceHash,
+            onPathAtSave = true,
+            savedAt = System.currentTimeMillis(),
+            seq = ++editDraftSeq,
+        )
+        val payload = encodeDraftEditRecord(record)
+        if (payload.isEmpty()) {
+            dropContentEditDraft(key)
+            return
+        }
+        val next = LinkedHashMap<String, String>(_draftEdits.value)
+        next.remove(key)
+        next[key] = payload
+        val values = next.entries.toList()
+        val capped = LinkedHashMap<String, String>()
+        val from = maxOf(0, values.size - DRAFT_EDIT_MAX_ENTRIES)
+        for (i in from until values.size) capped[values[i].key] = values[i].value
+        _draftEdits.value = capped
+        persistDraftEditsSoon()
+    }
+
+    private fun dropContentEditDraft(recordKey: String) {
+        if (recordKey.isBlank()) return
+        val cur = _draftEdits.value
+        if (!cur.containsKey(recordKey)) return
+        _draftEdits.value = cur - recordKey
+        persistDraftEditsSoon()
+    }
+
+    private fun dropEditDraft(kind: String, targetId: String) {
+        val key = draftRecordKey(draftKey(), kind, targetId) ?: return
+        dropContentEditDraft(key)
+    }
+
+    /** 发送成功/失败回填后清两本账（message-edit 与 rewind-edit）。 */
+    private fun dropEditDraftsForTarget(draftKeyBefore: String, targetId: String) {
+        if (targetId.isBlank()) return
+        for (kind in listOf("message-edit", "rewind-edit")) {
+            val key = draftRecordKey(draftKeyBefore, kind, targetId) ?: continue
+            dropContentEditDraft(key)
+        }
+    }
+
+    private fun persistDraftEditsSoon() {
+        draftEditsSaveJob?.cancel()
+        draftEditsSaveJob = viewModelScope.launch {
+            delay(300)
+            prefs.draftEdits = _draftEdits.value
+        }
+    }
 
     /** 设置页字号档位：follow / small / normal / large / xlarge / xxlarge。 */
     fun setFontScale(mode: String) {

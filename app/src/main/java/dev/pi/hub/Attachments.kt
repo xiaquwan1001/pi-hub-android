@@ -182,7 +182,7 @@ fun queryFileMeta(context: Context, uri: Uri): Pair<String, Long> {
     return name to size
 }
 
-suspend fun readBytes(context: Context, uri: Uri, max: Long = 32L * 1024 * 1024): ByteArray =
+suspend fun readBytes(context: Context, uri: Uri, max: Long = ProtocolGenerated.Shared.ATTACHMENTS_MAX_BYTES): ByteArray =
     withContext(Dispatchers.IO) {
         context.contentResolver.openInputStream(uri)?.use { readBounded(it, max) }
             ?: throw IOException(Strings.t("attach.read.unreadable"))
@@ -198,7 +198,7 @@ suspend fun loadImagePayload(context: Context, uri: Uri): ImagePayload = withCon
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException(Strings.t("attach.read.unreadableImage"))
     var sample = 1
     val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-    while (maxSide / sample > 1568) sample *= 2
+    while (maxSide / sample > ProtocolGenerated.Shared.IMAGE_MAX_EDGE) sample *= 2
 
     val opts = BitmapFactory.Options().apply { inSampleSize = sample }
     var bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size, opts)
@@ -212,8 +212,8 @@ suspend fun loadImagePayload(context: Context, uri: Uri): ImagePayload = withCon
     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
     bitmap = applyExifOrientation(bitmap, exifOrientationTransform(orientation))
     val longSide = maxOf(bitmap.width, bitmap.height)
-    if (longSide > 1568) {
-        val scale = 1568f / longSide
+    if (longSide > ProtocolGenerated.Shared.IMAGE_MAX_EDGE) {
+        val scale = ProtocolGenerated.Shared.IMAGE_MAX_EDGE.toFloat() / longSide
         val scaled = Bitmap.createScaledBitmap(
             bitmap,
             (bitmap.width * scale).toInt().coerceAtLeast(1),
@@ -224,7 +224,7 @@ suspend fun loadImagePayload(context: Context, uri: Uri): ImagePayload = withCon
         bitmap = scaled
     }
     val out = ByteArrayOutputStream()
-    bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+    bitmap.compress(Bitmap.CompressFormat.JPEG, ProtocolGenerated.Shared.IMAGE_QUALITY, out)
     bitmap.recycle()
     ImagePayload(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), "image/jpeg")
 }

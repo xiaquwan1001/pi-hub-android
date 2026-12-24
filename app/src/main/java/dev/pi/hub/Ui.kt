@@ -3012,6 +3012,17 @@ private fun MessageList(
                                 onRewindHere = { vm.startRewindHere(item.msg) },
                                 onCancelEdit = { vm.cancelEditMessage() },
                                 onSubmitEdit = { text, atts -> vm.editAndResend(item.msg.entryId, text, atts) },
+                                editDraft = st.editDraft,
+                                rewindEditDraft = st.rewindEditDraft,
+                                onEditDraftChange = { text, atts -> vm.setEditDraftDraft("message-edit", text, atts) },
+                                onStartRewindEdit = {
+                                    val tail = tailsByMsg[item.msg.key]
+                                    val target = tail?.rollbackEntryId
+                                    val user = tail?.userMsg
+                                    if (target != null && user != null) vm.openRewindEditDraft(target, user.text, user.attachments)
+                                },
+                                onRewindDraftChange = { text, atts -> vm.setEditDraftDraft("rewind-edit", text, atts) },
+                                onCancelRewindEdit = { vm.cancelRewindEditDraft() },
                                 onOpenFile = { vm.openFileSheet(it) },
                             )
                         }
@@ -3300,6 +3311,13 @@ private fun MessageItem(
     onRewindHere: (() -> Unit)? = null,
     onCancelEdit: () -> Unit = {},
     onSubmitEdit: (String, List<MessageAttachment>) -> Unit = { _, _ -> },
+    /** 行内编辑（message-edit）/ 回滚重编（rewind-edit）的草稿预填（来自 draftEdits）。 */
+    editDraft: EditDraftUi? = null,
+    rewindEditDraft: EditDraftUi? = null,
+    onEditDraftChange: (String, List<MessageAttachment>) -> Unit = { _, _ -> },
+    onStartRewindEdit: () -> Unit = {},
+    onRewindDraftChange: (String, List<MessageAttachment>) -> Unit = { _, _ -> },
+    onCancelRewindEdit: () -> Unit = {},
     /** 正文里认出的文件引用被点击（PLAN file-download-r1 §2.3）→ 打开下载面板。 */
     onOpenFile: (FileRef) -> Unit = {},
 ) {
@@ -3357,11 +3375,23 @@ private fun MessageItem(
                     // 「编辑并发送」（r11 F1 / N5）：气泡原地换成多行编辑器，提交 = 在这条 entryId 上
                     // 同会话 `/tree <entryId>` 回滚换叶后重发（只对带 entryId 的 user 消息开放，不 fork）。
                     if (editing) {
+                        val currentEdit = editDraft?.takeIf { it.kind == "message-edit" && it.targetId == msg.entryId }
                         // 回滚/行内编辑与正常输入区共用附件卡片口径（可点预览/下载、可移除）。
-                        MessageEditBox(
+                        if (currentEdit != null) {
+                            MessageEditBox(
+                                text = currentEdit.text,
+                                attachments = currentEdit.attachments,
+                                notice = currentEdit.notice,
+                                onOpenAttachment = { openSentAttachment(it) },
+                                onChange = onEditDraftChange,
+                                onSubmit = onSubmitEdit,
+                                onCancel = onCancelEdit,
+                            )
+                        } else MessageEditBox(
                             text = msg.text,
                             attachments = msg.attachments,
                             onOpenAttachment = { openSentAttachment(it) },
+                            onChange = onEditDraftChange,
                             onSubmit = onSubmitEdit,
                             onCancel = onCancelEdit,
                         )
@@ -3578,7 +3608,12 @@ private fun MessageItem(
                                 text = msg.text,
                                 speaking = speaking,
                                 onSpeak = onSpeak,
-                                onRewind = ({ if (tail?.rollbackEntryId != null) rollbackOpen = true else onStartEdit() }),
+                                onRewind = ({
+                                    if (tail?.rollbackEntryId != null) {
+                                        onStartRewindEdit()
+                                        rollbackOpen = true
+                                    } else onStartEdit()
+                                }),
                                 onRewindHere = onRewindHere,
                                 onFork = onFork,
                                 onUsage = onUsage,
@@ -3630,7 +3665,10 @@ private fun MessageItem(
                     onFork = onFork.takeIf { canFork },
                     onRollback = {
                         // 没有 entryId（老会话/服务端没给）就不弹编辑器：走已有的提示通道（同 startEditMessage 口径）
-                        if (tail.rollbackEntryId != null) rollbackOpen = true else onStartEdit()
+                        if (tail.rollbackEntryId != null) {
+                            onStartRewindEdit()
+                            rollbackOpen = true
+                        } else onStartEdit()
                     },
                 )
             }
@@ -3640,15 +3678,38 @@ private fun MessageItem(
             }
             // 回滚编辑（mobile-r12 F1）：弹出的编辑器预填该轮 user 原文，提交 = 从那条 entryId 分叉并重发。
             if (rollbackOpen && tail != null && tail.userMsg != null) {
-                RollbackEditDialog(
+                val rewindDraft = rewindEditDraft?.takeIf {
+                    it.kind == "rewind-edit" && it.targetId == tail.rollbackEntryId
+                }
+                if (rewindDraft != null) {
+                    RollbackEditDialog(
+                        text = rewindDraft.text,
+                        attachments = rewindDraft.attachments,
+                        notice = rewindDraft.notice,
+                        onOpenAttachment = { openSentAttachment(it) },
+                        onChange = onRewindDraftChange,
+                        onSubmit = { text, atts ->
+                            rollbackOpen = false
+                            onEditTurnUser(text, atts)
+                        },
+                        onDismiss = {
+                            rollbackOpen = false
+                            onCancelRewindEdit()
+                        },
+                    )
+                } else RollbackEditDialog(
                     text = tail.userMsg.text,
                     attachments = tail.userMsg.attachments,
                     onOpenAttachment = { openSentAttachment(it) },
+                    onChange = onRewindDraftChange,
                     onSubmit = { text, atts ->
                         rollbackOpen = false
                         onEditTurnUser(text, atts)
                     },
-                    onDismiss = { rollbackOpen = false },
+                    onDismiss = {
+                        rollbackOpen = false
+                        onCancelRewindEdit()
+                    },
                 )
             }
         }
@@ -4143,13 +4204,22 @@ private fun QuickKey(
 private fun RollbackEditDialog(
     text: String,
     attachments: List<MessageAttachment> = emptyList(),
+    notice: String? = null,
     onOpenAttachment: (MessageAttachment) -> Unit = {},
+    onChange: (String, List<MessageAttachment>) -> Unit = { _, _ -> },
     onSubmit: (String, List<MessageAttachment>) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = LocalPiColors.current
     var value by remember(text) { mutableStateOf(text) }
     var kept by remember(attachments) { mutableStateOf(attachments) }
+    var lastNotified by remember(text) { mutableStateOf(attachments) }
+    LaunchedEffect(kept) {
+        if (kept != lastNotified) {
+            lastNotified = kept
+            onChange(value, kept)
+        }
+    }
     val canSend = value.trim().isNotBlank()
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -4161,6 +4231,9 @@ private fun RollbackEditDialog(
                     fontSize = 12.sp,
                     color = c.secondary,
                 )
+                if (notice != null) {
+                    Text(t(notice), fontSize = 11.sp, color = c.primary)
+                }
                 if (kept.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Row(
@@ -4182,7 +4255,10 @@ private fun RollbackEditDialog(
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = value,
-                    onValueChange = { value = it },
+                    onValueChange = {
+                        value = it
+                        onChange(it, kept)
+                    },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                     minLines = 3,
                     maxLines = 10,
@@ -4209,14 +4285,23 @@ private fun RollbackEditDialog(
 private fun MessageEditBox(
     text: String,
     attachments: List<MessageAttachment> = emptyList(),
+    notice: String? = null,
     onOpenAttachment: (MessageAttachment) -> Unit = {},
+    onChange: (String, List<MessageAttachment>) -> Unit = { _, _ -> },
     onSubmit: (String, List<MessageAttachment>) -> Unit,
     onCancel: () -> Unit,
 ) {
     val c = LocalPiColors.current
-    // 预填原文：换消息（key 变）才重置，输入过程中重组不回退。
+    // 预填：来自 draftEdits 恢复（fresh/stale-source）或源消息原文；输入回写 VM draftEdits。
     var value by remember(text) { mutableStateOf(text) }
     var kept by remember(attachments) { mutableStateOf(attachments) }
+    var lastNotified by remember(text) { mutableStateOf(attachments) }
+    LaunchedEffect(kept) {
+        if (kept != lastNotified) {
+            lastNotified = kept
+            onChange(value, kept)
+        }
+    }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val canSend = value.trim().isNotBlank()
@@ -4227,6 +4312,9 @@ private fun MessageEditBox(
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(t("ui.editAndSendNewBranch"), fontSize = 11.sp, color = c.secondary)
+            if (notice != null) {
+                Text(t(notice), fontSize = 11.sp, color = c.primary)
+            }
             if (kept.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 Row(
@@ -4248,7 +4336,10 @@ private fun MessageEditBox(
             Spacer(Modifier.height(6.dp))
             BasicTextField(
                 value = value,
-                onValueChange = { value = it },
+                onValueChange = {
+                    value = it
+                    onChange(it, kept)
+                },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = c.onBackground),
                 cursorBrush = SolidColor(c.primary),
                 maxLines = 10,

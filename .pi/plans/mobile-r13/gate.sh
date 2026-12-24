@@ -74,6 +74,10 @@ lane_a() {
   local max_items max_images
   max_items=$(grep -oE 'maxItems\s*=\s*[0-9]+' "$UI" | head -1 | grep -oE '[0-9]+')
   max_images=$(grep -rhoE 'MAX_IMAGE_ATTACHMENTS\s*=\s*[0-9]+' "$SRC" | head -1 | grep -oE '[0-9]+')
+  if [ -z "$max_images" ] && grep -rqF 'MAX_IMAGE_ATTACHMENTS = ProtocolGenerated.Shared.ATTACHMENTS_MAX_IMAGES' "$SRC"; then
+    # 单一真源（client-audit 02 R2）：别名指向生成物，数值从 ProtocolGenerated.kt 读
+    max_images=$(grep -rhoE 'const val ATTACHMENTS_MAX_IMAGES: Int = [0-9]+' "$SRC/ProtocolGenerated.kt" | head -1 | grep -oE '[0-9]+$')
+  fi
   if [ -n "$max_items" ] && [ "$max_items" = "$max_images" ]; then
     pass "A6 图片多选上限 $max_items 与 MAX_IMAGE_ATTACHMENTS 一致"
   else

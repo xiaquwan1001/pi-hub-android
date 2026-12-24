@@ -10,8 +10,8 @@ package dev.pi.hub
 internal enum class WorkspaceTier { RECENT, DORMANT_7D, DORMANT_30D }
 
 /** 折叠分界线（天）：<7 天 = 最近；7–30 天 = `DORMANT_7D`；≥30 天 = `DORMANT_30D`。 */
-internal const val TIER_WARM_DAYS = 7
-internal const val TIER_COLD_DAYS = 30
+internal const val TIER_WARM_DAYS = ProtocolGenerated.Shared.WORKSPACE_TIER_WARM_DAYS
+internal const val TIER_COLD_DAYS = ProtocolGenerated.Shared.WORKSPACE_TIER_COLD_DAYS
 
 private const val DAY_MS = 86_400_000L
 

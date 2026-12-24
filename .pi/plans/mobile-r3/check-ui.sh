@@ -4664,9 +4664,11 @@ else
 fi
 grep -qF 'if (!searchRowMatches(name, preview, cwd, query)) return null' "$SO104" ||
   missing="$missing searchRelevance 没走同一 searchRowMatches 闸门"
-for c104 in 'const val SEARCH_BACKFILL_DEBOUNCE_MS = 250L' 'const val SEARCH_BACKFILL_PAGE_SIZE = 100' \
-             'const val SEARCH_BACKFILL_MAX_PAGES = 5' 'const val SEARCH_BACKFILL_MAX_ROWS = 400' \
-             'const val SEARCH_BACKFILL_ZERO_STREAK_STOP = 2'; do
+for c104 in 'const val SEARCH_BACKFILL_DEBOUNCE_MS = ProtocolGenerated.Shared.SEARCH_BACKFILL_DEBOUNCE_MS' \
+             'const val SEARCH_BACKFILL_PAGE_SIZE = ProtocolGenerated.Shared.SEARCH_BACKFILL_PAGE_SIZE' \
+             'const val SEARCH_BACKFILL_MAX_PAGES = ProtocolGenerated.Shared.SEARCH_BACKFILL_MAX_PAGES' \
+             'const val SEARCH_BACKFILL_MAX_ROWS = ProtocolGenerated.Shared.SEARCH_BACKFILL_MAX_ROWS' \
+             'const val SEARCH_BACKFILL_ZERO_STREAK_STOP = ProtocolGenerated.Shared.SEARCH_BACKFILL_ZERO_STREAK'; do
   grep -qF "$c104" "$DR104" || missing="$missing DrawerRows.kt 缺 $c104"
 done
 for fn104 in 'fun initialSearchBackfill(' 'fun nextSearchBackfill(' 'fun recordSearchBackfillPage(' 'fun lastSearchCursor('; do

@@ -984,6 +984,525 @@
       }
     },
     {
+      "id": "draft-record-key-valid",
+      "domain": "draft-records",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "key-cases",
+        "cases": [
+          {
+            "sessionKey": "s@h1:c0ffee",
+            "kind": "message-edit",
+            "targetRef": "e-9f2a"
+          },
+          {
+            "sessionKey": "n@h1:/home/x/proj",
+            "kind": "rewind-edit",
+            "targetRef": "e-1"
+          }
+        ]
+      },
+      "expected": [
+        "s@h1:c0ffee|message-edit|e-9f2a",
+        "n@h1:/home/x/proj|rewind-edit|e-1"
+      ]
+    },
+    {
+      "id": "draft-record-key-reject-bad-target",
+      "domain": "draft-records",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "key-cases",
+        "cases": [
+          {
+            "sessionKey": "s@h1:c0ffee",
+            "kind": "message-edit",
+            "targetRef": "e|bad"
+          },
+          {
+            "sessionKey": "s@h1:c0ffee",
+            "kind": "message-edit",
+            "targetRef": ""
+          },
+          {
+            "sessionKey": "s@h1:c0ffee",
+            "kind": "message-edit",
+            "targetRef": "e\tbad"
+          },
+          {
+            "sessionKey": "s@h1:c0ffee",
+            "kind": "bogus",
+            "targetRef": "e1"
+          },
+          {
+            "sessionKey": "",
+            "kind": "message-edit",
+            "targetRef": "e1"
+          }
+        ]
+      },
+      "expected": [
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "id": "draft-record-roundtrip",
+      "domain": "draft-records",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "payload",
+        "cases": [
+          {
+            "recordKey": "s@h1:c0ffee|message-edit|e-9f2a",
+            "record": {
+              "v": 1,
+              "kind": "message-edit",
+              "sessionId": "c0ffee",
+              "targetId": "e-9f2a",
+              "text": "改成这样…\n第二行\t带 \\ 反斜杠",
+              "attachments": [
+                {
+                  "name": "a.md",
+                  "path": "/v1/files/A.md"
+                },
+                {
+                  "name": "b.txt",
+                  "path": "/v1/files/B.txt"
+                }
+              ],
+              "sourceHash": "3f2a91c4",
+              "onPathAtSave": true,
+              "savedAt": 1766540000000,
+              "seq": 7
+            }
+          },
+          {
+            "recordKey": "s@h1:c0ffee|rewind-edit|e-1",
+            "record": {
+              "v": 1,
+              "kind": "rewind-edit",
+              "sessionId": "c0ffee",
+              "targetId": "e-1",
+              "text": "空附件不写字段",
+              "attachments": [],
+              "sourceHash": "811c9dc5",
+              "onPathAtSave": false,
+              "savedAt": 1766540000001,
+              "seq": 8
+            }
+          }
+        ]
+      },
+      "expected": [
+        {
+          "v": 1,
+          "kind": "message-edit",
+          "sessionId": "c0ffee",
+          "targetId": "e-9f2a",
+          "text": "改成这样…\n第二行\t带 \\ 反斜杠",
+          "attachments": [
+            {
+              "name": "a.md",
+              "path": "/v1/files/A.md"
+            },
+            {
+              "name": "b.txt",
+              "path": "/v1/files/B.txt"
+            }
+          ],
+          "sourceHash": "3f2a91c4",
+          "onPathAtSave": true,
+          "savedAt": 1766540000000,
+          "seq": 7
+        },
+        {
+          "v": 1,
+          "kind": "rewind-edit",
+          "sessionId": "c0ffee",
+          "targetId": "e-1",
+          "text": "空附件不写字段",
+          "sourceHash": "811c9dc5",
+          "onPathAtSave": false,
+          "savedAt": 1766540000001,
+          "seq": 8
+        }
+      ]
+    },
+    {
+      "id": "draft-record-hash",
+      "domain": "draft-records",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "hash",
+        "texts": [
+          "",
+          "a\nb",
+          "中文"
+        ]
+      },
+      "expected": [
+        "811c9dc5",
+        "28e4c710",
+        "c488f045"
+      ]
+    },
+    {
+      "id": "draft-record-status-fresh",
+      "domain": "draft-records",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "status",
+        "record": {
+          "v": 1,
+          "kind": "message-edit",
+          "sessionId": "c0ffee",
+          "targetId": "e-9f2a",
+          "text": "draft",
+          "sourceHash": "71fb4d83",
+          "onPathAtSave": true,
+          "savedAt": 1766540000000,
+          "seq": 1
+        },
+        "source": {
+          "exists": true,
+          "text": "原问",
+          "onActivePath": true
+        },
+        "now": 1766540001000
+      },
+      "expected": {
+        "status": "fresh",
+        "reopen": true,
+        "offer": "auto",
+        "keepText": true
+      }
+    },
+    {
+      "id": "draft-record-status-stale-source",
+      "domain": "draft-records",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "status",
+        "record": {
+          "v": 1,
+          "kind": "message-edit",
+          "sessionId": "c0ffee",
+          "targetId": "e-9f2a",
+          "text": "draft",
+          "sourceHash": "71fb4d83",
+          "onPathAtSave": true,
+          "savedAt": 1766540000000,
+          "seq": 1
+        },
+        "source": {
+          "exists": true,
+          "text": "被别处改过",
+          "onActivePath": true
+        },
+        "now": 1766540001000
+      },
+      "expected": {
+        "status": "stale-source",
+        "reopen": true,
+        "offer": "choose",
+        "keepText": true
+      }
+    },
+    {
+      "id": "draft-record-status-off-path",
+      "domain": "draft-records",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "status",
+        "record": {
+          "v": 1,
+          "kind": "rewind-edit",
+          "sessionId": "c0ffee",
+          "targetId": "e-1",
+          "text": "draft",
+          "sourceHash": "71fb4d83",
+          "onPathAtSave": true,
+          "savedAt": 1766540000000,
+          "seq": 1
+        },
+        "source": {
+          "exists": true,
+          "text": "原问",
+          "onActivePath": false
+        },
+        "now": 1766540001000
+      },
+      "expected": {
+        "status": "off-path",
+        "reopen": false,
+        "offer": "recover",
+        "keepText": true
+      }
+    },
+    {
+      "id": "draft-record-status-orphan",
+      "domain": "draft-records",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "status",
+        "record": {
+          "v": 1,
+          "kind": "rewind-edit",
+          "sessionId": "c0ffee",
+          "targetId": "e-1",
+          "text": "draft",
+          "sourceHash": "71fb4d83",
+          "onPathAtSave": true,
+          "savedAt": 1766540000000,
+          "seq": 1
+        },
+        "source": null,
+        "now": 1766540001000
+      },
+      "expected": {
+        "status": "orphan",
+        "reopen": false,
+        "offer": "recover",
+        "keepText": true
+      }
+    },
+    {
+      "id": "draft-record-quota-20",
+      "domain": "draft-records",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "cap",
+        "batches": [
+          [
+            "k0",
+            "k1",
+            "k2",
+            "k3",
+            "k4",
+            "k5",
+            "k6",
+            "k7",
+            "k8",
+            "k9",
+            "k10",
+            "k11",
+            "k12",
+            "k13",
+            "k14",
+            "k15",
+            "k16",
+            "k17",
+            "k18",
+            "k19",
+            "k20"
+          ],
+          [
+            "k0",
+            "k1",
+            "k2",
+            "k3",
+            "k4",
+            "k5",
+            "k6",
+            "k7",
+            "k8",
+            "k9",
+            "k10",
+            "k11",
+            "k12",
+            "k13",
+            "k14",
+            "k15",
+            "k16",
+            "k17",
+            "k18",
+            "k19",
+            "k20",
+            "k21",
+            "k22",
+            "k23",
+            "k24",
+            "k25",
+            "k26",
+            "k27",
+            "k28",
+            "k29",
+            "k30"
+          ]
+        ]
+      },
+      "expected": [
+        {
+          "kept": [
+            "k1",
+            "k2",
+            "k3",
+            "k4",
+            "k5",
+            "k6",
+            "k7",
+            "k8",
+            "k9",
+            "k10",
+            "k11",
+            "k12",
+            "k13",
+            "k14",
+            "k15",
+            "k16",
+            "k17",
+            "k18",
+            "k19",
+            "k20"
+          ],
+          "dropped": [
+            "k0"
+          ]
+        },
+        {
+          "kept": [
+            "k11",
+            "k12",
+            "k13",
+            "k14",
+            "k15",
+            "k16",
+            "k17",
+            "k18",
+            "k19",
+            "k20",
+            "k21",
+            "k22",
+            "k23",
+            "k24",
+            "k25",
+            "k26",
+            "k27",
+            "k28",
+            "k29",
+            "k30"
+          ],
+          "dropped": [
+            "k0",
+            "k1",
+            "k2",
+            "k3",
+            "k4",
+            "k5",
+            "k6",
+            "k7",
+            "k8",
+            "k9",
+            "k10"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "draft-record-retention-plan",
+      "domain": "draft-records",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "retention",
+        "now": 864000000,
+        "max": 3,
+        "deletedSessions": [
+          "s-del"
+        ],
+        "records": [
+          {
+            "key": "k-deleted",
+            "sessionKey": "s-del",
+            "savedAt": 863999000,
+            "state": "fresh"
+          },
+          {
+            "key": "k-expired-fresh",
+            "sessionKey": "s1",
+            "savedAt": 259199999,
+            "state": "fresh"
+          },
+          {
+            "key": "k-expired-orphan",
+            "sessionKey": "s1",
+            "savedAt": 691199999,
+            "state": "orphan"
+          },
+          {
+            "key": "k-orphan-ok",
+            "sessionKey": "s1",
+            "savedAt": 777600000,
+            "state": "orphan"
+          },
+          {
+            "key": "k-fresh-ok",
+            "sessionKey": "s1",
+            "savedAt": 345600000,
+            "state": "fresh"
+          },
+          {
+            "key": "k-old-keep",
+            "sessionKey": "s1",
+            "savedAt": 604800000,
+            "state": "fresh"
+          },
+          {
+            "key": "k-new-keep",
+            "sessionKey": "s1",
+            "savedAt": 860400000,
+            "state": "fresh"
+          }
+        ]
+      },
+      "expected": {
+        "kept": [
+          "k-orphan-ok",
+          "k-old-keep",
+          "k-new-keep"
+        ],
+        "dropped": [
+          "k-deleted",
+          "k-expired-fresh",
+          "k-expired-orphan",
+          "k-fresh-ok"
+        ]
+      }
+    },
+    {
       "id": "drafts-cap-40",
       "domain": "drafts",
       "sides": [

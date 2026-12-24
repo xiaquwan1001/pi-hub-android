@@ -3130,6 +3130,15 @@ class Prefs(context: Context) {
         }
         set(v) = scoped.putString("drafts", encodeDrafts(v))
 
+    /**
+     * Content edit drafts (`draftEdits` table: recordKey -> JSON payload v1; cap 20 independent of
+     * composer `drafts`). Host-scoped key `draftEdits.<hostId>`, same codec as `drafts` (B-32/X45 zero
+     * change: `encodeDrafts`/`decodeDrafts` untouched; new table has its own cap constant).
+     */
+    var draftEdits: Map<String, String>
+        get() = decodeDraftEdits(scoped.string("draftEdits"))
+        set(v) = scoped.putString("draftEdits", encodeDraftEdits(v))
+
     /** 会话已读时间戳（会话 id → epoch millis，见 [encodeReadAt]）：抽屉的「完成未读」绿点判定用；**按主机**。 */
     var readAt: Map<String, Long>
         get() = decodeReadAt(scoped.string("readAt"))

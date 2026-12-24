@@ -57,9 +57,9 @@ internal fun attachmentQuota(
  * 附件配额：一次最多 5 个附件、其中图片最多 4 张、文档单文件 ≤32 MB。
  * 「一次」= 当前草稿键那一条列表（[planAttachmentAdds] 的既有计数按它算，各会话互不挤占）。
  */
-internal const val MAX_ATTACHMENTS = 5
-internal const val MAX_IMAGE_ATTACHMENTS = 4
-internal const val MAX_ATTACHMENT_BYTES = 32L * 1024 * 1024
+internal const val MAX_ATTACHMENTS = ProtocolGenerated.Shared.ATTACHMENTS_MAX
+internal const val MAX_IMAGE_ATTACHMENTS = ProtocolGenerated.Shared.ATTACHMENTS_MAX_IMAGES
+internal const val MAX_ATTACHMENT_BYTES = ProtocolGenerated.Shared.ATTACHMENTS_MAX_BYTES
 
 /**
  * 批量入列的单条候选：已经用 `queryFileMeta` 从 Uri 读出的元数据。

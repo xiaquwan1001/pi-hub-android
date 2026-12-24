@@ -55,6 +55,7 @@ internal val PREF_SCOPE_TABLE: Map<String, PrefScope> = mapOf(
     "workspaceGroups" to PrefScope.HOST,
     "collapsedWorkspaces" to PrefScope.HOST,
     "drafts" to PrefScope.HOST,
+    "draftEdits" to PrefScope.HOST,
     "readAt" to PrefScope.HOST,
     "processFolded" to PrefScope.HOST,
     "pendingModel" to PrefScope.HOST,

@@ -252,19 +252,19 @@ internal fun planDrawerRestore(afterKeys: List<String>, anchorKey: String?, fall
 /* ---------- android-search-backfill-r1：搜索有界补拉（对齐 web drawer.js#SEARCH_BACKFILL_*） ---------- */
 
 /** 输入停顿多久才开补拉（≥250 ms：连续敲键期间不起请求）。 */
-const val SEARCH_BACKFILL_DEBOUNCE_MS = 250L
+const val SEARCH_BACKFILL_DEBOUNCE_MS = ProtocolGenerated.Shared.SEARCH_BACKFILL_DEBOUNCE_MS
 
 /** 每页会话行数（100 条/页 ⇒ 页上限 5 比「400 条」晚到，两个上限各自可达）。 */
-const val SEARCH_BACKFILL_PAGE_SIZE = 100
+const val SEARCH_BACKFILL_PAGE_SIZE = ProtocolGenerated.Shared.SEARCH_BACKFILL_PAGE_SIZE
 
 /** 一次搜索最多补几页。 */
-const val SEARCH_BACKFILL_MAX_PAGES = 5
+const val SEARCH_BACKFILL_MAX_PAGES = ProtocolGenerated.Shared.SEARCH_BACKFILL_MAX_PAGES
 
 /** 一次搜索最多补拉多少会话行（含未命中的，它们也要并进列表才能保住 `before` 游标的连续性）。 */
-const val SEARCH_BACKFILL_MAX_ROWS = 400
+const val SEARCH_BACKFILL_MAX_ROWS = ProtocolGenerated.Shared.SEARCH_BACKFILL_MAX_ROWS
 
 /** 连续几页零新增命中就停（2 = 只容忍一页「擦肩而过」）。 */
-const val SEARCH_BACKFILL_ZERO_STREAK_STOP = 2
+const val SEARCH_BACKFILL_ZERO_STREAK_STOP = ProtocolGenerated.Shared.SEARCH_BACKFILL_ZERO_STREAK
 
 /** 一次搜索的补拉进度（不可变；每一步都返回新对象）。 */
 data class SearchBackfillProgress(

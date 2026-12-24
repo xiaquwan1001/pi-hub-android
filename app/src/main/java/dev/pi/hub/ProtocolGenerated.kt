@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 8a2fee015108b89210cb22175a152bde7e2c1f361b0f188434f0a0ee75cb7764）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 62d67e1ca03be997da415179cb0b486409b17e5bf863a1ed4b837cd91895c9bf）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -12,6 +12,23 @@ package dev.pi.hub
  */
 object ProtocolGenerated {
     const val VERSION = 1
+
+    /** 跨端共享业务常量（图片压缩 / 附件配额 / 搜索补拉 / 工作区档位；别在别处手写这些数字）。 */
+    object Shared {
+        const val IMAGE_MAX_EDGE: Int = 1568
+        const val IMAGE_QUALITY: Int = 82
+        const val ATTACHMENTS_MAX: Int = 5
+        const val ATTACHMENTS_MAX_IMAGES: Int = 4
+        const val ATTACHMENTS_MAX_BYTES: Long = 33554432L
+        const val SEARCH_BACKFILL_MAX_PAGES: Int = 5
+        const val SEARCH_BACKFILL_MAX_ROWS: Int = 400
+        const val SEARCH_BACKFILL_ZERO_STREAK: Int = 2
+        const val SEARCH_BACKFILL_PAGE_SIZE: Int = 100
+        const val SEARCH_BACKFILL_DEBOUNCE_MS: Long = 250L
+        val WORKSPACE_TIER_DAYS: List<Int> = listOf(7, 30)
+        const val WORKSPACE_TIER_WARM_DAYS: Int = 7
+        const val WORKSPACE_TIER_COLD_DAYS: Int = 30
+    }
 
     /** 字段 schema 节点（由契约 events[].fields / endpoints[].request|response.fields 派生）。 */
     data class ProtoField(

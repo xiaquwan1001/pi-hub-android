@@ -99,6 +99,8 @@ internal val HOST_SCOPED_RESETS: List<String> = listOf(
     "piConfigSavedTick = 0",
     // 只读历史 / 回退点位 / 会话刻度（会话 id 只在单台主机内有意义）
     "sessionEntries = null",
+    "editDraft = null",
+    "rewindEditDraft = null",
     "rewindPicker = null",
     "rewindConfirm = null",
     "marks = emptyList()",

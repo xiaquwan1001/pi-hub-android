@@ -763,6 +763,74 @@ class ParityFixtureTest {
                 else -> throw IllegalArgumentException("安卓 subagent-steer 无 op $op")
             }
         }
+        // B-43：内容编辑草稿（draftEdits / message-edit + rewind-edit）——与 web `model-drafts.js` 同规则。
+        "draft-records" -> {
+            val op = input["op"] as? String ?: ""
+            when (op) {
+                "key-cases" -> (input["cases"] as List<*>).map { rawCase ->
+                    val c = rawCase.asObj()
+                    draftRecordKey(
+                        sessionKey = c["sessionKey"] as? String,
+                        kind = c["kind"] as? String,
+                        targetRef = c["targetRef"] as? String,
+                    )
+                }
+                "payload" -> (input["cases"] as List<*>).map { rawCase ->
+                    val c = rawCase.asObj()
+                    val key = c["recordKey"] as? String ?: "k"
+                    val rec = draftEditRecordOf(c.obj("record"))
+                    val encoded = encodeDrafts(mapOf(key to encodeDraftEditRecord(rec)))
+                    val back = decodeDrafts(encoded)[key] ?: ""
+                    draftEditRecordToMap(parseDraftEditRecord(back))
+                }
+                "hash" -> input.strList("texts").map { draftSourceHash(it) }
+                "status" -> {
+                    val src = (input["source"] as? Map<*, *>)?.let { raw ->
+                        val m = raw.asObj()
+                        DraftEditSource(
+                            exists = m["exists"] as? Boolean ?: false,
+                            text = m["text"] as? String ?: "",
+                            onActivePath = m["onActivePath"] as? Boolean ?: false,
+                        )
+                    }
+                    val st = draftStatus(
+                        record = draftEditRecordOf(input.obj("record")),
+                        source = src,
+                        now = input.long("now"),
+                    )
+                    mapOf(
+                        "status" to st.status,
+                        "reopen" to st.reopen,
+                        "offer" to st.offer,
+                        "keepText" to st.keepText,
+                    )
+                }
+                "cap" -> (input["batches"] as List<*>).map { rawBatch ->
+                    val keys = (rawBatch as List<*>).map { it as String }
+                    val cap = capDraftEditKeys(keys)
+                    mapOf("kept" to cap.kept, "dropped" to cap.dropped)
+                }
+                "retention" -> {
+                    val records = (input["records"] as List<*>).map { rawRow ->
+                        val row = rawRow.asObj()
+                        DraftRetentionRow(
+                            key = row["key"] as? String ?: "",
+                            sessionKey = row["sessionKey"] as? String ?: "",
+                            savedAt = (row["savedAt"] as? Number)?.toLong() ?: 0L,
+                            state = row["state"] as? String ?: "fresh",
+                        )
+                    }
+                    val plan = draftRetentionPlan(
+                        records = records,
+                        now = input.long("now"),
+                        max = input.intOrNull("max") ?: DRAFT_EDIT_MAX_ENTRIES,
+                        deletedSessions = input.strList("deletedSessions"),
+                    )
+                    mapOf("kept" to plan.kept, "dropped" to plan.dropped)
+                }
+                else -> throw IllegalArgumentException("安卓 draft-records 无 op $op")
+            }
+        }
         // B-42：子代理切换计划（client-audit P1-3）——与 web `subagentSwitchPlan` 同 reason 枚举 + 世代号。
         "subagent-switch" -> {
             val op = input["op"] as? String ?: "switch"
@@ -863,5 +931,46 @@ class ParityFixtureTest {
         println("PARITY-ANDROID cases=$cases pass=$pass fail=$fail skip=$skip")
         assertEquals("行为夹具不匹配：$failures", emptyList<String>(), failures)
         assertEquals("安卓侧适用夹具数不能为 0", true, cases > 0)
+    }
+    private fun draftEditRecordOf(m: Map<String, Any?>): DraftEditRecord {
+        val attachments = (m["attachments"] as? List<*>)?.map { raw ->
+            val a = raw.asObj()
+            DraftEditAttachment(
+                name = a["name"] as? String ?: "",
+                path = a["path"] as? String ?: "",
+            )
+        } ?: emptyList()
+        return DraftEditRecord(
+            v = (m["v"] as? Number)?.toInt() ?: 1,
+            kind = m["kind"] as? String ?: "",
+            sessionId = m["sessionId"] as? String ?: "",
+            targetId = m["targetId"] as? String ?: "",
+            text = m["text"] as? String ?: "",
+            attachments = attachments,
+            sourceHash = m["sourceHash"] as? String ?: "",
+            onPathAtSave = m["onPathAtSave"] as? Boolean ?: true,
+            savedAt = (m["savedAt"] as? Number)?.toLong() ?: 0L,
+            seq = (m["seq"] as? Number)?.toLong() ?: 0L,
+        )
+    }
+
+    private fun draftEditRecordToMap(record: DraftEditRecord?): Map<String, Any?>? {
+        val r = record ?: return null
+        val out = LinkedHashMap<String, Any?>()
+        out["v"] = r.v
+        out["kind"] = r.kind
+        out["sessionId"] = r.sessionId
+        out["targetId"] = r.targetId
+        out["text"] = r.text
+        if (r.attachments.isNotEmpty()) {
+            out["attachments"] = r.attachments.map {
+                linkedMapOf("name" to it.name, "path" to it.path)
+            }
+        }
+        out["sourceHash"] = r.sourceHash
+        out["onPathAtSave"] = r.onPathAtSave
+        out["savedAt"] = r.savedAt
+        out["seq"] = r.seq
+        return out
     }
 }
