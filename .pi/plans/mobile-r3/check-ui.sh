@@ -7848,7 +7848,7 @@ done
 for t146 in 'resetVersion 在 epoch 重置时接受更低 version' 'pi 带图 hints 前缀也匹配'; do
   grep -qF "$t146" "$HUB_TESTS/QueueOpsTest.kt" || missing="$missing QueueOpsTest 缺「$t146」"
 done
-for s146 in 'lastQueueRemoved' 'takeRecentQueueRemoved' 'deliveryTextMatches' 'recordQueueUserText(state, text, kind = null)'; do
+for s146 in 'lastQueueRemoved' 'takeRecentQueueRemoved' 'deliveryTextMatches' 'recordQueueUserText(state, text, kind = null, images = null)'; do
   grep -qF "$s146" "$SERVER146/src/queue-shadow.mjs" || missing="$missing queue-shadow 缺 $s146"
 done
 grep -qF 'while (this.pendingUserMessage) this.#releaseUserMessage' "$SERVER146/src/pi-session.mjs" || missing="$missing pi-session 缺 hold 释放"
