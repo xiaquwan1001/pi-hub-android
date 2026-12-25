@@ -9,7 +9,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-26（U12=A）：单轮分享 markdown（与多选轮次分享逐字同格式）。
  *
- * 夹具真源：`.pi/plans/cross-platform/fixtures/intents/pending/share-turn.json`
+ * 夹具真源：`plans/cross-platform/fixtures/intents/pending/share-turn.json`
  * （`share-turn-assistant` / `share-turn-user` / `share-turn-empty`）；
  * 坏样本：`pending/bad-samples.json#bad-share-turn-raw-prefix`。
  */

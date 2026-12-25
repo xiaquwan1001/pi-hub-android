@@ -7,7 +7,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-22（R-6）：连接状态详情视图（token 必须掩码，不泄明文）。
  *
- * 夹具真源：`.pi/plans/cross-platform/fixtures/intents/pending/server-status.json`
+ * 夹具真源：`plans/cross-platform/fixtures/intents/pending/server-status.json`
  * （`server-status-ok` / `-checking` / `-error` / `-token-masked`）；
  * 坏样本：`pending/bad-samples.json#bad-server-status-plaintext-token`。
  */

@@ -1,5 +1,5 @@
 {
-  "source": ".pi/plans/cross-platform/fixtures/intents",
+  "source": "plans/cross-platform/fixtures/intents",
   "fixtures": [
     {
       "id": "abort-plan-with-queue",

@@ -7,7 +7,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-34（U7=A）：触控下限常量（android ≥40dp，web ≥40px，同 40 常量口径）。
  *
- * 夹具真源：`.pi/plans/cross-platform/fixtures/intents/pending/touch-target.json`
+ * 夹具真源：`plans/cross-platform/fixtures/intents/pending/touch-target.json`
  * （`touch-target-quickkey` / `touch-target-turn-actions`）；
  * 坏样本（接线侧，an2 的 `check-ui.sh`）：`pending/bad-samples.json#bad-touch-target-34dp-pass`。
  */

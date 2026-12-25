@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * chat-scroll-r1 S1–S4：右侧进度条的几何/映射纯函数（不依赖 Android 运行时）。
- * 口径见 `.pi/plans/chat-scroll-r1/PLAN.md` §1.2：reverseLayout，位置一律从底部量。
+ * 口径见 `plans/chat-scroll-r1/PLAN.md` §1.2：reverseLayout，位置一律从底部量。
  */
 class ChatScrollBarTest {
 

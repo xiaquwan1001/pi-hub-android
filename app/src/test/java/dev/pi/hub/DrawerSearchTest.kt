@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-18（R-1：收起保词）：抽屉搜索状态机。
  *
- * 夹具真源：`.pi/plans/cross-platform/fixtures/intents/pending/drawer-search.json`
+ * 夹具真源：`plans/cross-platform/fixtures/intents/pending/drawer-search.json`
  * （`drawer-search-open-query` / `drawer-search-collapse-keeps-query` / `drawer-search-clear-hidden-empty`）；
  * 坏样本：`pending/bad-samples.json#bad-drawer-search-collapse-clears-query`。
  */

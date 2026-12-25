@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-10（U1=B）：会话动作入口清单。
  *
- * 夹具真源：`.pi/plans/cross-platform/fixtures/intents/pending/session-actions.json`
+ * 夹具真源：`plans/cross-platform/fixtures/intents/pending/session-actions.json`
  * （`session-actions-with-session` / `session-actions-no-session` / `session-actions-order`）；
  * 坏样本：`pending/bad-samples.json#bad-session-actions-missing-compact`。
  */

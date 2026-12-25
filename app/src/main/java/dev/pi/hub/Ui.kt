@@ -7637,7 +7637,7 @@ private fun SessionEntriesDialog(
                 modifier = Modifier.padding(vertical = 12.dp),
             )
             // 不给 key：只读、append-only 的列表（不重排、不删项、无每项状态），
-            // 而 entry id 不属于 .pi/plans/ui-r2/check-lazy-keys.sh 的命名空间白名单。
+            // 而 entry id 不属于 plans/ui-r2/check-lazy-keys.sh 的命名空间白名单。
             else -> LazyColumn(Modifier.weight(1f, fill = false)) {
                 items(view.entries) { entry ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -7751,7 +7751,7 @@ private fun RewindPickerDialog(
                 modifier = Modifier.padding(vertical = 12.dp),
             )
             // 不给 key：会话内点位列表只读、不重排不删项（与 SessionEntriesDialog 同口径；
-            // entryId 不属于 .pi/plans/ui-r2/check-lazy-keys.sh 的命名空间白名单）。
+            // entryId 不属于 plans/ui-r2/check-lazy-keys.sh 的命名空间白名单）。
             else -> LazyColumn(Modifier.weight(1f, fill = false)) {
                 items(points) { point ->
                     RewindPointRow(point = point, leafId = view.leafId, onClick = { onPick(point) })

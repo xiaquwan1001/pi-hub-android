@@ -10,7 +10,7 @@ import org.junit.Test
  *
  * 纯决策函数在 `AttachmentIntent.kt`（`planAttachmentAdds` / `attachmentQuota`，无 Compose/Android 依赖）；
  * `Attachments.kt#attachmentReject` 只负责把 i18n key 翻成本地化文案。这里只断言 key（不钉中文文案），
- * 与跨端共享夹具 `.pi/plans/cross-platform/fixtures/intents/attach-plan.json` 的 7 条向量逐值一致。
+ * 与跨端共享夹具 `plans/cross-platform/fixtures/intents/attach-plan.json` 的 7 条向量逐值一致。
  */
 class AttachmentLimitTest {
 

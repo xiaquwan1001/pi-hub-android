@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-12 / B-13（R-2 canonical：以安卓 `Tts.kt#ttsPlainText` 为准；U2=A：双端补 autoRead）。
  *
- * 夹具真源：`.pi/plans/cross-platform/fixtures/intents/pending/tts-plain.json`
+ * 夹具真源：`plans/cross-platform/fixtures/intents/pending/tts-plain.json`
  * （`tts-plain-image-alt` / `-strikethrough` / `-ordered-list` / `-table` / `-blank-lines`）与
  * `pending/auto-read.json`（`auto-read-pref-on` / `-off` / `-persist`）；
  * 坏样本：`pending/bad-samples.json#bad-tts-keeps-image-alt`、`#bad-auto-read-off-still-on`。

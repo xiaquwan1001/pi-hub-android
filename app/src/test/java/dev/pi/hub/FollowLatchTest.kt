@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * chat-scroll-r1 S5：显式跟随闩锁 —— 用户上翻即关闭自动贴底，回到底部才重开；非滚动帧不改闩锁。
- * 纯函数，真机取证见 `.pi/plans/chat-scroll-r1/DEVICE-VERIFY.md` S5。
+ * 纯函数，真机取证见 `plans/chat-scroll-r1/DEVICE-VERIFY.md` S5。
  */
 class FollowLatchTest {
 

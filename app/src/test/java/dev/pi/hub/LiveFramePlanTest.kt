@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * P1：文本类实时帧的**身份去重 reducer**（[planLiveFrame]，纯函数，不碰 Android / org.json）。
  *
- * 来源：`.pi/plans/android-dup-report/RESEARCH.md` §1 面 1/3、§2 R1/R4/R5、§3 P1。
+ * 来源：`plans/android-dup-report/RESEARCH.md` §1 面 1/3、§2 R1/R4/R5、§3 P1。
  * 以前 `applyEvent` 对 `text_delta`/`text_end`/`assistant_message` 一律 `indexOfLast { role==assistant }`，
  * 不看身份 ⇒ hub 重启后旧游标回放、attach 重发来的 `assistant_start` 会无条件新建一条 item，
  * 随后 `text_end` + `assistant_message` 把同一段正文再填一遍 ⇒ 界面上同一段正文两条。

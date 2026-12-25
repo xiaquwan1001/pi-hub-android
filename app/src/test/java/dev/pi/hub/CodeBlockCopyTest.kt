@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-30（U6=A）：代码块复制内容（只给代码原文）。
  *
- * 夹具真源：`.pi/plans/cross-platform/fixtures/intents/pending/code-block-copy.json`
+ * 夹具真源：`plans/cross-platform/fixtures/intents/pending/code-block-copy.json`
  * （`code-block-copy-lang` / `code-block-copy-no-lang`）；
  * 坏样本：`pending/bad-samples.json#bad-code-block-copy-includes-lang`。
  */

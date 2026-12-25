@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * PLAN file-download-r1 §2.3：聊天里的文件引用识别（纯函数）+ 图标档位。
- * 真机取证见 `.pi/plans/mobile-r3/DEVICE-VERIFY.md` 的 `file-download-r1 真机复验` 节。
+ * 真机取证见 `plans/mobile-r3/DEVICE-VERIFY.md` 的 `file-download-r1 真机复验` 节。
  */
 class FileLinksTest {
 

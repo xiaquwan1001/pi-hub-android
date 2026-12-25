@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-27 / B-28（U13=A / U4=A）：消息长按菜单项表 + 用户气泡折叠判据。
  *
- * 夹具真源：`.pi/plans/cross-platform/fixtures/intents/pending/message-menu.json`
+ * 夹具真源：`plans/cross-platform/fixtures/intents/pending/message-menu.json`
  * （`message-menu-assistant` / `-user` / `-order` / `-share-flag`）与 `pending/user-bubble.json`
  * （`user-bubble-collapsed-true` / `-multiselect-disabled`）；
  * 坏样本：`pending/bad-samples.json#bad-message-menu-missing-rewind`、`#bad-user-bubble-collapsed-in-multiselect`。

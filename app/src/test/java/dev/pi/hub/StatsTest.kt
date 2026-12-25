@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-24 / B-33（U11=A / R-6）：token 与窗口格式、耗时、用量统计字段表。
  *
- * 夹具真源：`.pi/plans/cross-platform/fixtures/intents/pending/format-tokens.json`、
+ * 夹具真源：`plans/cross-platform/fixtures/intents/pending/format-tokens.json`、
  * `pending/format-context-window.json`、`pending/usage-stats.json`；
  * 坏样本：`pending/bad-samples.json#bad-turn-usage-format-tokens-9999-mismatch`、`#bad-usage-stats-missing-model`。
  */

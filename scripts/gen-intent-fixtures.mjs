@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * 跨端行为夹具生成器（A8）：真源 `.pi/plans/cross-platform/fixtures/intents/*.json`
+ * 跨端行为夹具生成器（A8）：真源 `plans/cross-platform/fixtures/intents/*.json`
  * → 安卓 JVM 单测 classpath 资源 `app/src/test/resources/intents-fixtures.json`。
  *
  * 为什么要有：`ParityFixtureTest.kt` 只能从 classpath 读资源（不在单测里跨仓读盘），
- * 真源却住在套件根 `.pi/plans/`。本脚本是唯一分发通道：`--check` 逐字节比对，
+ * 真源却住在套件根 `plans/`。本脚本是唯一分发通道：`--check` 逐字节比对，
  * 真源改了没重生成、或有人手改安卓侧「副本」都会红。
  *
  * 口径：
@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = path.resolve(HERE, "../..");
-const SOURCE_REL = ".pi/plans/cross-platform/fixtures/intents";
+const SOURCE_REL = "plans/cross-platform/fixtures/intents";
 const OUTPUT_REL = "pi-hub-android/app/src/test/resources/intents-fixtures.json";
 const SIDES = new Set(["web", "android"]);
 

@@ -17,7 +17,7 @@ const val MODE_HINT_MS = 3000L
  * 「＋」面板开合状态机。
  *
  * 口径（用户 2026-12-19 真机反馈「点 × 收回后又迅速展开」，根因见
- * `.pi/plans/composer-panel-toggle-r1/DIAGNOSIS.md`）：
+ * `plans/composer-panel-toggle-r1/DIAGNOSIS.md`）：
  *  - 开合入口（输入栏 ＋ 键）**只开**：Ui.kt 里 `enabled = !expanded`，仅收起态写 `expanded = true`；
  *    展开态（图标已是 ×）点击不会跑自己的 onClick，那一下由 Popup 的 outside-dismiss 收起。
  *    android-queue-sheet-r1：排队徽标已改开独立底部弹出面板（`queueSheetOpen`），不再走本状态机。

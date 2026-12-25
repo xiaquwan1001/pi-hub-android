@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * 更早一页落地后的重新落位（chat-scroll-r2 B2）。真机取证与前后对比见
- * `.pi/plans/chat-scroll-r2/DEVICE-VERIFY.md` 的 B2 小节。
+ * `plans/chat-scroll-r2/DEVICE-VERIFY.md` 的 B2 小节。
  *
  * 三条口径各一组用例：
  * ① 锚点存**消息 key** ⇒ 「新页尾部并进过程组、组 key 变了」也能回到同一条（H1）；

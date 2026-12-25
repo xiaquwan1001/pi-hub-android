@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-32（R-5）：草稿条数上限 40 与转义编解码。
  *
- * 夹具真源：`.pi/plans/cross-platform/fixtures/intents/pending/drafts.json`
+ * 夹具真源：`plans/cross-platform/fixtures/intents/pending/drafts.json`
  * （`drafts-cap-40` / `drafts-cap-order` / `drafts-encode-escape`）；
  * 坏样本：`pending/bad-samples.json#bad-drafts-cap-41-kept`。
  */

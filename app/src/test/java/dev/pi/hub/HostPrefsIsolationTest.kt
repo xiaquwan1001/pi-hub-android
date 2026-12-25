@@ -14,7 +14,7 @@ import org.junit.Test
  * 「双主机 A/B 交替不串」「改地址保数据」「删主机清干净」「legacy 迁首主机 / 多主机不回落」跑成真行为，
  * 而不是只做源码 grep。
  *
- * 阴性控制（删任一处必须红，实测见 `.pi/plans/user-todo-20261222/LANE-android-host-isolation.md`）：
+ * 阴性控制（删任一处必须红，实测见 `plans/user-todo-20261222/LANE-android-host-isolation.md`）：
  * a) 把 `recentCwds`/`activeCwd` 改回裸全局键（`PREF_SCOPE_TABLE` 删登记 / Api.kt 裸读裸写）⇒ `PrefScopeTableTest` 红；
  * b) `HostScopedPrefs.raw` 去掉 `PrefsKeys.shouldReadLegacy` 的 hostCount 守卫（多主机也回落）⇒ 本文件「多主机不回落」红；
  * c) `clearHost` 不做（或改成清全局）⇒ 「删主机清干净」红；

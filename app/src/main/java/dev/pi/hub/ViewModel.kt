@@ -5120,7 +5120,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * SSE `closed`（PLAN dispatch-r7 §2.2）：只记账 + 主动 cancel 本次 Call。
      *
      * 实测：服务端发完 `closed` **不关流**（临时 hub 上 closed 之后 `: ping` 照发，读数见
-     * `.pi/plans/dispatch-r7/A1.md`）⇒ 不主动收就一直挂着（判死计时照刷），界面永远停在「正在回答…」。
+     * `plans/dispatch-r7/A1.md`）⇒ 不主动收就一直挂着（判死计时照刷），界面永远停在「正在回答…」。
      * 真正的收尾在 [startSse] 的「同一次流结束」分支里做（reason=deleted 还要先打一次 `/state` 复核）。
      */
     private fun onSessionClosed(session: SseSession, reason: String) {
