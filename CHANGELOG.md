@@ -1,5 +1,12 @@
 # 变更记录（pi-hub-android）
 
+## v0.66.1 — 2026-12-25（versionCode 104）
+
+- **协议锁同步 1.20.0**：`protocol.lock.json` 同步 `packageVersion` 1.20.0（additive capabilities `attach-relay`/`attach-rewind`；契约 sha 与生成物/夹具快照不变）。
+- **文档/路径迁移**：源码/测试注释与 `docs/` 内部计划路径 `.pi/plans/` → `plans/`；`scripts/gate.sh` / `scripts/gen-intent-fixtures.mjs` 路径同步（意图夹具资源 `source` 字段同步，655 夹具逐字节一致）。
+- **CI 依赖口径**：客户端协议自足步骤改为 `npm i --no-save pi-hub-protocol@latest`（不再钉 `^1.3.0`）；`docs/PROTOCOL-SYNC.md` / `docs/UI-CONVENTIONS.md` 同步。
+- **测试/门**：`bash scripts/gate.sh --fast` FAIL=0 SKIP=0；`gen-intent-fixtures --check` 与 `protocol-check` 通过（无代码行为变更）。
+
 ## v0.66.0 — 2026-12-24（versionCode 103）
 
 - **回退保真**：`RewindPoints.kt` 默认新增 `bashExecution`/`compaction`/`branchSummary`/`systemEntry` 点位（landing=at，expectedLeaf=entry.id）；新增 `includeAll`（`RewindPickerState.includeAll` + `toggleRewindIncludeAll`）与选择器「显示全部条目」复选框（≥40dp / Role.Checkbox / semantics），打开后列出 `label`/`modelChange`/`thinkingLevelChange`/`contextEdit`/`custom`/`sessionInfo`；`usage` 与未知类型永不列；补齐 summary/label/modelId/thinkingLevel/targetId/customType/name/command 预览字段。
@@ -114,7 +121,7 @@
 
 - **分支 B 口径**：`queueEdit`/`queueEditAll`/`abort` 回填输入区时只恢复文本与文档，跳过图片附件（`restoredQueuedAttachments` 过滤 `isImage`）；同步 `INTERACTION-SPEC X10` 与 `check-ui.sh` 断言。
 - **`sentAttachments` 生命周期收口**：`rememberSentAttachments` 空附件也删旧正文键；撤回/编辑/全部编辑/停止/编辑重发/排队失败清理对应键并落盘（空表同步移除缓存）；避免之后同文本回显/历史/reopen 把已撤回图片重新贴回。
-- **测试/门**：`AttachmentInteractionTest`/`UserEchoMergeTest` 补正控+阴控；`:app:testDebugUnitTest` 1092 tests / 0 fail；`check-ui.sh` 139 PASS / fails=0；`bash .pi/plans/user-todo-20261220/gate.sh --lane c` rc=0（含 cross-spec / behavior-intents）。
+- **测试/门**：`AttachmentInteractionTest`/`UserEchoMergeTest` 补正控+阴控；`:app:testDebugUnitTest` 1092 tests / 0 fail；`check-ui.sh` 139 PASS / fails=0；`bash plans/user-todo-20261220/gate.sh --lane c` rc=0（含 cross-spec / behavior-intents）。
 
 ## v0.57.3 — 2026-12-19（versionCode 90）
 
@@ -122,7 +129,7 @@
 
 - **排队独立底部弹出面板（android-queue-sheet-r1）**：输入栏「排队 N」徽标点击改为打开独立 `ModalBottomSheet` 底部弹出面板（标题「排队中消息」+ 关闭，内容复用 `ComposerPanelQueue`：插队/排队分组、来源徽标、换 kind、↑↓ 改序、每条编辑/撤回、撤回并编辑（全部）、空态）；「编辑 / 全部编辑」先收起 sheet 再回填输入框；「排队」不再夹在 ＋ 功能面板（`composerPanelItems()` 8→7 项）。i18n 新增 `queue.sheetTitle`。
 - **＋ 面板点 × 无法收回修复**：根因 `PopupProperties(focusable=false)` 的 outside-dismiss 在 DOWN 收起、同手势 UP 又命中宿主把 `panelExpanded` 置回 true；改为 `PopupProperties(focusable = true)` 让弹层独占外部触摸（同一次点击不再透传宿主），保留只开/无 toggle 语义与正反断言。
-- **测试/门**：`ComposerPanelTest` 18 条、`QueueOpsTest` 32 条，`:app:testDebugUnitTest` 全量 tests=1087 / fail=0（reviewer `--rerun-tasks` 独立重跑）；`check-ui.sh` 138 PASS / fails=0 / skips=0；`check-i18n --android` 1076/1076、硬编码 CJK=0；`bash .pi/plans/android-queue-sheet-r1/gate.sh --lane review` rc=0（pass=9 fail=0），reviewer PASS-WITH-NOTES（P1 已关闭，无阻断）。
+- **测试/门**：`ComposerPanelTest` 18 条、`QueueOpsTest` 32 条，`:app:testDebugUnitTest` 全量 tests=1087 / fail=0（reviewer `--rerun-tasks` 独立重跑）；`check-ui.sh` 138 PASS / fails=0 / skips=0；`check-i18n --android` 1076/1076、硬编码 CJK=0；`bash plans/android-queue-sheet-r1/gate.sh --lane review` rc=0（pass=9 fail=0），reviewer PASS-WITH-NOTES（P1 已关闭，无阻断）。
 
 ## v0.57.2 — 2026-12-19（versionCode 89）
 
@@ -138,7 +145,7 @@
 
 - **抽屉工具栏对齐（drawer-toolbar-parity-r1）**：工作区标题行三键统一仅图标（排序键去掉常驻文字「最近活跃」，保留无障碍 contentDescription）；点击/切换弹约 1.5s 短暂悬浮气泡（排序=当前档位、一键已读=「已全部标为已读」、刷新=「正在刷新…」→「已刷新」，失败留既有错误横幅）；一键已读不再写常驻 `uiNotice`。对齐 web 端 `toast` 口径；`INTERACTION-SPEC` X7/X21 已登记，A12 入口基线实测 256/250/15 不变。
 - **功能键面板收起修复（composer-panel-toggle-r1）**：根因是 `Popup(focusable=false)` 的 outside-dismiss 在 DOWN 先把 `panelExpanded` 置 false、同一手势 UP 又触发按钮 toggle 写回 true；改为两处 `clickable(enabled = !panelExpanded) { panelExpanded = true }`（只开），收起统一走 Popup dismiss；新增纯函数 `ComposerPanelToggle` 与 5 条回归/阴控单测，`check-ui.sh` 同步正向原子改写+反向断言。
-- **单测/门（实跑）**：`DrawerToolbarHintTest` 5 条、`ComposerPanelTest` 15 条；`bash .pi/plans/drawer-toolbar-parity-r1/gate.sh --lane a`（pass=8/0/0）、`bash .pi/plans/composer-panel-toggle-r1/gate.sh --lane a`（pass=7/0/0）；`:app:testDebugUnitTest` 全量通过；`check-ui.sh` fails=0；`check-i18n --android` 双向相等；`check-behavior-intents` PASS。
+- **单测/门（实跑）**：`DrawerToolbarHintTest` 5 条、`ComposerPanelTest` 15 条；`bash plans/drawer-toolbar-parity-r1/gate.sh --lane a`（pass=8/0/0）、`bash plans/composer-panel-toggle-r1/gate.sh --lane a`（pass=7/0/0）；`:app:testDebugUnitTest` 全量通过；`check-ui.sh` fails=0；`check-i18n --android` 双向相等；`check-behavior-intents` PASS。
 - **说明**：`ProtocolPathsTest.kt` 同步契约端点清单 `admin-diagnostics`（修复预存漂移，仅测试清单）。
 
 ## v0.57.0 — 2026-12-19（versionCode 87）
@@ -174,7 +181,7 @@
 
 - **用户视图不暴露 acceptance-report 块**：`Markdown.kt#parseMarkdown` 遇到已闭合的 ```` ```acceptance-report ```` 围栏（lang 大小写不敏感、去空白）整块跳过、不渲染代码卡片；未闭合围栏按普通代码块渲染到文末，不吞后文；与 web `markdown.js` 同口径，原始会话文件不动。
 - **单测**：新增 `MarkdownTest`（4 条：普通 `json` 代码块照常渲染 / 小写围栏隐藏 / 大写含空白隐藏 / 未闭合不吞后文）。
-- **真机取证落盘**：`.pi/plans/mobile-r3/DEVICE-VERIFY.md` 补 v0.54.0 段，`r054-01..12-*.png` 12 张截图入库。
+- **真机取证落盘**：`plans/mobile-r3/DEVICE-VERIFY.md` 补 v0.54.0 段，`r054-01..12-*.png` 12 张截图入库。
 
 ## v0.54.0 — 2026-12-18（versionCode 83）
 
@@ -212,7 +219,7 @@
 
 - **「↑ 最早 / ↓ 最新」跟最近一次真实滚动方向走**：往上滚（朝更早）只弹 `↑ 最早`，往下滚（朝更新）只弹 `↓ 最新`；贴底/跟随中/未滚动/点击跳转与进度条 seek 后一律收起（`JumpControls.kt` `JumpDirection` 真值表 + 阴性控制单测）。子代理只读正文同样接方向。
 - **「收起本轮」只在展开过程组的中部弹出**：新增 `ProcessViewport.kt#viewportInExpandedProcessMiddle` 纯函数，按 `visibleItemsInfo` 几何判定某展开组是否两端都越过视口（组头可点收起、组尾「收起过程」均在视口内时不弹）；`collapseRunVisibility` 增第二入参，MessageList 用 `derivedStateOf` 接布局变化。
-- **单测/机检**：`JumpControlsTest` 7 条、`ProcessViewportTest` 4 条、`RunCollapseTest` 9 条、`SubagentPanelTest` 29 条；`check-ui.sh` #120 新增（含旧 #90/#93/#109/#112 锚点同步，fails=0 skips=0）；真机复验记录见 `.pi/plans/mobile-r3/DEVICE-VERIFY.md`。
+- **单测/机检**：`JumpControlsTest` 7 条、`ProcessViewportTest` 4 条、`RunCollapseTest` 9 条、`SubagentPanelTest` 29 条；`check-ui.sh` #120 新增（含旧 #90/#93/#109/#112 锚点同步，fails=0 skips=0）；真机复验记录见 `plans/mobile-r3/DEVICE-VERIFY.md`。
 
 ## v0.51.0 — 2026-12-18（versionCode 79）
 
@@ -226,8 +233,8 @@
 
 **dispatch-r17：重启/更新续接默认开 + parentSessionId null 伪血缘修复 + 交棒提示按观察工作区收口（协议包 1.9.1）**
 
-> 计划与复核：套件根 `.pi/plans/dispatch-r17/`（a-cont 实现，独立复核 PASS-WITH-NOTES：0 P0 / 0 P1 / 2 P2）；
-> 本仓 lane 报告 `.pi/plans/dispatch-r17/LANE-release.md`。本版消费协议包 `pi-hub-protocol@1.9.1`。
+> 计划与复核：套件根 `plans/dispatch-r17/`（a-cont 实现，独立复核 PASS-WITH-NOTES：0 P0 / 0 P1 / 2 P2）；
+> 本仓 lane 报告 `plans/dispatch-r17/LANE-release.md`。本版消费协议包 `pi-hub-protocol@1.9.1`。
 
 - **续接/自更新默认开（用户 2026-12-18 口径 A）**：`Api.kt` 的 `AdminStatus.resumeAfterRestart` 默认值与解析 fallback 改 `true`；
   `adminRestart`/`adminUpdate` 的 `resume` 默认改 `true`；`ViewModel` 的 `restartHubFor`/`updateHubFor` 未知状态 fallback `true`（显式 `resumeAfterRestart=false` 仍压过默认，端到端生效）；
@@ -413,9 +420,9 @@ registry 上的 `pi-hub-protocol@1.1.0`（仍带旧契约）。本版：`protoco
 - 判据：`:app:testDebugUnitTest` **776 / 0 / 0 / 0**（`WorkspaceHostScopeTest` 10 条 + `PrefsKeyTest` 迁移判定）；
   `check-ui.sh` **100 PASS**（新 **#88**：预键带 hostId、两道守卫、custom 例外、切主机归零、单测矩阵在册）；
   `scripts/gate.sh --fast` `FAIL=0 SKIP=0`。三条阴性控制各自 check-ui + 单测双红、复原字节一致。
-  复核：独立 reviewer **OK with notes**（P1 迁移已补，P2 见 `pi-hub-android/.pi/plans/dispatch-r11/H1-REVIEW.md`）。
+  复核：独立 reviewer **OK with notes**（P1 迁移已补，P2 见 `pi-hub-android/plans/dispatch-r11/H1-REVIEW.md`）。
 - 已知代价：单主机→双主机那一瞬间，若升级前存的是「一个会话都没有的手建工作区」，仍需等 `rememberCwds` 或用户重写一次
-  （迁移只搬一次，已落盘后不再重复；残留风险见 `pi-hub-android/.pi/plans/dispatch-r11/H1.md` §5）。
+  （迁移只搬一次，已落盘后不再重复；残留风险见 `pi-hub-android/plans/dispatch-r11/H1.md` §5）。
 
 ## v0.36.0 — 2026-12-14（versionCode 63）
 
@@ -465,7 +472,7 @@ registry 上的 `pi-hub-protocol@1.1.0`（仍带旧契约）。本版：`protoco
 - **`/state` 兜底**：读循环自己结束（EOF/IOException）时，**每次流结束只打一次**
   `GET /v1/sessions/:id/state`（5 s 超时，非 live 不 spawn）：`live:false` ⇒ 「会话未运行（发送即启动）」不重连；
   `live:true` ⇒ 允许一次重连（沿用现有退避）；请求失败 ⇒ 保留现状。
-- **`reason:"deleted"` 先复核再定案**（裁决记录见 `.pi/plans/dispatch-r7/PLAN.md §2.2`）：服务端
+- **`reason:"deleted"` 先复核再定案**（裁决记录见 `plans/dispatch-r7/PLAN.md §2.2`）：服务端
   `live.stop("deleted")` 在 `delete=1` 判断之前，普通 `stop` 也发这个 reason ⇒ `404 unknown_session` 才算真删
   （摘行 + 「这个会话已被删除」），能读到就按「已结束」处理，保留行、不重连。
 - **裁决层抽成纯函数** `StreamEnd.kt`（`closedFrameDecision` / `deletedProbeDecision` / `streamEndProbeDecision`），
@@ -728,7 +735,7 @@ hub v0.38.0 起，细节页多了只增字段 `viewer:{pid,alive,mode}`，`promp
 - **排序（R4）**：组内只按活跃时间（删掉「当前会话置顶」，保留 streaming 上浮 + 90 s 迟滞）；
   组间按用户交互（activeCwd → recentCwds → 其余），固定工作区仍置顶。
 - 门：单测 **604 / 0 失败**；`check-ui.sh` 77 条 0 失败（#62–#66 新增，每条都做过改坏必红的阴性对照）；
-  `bash .pi/plans/ui-r16/gate.sh --lane all` = PASS、`--selftest` 6 类坏样本必红。
+  `bash plans/ui-r16/gate.sh --lane all` = PASS、`--selftest` 6 类坏样本必红。
 
 ## v0.24.0 — 2026-12-12（versionCode 45）
 
@@ -842,7 +849,7 @@ hub v0.38.0 起，细节页多了只增字段 `viewer:{pid,alive,mode}`，`promp
   这不是「切走」，不能把真实成功的配对丢掉（服务端会留孤儿设备）。判定抽成纯函数
   `pairingTargetStillCurrent(targetHostId, activeHostId, activeBaseUrl, pairingBaseUrl)`：有目标主机只认 id，
   首连页空白目标只认同地址；`saveConfig` 首建主机也自增世代（在途旧回调必被作废）。
-- 门禁：`bash .pi/plans/mobile-r3/check-ui.sh` = 0（67 条；#54/#55 已按复核收紧成「写错也红」：
+- 门禁：`bash plans/mobile-r3/check-ui.sh` = 0（67 条；#54/#55 已按复核收紧成「写错也红」：
   无会话分支必须 INFO、建会话实参取自 `state.pendingModel`、成功块位置敏感清盘、refreshExtensions 无无会话早退、
   selectHost 体内真断开/清空/重拉、合并页四段顺序、世代校验落在各函数体内（refreshSessions 成功+失败两条、
   fetchAllSessions、refreshModels、openSession）、F4 配对建档在 deviceToken 之前、P1-1b 配对世代校验、
@@ -885,7 +892,7 @@ hub v0.38.0 起，细节页多了只增字段 `viewer:{pid,alive,mode}`，`promp
 
 > 真机：ELS-AN00（`MDX5T20730009849`）验证 —— ＋ 面板五项与推理 chips、模式键 icon + 3 s 气泡、输入框变矮；
 > 固定会话（组内置顶 + 📌）、固定工作区（置顶区第一 + 📌）、`shared_prefs` 里两个 pins 键有序落盘，验完已复原为空。
-> 截图 `/tmp/pi-hub-ui-r12/r20-*`，台账 `.pi/plans/pin-reorder-r1/DEVICE-VERIFY.md`。
+> 截图 `/tmp/pi-hub-ui-r12/r20-*`，台账 `plans/pin-reorder-r1/DEVICE-VERIFY.md`。
 
 ## v0.18.2 — 2026-12-11（versionCode 37）
 
@@ -907,7 +914,7 @@ hub v0.38.0 起，细节页多了只增字段 `viewer:{pid,alive,mode}`，`promp
 
 > 真机：ELS-AN00（`MDX5T20730009849`）验证 —— 键盘展开/收起、执行中四格、插队横幅 + 插队气泡自动进视口、
 > 75 s 长轮全程无断线日志、首 token 前显示「· · · + 生成中 · 等待首个输出」。截图 `/tmp/pi-hub-ui-r12/`，
-> 台账 `.pi/plans/r12-inputbar-steer/DEVICE-VERIFY.md`。静态验收 `check-ui.sh` 56→57 条，`fails=0 skips=0`。
+> 台账 `plans/r12-inputbar-steer/DEVICE-VERIFY.md`。静态验收 `check-ui.sh` 56→57 条，`fails=0 skips=0`。
 
 ## v0.18.1 — 2026-12-11（versionCode 36）
 
@@ -930,7 +937,7 @@ hub v0.38.0 起，细节页多了只增字段 `viewer:{pid,alive,mode}`，`promp
 
 > 真机：vivo `10AF5J0FHQ0039G`（Android 17 / 1440×3168 / 密度 override 768 / font_scale 1.25，走 4G）上验证了
 > 地址行重排、一键测速（3 地址并发：127.0.0.1 `9 ms`、公网 IPv6 `106–166 ms`、公网 IPv4 `超时`）、
-> 汇总行、ⓘ 弹窗与页面截图；截图见 `.pi/plans/vivo-addr-ui/`。**本轮「保存连接/配对」未在真机上复验**（设备已归还用户）。
+> 汇总行、ⓘ 弹窗与页面截图；截图见 `plans/vivo-addr-ui/`。**本轮「保存连接/配对」未在真机上复验**（设备已归还用户）。
 
 ## v0.18.0 — 2026-12-11（versionCode 35）
 
@@ -1013,7 +1020,7 @@ hub v0.38.0 起，细节页多了只增字段 `viewer:{pid,alive,mode}`，`promp
   `chat-scroll-r2 --lane android --device` = 0（10 PASS）、`chat-scroll-r1` = 0、`check-ui.sh` = 0；单测 394/0。
 - **已知限制（AD3 复验部分 FAIL，不属本版引入）**：列表停在内容端时折叠/展开大过程组，
   补偿方向被 `canScrollForward=false` 吞掉（探针 `Stuck → rollback`），残留 = 全部生长（874/1653px）；
-  屏中部两处展开补偿 `residual=0px`（PASS）。证据在 `.pi/plans/chat-scroll-r2/DEVICE-VERIFY.md` §AD3.3。
+  屏中部两处展开补偿 `residual=0px`（PASS）。证据在 `plans/chat-scroll-r2/DEVICE-VERIFY.md` §AD3.3。
 
 ## v0.17.4 — 2026-12-10（versionCode 29）
 
@@ -1389,11 +1396,11 @@ hub v0.38.0 起，细节页多了只增字段 `viewer:{pid,alive,mode}`，`promp
 - 新增 `HistoryPagingTest`（13 条）：`mergeNewestPage` 重叠/无重叠/缺 id、`planOlderKeys` 单调与唯一、
   `cacheExpired` 档位、`cacheFileName` 安全字符与撞名
 - `check-ui.sh` 新增 22~27 六组静态检查（表格横滑/分页契约/缓存开关与清空/折叠入口/光标内联/单测覆盖）
-- 真机验收：`.pi/plans/mobile-r10/DEVICE-VERIFY.md`（ELS-AN00，含分页 60→92、离线缓存、表格横滑 613px 位移）
+- 真机验收：`plans/mobile-r10/DEVICE-VERIFY.md`（ELS-AN00，含分页 60→92、离线缓存、表格横滑 613px 位移）
 
 ## v0.6.0 — 2026-12-06（versionCode 7）
 
-跨端一致性修复（按 `.pi/plans/consistency-audit/AUDIT.md` 的 P0/P1）。对应提交：`0a2c47f`。
+跨端一致性修复（按 `plans/consistency-audit/AUDIT.md` 的 P0/P1）。对应提交：`0a2c47f`。
 
 **新功能**
 - 会话长按菜单补齐成与网页同构 5 项：重命名（新 `RenameSessionDialog`）/ 复制为新分支 / 导出会话 /
