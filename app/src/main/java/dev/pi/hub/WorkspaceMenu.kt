@@ -22,8 +22,9 @@ internal data class WorkspaceMenuAction(val id: String, val slot: String)
  * 工作区组头菜单项表（唯一有序 action-id + 槽位）。
  *
  * - 空 `path`（未分类组）只留组头折叠项；
- * - 真实工作区：`export / share / copy-path / move / 固定(pin|unpin) / 活跃标记(mark-inactive|unmark-inactive) /
- *   隐藏或移出(hide|remove) / delete` + 末尾 `fold`（`slot = header`）；
+ * - 真实工作区：`export / share / copy-path / move /（已分组时 ungroup） / 固定(pin|unpin) /
+ *   活跃标记(mark-inactive|unmark-inactive) / 隐藏或移出(hide|remove) / delete` + 末尾 `fold`（`slot = header`）；
+ * - `grouped = true` ⇒ 在 `move` 之后加「移出分组」直达项 `ungroup`（web-group-ux-r2 D5；仅已分组时出现）；
  * - `custom = true` ⇒ 用 `remove`（从侧边栏移出自定义工作区）替代 `hide`。
  */
 internal fun workspaceMenuActions(
@@ -34,17 +35,18 @@ internal fun workspaceMenuActions(
     grouped: Boolean = false,
 ): List<WorkspaceMenuAction> {
     if (path.isEmpty()) return listOf(WorkspaceMenuAction("fold", MENU_SLOT_HEADER))
-    return listOf(
-        WorkspaceMenuAction("export", MENU_SLOT_MENU),
-        WorkspaceMenuAction("share", MENU_SLOT_MENU),
-        WorkspaceMenuAction("copy-path", MENU_SLOT_MENU),
-        WorkspaceMenuAction("move", MENU_SLOT_MENU),
-        WorkspaceMenuAction(if (pinned) "unpin" else "pin", MENU_SLOT_MENU),
-        WorkspaceMenuAction(if (inactive) "unmark-inactive" else "mark-inactive", MENU_SLOT_MENU),
-        WorkspaceMenuAction(if (custom) "remove" else "hide", MENU_SLOT_MENU),
-        WorkspaceMenuAction("delete", MENU_SLOT_MENU),
-        WorkspaceMenuAction("fold", MENU_SLOT_HEADER),
-    )
+    return buildList {
+        add(WorkspaceMenuAction("export", MENU_SLOT_MENU))
+        add(WorkspaceMenuAction("share", MENU_SLOT_MENU))
+        add(WorkspaceMenuAction("copy-path", MENU_SLOT_MENU))
+        add(WorkspaceMenuAction("move", MENU_SLOT_MENU))
+        if (grouped) add(WorkspaceMenuAction("ungroup", MENU_SLOT_MENU))
+        add(WorkspaceMenuAction(if (pinned) "unpin" else "pin", MENU_SLOT_MENU))
+        add(WorkspaceMenuAction(if (inactive) "unmark-inactive" else "mark-inactive", MENU_SLOT_MENU))
+        add(WorkspaceMenuAction(if (custom) "remove" else "hide", MENU_SLOT_MENU))
+        add(WorkspaceMenuAction("delete", MENU_SLOT_MENU))
+        add(WorkspaceMenuAction("fold", MENU_SLOT_HEADER))
+    }
 }
 
 /**

@@ -121,7 +121,8 @@ internal fun effectiveLiveness(session: SessionItem): String =
 
 /**
  * 抽屉会话行的判活徽标文案（dispatch-r12 A2 #4）：active/streaming 中恒 null（绝不显示「待唤醒」）；
- * 只有「live 且 idle+parked」才显示「待唤醒」；「非 live 且已标记 inactive」显示「不活跃」。
+ * 「live 且 idle+parked」⇒「待唤醒」；「live 但进程空闲」⇒「空闲」（与活跃清单同一文案，不再叫运行中）；
+ * 「非 live 且已标记 inactive」⇒「不活跃」。
  */
 internal fun sessionLivenessBadge(session: SessionItem): String? {
     val lv = effectiveLiveness(session)
@@ -131,21 +132,19 @@ internal fun sessionLivenessBadge(session: SessionItem): String? {
     return when {
         lv == LIVENESS_ACTIVE || spinnerEvidence -> null
         session.live && lv == LIVENESS_PARKED -> Strings.t("live.parked")
+        session.live -> Strings.t("live.idle")
         !session.live && session.inactive -> Strings.t("live.inactive")
         else -> null
     }
 }
 
-/** 活跃清单每行的状态文案（`生成中 / 运行中 / 待唤醒 / 不活跃`，按 liveness+parked+streaming 判定）。 */
+/** 活跃清单每行的状态文案（`生成中 / 空闲 / 待唤醒 / 不活跃`，按 liveness+live 判定；与会话行/网页同一语义表）。 */
 internal fun liveRowStatusLabel(session: SessionItem): String {
     val lv = effectiveLiveness(session)
-    val status = session.status?.trim()?.lowercase()
-    val streaming = session.isStreaming || session.isCompacting ||
-        status == "thinking" || status == "compacting"
     return when {
-        lv == LIVENESS_ACTIVE && streaming -> Strings.t("live.generating")
-        lv == LIVENESS_ACTIVE -> Strings.t("subagent.state.running")
+        lv == LIVENESS_ACTIVE -> Strings.t("live.generating")
         lv == LIVENESS_PARKED -> Strings.t("live.parked")
+        session.live -> Strings.t("live.idle")
         else -> Strings.t("live.inactive")
     }
 }

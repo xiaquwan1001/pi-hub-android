@@ -15337,6 +15337,447 @@
       "expected": "__all__"
     },
     {
+      "id": "workspace-groups-in-tab-all-excludes-grouped",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "in-tab",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "tabId": "__all__",
+        "path": "/w/a"
+      },
+      "expected": false
+    },
+    {
+      "id": "workspace-groups-tab-indicator-active",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tab-indicator",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "tabId": "g1",
+        "sessions": [
+          {
+            "id": "s1",
+            "cwd": "/w/a",
+            "live": true,
+            "status": "running",
+            "lastStatus": "running",
+            "updatedAtMs": 2000
+          }
+        ],
+        "readAt": {},
+        "currentId": null
+      },
+      "expected": "streaming"
+    },
+    {
+      "id": "workspace-groups-tab-indicator-unread",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tab-indicator",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "tabId": "g1",
+        "sessions": [
+          {
+            "id": "s1",
+            "cwd": "/w/a",
+            "live": false,
+            "status": "idle",
+            "lastStatus": "done",
+            "updatedAtMs": 2000
+          }
+        ],
+        "readAt": {},
+        "currentId": null
+      },
+      "expected": "unread"
+    },
+    {
+      "id": "workspace-groups-tab-indicator-default-excludes-grouped",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tab-indicator",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "tabId": "__all__",
+        "sessions": [
+          {
+            "id": "s1",
+            "cwd": "/w/a",
+            "live": true,
+            "status": "running",
+            "lastStatus": "running",
+            "updatedAtMs": 2000
+          }
+        ],
+        "readAt": {},
+        "currentId": null
+      },
+      "expected": "none"
+    },
+    {
+      "id": "workspace-groups-tab-indicator-active-beats-unread",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tab-indicator",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "tabId": "g1",
+        "sessions": [
+          {
+            "id": "s1",
+            "cwd": "/w/a",
+            "live": true,
+            "status": "running",
+            "lastStatus": "running",
+            "updatedAtMs": 3000
+          },
+          {
+            "id": "s2",
+            "cwd": "/w/a",
+            "live": false,
+            "status": "idle",
+            "lastStatus": "done",
+            "updatedAtMs": 2000
+          }
+        ],
+        "readAt": {
+          "s1": 0,
+          "s2": 1000
+        },
+        "currentId": null
+      },
+      "expected": "streaming"
+    },
+    {
+      "id": "workspace-groups-tab-indicator-read",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "tab-indicator",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          }
+        ],
+        "tabId": "g1",
+        "sessions": [
+          {
+            "id": "s1",
+            "cwd": "/w/a",
+            "live": false,
+            "status": "idle",
+            "lastStatus": "done",
+            "updatedAtMs": 2000
+          }
+        ],
+        "readAt": {
+          "s1": 5000
+        },
+        "currentId": null
+      },
+      "expected": "none"
+    },
+    {
+      "id": "workspace-groups-move-workspaces-batch",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-workspaces-to-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a",
+              "/w/b"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "paths": [
+          "/w/a/",
+          "/w/d",
+          "/w/a",
+          "/w/./e"
+        ],
+        "targetGroupId": "g2"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/b"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": [
+            "/w/c",
+            "/w/a",
+            "/w/d",
+            "/w/e"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-workspaces-idempotent",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-workspaces-to-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/b"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c",
+              "/w/a",
+              "/w/d",
+              "/w/e"
+            ]
+          }
+        ],
+        "paths": [
+          "/w/a",
+          "/w/d",
+          "/w/e"
+        ],
+        "targetGroupId": "g2"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/b"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": [
+            "/w/c",
+            "/w/a",
+            "/w/d",
+            "/w/e"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-workspaces-empty-target-clears",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-workspaces-to-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a",
+              "/w/b"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "paths": [
+          "/w/a",
+          "/w/c/"
+        ],
+        "targetGroupId": ""
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/b"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": []
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-workspaces-missing-target-clears",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-workspaces-to-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a",
+              "/w/b"
+            ]
+          }
+        ],
+        "paths": [
+          "/w/a"
+        ],
+        "targetGroupId": "nope"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/b"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-groups-move-workspaces-empty-paths-noop",
+      "domain": "workspace-groups",
+      "sides": [
+        "web",
+        "android"
+      ],
+      "input": {
+        "op": "move-workspaces-to-group",
+        "groups": [
+          {
+            "id": "g1",
+            "name": "工作",
+            "paths": [
+              "/w/a"
+            ]
+          },
+          {
+            "id": "g2",
+            "name": "学习",
+            "paths": [
+              "/w/c"
+            ]
+          }
+        ],
+        "paths": [],
+        "targetGroupId": "g2"
+      },
+      "expected": [
+        {
+          "id": "g1",
+          "name": "工作",
+          "paths": [
+            "/w/a"
+          ]
+        },
+        {
+          "id": "g2",
+          "name": "学习",
+          "paths": [
+            "/w/c"
+          ]
+        }
+      ]
+    },
+    {
       "id": "workspace-menu-full",
       "domain": "workspace-menu",
       "sides": [
@@ -15420,6 +15861,10 @@
         },
         {
           "id": "move",
+          "slot": "menu"
+        },
+        {
+          "id": "ungroup",
           "slot": "menu"
         },
         {

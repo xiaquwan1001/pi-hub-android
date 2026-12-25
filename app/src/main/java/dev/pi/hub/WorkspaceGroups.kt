@@ -81,11 +81,13 @@ internal fun groupOfWorkspace(groups: List<WorkspaceGroupEntry>, rawPath: String
     return ""
 }
 
-/** 工作区是否属于某 tab 的可见集合（ALL / UNGROUPED / 自定义组 id）。 */
+/**
+ * 工作区是否属于某 tab 的可见集合（默认 / UNGROUPED / 自定义组 id）。
+ * 默认 tab 只收未归属任何自定义分组的工作区：已归属分组的工作区从默认列表摘掉。
+ */
 internal fun workspaceInGroupTab(groups: List<WorkspaceGroupEntry>, tabId: String, rawPath: String?): Boolean {
-    if (tabId == ALL_GROUP_TAB) return true
     val id = groupOfWorkspace(groups, rawPath)
-    if (tabId == UNGROUPED_GROUP_TAB) return id.isEmpty()
+    if (tabId == ALL_GROUP_TAB || tabId == UNGROUPED_GROUP_TAB) return id.isEmpty()
     return id == tabId
 }
 
@@ -107,6 +109,35 @@ internal fun moveWorkspaceToGroup(
     if (!exists) return stripped
     return stripped.map { group ->
         if (group.id == target) group.copy(paths = group.paths + path) else group
+    }
+}
+
+/**
+ * 批量把工作区移到指定分组（与 web `moveWorkspacesToGroup` 同名同义；D9 / web-group-ux-r2）：
+ * 幂等、批量剥旧组、组内去重、`targetGroupId == ""` 或目标不存在 = 移出到未分组。
+ * 空路径丢弃、不保留顺序以外的副作用。
+ */
+internal fun moveWorkspacesToGroup(
+    groups: List<WorkspaceGroupEntry>,
+    rawPaths: List<String?>?,
+    targetGroupId: String?,
+): List<WorkspaceGroupEntry> {
+    val base = normalizeWorkspaceGroups(groups)
+    val picked = cleanGroupPaths(rawPaths)
+    if (picked.isEmpty()) return base
+    val pickedSet = picked.toSet()
+    val target = cleanGroupId(targetGroupId)
+    val exists = target.isNotEmpty() && base.any { it.id == target }
+    val stripped = base.map { group ->
+        WorkspaceGroupEntry(group.id, group.name, group.paths.filterNot { it in pickedSet })
+    }
+    if (!exists) return stripped
+    return stripped.map { group ->
+        if (group.id == target) {
+            group.copy(paths = group.paths + picked.filterNot { it in group.paths })
+        } else {
+            group
+        }
     }
 }
 
@@ -218,8 +249,8 @@ internal fun moveWorkspaceGroup(groups: List<WorkspaceGroupEntry>, id: String?, 
 }
 
 /**
- * 分组切换条的 tab id 列表（有序）：全部 → 自定义组（按序）。
- * 不显示「未分组」：未归属工作区只出现在「全部」（web-group-ux-r1，与 web workspace-groups.js 同口径）。
+ * 分组切换条的 tab id 列表（有序）：未分组（虚拟 tab，内部值 ALL_GROUP_TAB）→ 自定义组（按序）。
+ * 不显示单独的「未分组」chip：未归属工作区只在虚拟 tab 里（web-group-ux-r1；D6 统一文案「未分组」）。
  * `workspacePaths` 参数保留兼容（不再参与 tab 生成）。
  */
 internal fun workspaceGroupTabs(groups: List<WorkspaceGroupEntry>, workspacePaths: List<String>): List<String> {
@@ -245,18 +276,19 @@ internal fun resolveGroupTab(groups: List<WorkspaceGroupEntry>, tabId: String?):
     return if (base.any { it.id == tabId }) tabId!! else ALL_GROUP_TAB
 }
 
-/** 已有自定义组气泡的长按菜单动作 id（android-group-menu R2；顺序与 web 分组菜单同源）。 */
+/** 已有自定义组气泡菜单动作 id（android-group-menu R2；web-group-ux-r2 D3 统一顺序）。 */
 const val GROUP_MENU_RENAME = "rename"
 const val GROUP_MENU_MOVE_UP = "move-up"
 const val GROUP_MENU_MOVE_DOWN = "move-down"
+const val GROUP_MENU_ADD_WORKSPACES = "add-workspaces"
 const val GROUP_MENU_DELETE = "delete"
 
 /** 菜单项：[enabled] = false 时置灰且不响应（边界：首项禁用上移、末项禁用下移）。 */
 data class WorkspaceGroupMenuAction(val id: String, val enabled: Boolean)
 
 /**
- * 已有分组气泡长按菜单项表（唯一有序动作表）：重命名 → 上移 → 下移 → 删除。
- * 首项禁用上移、末项禁用下移；单组全禁用；越界索引也不放宽边界。
+ * 已有分组气泡菜单项表（唯一有序动作表）：重命名 → 上移 → 下移 → 添加工作区… → 删除。
+ * 首项禁用上移、末项禁用下移；单组全禁用；越界索引也不放宽边界。删除仍二次确认（UI 层）。
  */
 internal fun workspaceGroupMenuActions(index: Int, total: Int): List<WorkspaceGroupMenuAction> {
     val inRange = index >= 0 && index < total
@@ -264,6 +296,7 @@ internal fun workspaceGroupMenuActions(index: Int, total: Int): List<WorkspaceGr
         WorkspaceGroupMenuAction(GROUP_MENU_RENAME, true),
         WorkspaceGroupMenuAction(GROUP_MENU_MOVE_UP, inRange && index > 0),
         WorkspaceGroupMenuAction(GROUP_MENU_MOVE_DOWN, inRange && index < total - 1),
+        WorkspaceGroupMenuAction(GROUP_MENU_ADD_WORKSPACES, true),
         WorkspaceGroupMenuAction(GROUP_MENU_DELETE, true),
     )
 }

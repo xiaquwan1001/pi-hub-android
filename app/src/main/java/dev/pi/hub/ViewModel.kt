@@ -8576,6 +8576,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * 批量移动工作区到指定分组（web-group-ux-r2 D9 `moveWorkspacesToGroup` 同源）：
+     * 路径先 canonical 化，再走纯函数（幂等/批量剥旧组/去重；`groupId` 空 = 移出）→ `saveWorkspaceGroups` 单入口。
+     */
+    fun assignWorkspacesToGroup(paths: List<String>, groupId: String) {
+        val home = _state.value.home
+        val canonical = paths.map { canonicalWorkspacePath(it, home) }.filter { it.isNotBlank() }
+        if (canonical.isEmpty()) return
+        saveWorkspaceGroups(moveWorkspacesToGroup(_state.value.workspaceGroups, canonical, groupId))
+    }
+
+    /**
      * 切换模型（底栏模型按钮）。有会话 = 立即切（服务端 `/model`）；**还没会话** = 记成「待生效」
      * （PLAN r13 C3）：落盘 [Prefs.pendingModel]，下次建会话时随 `POST /v1/sessions` 的 `body.model` 带上，
      * 不再逼用户先硬开一个会话、也不再弹 WARN。

@@ -130,21 +130,21 @@ class LiveFrameTest {
     }
 
     @Test
-    fun `liveness 三态正常路径：idle parked ⇒ 待唤醒，idle inactive ⇒ 不活跃，active ⇒ 无待唤醒徽标`() {
+    fun `liveness 三态正常路径：idle parked ⇒ 待唤醒，live idle ⇒ 空闲，active ⇒ 无待唤醒徽标`() {
         val parked = item(id = "p", status = "idle", liveness = "parked", parked = true)
         assertEquals("parked", effectiveLiveness(parked))
         assertEquals("待唤醒", sessionLivenessBadge(parked))
         assertEquals("待唤醒", liveRowStatusLabel(parked))
 
-        val inactive = item(id = "i", status = "idle", liveness = "inactive")
-        assertEquals("inactive", effectiveLiveness(inactive))
-        assertNull("live 行的 inactive 不在抽屉冒充不活跃徽标", sessionLivenessBadge(inactive))
-        assertEquals("不活跃", liveRowStatusLabel(inactive))
+        val idleLive = item(id = "i", status = "idle", liveness = "inactive")
+        assertEquals("inactive", effectiveLiveness(idleLive))
+        assertEquals("空闲", sessionLivenessBadge(idleLive))
+        assertEquals("空闲", liveRowStatusLabel(idleLive))
 
         val active = item(id = "a", status = "running", liveness = "active")
         assertEquals("active", effectiveLiveness(active))
         assertNull(sessionLivenessBadge(active))
-        assertEquals("运行中", liveRowStatusLabel(active))
+        assertEquals("生成中", liveRowStatusLabel(active))
 
         val streaming = item(id = "s", status = "thinking", isStreaming = true, liveness = "parked", parked = true)
         assertEquals("active", effectiveLiveness(streaming))
@@ -184,7 +184,7 @@ class LiveFrameTest {
         val legacy = delta("""{"type":"session_live","id":"s3","live":true,"status":"idle"}""")
         val legacyRow = applyLivePatch(listOf(item("s3", status = "idle")), legacy).single()
         assertEquals("inactive", legacyRow.liveness)
-        assertNull(sessionLivenessBadge(legacyRow))
+        assertEquals("空闲", sessionLivenessBadge(legacyRow))
     }
 
     // ---------- 3. live:false 删行 ----------
@@ -383,7 +383,7 @@ class LiveFrameTest {
         val normal = item("s", live = false, inactive = false)
         assertNull(sessionLivenessBadge(normal))
         val liveInactive = item("s", live = true, inactive = true, status = "idle")
-        assertNull("live 行的会话标记不在抽屉冒充不活跃", sessionLivenessBadge(liveInactive))
+        assertEquals("live 行的会话标记不在抽屉冒充不活跃（live 空闲 ⇒ 空闲）", "空闲", sessionLivenessBadge(liveInactive))
     }
 
     @Test

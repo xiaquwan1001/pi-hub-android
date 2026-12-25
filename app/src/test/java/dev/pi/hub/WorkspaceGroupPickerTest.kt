@@ -162,7 +162,10 @@ class WorkspaceGroupPickerTest {
         val dialog = blockOf(ui, "private fun GroupManageDialog(")
         val picker = blockOf(ui, "private fun GroupDirPickerSection(")
         return dialog.contains("GroupDirPickerSection(") &&
-            dialog.contains("newWorkspaceGroupWithPaths(newName, pickedDirs)") &&
+            dialog.contains("ExistingWorkspacesPickerSection(") &&
+            dialog.contains("var pickedExisting by remember") &&
+            dialog.contains("cleanGroupPaths(pickedExisting + pickedDirs)") &&
+            dialog.contains("newWorkspaceGroupWithPaths(newName, submitPaths)") &&
             dialog.contains("var pickedDirs by remember") &&
             dialog.contains("onDismiss()") &&
             !dialog.contains("createOnly") &&
@@ -185,8 +188,11 @@ class WorkspaceGroupPickerTest {
         val ui = mainSource("Ui.kt")
         assertTrue(uiWiresMultiPicker(ui))
         // 阴控 e) 提交只传最后一个目录 ⇒ 红
-        val lastOnly = ui.replace("newWorkspaceGroupWithPaths(newName, pickedDirs)", "newWorkspaceGroupWithPaths(newName, pickedDirs.takeLast(1))")
+        val lastOnly = ui.replace("newWorkspaceGroupWithPaths(newName, submitPaths)", "newWorkspaceGroupWithPaths(newName, submitPaths.takeLast(1))")
         assertFalse(uiWiresMultiPicker(lastOnly))
+        // 阴控 e2) 提交忽略已有工作区勾选（只传目录）⇒ 红
+        val noExisting = ui.replace("cleanGroupPaths(pickedExisting + pickedDirs)", "cleanGroupPaths(pickedDirs)")
+        assertFalse(uiWiresMultiPicker(noExisting))
         // 阴控 f) 删掉多选区 ⇒ 红
         val noPicker = ui.replaceFirst("GroupDirPickerSection(", "Column(")
         assertFalse(uiWiresMultiPicker(noPicker))
@@ -198,12 +204,68 @@ class WorkspaceGroupPickerTest {
         assertFalse(uiWiresMultiPicker(noSwitchTab))
         // 阴控 i) 新建弹层又塞回已有组管理列表 ⇒ 红
         val withManageList = ui.replace(
-            "vm.newWorkspaceGroupWithPaths(newName, pickedDirs) { id ->",
-            "vm.renameGroup(id, newName)\n                            vm.newWorkspaceGroupWithPaths(newName, pickedDirs) { id ->",
+            "vm.newWorkspaceGroupWithPaths(newName, submitPaths) { id ->",
+            "vm.renameGroup(id, newName)\n                            vm.newWorkspaceGroupWithPaths(newName, submitPaths) { id ->",
         )
         assertFalse(uiWiresMultiPicker(withManageList))
         // 阴控 j) 新建成功后不关层 ⇒ 红
         assertFalse(uiWiresMultiPicker(ui.replace("onDismiss()\n                            }", "}")))
+    }
+
+    @Test
+    fun `Ui AddWorkspacesDialog 复用已有工作区多选 已在目标组置灰 确认走批量移动`() {
+        val ui = mainSource("Ui.kt")
+        val dialog = blockOf(ui, "private fun AddWorkspacesDialog(")
+        val picker = blockOf(ui, "private fun ExistingWorkspacesPickerSection(")
+        val vm = mainSource("ViewModel.kt")
+        assertTrue(dialog.contains("t(\"drawer.groupAddWorkspacesTitle\", \"name\" to group.name)"))
+        assertTrue(dialog.contains("ExistingWorkspacesPickerSection("))
+        assertTrue(dialog.contains("targetGroupId = group.id"))
+        assertTrue(dialog.contains("cleanGroupPaths(selected)"))
+        assertTrue(dialog.contains("drawer.groupAddConfirm"))
+        assertTrue(dialog.contains("ScrollableDialogBody("))
+        assertTrue(dialog.contains("AlertDialog("))
+        assertTrue(picker.contains("drawer.groupPickExisting"))
+        assertTrue(picker.contains("drawer.groupInThisGroup"))
+        assertTrue(picker.contains("enabled = !inTarget"))
+        assertTrue(picker.contains("toggleable("))
+        assertTrue(picker.contains("Role.Checkbox"))
+        assertTrue(picker.contains("TOUCH_TARGET_MIN_DP.dp"))
+        assertTrue(vm.contains("fun assignWorkspacesToGroup(paths: List<String>, groupId: String)"))
+        assertTrue(vm.contains("moveWorkspacesToGroup(_state.value.workspaceGroups, canonical, groupId)"))
+        // 阴控：确认不传选中的路径 / 已在目标组仍可勾选 / 不走批量纯函数必红
+        assertFalse(dialog.contains("cleanGroupPaths(emptyList())"))
+        assertFalse(picker.replace("enabled = !inTarget", "enabled = true").contains("enabled = !inTarget"))
+        val noBatch = vm.replace("moveWorkspacesToGroup(_state.value.workspaceGroups, canonical, groupId)", "emptyList()")
+        assertFalse(noBatch.contains("moveWorkspacesToGroup(_state.value.workspaceGroups, canonical, groupId)"))
+    }
+
+    @Test
+    fun `Ui 选中自定义组空态按 tab 过滤后集合判空 引导卡走同一多选弹层`() {
+        val ui = mainSource("Ui.kt")
+        val emptyBlock = ui.substring(ui.indexOf("if (groups.isEmpty() && workspaceMatches.isEmpty())"), ui.indexOf("} else {", ui.indexOf("if (groups.isEmpty() && workspaceMatches.isEmpty())")))
+        assertTrue("空态需先算当前自定义组", ui.contains("val selectedCustomGroup = if (searchQuery.isBlank()) {"))
+        assertTrue("空组判据用 tab 过滤后的 groups（不是全局 sessions）", emptyBlock.contains("selectedCustomGroup != null"))
+        assertTrue(emptyBlock.contains("GroupEmptyGuide("))
+        assertTrue(emptyBlock.contains("onAddWorkspaces(selectedCustomGroup.id)"))
+        assertTrue(ui.contains("drawer.groupEmptyTitle"))
+        assertTrue(ui.contains("drawer.groupEmptyHint"))
+        assertTrue(ui.contains("drawer.groupEmptyAdd"))
+        // 阴控：空态回到全局 sessions 数 / 不走引导卡必红
+        assertFalse(emptyBlock.contains("st.sessions.isEmpty()"))
+        assertFalse(emptyBlock.replace("GroupEmptyGuide(", "Text(").contains("GroupEmptyGuide("))
+    }
+
+    @Test
+    fun `Ui 移动到分组末项新建分组并移入 带入当前工作区并切新组 tab`() {
+        val ui = mainSource("Ui.kt")
+        val move = blockOf(ui, "private fun MoveGroupDialog(")
+        assertTrue(move.contains("drawer.groupCreateAndMove"))
+        assertTrue(move.contains("onCreateNew"))
+        assertTrue(move.contains("t(\"drawer.groupUngrouped\")"))
+        assertTrue(ui.contains("groupCreatePresetPaths = listOf(canonicalWorkspacePath(ws.path, st.home).ifBlank { ws.path })"))
+        assertTrue(ui.contains("initialPickedPaths = groupCreatePresetPaths"))
+        assertTrue(ui.contains("onCreated = { activeGroupTab = it }"))
     }
 
     @Test

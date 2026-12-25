@@ -50,6 +50,7 @@ class WorkspaceMenuTest {
                 "share" to "menu",
                 "copy-path" to "menu",
                 "move" to "menu",
+                "ungroup" to "menu",
                 "unpin" to "menu",
                 "unmark-inactive" to "menu",
                 "remove" to "menu",
@@ -58,6 +59,17 @@ class WorkspaceMenuTest {
             ),
             workspaceMenuActions(path = "/s", pinned = true, inactive = true, custom = true, grouped = true),
         )
+    }
+
+    @Test
+    fun `workspace-menu-ungroup：已分组时在 move 后加移出分组直达项 未分组时不出现`() {
+        val groupedIds = workspaceMenuActions(path = "/s", grouped = true).map { it.id }
+        val ungroupedIds = workspaceMenuActions(path = "/s", grouped = false).map { it.id }
+        assertEquals("move", groupedIds[groupedIds.indexOf("ungroup") - 1])
+        assertTrue("已分组必须有 ungroup", "ungroup" in groupedIds)
+        assertFalse("未分组不得出现 ungroup", "ungroup" in ungroupedIds)
+        // 阴控：未分组也塞 ungroup / 已分组漏 ungroup 必红
+        assertTrue("ungroup" !in ungroupedIds)
     }
 
     @Test

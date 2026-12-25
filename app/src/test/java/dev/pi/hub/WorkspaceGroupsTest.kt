@@ -104,12 +104,48 @@ class WorkspaceGroupsTest {
     }
 
     @Test
-    fun `workspaceInGroupTab 全部 自定义组 未归属只在全部`() {
-        assertTrue(workspaceInGroupTab(sample, ALL_GROUP_TAB, "/a"))
+    fun `workspaceInGroupTab 默认只含未归属 自定义组`() {
+        assertFalse(workspaceInGroupTab(sample, ALL_GROUP_TAB, "/a"))
         assertTrue(workspaceInGroupTab(sample, ALL_GROUP_TAB, "/x"))
+        assertTrue(workspaceInGroupTab(sample, UNGROUPED_GROUP_TAB, "/x"))
+        assertFalse(workspaceInGroupTab(sample, UNGROUPED_GROUP_TAB, "/a"))
         assertFalse(workspaceInGroupTab(sample, "g2", "/a"))
         assertTrue(workspaceInGroupTab(sample, "g2", "/c"))
         assertFalse(workspaceInGroupTab(sample, "g2", "/x"))
+    }
+
+    @Test
+    fun `workspaceGroupTabIndicator 活跃蓝点压过未读 默认不含已归属分组`() {
+        fun session(id: String, cwd: String, live: Boolean = false, status: String? = "idle", last: String? = "done", at: Long = 2000L) =
+            SessionItem(
+                id = id, name = null, preview = null, cwd = cwd, model = null,
+                updatedAt = java.time.Instant.ofEpochMilli(at).toString(), createdAt = null, live = live, status = status, lastStatus = last,
+            )
+        val active = session("s1", "/a", live = true, status = "running", last = "running", at = 3000L)
+        val unread = session("s2", "/a", at = 2000L)
+        val newest = setOf("s1", "s2")
+        assertEquals(
+            WorkspaceHeaderIndicator.SPINNER,
+            workspaceGroupTabIndicator(sample, "g1", listOf(active, unread), mapOf("s1" to 0L, "s2" to 1000L), newest),
+        )
+        assertEquals(
+            WorkspaceHeaderIndicator.UNREAD,
+            workspaceGroupTabIndicator(sample, "g1", listOf(unread), emptyMap(), setOf("s2")),
+        )
+        assertEquals(
+            WorkspaceHeaderIndicator.NONE,
+            workspaceGroupTabIndicator(sample, "g1", listOf(unread), mapOf("s2" to 5000L), setOf("s2")),
+        )
+        // 默认 tab 只算未归属工作区：/a 已归属 g1，因此活跃/未读都不给它打点
+        assertEquals(
+            WorkspaceHeaderIndicator.NONE,
+            workspaceGroupTabIndicator(sample, ALL_GROUP_TAB, listOf(active, unread), emptyMap(), newest),
+        )
+        val loose = session("s3", "/x", live = true, status = "running", last = "running", at = 3000L)
+        assertEquals(
+            WorkspaceHeaderIndicator.SPINNER,
+            workspaceGroupTabIndicator(sample, ALL_GROUP_TAB, listOf(loose), emptyMap(), setOf("s3")),
+        )
     }
 
     @Test
@@ -199,6 +235,63 @@ class WorkspaceGroupsTest {
         assertTrue(createWorkspaceGroupWithPaths(sample, "   ", listOf("/p")).size == sample.size)
         // e) local 登记不去重/覆盖原顺序：长度/顺序与 merging 判据不符
         assertTrue((listOf("/c", "/a", "/b")) != listOf("/a", "/b", "/c"))
+    }
+
+    // ---------- web-group-ux-r2 D9：批量移动纯函数 moveWorkspacesToGroup ----------
+
+    @Test
+    fun `moveWorkspacesToGroup 批量剥旧组 去重 幂等`() {
+        val moved = moveWorkspacesToGroup(sample, listOf("/a", "/c/", "/a", "/x"), "g2")
+        // 每个路径至多属一组：/a /c /x 全部归入 g2，旧组被剥除
+        assertEquals("g2", groupOfWorkspace(moved, "/a"))
+        assertEquals("g2", groupOfWorkspace(moved, "/c"))
+        assertEquals("g2", groupOfWorkspace(moved, "/x"))
+        assertEquals(listOf("/b"), moved.first { it.id == "g1" }.paths)
+        // 组内去重且保输入顺序（先统一剥旧组再按输入顺序追加；g2 原有 /c 不重复）
+        assertEquals(listOf("/a", "/c", "/x"), moved.first { it.id == "g2" }.paths)
+        // 幂等：再调一次不变
+        assertEquals(moved, moveWorkspacesToGroup(moved, listOf("/a", "/c", "/x"), "g2"))
+    }
+
+    @Test
+    fun `moveWorkspacesToGroup 空 target 或不存在目标等同移出`() {
+        val cleared = moveWorkspacesToGroup(sample, listOf("/a", "/b"), "")
+        assertEquals("", groupOfWorkspace(cleared, "/a"))
+        assertEquals("", groupOfWorkspace(cleared, "/b"))
+        assertEquals(listOf("/c"), cleared.first { it.id == "g2" }.paths)
+        val unknown = moveWorkspacesToGroup(sample, listOf("/a"), "nx")
+        assertEquals("", groupOfWorkspace(unknown, "/a"))
+        // 空路径清单不改表
+        assertEquals(sample, moveWorkspacesToGroup(sample, emptyList(), "g2"))
+        assertEquals(sample, moveWorkspacesToGroup(sample, listOf("", null), "g2"))
+    }
+
+    @Test
+    fun `moveWorkspacesToGroup 与逐个 moveWorkspaceToGroup 同口径`() {
+        val paths = listOf("/a", "/c", "/x")
+        val batch = moveWorkspacesToGroup(sample, paths, "g2")
+        val oneByOne = paths.fold(sample) { acc, path -> moveWorkspaceToGroup(acc, path, "g2") }
+        // 组内顺序：逐个移动是后移的排后；批量按输入顺序追加，同集合可比较（各自都满足不变量）
+        assertEquals(
+            batch.map { it.id to it.paths.toSet() },
+            oneByOne.map { it.id to it.paths.toSet() },
+        )
+    }
+
+    @Test
+    fun `阴性控制 批量移动不剥旧组或组内重复必红`() {
+        val moved = moveWorkspacesToGroup(sample, listOf("/a", "/a/"), "g2")
+        // 好实现：/a 从 g1 剥离，g2 追加去重后只有一份 /a（/c 原有）
+        assertEquals(listOf("/b"), moved.first { it.id == "g1" }.paths)
+        assertEquals(listOf("/c", "/a"), moved.first { it.id == "g2" }.paths)
+        // 坏实现：只在目标组追加而不剥旧组 ⇒ groupOfWorkspace 仍先命中 g1
+        val noStrip = listOf(
+            WorkspaceGroupEntry("g1", "工作", listOf("/a", "/b")),
+            WorkspaceGroupEntry("g2", "生活", listOf("/c", "/a")),
+        )
+        assertTrue(groupOfWorkspace(noStrip, "/a") != "g2")
+        // 坏实现：不去重 ⇒ 目标组出现两个 /a，与好实现判据不等
+        assertTrue(listOf("/c", "/a", "/a") != moved.first { it.id == "g2" }.paths)
     }
 
     @Test

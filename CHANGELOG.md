@@ -1,5 +1,13 @@
 # 变更记录（pi-hub-android）
 
+## v0.67.0 — 2026-12-25（versionCode 105）
+
+- **状态标签语义统一**：会话行/活跃清单 live-idle 统一「空闲」/Idle（原「运行中」合并至此）；「生成中」只用于 active/streaming；保留待唤醒/不活跃；子代理 running 改「进行中」；工具执行中保留动作语境。
+- **抽屉分组/新建入口重设计（web-group-ux-r2 D1–D9）**：新建会话单按钮语义（当前上下文直建）；虚拟分组 tab 与移动弹层统一「未分组」/Ungrouped；选中自定义组 chip `⋯` 管理入口（40dp，contentDescription 完整，不切 tab）；新建分组文字 chip「＋ 新建分组」；工作区菜单新增「移出分组」（仅已分组）；无分组不显示额外占位；不做组间拖拽/分组内工作区多选。
+- **补齐加入现有分组能力**：`AddWorkspacesDialog` 已有工作区多选（已在目标组置灰标「已在「{name}」」）批量移入；「移动到分组…」首项未分组、末项「＋ 新建分组并移入…」；新建分组弹层两段（已有工作区多选 + 保留目录浏览）；空分组引导卡与按 tab 过滤后的空态判据；分组菜单顺序统一为重命名/上移/下移/添加工作区…/删除。
+- **纯函数**：`WorkspaceGroups.kt#moveWorkspacesToGroup(groups, paths, targetGroupId)`（幂等/批量剥旧组/去重/空 target=移出）。
+- **测试/门**：`check-i18n --android --strict-zero` PASS（1327 键对称）；`:app:testDebugUnitTest` 1634 tests PASS；`check-ui.sh` fails=0（含新断言块）；跨端夹具 `workspace-menu` 增 ungroup、`workspace-groups` 增批量/tab-indicator 用例。
+
 ## v0.66.1 — 2026-12-25（versionCode 104）
 
 - **协议锁同步 1.20.0**：`protocol.lock.json` 同步 `packageVersion` 1.20.0（additive capabilities `attach-relay`/`attach-rewind`；契约 sha 与生成物/夹具快照不变）。

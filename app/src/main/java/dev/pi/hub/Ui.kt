@@ -1217,6 +1217,9 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
     var activeGroupTab by rememberSaveable { mutableStateOf(ALL_GROUP_TAB) }
     var moveGroupTarget by remember { mutableStateOf<Workspace?>(null) }
     var showGroupCreate by remember { mutableStateOf(false) }
+    // web-group-ux-r2：选中组「添加工作区…」多选弹层目标 + 「新建分组并移入」带入的已有工作区。
+    var addWorkspacesGroupId by remember { mutableStateOf<String?>(null) }
+    var groupCreatePresetPaths by remember { mutableStateOf<List<String>>(emptyList()) }
     val turnKeys = remember(st.messages) { buildTurns(st.messages).map { it.first } }
     // 会话头部面包屑（PLAN r6-compat §3）：`祖先 › 父 › 当前`，最多 3 段，更早的祖先折叠成 `…`。
     // 当前会话行不在已载入列表里（刚建/刚 handoff 过来的那一瞬间）就不画。
@@ -1273,7 +1276,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                     onRenameGroup = { id, name -> vm.renameGroup(id, name) },
                     onReorderGroup = { id, delta -> vm.reorderGroup(id, delta) },
                     onDeleteGroup = { id -> vm.removeGroup(id) },
-                    onCreateGroup = { showGroupCreate = true },
+                    onCreateGroup = {
+                        groupCreatePresetPaths = emptyList()
+                        showGroupCreate = true
+                    },
+                    onAddWorkspaces = { groupId -> addWorkspacesGroupId = groupId },
                     onSearchChange = { searchQuery = it },
                     // B-18 / R-1：收起保词（不再清 searchQuery；清空只走清空键/输入置空）。
                     onToggleSearch = { searchVisible = !searchVisible },
@@ -1650,6 +1657,11 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                         "move" -> add(SheetAction(t("drawer.groupMoveTo"), enabled = target.item.path.isNotBlank()) {
                             moveGroupTarget = target.item
                         })
+                        // web-group-ux-r2 D5：已分组时给「移出分组」直达项（等价移动到未分组）。
+                        "ungroup" -> add(SheetAction(t("drawer.groupRemoveAction"), enabled = target.item.path.isNotBlank()) {
+                            vm.assignWorkspaceToGroup(target.item.path, "")
+                            Toast.makeText(context, Strings.t("drawer.groupRemoveDone"), Toast.LENGTH_SHORT).show()
+                        })
                         // pin-reorder-r1 P-2：固定工作区排在「最近」档之前，置顶区内按 pins 顺序（可拖拽重排）。
                         "pin", "unpin" -> add(SheetAction(
                             if (action.id == "unpin") t("ui.unpin") else t("ui.pinWorkspace"),
@@ -1752,6 +1764,12 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
                 Toast.makeText(context, Strings.t("ui.groupMoved") + " · " + label, Toast.LENGTH_SHORT).show()
                 moveGroupTarget = null
             },
+            onCreateNew = {
+                // web-group-ux-r2 J3：末项「新建分组并移入」= 把当前工作区带入新建分组弹层。
+                moveGroupTarget = null
+                groupCreatePresetPaths = listOf(canonicalWorkspacePath(ws.path, st.home).ifBlank { ws.path })
+                showGroupCreate = true
+            },
             onDismiss = { moveGroupTarget = null },
         )
     }
@@ -1759,10 +1777,34 @@ private fun MainScreen(vm: AppViewModel, st: UiState) {
         GroupManageDialog(
             st = st,
             vm = vm,
+            initialPickedPaths = groupCreatePresetPaths,
             // N4（D-N4-1）：新建带目录后切到新组 tab，让用户立刻看到该组的工作区。
             onCreated = { activeGroupTab = it },
-            onDismiss = { showGroupCreate = false },
+            onDismiss = {
+                showGroupCreate = false
+                groupCreatePresetPaths = emptyList()
+            },
         )
+    }
+    // web-group-ux-r2 ①：选中组「添加工作区… / 空组引导 CTA」共用的已有工作区多选弹层。
+    addWorkspacesGroupId?.let { groupId ->
+        val targetGroup = st.workspaceGroups.firstOrNull { it.id == groupId }
+        if (targetGroup != null) {
+            AddWorkspacesDialog(
+                st = st,
+                group = targetGroup,
+                onConfirm = { paths ->
+                    vm.assignWorkspacesToGroup(paths, targetGroup.id)
+                    Toast.makeText(
+                        context,
+                        Strings.t("drawer.groupAddedCount", "n" to paths.size),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    addWorkspacesGroupId = null
+                },
+                onDismiss = { addWorkspacesGroupId = null },
+            )
+        }
     }
     if (showModelSheet) {
         ModelSheet(
@@ -5890,6 +5932,8 @@ private fun DrawerContent(
     onReorderGroup: (String, Int) -> Unit,
     onDeleteGroup: (String) -> Unit,
     onCreateGroup: () -> Unit,
+    /** 分组维护：打开「选择已有工作区」多选弹层（web-group-ux-r2 ①；空组引导卡与组菜单共用）。 */
+    onAddWorkspaces: (String) -> Unit,
     onSearchChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
     onNewChat: (String?) -> Unit,
@@ -5984,6 +6028,11 @@ private fun DrawerContent(
         }
     }
     val searching = searchQuery.isNotBlank()
+    // web-group-ux-r2 ⑤：当前 tab 是自定义组（且非搜索态）时记住它，用于空组引导卡与空态判据。
+    val selectedCustomGroup = if (searchQuery.isBlank()) {
+        val tab = resolveGroupTab(st.workspaceGroups, activeGroupTab)
+        st.workspaceGroups.firstOrNull { it.id == tab }
+    } else null
     // ui-r16 R2：每个工作区只给**最新那一条**已完成会话绿点（不追溯）。整张列表算一次，按 id 交给行。
     val newestSessionIds = remember(st.sessions, st.home) {
         newestIdsByWorkspace(st.sessions, st.home)
@@ -6247,7 +6296,8 @@ private fun DrawerContent(
         } else {
             // 从上到下：开启新对话 → 新建工作区 → 搜索历史对话；滚动时从下往上逐级收起，搜索行常驻。
             AnimatedVisibility(visible = headerLevel < 2) {
-                DrawerAction(t("drawer.newChat"), Icons.Outlined.Add) { onNewChat(st.activeCwd) }
+                // D1=A（与顶栏 ＋ 同语义）：在当前上下文直接新建（activeCwd → 上次 cwd）。
+                DrawerAction(t("drawer.newChat"), Icons.Outlined.Add) { onNewChat(null) }
             }
             AnimatedVisibility(visible = headerLevel < 1) {
                 DrawerAction(t("drawer.newWorkspace"), Icons.Outlined.CreateNewFolder) { onAddWorkspace() }
@@ -6275,11 +6325,13 @@ private fun DrawerContent(
                 WorkspaceGroupTabsRow(
                     st = st,
                     activeTab = activeGroupTab,
+                    newestSessionIds = newestSessionIds,
                     onSelect = onSelectGroupTab,
                     onRenameGroup = onRenameGroup,
                     onReorderGroup = onReorderGroup,
                     onDeleteGroup = onDeleteGroup,
                     onCreate = onCreateGroup,
+                    onAddWorkspaces = onAddWorkspaces,
                 )
             }
         }
@@ -6369,6 +6421,14 @@ private fun DrawerContent(
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 if (st.sessionsLoading) {
                     CircularProgressIndicator(Modifier.size(20.dp), color = c.primary, strokeWidth = 2.dp)
+                } else if (selectedCustomGroup != null) {
+                    // web-group-ux-r2 ⑤：空态判据 = 当前 tab 过滤后的可见集合（不是全局会话数）。
+                    GroupEmptyGuide(
+                        title = t("drawer.groupEmptyTitle"),
+                        hint = t("drawer.groupEmptyHint"),
+                        action = t("drawer.groupEmptyAdd"),
+                        onAdd = { onAddWorkspaces(selectedCustomGroup.id) },
+                    )
                 } else {
                     Text(
                         if (searchQuery.isBlank()) t("drawer.emptyNoSessions") else t("drawer.emptyNoMatch"),
@@ -7137,19 +7197,22 @@ private fun buildWorkspaceGroups(
 }
 
 /**
- * 工作区自定义分组切换条（workspace-groups-r1 / web-group-ux-r1 / android-group-menu R2）：
- * 全部 / 自定义组 + 「新建分组」；单击只选中，已有组气泡长按 ≥400ms 弹锚定菜单，重命名走原地内联编辑。
+ * 工作区自定义分组切换条（workspace-groups-r1 / web-group-ux-r1 / android-group-menu R2 / web-group-ux-r2）：
+ * 未分组 / 自定义组 + 「＋ 新建分组」；单击只选中，已有组气泡长按 ≥400ms 弹锚定菜单，
+ * 选中态自定义组右侧显示小 ⋯（D3，可见管理入口，点击打开同一锚定菜单、不切换 tab），重命名走原地内联编辑。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WorkspaceGroupTabsRow(
     st: UiState,
     activeTab: String,
+    newestSessionIds: Set<String>,
     onSelect: (String) -> Unit,
     onRenameGroup: (String, String) -> Unit,
     onReorderGroup: (String, Int) -> Unit,
     onDeleteGroup: (String) -> Unit,
     onCreate: () -> Unit,
+    onAddWorkspaces: (String) -> Unit,
 ) {
     val c = LocalPiColors.current
     val workspacePaths = remember(st.workspaces, st.serverWorkspaces, st.sessions, st.home) {
@@ -7160,7 +7223,16 @@ private fun WorkspaceGroupTabsRow(
     }
     val tabs = remember(st.workspaceGroups, workspacePaths) { workspaceGroupTabs(st.workspaceGroups, workspacePaths) }
     val current = resolveGroupTab(st.workspaceGroups, activeTab)
-    val activeHere = activeWorkspaceGroupTab(st.workspaceGroups, canonicalWorkspacePath(st.activeCwd, st.home))
+    // 分组 chip 指示器（与组头同一把尺子）：活跃蓝点压过未读绿点；未分组 tab 只算未归属分组的工作区。
+    val tabIndicators = remember(
+        tabs, st.workspaceGroups, st.sessions, st.readAt, newestSessionIds, st.currentId, st.home,
+    ) {
+        tabs.associateWith { id ->
+            workspaceGroupTabIndicator(
+                st.workspaceGroups, id, st.sessions, st.readAt, newestSessionIds, st.currentId, st.home,
+            )
+        }
+    }
     val pillShape = RoundedCornerShape(999.dp)
     var menuGroupId by remember { mutableStateOf<String?>(null) }
     var menuAnchor by remember { mutableStateOf(IntOffset.Zero) }
@@ -7196,53 +7268,89 @@ private fun WorkspaceGroupTabsRow(
                         onCancel = { editingId = null },
                     )
                 }
-            } else {
+            } else if (id == ALL_GROUP_TAB) {
                 Row(
                     Modifier
                         .heightIn(min = 40.dp)
                         .clip(pillShape)
                         .border(1.dp, if (selected) c.primary else c.outline, pillShape)
-                        .then(
-                            if (id == ALL_GROUP_TAB) {
-                                Modifier.clickable { onSelect(id) }
-                            } else {
-                                Modifier.trackPressPoint(press).combinedClickable(
-                                    onClick = { onSelect(id) },
-                                    onLongClick = {
-                                        if (rowMenuTrigger(android.os.SystemClock.uptimeMillis() - press.downAt)) {
-                                            menuGroupId = id
-                                            menuAnchor = press.lastPress
-                                        }
-                                    },
-                                )
-                            }
-                        )
+                        .clickable { onSelect(id) }
                         .semantics { contentDescription = ariaLabel }
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        label,
-                        fontSize = 12.sp,
-                        color = if (selected) c.primary else c.secondary,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    )
-                    if (id != ALL_GROUP_TAB && id == activeHere) {
-                        Spacer(Modifier.width(4.dp))
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(c.primary))
+                    GroupTabLabel(label, selected, tabIndicators[id], c)
+                }
+            } else {
+                Row(
+                    Modifier
+                        .heightIn(min = 40.dp)
+                        .clip(pillShape)
+                        .border(1.dp, if (selected) c.primary else c.outline, pillShape),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        Modifier
+                            .heightIn(min = 40.dp)
+                            .trackPressPoint(press)
+                            .combinedClickable(
+                                onClick = { onSelect(id) },
+                                onLongClick = {
+                                    if (rowMenuTrigger(android.os.SystemClock.uptimeMillis() - press.downAt)) {
+                                        menuGroupId = id
+                                        menuAnchor = press.lastPress
+                                    }
+                                },
+                            )
+                            .semantics { contentDescription = ariaLabel }
+                            .padding(start = 12.dp, end = if (selected) 2.dp else 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        GroupTabLabel(label, selected, tabIndicators[id], c)
+                    }
+                    // D3：选中态自定义组右侧小 ⋯（≥40dp 点击区，点它只开管理菜单、不切换 tab；长按仍为加速器）。
+                    if (selected) {
+                        val managePress = remember(id) { PressPointTracker() }
+                        val manageLabel = t("drawer.groupManageNamed", "name" to label)
+                        Box(
+                            Modifier
+                                .size(TOUCH_TARGET_MIN_DP.dp)
+                                .clip(CircleShape)
+                                .trackPressPoint(managePress)
+                                .clickable {
+                                    menuGroupId = id
+                                    menuAnchor = if (managePress.lastPress != IntOffset.Zero) {
+                                        managePress.lastPress
+                                    } else {
+                                        managePress.tail()
+                                    }
+                                }
+                                .semantics { contentDescription = manageLabel },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Outlined.MoreHoriz,
+                                contentDescription = null,
+                                tint = c.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                     }
                 }
             }
         }
+        val createChipLabel = t("drawer.groupCreate")
         Row(
             Modifier
                 .heightIn(min = 40.dp)
                 .clip(pillShape)
                 .clickable { onCreate() }
+                .semantics { contentDescription = createChipLabel }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(t("drawer.groupCreate"), fontSize = 12.sp, color = c.secondary)
+            // D2：保留文字 chip「＋ 新建分组」；窄屏仍可只留 ＋，无障碍补全「新建分组」。
+            Text(t("drawer.groupCreateChip"), fontSize = 12.sp, color = c.secondary)
         }
     }
     val menuGroup = menuGroupId?.let { id -> st.workspaceGroups.firstOrNull { it.id == id } }
@@ -7257,6 +7365,7 @@ private fun WorkspaceGroupTabsRow(
                     GROUP_MENU_RENAME -> SheetAction(t("drawer.groupRename")) { editingId = menuGroup.id }
                     GROUP_MENU_MOVE_UP -> SheetAction(t("drawer.groupMoveUp"), enabled = action.enabled) { onReorderGroup(menuGroup.id, -1) }
                     GROUP_MENU_MOVE_DOWN -> SheetAction(t("drawer.groupMoveDown"), enabled = action.enabled) { onReorderGroup(menuGroup.id, 1) }
+                    GROUP_MENU_ADD_WORKSPACES -> SheetAction(t("drawer.groupAddWorkspacesMenu")) { onAddWorkspaces(menuGroup.id) }
                     GROUP_MENU_DELETE -> SheetAction(t("drawer.groupDelete")) { pendingDeleteId = menuGroup.id }
                     else -> null
                 }
@@ -7284,12 +7393,76 @@ private fun WorkspaceGroupTabsRow(
     }
 }
 
-/** 工作区「移动到分组」弹层（workspace-groups-r1 G5）：未分组 + 各自定义分组，点选即移动。 */
+/** 分组 chip 的文案 + 状态指示点（未选中/选中两态共用，避免未分组与自定义组重复一份）。 */
+@Composable
+private fun GroupTabLabel(
+    label: String,
+    selected: Boolean,
+    indicator: WorkspaceHeaderIndicator?,
+    c: PiColors,
+) {
+    Text(
+        label,
+        fontSize = 12.sp,
+        color = if (selected) c.primary else c.secondary,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+    )
+    val shown = indicator ?: WorkspaceHeaderIndicator.NONE
+    if (shown != WorkspaceHeaderIndicator.NONE) {
+        Spacer(Modifier.width(4.dp))
+        val unread = shown == WorkspaceHeaderIndicator.UNREAD
+        val indicatorLabel = t(if (unread) "liveStatus.groupUnread" else "liveStatus.groupActive")
+        Box(
+            Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(if (unread) c.success else c.primary)
+                .semantics { contentDescription = indicatorLabel },
+        )
+    }
+}
+
+/**
+ * 空分组引导卡（web-group-ux-r2 ⑤）：当前 tab 是自定义组且按 tab 过滤后可见工作区为 0 时显示。
+ * 主按钮「添加工作区」与选中组 ⋯「添加工作区…」走同一个多选弹层。
+ */
+@Composable
+private fun GroupEmptyGuide(
+    title: String,
+    hint: String,
+    action: String,
+    onAdd: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
+        Text(hint, fontSize = 12.sp, color = c.secondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Button(
+            onClick = onAdd,
+            modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp).semantics { contentDescription = action },
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+        ) {
+            Text(action, fontSize = 13.sp)
+        }
+    }
+}
+
+/**
+ * 工作区「移动到分组」弹层（workspace-groups-r1 G5 / web-group-ux-r2 D6/J3）：
+ * 首项「未分组」（与虚拟 tab 同名），各自定义分组，点选即移动；末项「＋ 新建分组并移入…」
+ * 把当前工作区带入新建分组弹层（建组 + 归入 + 关闭 + 切新组 tab）。
+ */
 @Composable
 private fun MoveGroupDialog(
     st: UiState,
     targetPath: String,
     onPick: (String) -> Unit,
+    onCreateNew: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = LocalPiColors.current
@@ -7324,6 +7497,24 @@ private fun MoveGroupDialog(
                         )
                     }
                 }
+                HorizontalDivider(color = c.outline)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onCreateNew() }
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        t("drawer.groupCreateAndMove"),
+                        fontSize = 13.sp,
+                        color = c.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         },
         confirmButton = {
@@ -7333,14 +7524,151 @@ private fun MoveGroupDialog(
 }
 
 /**
- * 新建分组弹层（workspace-groups-r1 G6 / web-group-ux-r1 / android-group-menu R2）：
- * 只保留新建表单（名称 + 多选目录 + 确认/关闭），建完自动关层；已有分组的重命名/上移/下移/删除
- * 全部移到分组气泡长按锚定菜单（见 [WorkspaceGroupTabsRow]），此处不再有管理列表。
+ * 已有工作区多选器（web-group-ux-r2 ① / ②）：选中组「添加工作区…」与「新建分组」弹层共用同一组件。
+ * 列出当前可用工作区（名称 + 路径 + 现属分组）；[targetGroupId] 非空时，已在目标组的项置灰并标「已在「{name}」」。
+ */
+@Composable
+private fun ExistingWorkspacesPickerSection(
+    st: UiState,
+    targetGroupId: String?,
+    targetGroupName: String?,
+    selected: List<String>,
+    onSelectedChange: (List<String>) -> Unit,
+) {
+    val c = LocalPiColors.current
+    val home = st.home
+    val options = remember(st.workspaces, st.home) {
+        val seen = HashSet<String>()
+        val out = ArrayList<Pair<String, Workspace>>()
+        for (ws in st.workspaces) {
+            val path = canonicalWorkspacePath(ws.path, st.home).ifBlank { ws.path }
+            if (path.isBlank() || !seen.add(path)) continue
+            out.add(path to ws)
+        }
+        out
+    }
+    Text(t("drawer.groupPickExisting"), fontSize = 13.sp, color = c.onBackground, fontWeight = FontWeight.SemiBold)
+    if (options.isEmpty()) {
+        Text(t("drawer.groupPickExistingEmpty"), fontSize = 12.sp, color = c.secondary)
+    } else {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            options.forEach { (path, ws) ->
+                val currentGroupId = groupOfWorkspace(st.workspaceGroups, path)
+                val inTarget = targetGroupId != null && currentGroupId == targetGroupId
+                val checked = selected.any { normalizeCwd(it) == normalizeCwd(path) }
+                val currentGroupName = if (currentGroupId.isBlank()) t("drawer.groupUngrouped")
+                else st.workspaceGroups.firstOrNull { it.id == currentGroupId }?.name ?: currentGroupId
+                val groupText = if (inTarget) {
+                    t("drawer.groupInThisGroup", "name" to targetGroupName.orEmpty())
+                } else if (currentGroupId.isBlank()) {
+                    t("drawer.groupUngrouped")
+                } else {
+                    t("drawer.groupCurrentGroup", "name" to currentGroupName)
+                }
+                val rowLabel = ws.name + " · " + pathDisplayLabel(path, home) + " · " + groupText
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = TOUCH_TARGET_MIN_DP.dp)
+                        .toggleable(
+                            value = checked,
+                            enabled = !inTarget,
+                            role = Role.Checkbox,
+                            onValueChange = { if (!inTarget) onSelectedChange(togglePickedDir(selected, path)) },
+                        )
+                        .semantics { contentDescription = rowLabel }
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = checked, onCheckedChange = null, enabled = !inTarget)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            ws.name,
+                            fontSize = 13.sp,
+                            color = if (inTarget) c.secondary else c.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            shortenPath(path, home),
+                            fontSize = 11.sp,
+                            color = c.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            groupText,
+                            fontSize = 11.sp,
+                            color = if (inTarget) c.secondary else c.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 「添加工作区到已有分组」多选弹层（web-group-ux-r2 ①）：
+ * 平台框架 AlertDialog + [ScrollableDialogBody]；确认批量 moveWorkspacesToGroup（VM 单入口保存 + toast 数量）。
+ */
+@Composable
+private fun AddWorkspacesDialog(
+    st: UiState,
+    group: WorkspaceGroupEntry,
+    onConfirm: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalPiColors.current
+    var selected by remember(group.id) { mutableStateOf<List<String>>(emptyList()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("drawer.groupAddWorkspacesTitle", "name" to group.name)) },
+        text = {
+            ScrollableDialogBody(maxHeight = 420.dp, spacing = 6.dp) {
+                Text(t("drawer.groupAddWorkspacesHint"), fontSize = 12.sp, color = c.secondary)
+                ExistingWorkspacesPickerSection(
+                    st = st,
+                    targetGroupId = group.id,
+                    targetGroupName = group.name,
+                    selected = selected,
+                    onSelectedChange = { selected = it },
+                )
+            }
+        },
+        confirmButton = {
+            val picked = cleanGroupPaths(selected)
+            TextButton(
+                onClick = { onConfirm(picked) },
+                enabled = picked.isNotEmpty(),
+                modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),
+            ) {
+                Text(
+                    t("drawer.groupAddConfirm", "n" to picked.size),
+                    color = if (picked.isNotEmpty()) c.primary else c.secondary,
+                    fontSize = 13.sp,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(t("common.cancel"), color = c.primary) }
+        },
+    )
+}
+
+/**
+ * 新建分组弹层（workspace-groups-r1 G6 / web-group-ux-r1 / android-group-menu R2 / web-group-ux-r2 ②）：
+ * 两段：分组名称 +（已有工作区多选，默认展开）+ 现有目录浏览（保留 GroupDirPickerSection 与校验）；
+ * 提交 paths = 已有勾选 ∪ 校验通过新目录（去重/剥旧组由 createWorkspaceGroupWithPaths 保证），建完切新组 tab。
+ * 已有分组的重命名/上移/下移/添加工作区/删除在分组气泡 ⋯（或长按）锚定菜单里。
  */
 @Composable
 private fun GroupManageDialog(
     st: UiState,
     vm: AppViewModel,
+    initialPickedPaths: List<String> = emptyList(),
     onCreated: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -7348,12 +7676,15 @@ private fun GroupManageDialog(
     var newName by remember { mutableStateOf("") }
     // N4（X49）：新建表单里多选目录的已选表（切换浏览目录不丢已选，保选择顺序）。
     var pickedDirs by remember { mutableStateOf<List<String>>(emptyList()) }
+    // web-group-ux-r2 ②：从「移动到分组」带入的已有工作区 / 手动勾选的已有工作区。
+    var pickedExisting by remember(initialPickedPaths) { mutableStateOf(initialPickedPaths) }
+    val submitPaths = cleanGroupPaths(pickedExisting + pickedDirs)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(t("drawer.groupCreate")) },
         text = {
             ScrollableDialogBody(maxHeight = 460.dp, spacing = 6.dp) {
-                // N4（user-todo-20261220-r2 X49）：新建分组 = 名称 + 多选目录（直接登记为分组工作区）。
+                // N4（user-todo-20261220-r2 X49）：新建分组 = 名称 + 工作区来源（已有工作区 + 目录浏览）。
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
@@ -7362,6 +7693,14 @@ private fun GroupManageDialog(
                     placeholder = { Text(t("drawer.groupNamePlaceholder"), fontSize = 12.sp, color = c.secondary) },
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onBackground, fontSize = 13.sp),
                 )
+                ExistingWorkspacesPickerSection(
+                    st = st,
+                    targetGroupId = null,
+                    targetGroupName = null,
+                    selected = pickedExisting,
+                    onSelectedChange = { pickedExisting = it },
+                )
+                Text(t("drawer.groupPickFromDisk"), fontSize = 13.sp, color = c.onBackground, fontWeight = FontWeight.SemiBold)
                 GroupDirPickerSection(
                     st = st,
                     vm = vm,
@@ -7372,16 +7711,17 @@ private fun GroupManageDialog(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(
                         onClick = {
-                            vm.newWorkspaceGroupWithPaths(newName, pickedDirs) { id ->
+                            vm.newWorkspaceGroupWithPaths(newName, submitPaths) { id ->
                                 newName = ""
                                 pickedDirs = emptyList()
+                                pickedExisting = emptyList()
                                 onCreated(id)
                                 onDismiss()
                             }
                         },
                         enabled = newName.isNotBlank(),
                         modifier = Modifier.heightIn(min = 40.dp),
-                    ) { Text(t("drawer.groupPickConfirm", "n" to pickedDirs.size), color = c.primary, fontSize = 13.sp) }
+                    ) { Text(t("drawer.groupCreateConfirm", "n" to submitPaths.size), color = c.primary, fontSize = 13.sp) }
                 }
             }
         },
@@ -7998,6 +8338,26 @@ internal fun workspaceGroupIndicator(
 }
 
 /**
+ * 分组切换条 chip 指示器（与组头同一把尺子，web `model-indicator.js#workspaceGroupTabIndicator` 同口径）：
+ * 该 tab 所含工作区里活跃 → SPINNER（UI 画蓝点）/ 否则未读 → UNREAD（绿点）/ 否则 NONE。
+ * 默认 tab 只算未归属任何自定义分组的工作区（与默认列表过滤同口径）。
+ */
+internal fun workspaceGroupTabIndicator(
+    groups: List<WorkspaceGroupEntry>,
+    tabId: String,
+    sessions: List<SessionItem>,
+    readAt: Map<String, Long>,
+    newestSessionIds: Set<String>,
+    currentId: String? = null,
+    home: String? = null,
+): WorkspaceHeaderIndicator {
+    val tabSessions = sessions.filter {
+        workspaceInGroupTab(groups, tabId, canonicalWorkspacePath(it.cwd, home))
+    }
+    return workspaceGroupIndicator(tabSessions, readAt, newestSessionIds, currentId)
+}
+
+/**
  * 三态优先级（高到低，PLAN ui-r16 §0 R1/R2）：
  * 1. `lastStatus == "running"` ⇒ 转圈。**这就是 R1 的主修**：服务端 `rowLastStatus()` 在 live 且
  *    streaming/compacting 时就把 `lastStatus` 写成 `running`，而同一行的 `status` 可能还是 `idle`（或反过来
@@ -8088,7 +8448,7 @@ private fun SessionRow(
     val c = LocalPiColors.current
     val press = remember { PressPointTracker() }
     // 用户 2026-12-17 追加：会话行不再前置蓝转圈/状态槽位、标题不再缩进；仅工作区组头用蓝转圈。
-    // 会话行状态只用副标签文字表达：active/生成中 → 绿色「生成中」；idle+parked → 「待唤醒」；非 live+inactive → 「不活跃」。
+    // 会话行状态只用副标签文字表达：active/生成中 → 绿色「生成中」；idle+parked → 「待唤醒」；live idle → 「空闲」；非 live+inactive → 「不活跃」。
     val livenessBadge = sessionLivenessBadge(session)
     val rowStatusTag = when {
         effectiveLiveness(session) == LIVENESS_ACTIVE ||

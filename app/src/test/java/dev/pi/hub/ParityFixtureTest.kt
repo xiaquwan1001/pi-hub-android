@@ -986,6 +986,13 @@ class ParityFixtureTest {
                 "group-of" -> groupOfWorkspace(groups, input["path"] as? String)
                 "in-tab" -> workspaceInGroupTab(groups, input["tabId"] as? String ?: "", input["path"] as? String)
                 "move-to-group" -> groupMaps(moveWorkspaceToGroup(groups, input["path"] as? String, input["targetGroupId"] as? String))
+                "move-workspaces-to-group" -> groupMaps(
+                    moveWorkspacesToGroup(
+                        groups,
+                        (input["paths"] as? List<*>)?.map { it as? String },
+                        input["targetGroupId"] as? String,
+                    ),
+                )
                 "create" -> groupMaps(createWorkspaceGroup(groups, input["name"] as? String))
                 "create-with-paths" -> groupMaps(
                     createWorkspaceGroupWithPaths(groups, input["name"] as? String, (input["paths"] as? List<*>)?.mapNotNull { it as? String }),
@@ -996,6 +1003,34 @@ class ParityFixtureTest {
                 "move-group" -> groupMaps(moveWorkspaceGroup(groups, input["id"] as? String, input.int("delta")))
                 "tabs" -> workspaceGroupTabs(groups, emptyList())
                 "resolve-tab" -> resolveGroupTab(groups, input["tabId"] as? String)
+                "tab-indicator" -> {
+                    val readAt = (input["readAt"] as? Map<*, *>)?.entries?.associate { (k, v) ->
+                        (k as String) to (v as Number).toLong()
+                    } ?: emptyMap()
+                    val sessions = (input["sessions"] as? List<*>)?.map { raw ->
+                        val m = (raw as Map<*, *>)
+                        SessionItem(
+                            id = m["id"] as? String ?: "",
+                            name = null,
+                            preview = null,
+                            cwd = m["cwd"] as? String,
+                            model = null,
+                            updatedAt = isoOf((m["updatedAtMs"] as Number).toLong()),
+                            createdAt = null,
+                            live = m["live"] == true,
+                            status = m["status"] as? String,
+                            lastStatus = m["lastStatus"] as? String,
+                        )
+                    } ?: emptyList()
+                    val newest = newestIdsByWorkspace(sessions, null)
+                    when (workspaceGroupTabIndicator(
+                        groups, input["tabId"] as? String ?: "", sessions, readAt, newest, input["currentId"] as? String,
+                    )) {
+                        WorkspaceHeaderIndicator.SPINNER -> "streaming"
+                        WorkspaceHeaderIndicator.UNREAD -> "unread"
+                        WorkspaceHeaderIndicator.NONE -> "none"
+                    }
+                }
                 else -> throw IllegalArgumentException("安卓 workspace-groups 无 op $op")
             }
         }

@@ -167,6 +167,9 @@ class DrawerStatusIndicatorTest {
         assertEquals("生成中", liveRowStatusLabel(busy))
         val gone = item("g", live = false, inactive = true)
         assertEquals("不活跃", liveRowStatusLabel(gone))
+        val idle = item("i", live = true, status = "idle", liveness = "inactive")
+        assertEquals("空闲", sessionLivenessBadge(idle))
+        assertEquals("空闲", liveRowStatusLabel(idle))
     }
 
     @Test

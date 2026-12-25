@@ -67,18 +67,19 @@ class WorkspaceGroupMenuTest {
         workspaceGroupMenuActions(index, total).map { it.id to it.enabled }
 
     @Test
-    fun `workspaceGroupMenuActions 顺序 重命名 上移 下移 删除`() {
+    fun `workspaceGroupMenuActions 顺序 重命名 上移 下移 添加工作区 删除`() {
         val items = workspaceGroupMenuActions(index = 1, total = 3)
         assertEquals(
             listOf(
                 WorkspaceGroupMenuAction(GROUP_MENU_RENAME, true),
                 WorkspaceGroupMenuAction(GROUP_MENU_MOVE_UP, true),
                 WorkspaceGroupMenuAction(GROUP_MENU_MOVE_DOWN, true),
+                WorkspaceGroupMenuAction(GROUP_MENU_ADD_WORKSPACES, true),
                 WorkspaceGroupMenuAction(GROUP_MENU_DELETE, true),
             ),
             items,
         )
-        assertEquals(listOf("rename", "move-up", "move-down", "delete"), items.map { it.id })
+        assertEquals(listOf("rename", "move-up", "move-down", "add-workspaces", "delete"), items.map { it.id })
     }
 
     @Test
@@ -88,6 +89,7 @@ class WorkspaceGroupMenuTest {
                 GROUP_MENU_RENAME to true,
                 GROUP_MENU_MOVE_UP to false,
                 GROUP_MENU_MOVE_DOWN to true,
+                GROUP_MENU_ADD_WORKSPACES to true,
                 GROUP_MENU_DELETE to true,
             ),
             menuShape(0, 3),
@@ -97,6 +99,7 @@ class WorkspaceGroupMenuTest {
                 GROUP_MENU_RENAME to true,
                 GROUP_MENU_MOVE_UP to true,
                 GROUP_MENU_MOVE_DOWN to false,
+                GROUP_MENU_ADD_WORKSPACES to true,
                 GROUP_MENU_DELETE to true,
             ),
             menuShape(2, 3),
@@ -106,6 +109,7 @@ class WorkspaceGroupMenuTest {
                 GROUP_MENU_RENAME to true,
                 GROUP_MENU_MOVE_UP to false,
                 GROUP_MENU_MOVE_DOWN to false,
+                GROUP_MENU_ADD_WORKSPACES to true,
                 GROUP_MENU_DELETE to true,
             ),
             menuShape(0, 1),
@@ -116,6 +120,7 @@ class WorkspaceGroupMenuTest {
                 GROUP_MENU_RENAME to true,
                 GROUP_MENU_MOVE_UP to false,
                 GROUP_MENU_MOVE_DOWN to false,
+                GROUP_MENU_ADD_WORKSPACES to true,
                 GROUP_MENU_DELETE to true,
             ),
             menuShape(3, 3),
@@ -129,6 +134,7 @@ class WorkspaceGroupMenuTest {
             GROUP_MENU_RENAME to true,
             GROUP_MENU_MOVE_DOWN to true,
             GROUP_MENU_MOVE_UP to true,
+            GROUP_MENU_ADD_WORKSPACES to true,
             GROUP_MENU_DELETE to true,
         )
         assertFalse("顺序颠倒的坏实现必须与判据不等", reordered == good)
@@ -169,7 +175,10 @@ class WorkspaceGroupMenuTest {
             row.contains("rowMenuTrigger(android.os.SystemClock.uptimeMillis() - press.downAt)") &&
             row.contains("ActionSheet(") &&
             row.contains("workspaceGroupMenuActions(") &&
+            row.contains("GROUP_MENU_ADD_WORKSPACES -> SheetAction(t(\"drawer.groupAddWorkspacesMenu\"))") &&
             row.contains("onClick = { onSelect(id) }") &&
+            row.contains("drawer.groupManageNamed") &&
+            row.contains("drawer.groupCreateChip") &&
             row.contains("WorkspaceGroupInlineRenameField(") &&
             row.contains("groupRenameSubmission(name)") &&
             row.contains("onRenameGroup(") &&
@@ -187,7 +196,10 @@ class WorkspaceGroupMenuTest {
             field.contains("onCancel()") &&
             field.contains("TextFieldValue(initial, TextRange(0, initial.length))") &&
             dialog.contains("GroupDirPickerSection(") &&
-            dialog.contains("newWorkspaceGroupWithPaths(newName, pickedDirs)") &&
+            dialog.contains("ExistingWorkspacesPickerSection(") &&
+            dialog.contains("var pickedExisting by remember") &&
+            dialog.contains("cleanGroupPaths(pickedExisting + pickedDirs)") &&
+            dialog.contains("newWorkspaceGroupWithPaths(newName, submitPaths)") &&
             dialog.contains("onDismiss()") &&
             !dialog.contains("createOnly") &&
             !dialog.contains("renameGroup(") &&
@@ -210,7 +222,9 @@ class WorkspaceGroupMenuTest {
         val dialog = blockOf(ui, "private fun GroupManageDialog(")
         assertTrue(dialog.contains("t(\"drawer.groupCreate\")"))
         assertTrue(dialog.contains("GroupDirPickerSection("))
-        assertTrue(dialog.contains("newWorkspaceGroupWithPaths(newName, pickedDirs)"))
+        assertTrue(dialog.contains("ExistingWorkspacesPickerSection("))
+        assertTrue(dialog.contains("cleanGroupPaths(pickedExisting + pickedDirs)"))
+        assertTrue(dialog.contains("newWorkspaceGroupWithPaths(newName, submitPaths)"))
         assertTrue(dialog.contains("onDismiss()"))
         assertFalse(dialog.contains("drawer.groupManage"))
         assertFalse("新建弹层不得再含已有组管理", dialog.contains("st.workspaceGroups"))
@@ -241,7 +255,17 @@ class WorkspaceGroupMenuTest {
         assertFalse(uiWiresGroupMenu(row, field.replace("Key.Escape", "Key.Enter"), dialog))
         assertFalse(uiWiresGroupMenu(row, field.replace("BasicTextField(", "Text("), dialog))
         // e) 新建弹层塞回已有组管理列表
-        assertFalse(uiWiresGroupMenu(row, field, dialog + "\nvm.renameGroup(group.id, group.name)"))
+        assertFalse("新建弹层塞回已有组管理列表必须红", uiWiresGroupMenu(row, field, dialog + "\nvm.renameGroup(group.id, group.name)"))
+        // e2) 忽略已有工作区勾选（只交目录）⇒ 必红
+        val ignoreExisting = dialog.replace("cleanGroupPaths(pickedExisting + pickedDirs)", "cleanGroupPaths(pickedDirs)")
+        assertFalse("新建分组提交忽略已有勾选必须红", uiWiresGroupMenu(row, field, ignoreExisting))
+        // e3) 去掉选中态 ⋯ 可见入口 ⇒ 必红
+        assertFalse("去掉选中态管理入口必须红", uiWiresGroupMenu(row.replace("drawer.groupManageNamed", ""), field, dialog))
+        // e4) 分组菜单漏「添加工作区…」映射 ⇒ 必红
+        assertFalse(
+            "分组菜单漏添加工作区项必须红",
+            uiWiresGroupMenu(row.replace("GROUP_MENU_ADD_WORKSPACES -> SheetAction(t(\"drawer.groupAddWorkspacesMenu\"))", ""), field, dialog),
+        )
         // f) 新建弹层用回 createOnly 分支 / 不关层
         assertFalse(uiWiresGroupMenu(row, field, dialog.replace("onDismiss()", "if (createOnly) onDismiss()")))
         // g) 新建弹层回到完整管理模式（遍历已有组删除）
@@ -256,7 +280,10 @@ class WorkspaceGroupMenuTest {
         assertTrue(ui.contains("onRenameGroup = { id, name -> vm.renameGroup(id, name) }"))
         assertTrue(ui.contains("onReorderGroup = { id, delta -> vm.reorderGroup(id, delta) }"))
         assertTrue(ui.contains("onDeleteGroup = { id -> vm.removeGroup(id) }"))
-        assertTrue(ui.contains("onCreateGroup = { showGroupCreate = true }"))
+        assertTrue(ui.contains("onCreateGroup = {"))
+        assertTrue(ui.contains("onAddWorkspaces = { groupId -> addWorkspacesGroupId = groupId }"))
+        assertTrue(ui.contains("AddWorkspacesDialog("))
+        assertTrue(ui.contains("vm.assignWorkspacesToGroup(paths, targetGroup.id)"))
         assertFalse(ui.contains("onOpenGroupManage"))
         assertFalse(ui.contains("groupManageCreateOnly"))
         assertFalse(ui.contains("createOnly = groupManageCreateOnly"))
@@ -274,6 +301,26 @@ class WorkspaceGroupMenuTest {
             "drawer.groupMoveDown",
             "drawer.groupDelete",
             "ui.groupDeleteConfirm",
+            "drawer.groupCreateChip",
+            "drawer.groupManageNamed",
+            "drawer.groupAddWorkspaces",
+            "drawer.groupAddWorkspacesMenu",
+            "drawer.groupAddWorkspacesTitle",
+            "drawer.groupAddWorkspacesHint",
+            "drawer.groupPickExisting",
+            "drawer.groupPickFromDisk",
+            "drawer.groupPickExistingEmpty",
+            "drawer.groupInThisGroup",
+            "drawer.groupCurrentGroup",
+            "drawer.groupAddConfirm",
+            "drawer.groupCreateConfirm",
+            "drawer.groupAddedCount",
+            "drawer.groupEmptyTitle",
+            "drawer.groupEmptyHint",
+            "drawer.groupEmptyAdd",
+            "drawer.groupCreateAndMove",
+            "drawer.groupRemoveAction",
+            "drawer.groupRemoveDone",
         )
         for (k in keys) {
             assertTrue("ZH_CN 缺 $k", zh.containsKey(k))
@@ -283,5 +330,12 @@ class WorkspaceGroupMenuTest {
         assertEquals("Group \"{name}\"; long-press to manage", en["drawer.groupLongPressMenu"])
         assertEquals("编辑分组名称：{name}", zh["drawer.groupRenameField"])
         assertEquals("Edit group name: {name}", en["drawer.groupRenameField"])
+        // D6：虚拟 tab 与移动弹层未归属目标统一「未分组」/Ungrouped
+        assertEquals("未分组", zh["drawer.groupAll"])
+        assertEquals("Ungrouped", en["drawer.groupAll"])
+        assertEquals("未分组", zh["drawer.groupUngrouped"])
+        assertEquals("Ungrouped", en["drawer.groupUngrouped"])
+        assertEquals("＋ 新建分组", zh["drawer.groupCreateChip"])
+        assertEquals("+ New group", en["drawer.groupCreateChip"])
     }
 }

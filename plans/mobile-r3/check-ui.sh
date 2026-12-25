@@ -6054,7 +6054,7 @@ grep -qF 'val tab = resolveGroupTab(st.workspaceGroups, activeGroupTab)' "$UI_MA
 grep -qF 'all.filter { workspaceInGroupTab(st.workspaceGroups, tab, it.workspace.path) }' "$UI_MAIN" || missing="$missing 过滤未走 workspaceInGroupTab 纯函数"
 grep -qF 'if (searchQuery.isBlank()) {' "$UI_MAIN" || missing="$missing 搜索态未隐藏分组 tab"
 grep -qF 'private fun WorkspaceGroupTabsRow(' "$UI_MAIN" || missing="$missing 缺分组切换条 WorkspaceGroupTabsRow"
-grep -qF 'Text(t("drawer.groupCreate"), fontSize = 12.sp, color = c.secondary)' "$UI_MAIN" || missing="$missing 分组切换条末按钮不是「新建分组」"
+grep -qF 'Text(t("drawer.groupCreateChip"), fontSize = 12.sp, color = c.secondary)' "$UI_MAIN" || missing="$missing 分组切换条末按钮不是「＋ 新建分组」"
 grep -qF 'onClick = { onSelect(id) }' "$UI_MAIN" || missing="$missing 单击分组气泡未只选中（仍走管理弹层）"
 grep -qF 'combinedClickable(' "$UI_MAIN" || missing="$missing 分组气泡缺长按入口 combinedClickable"
 grep -qF 'workspaceGroupMenuActions(' "$UI_MAIN" || missing="$missing 分组气泡长按菜单未走 workspaceGroupMenuActions"
@@ -6065,7 +6065,7 @@ grep -qF 'private fun MoveGroupDialog(' "$UI_MAIN" || missing="$missing 缺移�
 grep -qF 'private fun GroupManageDialog(' "$UI_MAIN" || missing="$missing 缺新建分组弹层 GroupManageDialog"
 GM123=$(awk '/^private fun GroupManageDialog\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
 [ -n "$GM123" ] || missing="$missing 抽不到 Ui.kt GroupManageDialog 函数体"
-grep -qF 'newWorkspaceGroupWithPaths(newName, pickedDirs)' <<< "$GM123" || missing="$missing GroupManageDialog 不是新建表单（缺 newWorkspaceGroupWithPaths）"
+grep -qF 'newWorkspaceGroupWithPaths(newName, submitPaths)' <<< "$GM123" || missing="$missing GroupManageDialog 不是新建表单（缺 newWorkspaceGroupWithPaths）"
 grep -qE 'renameGroup\(|reorderGroup\(|removeGroup\(' <<< "$GM123" && missing="$missing GroupManageDialog 又含已有分组管理列表"
 grep -qF 'onDismiss()' <<< "$GM123" || missing="$missing 新建分组模式建完未关层"
 grep -qF 't("drawer.groupMoveTo"), enabled = target.item.path.isNotBlank()' "$UI_MAIN" || missing="$missing 工作区菜单缺「移动到分组」"
@@ -6082,7 +6082,7 @@ if [ -f "$WG_TEST" ]; then
   [ "${n_wg123:-0}" -ge 13 ] || missing="$missing WorkspaceGroupsTest @Test=$n_wg123<13"
   for t123 in '坏值回空表' '跨组路径保首次' '往返一致' 'moveWorkspaceToGroup 剥离旧组且幂等' \
               'createWorkspaceGroup 追加且空名忽略' 'renameWorkspaceGroup 与 deleteWorkspaceGroup' \
-              'workspaceInGroupTab 全部 自定义组 未归属只在全部' 'workspaceGroupTabs 只有全部与自定义组 无未分组' \
+              'workspaceInGroupTab 默认只含未归属 自定义组' 'workspaceGroupTabs 只有全部与自定义组 无未分组' \
               'activeWorkspaceGroupTab 与 resolveGroupTab' '阴性控制 坏实现必被上述判据抓红'; do
     grep -qF "$t123" "$WG_TEST" || missing="$missing WorkspaceGroupsTest 缺「$t123」用例"
   done
@@ -6468,13 +6468,13 @@ GM130=$(awk '/^private fun GroupManageDialog\(/{b=1} b{print} b && /^}$/{exit}' 
 [ -n "$GM130" ] || missing="$missing 抽不到 Ui.kt GroupManageDialog 函数体"
 grep -qF 'GroupDirPickerSection(' <<< "$GM130" || missing="$missing GroupManageDialog 缺 GroupDirPickerSection（多选目录选择器）"
 grep -qF 'var pickedDirs by remember' <<< "$GM130" || missing="$missing GroupManageDialog 缺多选状态 pickedDirs"
-grep -qF 'newWorkspaceGroupWithPaths(newName, pickedDirs)' <<< "$GM130" || missing="$missing GroupManageDialog 提交没传全部已选目录"
+grep -qF 'newWorkspaceGroupWithPaths(newName, submitPaths)' <<< "$GM130" || missing="$missing GroupManageDialog 提交没传全部已选目录"
 grep -qE 'renameGroup\(|reorderGroup\(|removeGroup\(' <<< "$GM130" && missing="$missing GroupManageDialog 又含已有分组管理列表"
 grep -qF 'onDismiss()' <<< "$GM130" || missing="$missing 新建分组成功后没关层"
 grep -qF 'onCreated = { activeGroupTab = it }' "$UI_MAIN" || missing="$missing 新建分组后没切到新组 tab（D-N4-1）"
 GP130=$(awk '/^private fun GroupDirPickerSection\(/{b=1} b{print} b && /^}$/{exit}' "$UI_MAIN" 2>/dev/null)
 [ -n "$GP130" ] || missing="$missing 抽不到 Ui.kt GroupDirPickerSection 函数体"
-grep -qF 'drawer.groupPickConfirm' <<< "$GM130" || missing="$missing GroupManageDialog 提交按钮缺 drawer.groupPickConfirm"
+grep -qF 'drawer.groupCreateConfirm' <<< "$GM130" || missing="$missing GroupManageDialog 提交按钮缺 drawer.groupCreateConfirm"
 for id130 in 'pickerSubdirs(' 'togglePickedDir(' 'addPickedDir(' 'removePickedDir(' 'vm.listPathDir(' 'Role.Checkbox' \
              'heightIn(min = 40.dp)' 't("drawer.groupPickRemove", "path" to path)' 'contentDescription = removeLabel' \
              'drawer.groupPickEmpty' 'drawer.groupPickLoadFailed' 'drawer.groupAddCurrentDir' 'cwdPicker.up' 'cwdPicker.home'; do
@@ -8326,6 +8326,89 @@ if [ -z "$missing" ]; then
   pass "#152 attach-rewind-impl-r1 复核 P1-2/P2-4：android 插件页按 web 口径分组（pi install 插件/本地扩展/npm 直接装包只读分组，npm 行 name/version+含 pi 清单/普通 npm 库标注、无删除按钮；HostPlugins.pluginTotal 不含 npmPackages；hostPluginsFromPlain 纯解析与坏字段降级）+ upsertHost 末尾 refreshHostsMeta() + PluginsTest/SettingsLayoutTest 正阴控"
 else
   fail "#152 attach-rewind-impl-r1 P1-2/P2-4 缺:$missing"
+fi
+
+# ---------- #153 web-group-ux-r2（问题 3）：抽屉分组 / 新建入口重设计（Android） ----------
+#   口径（用户确认 D1–D9 + DRAFT §3）：
+#   ① WorkspaceGroups.kt 新增批量纯函数 moveWorkspacesToGroup(groups, paths, targetGroupId)（幂等/批量剥旧组/去重/空 target=移出），
+#      WorkspaceGroupsTest 新用例含阴控；分组菜单动作表加 add-workspaces 且顺序=重命名/上移/下移/添加工作区…/删除；
+#   ② WorkspaceMenu.kt 已分组（grouped=true）在 move 后加 ungroup「移出分组」直达项（D5），未分组不出现；WorkspaceMenuTest 正阴控；
+#   ③ Ui.kt：选中态自定义组 chip 右侧 ⋯（contentDescription 管理分组「name」，≥40dp，打开同一锚定菜单不切 tab，D3）；
+#      新建分组 chip 文案「＋ 新建分组」+ contentDescription（D2）；虚拟 tab/移动弹层未归属目标统一「未分组」（D6）；
+#      AddWorkspacesDialog（已有工作区多选，已在目标组置灰标「已在「{name}」」，确认批量 assignWorkspacesToGroup + toast 数量）；
+#      GroupManageDialog 两段（名称 + 已有工作区多选 + 目录浏览，提交 = pickedExisting ∪ pickedDirs 去重后 newWorkspaceGroupWithPaths）；
+#      MoveGroupDialog 末项「＋ 新建分组并移入…」带入当前工作区并切新组 tab；空分组引导卡 GroupEmptyGuide（按 tab 过滤后集合判空，
+#      主按钮走同一多选弹层）；工作区菜单 ungroup 直调到未分组 + toast；
+#   ④ ViewModel.assignWorkspacesToGroup(paths, groupId) 单入口 saveWorkspaceGroups；Strings zh-CN/en 新键对称 + D6 值对齐。
+#   阴控：忽略已有勾选 / 去掉选中态 ⋯ / 漏 add-workspaces / 空态回落全局 sessions / 批量不剥旧组不幂等 ⇒ 单测或本段必红。
+missing=""
+WG153="$REPO/app/src/main/java/dev/pi/hub/WorkspaceGroups.kt"
+WM153="$REPO/app/src/main/java/dev/pi/hub/WorkspaceMenu.kt"
+VM153="$VM_MAIN"
+UI153="$UI_MAIN"
+WG_TEST153="$HUB_TESTS/WorkspaceGroupsTest.kt"
+WM_TEST153="$HUB_TESTS/WorkspaceMenuTest.kt"
+PICK_TEST153="$HUB_TESTS/WorkspaceGroupPickerTest.kt"
+for need153 in 'fun moveWorkspacesToGroup(' 'const val GROUP_MENU_ADD_WORKSPACES = "add-workspaces"'; do
+  grep -qF "$need153" "$WG153" || missing="$missing WorkspaceGroups.kt 缺 $need153"
+done
+grep -qF 'GROUP_MENU_MOVE_DOWN, inRange && index < total - 1),' "$WG153" || missing="$missing 分组菜单边界下移口径变了"
+grep -qF 'WorkspaceGroupMenuAction(GROUP_MENU_ADD_WORKSPACES, true),' "$WG153" || missing="$missing 分组菜单缺添加工作区项"
+grep -qF 'if (grouped) add(WorkspaceMenuAction("ungroup", MENU_SLOT_MENU))' "$WM153" || missing="$missing WorkspaceMenu 缺 grouped 时 ungroup 直达项"
+grep -qF 'fun assignWorkspacesToGroup(paths: List<String>, groupId: String)' "$VM153" || missing="$missing ViewModel 缺 assignWorkspacesToGroup"
+grep -qF 'moveWorkspacesToGroup(_state.value.workspaceGroups, canonical, groupId)' "$VM153" || missing="$missing assignWorkspacesToGroup 没走 moveWorkspacesToGroup"
+# Ui 接线锚点
+grep -qF 'GROUP_MENU_ADD_WORKSPACES -> SheetAction(t("drawer.groupAddWorkspacesMenu"))' "$UI153" || missing="$missing 分组菜单缺「添加工作区…」动作分派"
+grep -qF 'drawer.groupManageNamed' "$UI153" || missing="$missing 选中态分组 chip 缺 ⋯ 管理入口 aria"
+grep -qF 'drawer.groupCreateChip' "$UI153" || missing="$missing 新建分组 chip 未用「＋ 新建分组」文案"
+grep -qF 'private fun AddWorkspacesDialog(' "$UI153" || missing="$missing 缺 AddWorkspacesDialog"
+grep -qF 'private fun ExistingWorkspacesPickerSection(' "$UI153" || missing="$missing 缺 ExistingWorkspacesPickerSection"
+grep -qF 'private fun GroupEmptyGuide(' "$UI153" || missing="$missing 缺 GroupEmptyGuide 空组引导卡"
+grep -qF 'onAddWorkspaces(selectedCustomGroup.id)' "$UI153" || missing="$missing 空组引导 CTA 没走同一多选弹层"
+grep -qF 'val selectedCustomGroup = if (searchQuery.isBlank()) {' "$UI153" || missing="$missing 空态未先定位当前自定义组"
+grep -qF 'onCreateNew' "$UI153" || missing="$missing MoveGroupDialog 缺新建分组并移入回调"
+grep -qF 'drawer.groupCreateAndMove' "$UI153" || missing="$missing 移动分组弹层缺「新建分组并移入…」项"
+grep -qF 'groupCreatePresetPaths = listOf(canonicalWorkspacePath(ws.path, st.home).ifBlank { ws.path })' "$UI153" || missing="$missing 新建分组并移入没带入当前工作区"
+grep -qF '"ungroup" -> add(SheetAction(t("drawer.groupRemoveAction")' "$UI153" || missing="$missing 工作区菜单缺移出分组直达项分派"
+grep -qF 'vm.assignWorkspacesToGroup(paths, targetGroup.id)' "$UI153" || missing="$missing AddWorkspacesDialog 确认没走批量 assignWorkspacesToGroup"
+grep -qF 'cleanGroupPaths(pickedExisting + pickedDirs)' "$UI153" || missing="$missing GroupManageDialog 提交未合并已有勾选与新目录"
+grep -qF 'newWorkspaceGroupWithPaths(newName, submitPaths)' "$UI153" || missing="$missing GroupManageDialog 提交没传合并结果"
+grep -qF 'ExistingWorkspacesPickerSection(' "$UI153" || missing="$missing GroupManageDialog 缺已有工作区多选段"
+grep -qF 'drawer.groupInThisGroup' "$UI153" || missing="$missing 已有工作区多选缺「已在「{name}」」置灰标注"
+# i18n 新键 + D6 值
+for k153 in drawer.groupCreateChip drawer.groupManageNamed drawer.groupAddWorkspaces drawer.groupAddWorkspacesMenu \
+            drawer.groupAddWorkspacesTitle drawer.groupAddWorkspacesHint drawer.groupPickExisting drawer.groupPickFromDisk \
+            drawer.groupPickExistingEmpty drawer.groupInThisGroup drawer.groupCurrentGroup drawer.groupAddConfirm \
+            drawer.groupCreateConfirm drawer.groupAddedCount drawer.groupEmptyTitle drawer.groupEmptyHint \
+            drawer.groupEmptyAdd drawer.groupCreateAndMove drawer.groupRemoveAction drawer.groupRemoveDone; do
+  grep -qF "\"$k153\" to " "$STRINGS_ZH_KT" || missing="$missing zh-CN 缺键 $k153"
+  grep -qF "\"$k153\" to " "$STRINGS_EN_KT" || missing="$missing EN 缺键 $k153"
+done
+grep -qF '"drawer.groupAll" to "未分组"' "$STRINGS_ZH_KT" || missing="$missing zh-CN groupAll 未统一为未分组"
+grep -qF '"drawer.groupAll" to "Ungrouped"' "$STRINGS_EN_KT" || missing="$missing EN groupAll 未统一为 Ungrouped"
+# 单测在册（正控+阴控）
+if [ -f "$WG_TEST153" ]; then
+  for t153 in 'moveWorkspacesToGroup 批量剥旧组 去重 幂等' 'moveWorkspacesToGroup 空 target 或不存在目标等同移出' \
+               '阴性控制 批量移动不剥旧组或组内重复必红'; do
+    grep -qF "$t153" "$WG_TEST153" || missing="$missing WorkspaceGroupsTest 缺「$t153」"
+  done
+else
+  missing="$missing 缺 WorkspaceGroupsTest.kt"
+fi
+grep -qF 'workspace-menu-ungroup：已分组时在 move 后加移出分组直达项 未分组时不出现' "$WM_TEST153" || missing="$missing WorkspaceMenuTest 缺 ungroup 正阴控"
+if [ -f "$PICK_TEST153" ]; then
+  for t153 in 'Ui AddWorkspacesDialog 复用已有工作区多选 已在目标组置灰 确认走批量移动' \
+               'Ui 选中自定义组空态按 tab 过滤后集合判空 引导卡走同一多选弹层' \
+               'Ui 移动到分组末项新建分组并移入 带入当前工作区并切新组 tab'; do
+    grep -qF "$t153" "$PICK_TEST153" || missing="$missing WorkspaceGroupPickerTest 缺「$t153」"
+  done
+else
+  missing="$missing 缺 WorkspaceGroupPickerTest.kt"
+fi
+if [ -z "$missing" ]; then
+  pass "#153 web-group-ux-r2（问题 3 Android）：moveWorkspacesToGroup 批量纯函数 + 分组菜单 5 项顺序（添加工作区…）+ 选中态 chip ⋯ 可见管理入口 + 新建分组 chip「＋ 新建分组」/aria + 虚拟 tab/弹层统一「未分组」 + AddWorkspacesDialog 已有工作区多选（已在目标组置灰/批量移动/toast）+ GroupManageDialog 两段（已有勾选∪目录）+ MoveGroupDialog 末项新建分组并移入（带入工作区并切新组 tab）+ 空组引导卡（按 tab 过滤后集合判空）+ 工作区菜单群组 ungroup 直达 + 双表新键/D6 值 + 单测正阴控在册"
+else
+  fail "#153 web-group-ux-r2（问题 3 Android）缺:$missing"
 fi
 
 rm -f "$UI_ALL"
