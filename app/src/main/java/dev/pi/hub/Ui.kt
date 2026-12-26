@@ -2892,26 +2892,61 @@ private fun MessageList(
                 // 3) 方向不猜：先滚 1px 看组头往哪边走，再发主补偿（总量扣掉探针那 1px）。
                 // A10 保留探针（client-audit 20261224）：Compose BOM 2024.10.01（Foundation 1.7.x）的
                 // `LazyListState.requestScrollToItem(index, offset)` 只能按 item index 定位，拿不到
-                // reverseLayout 下 `scrollBy` 的真实符号/钳位结果；且 check-ui #37 冻结了
-                // `probeCompensation`/`compensationScrollPx` 口径，故继续用几何读数判定方向。
-                runCatching { listState.scrollBy(1f) }
+                // reverseLayout 下 `scrollBy` 的真实符号；方向由探针实测。
+                // AD3 真机复验修复（DEVICE-VERIFY §AD3.3）：列表停在内容端（反向列表 index==0 且偏移很大）时，
+                // 补偿方向被 `LazyListState.onScroll` 吞掉（canScrollForward==false）⇒ 旧代码只剩
+                // 探针 Stuck→rollback 或两笔 scrollBy 无位移，组头原地跳走一整个组高。现在方向可滚仍走 scrollBy；
+                // 方向被钳改走 scrollToItem 重定位（`CompensationMove` 纯函数，单测 ExpandAnchorTest）。
+                val probeStep = probeStepPx(listState.canScrollForward, listState.canScrollBackward)
+                if (probeStep == 0f) {
+                    // 两个方向都不可滚（内容短于视口）：没有可补偿余量，保持旧口径回滚。
+                    rollback()
+                    return@launch
+                }
+                runCatching { listState.scrollBy(probeStep) }
                 withFrameNanos { }
                 val probed = headerTopY[key] ?: return@launch
-                when (probeCompensation(probed - after)) {
-                    ProbeOutcome.Stuck -> {
+                val mainMove = compensationMoveAfterProbe(
+                    planPx = plan,
+                    probePx = probeStep,
+                    probedHeaderDeltaY = probed - after,
+                    index = listState.firstVisibleItemIndex,
+                    offsetPx = listState.firstVisibleItemScrollOffset,
+                    canScrollForward = listState.canScrollForward,
+                    canScrollBackward = listState.canScrollBackward,
+                )
+                ScrollTrace.log("EXPAND_MOVE", "key=$key probe=$probeStep probed=${probed - after} move=$mainMove")
+                when (mainMove) {
+                    is CompensationMove.ScrollBy -> runCatching { listState.scrollBy(mainMove.px) }
+                    is CompensationMove.Reposition ->
+                        runCatching { listState.scrollToItem(mainMove.index, mainMove.offsetPx) }
+                    CompensationMove.Rollback -> {
                         rollback()
                         return@launch
                     }
-                    is ProbeOutcome.Usable -> Unit
                 }
-                runCatching { listState.scrollBy(compensationScrollPx(plan, probed - after)) }
                 withFrameNanos { }
-                // 4) 第二笔（最后一笔）：残差直接当滚动量，量多少补多少。
+                // 4) 第二笔（最后一笔）：残差直接当滚动量，量多少补多少；方向被钳同样改重定位。
                 val remaining = expandCompensationPx(before, headerTopY[key] ?: return@launch)
                 when (val c = convergeCompensation(remaining, growth)) {
                     ConvergeOutcome.Settled -> Unit
                     is ConvergeOutcome.Scroll -> {
-                        runCatching { listState.scrollBy(c.px) }
+                        val secondMove = compensationMoveForRemaining(
+                            remainingPx = c.px,
+                            index = listState.firstVisibleItemIndex,
+                            offsetPx = listState.firstVisibleItemScrollOffset,
+                            canScrollForward = listState.canScrollForward,
+                            canScrollBackward = listState.canScrollBackward,
+                        )
+                        when (secondMove) {
+                            is CompensationMove.ScrollBy -> runCatching { listState.scrollBy(secondMove.px) }
+                            is CompensationMove.Reposition ->
+                                runCatching { listState.scrollToItem(secondMove.index, secondMove.offsetPx) }
+                            CompensationMove.Rollback -> {
+                                rollback()
+                                return@launch
+                            }
+                        }
                         withFrameNanos { }
                         val residual = expandCompensationPx(before, headerTopY[key] ?: return@launch)
                         if (secondCompensationOutcome(c.px, residual) == SecondOutcome.Rollback) rollback()

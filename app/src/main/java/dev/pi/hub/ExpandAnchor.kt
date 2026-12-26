@@ -1,6 +1,7 @@
 package dev.pi.hub
 
 import kotlin.math.abs
+import kotlin.math.round
 
 /** 补偿容差：组头 y 差在这个范围内就算「没动」（PLAN §1.1 的真机验收口径是 ≤2px）。 */
 internal const val EXPAND_ANCHOR_TOLERANCE_PX = 1f
@@ -145,4 +146,114 @@ internal fun probeCompensation(probedHeaderDeltaY: Float): ProbeOutcome =
 internal fun compensationScrollPx(planPx: Float, probedHeaderDeltaY: Float): Float {
     if (abs(probedHeaderDeltaY) < EXPAND_ANCHOR_PROBE_MIN_PX) return 0f
     return (planPx - probedHeaderDeltaY) / probedHeaderDeltaY
+}
+
+/**
+ * `scrollBy(px)` 这个方向现在能不能真的滚（与 `LazyListState.onScroll` 的钳位口径一致）：
+ * 正像素要求 `canScrollBackward`，负像素要求 `canScrollForward`（Foundation 1.7 `LazyListState.onScroll`：
+ * `pixels < 0 && !canScrollForward => 0`、`pixels > 0 && !canScrollBackward => 0`）。
+ *
+ * AD3 真机复验（DEVICE-VERIFY §AD3.3）：列表停在内容端（反向列表 `firstVisibleItemIndex == 0` 且偏移很大）
+ * 时补偿需要的方向 `canScrollForward == false`，旧代码的 `scrollBy` 被整笔吞掉 ⇒ 探针 `Stuck → rollback`
+ * 或两笔补偿无位移，组头原地跳走一整个组高（874/1653px）。
+ */
+internal fun scrollByAvailable(px: Float, canScrollForward: Boolean, canScrollBackward: Boolean): Boolean = when {
+    px > 0f -> canScrollBackward
+    px < 0f -> canScrollForward
+    else -> true
+}
+
+/**
+ * 1px 方向探针该往哪边滚：正常（`canScrollBackward == true`）沿用旧口径 +1px；
+ * 只有在精确贴底（index == 0 且 offset == 0，`canScrollBackward == false`）时退到唯一可滚的 -1px；
+ * 两边都不可滚（内容短于视口）⇒ 0（调用方直接回滚，不硬补）。
+ */
+internal fun probeStepPx(canScrollForward: Boolean, canScrollBackward: Boolean): Float = when {
+    canScrollBackward -> 1f
+    canScrollForward -> -1f
+    else -> 0f
+}
+
+/**
+ * 探针方向为 ±1 时的「扣掉探针那 1px」公式：增益 = [probedHeaderDeltaY] / [probePx]（组头 px / 滚动 px），
+ * 剩余量 = 计划总量 [planPx] 减去探针已经产生的组头位移，再按增益折算成剩下的 `scrollBy` 像素。
+ * 旧 [compensationScrollPx] 是 `probePx = +1f` 的特例（保留旧签名给既有门/单测）。
+ */
+internal fun compensationScrollPxAfterProbe(planPx: Float, probePx: Float, probedHeaderDeltaY: Float): Float {
+    if (abs(probePx) < EXPAND_ANCHOR_PROBE_MIN_PX) return 0f
+    if (abs(probedHeaderDeltaY) < EXPAND_ANCHOR_PROBE_MIN_PX) return 0f
+    val gain = probedHeaderDeltaY / probePx
+    return (planPx - probedHeaderDeltaY) / gain
+}
+
+/** 补偿实际要发哪一笔：正常方向走 `scrollBy`；方向被钳死改重设 firstVisibleItem/offset；没余量就回滚。 */
+internal sealed interface CompensationMove {
+    data class ScrollBy(val px: Float) : CompensationMove
+
+    /** 补偿方向被 LazyList 吞掉：直接 `scrollToItem(index, offsetPx)` 重定位到目标偏移（AD3 修复）。 */
+    data class Reposition(val index: Int, val offsetPx: Int) : CompensationMove
+
+    data object Rollback : CompensationMove
+}
+
+/** 重定位目标偏移：不能落到负数（反向列表 `index == 0 && offset < 0` 会被 `LazyListMeasure` 钳死）。 */
+internal fun repositionOffset(offsetPx: Int, deltaPx: Float): Int? {
+    val target = offsetPx + round(deltaPx).toInt()
+    return if (target >= 0) target else null
+}
+
+/**
+ * 主补偿（探针之后）该发什么：
+ * - 探针推动了组头（Usable）⇒ 旧公式扣掉探针那 1px 得到主补偿量；方向可滚走 [CompensationMove.ScrollBy]，
+ *   方向被钳死（`canScrollForward`/`canScrollBackward` 判死）改走 [CompensationMove.Reposition]；
+ * - 探针 Stuck ⇒ 旧行为是直接回滚放弃；现在只要还有可滚余量（任一方向可滚）、补偿方向确实被钳、
+ *   且目标 offset 合法，就改走 [CompensationMove.Reposition] 补上；否则（内容短于视口 / 探测方向本来
+ *   可滚却没推动 / 目标越界）仍回滚，保持「探针没推动就不硬补」的既有口径。
+ */
+internal fun compensationMoveAfterProbe(
+    planPx: Float,
+    probePx: Float,
+    probedHeaderDeltaY: Float,
+    index: Int,
+    offsetPx: Int,
+    canScrollForward: Boolean,
+    canScrollBackward: Boolean,
+): CompensationMove {
+    val probeUsable = abs(probePx) >= EXPAND_ANCHOR_PROBE_MIN_PX &&
+        abs(probedHeaderDeltaY) >= EXPAND_ANCHOR_PROBE_MIN_PX
+    if (!probeUsable) {
+        if (!canScrollForward && !canScrollBackward) return CompensationMove.Rollback
+        if (abs(planPx) <= EXPAND_ANCHOR_TOLERANCE_PX) return CompensationMove.ScrollBy(0f)
+        // 探针 Stuck 时拿不到增益符号；沿用既有第二笔的 1:1 口径（reverseLayout 下 scrollBy(px) 让组头 y
+        // 同向移动 px，Ui 旧代码 `scrollBy(c.px)` 就是这么发的）算重定位目标偏移。
+        if (scrollByAvailable(planPx, canScrollForward, canScrollBackward)) return CompensationMove.Rollback
+        val target = repositionOffset(offsetPx, planPx) ?: return CompensationMove.Rollback
+        return CompensationMove.Reposition(index, target)
+    }
+    val scrollPx = compensationScrollPxAfterProbe(planPx, probePx, probedHeaderDeltaY)
+    if (abs(scrollPx) <= 0f) return CompensationMove.ScrollBy(0f)
+    if (scrollByAvailable(scrollPx, canScrollForward, canScrollBackward)) {
+        return CompensationMove.ScrollBy(scrollPx)
+    }
+    val target = repositionOffset(offsetPx, scrollPx) ?: return CompensationMove.Rollback
+    return CompensationMove.Reposition(index, target)
+}
+
+/**
+ * 第二笔（残差）该发什么：方向可滚仍走 `ScrollBy`（旧口径 `scrollBy(c.px)`），方向被钳走 `Reposition`，
+ * 目标 offset 越界（内容端之外没有可滚余量）则回滚。
+ */
+internal fun compensationMoveForRemaining(
+    remainingPx: Float,
+    index: Int,
+    offsetPx: Int,
+    canScrollForward: Boolean,
+    canScrollBackward: Boolean,
+): CompensationMove {
+    if (abs(remainingPx) <= 0f) return CompensationMove.ScrollBy(0f)
+    if (scrollByAvailable(remainingPx, canScrollForward, canScrollBackward)) {
+        return CompensationMove.ScrollBy(remainingPx)
+    }
+    val target = repositionOffset(offsetPx, remainingPx) ?: return CompensationMove.Rollback
+    return CompensationMove.Reposition(index, target)
 }

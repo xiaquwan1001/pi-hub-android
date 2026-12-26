@@ -136,4 +136,173 @@ class ExpandAnchorTest {
         // 探针一像素换来两像素（增益 2px/px）：剩下的按增益折算
         assertEquals(59f, compensationScrollPx(planPx = 120f, probedHeaderDeltaY = 2f), 0.001f)
     }
+
+    @Test
+    fun `scrollBy 方向可滚判据与 LazyListState 钳位同口径`() {
+        // pixels>0 要求 canScrollBackward；pixels<0 要求 canScrollForward（LazyListState.onScroll）
+        assertTrue(scrollByAvailable(10f, canScrollForward = true, canScrollBackward = true))
+        assertFalse(scrollByAvailable(10f, canScrollForward = true, canScrollBackward = false))
+        assertFalse(scrollByAvailable(-10f, canScrollForward = false, canScrollBackward = true))
+        assertTrue(scrollByAvailable(-10f, canScrollForward = true, canScrollBackward = false))
+        assertTrue(scrollByAvailable(0f, canScrollForward = false, canScrollBackward = false))
+        // 探针方向：正常 +1；精确贴底（canScrollBackward=false）退到唯一可滚的 -1；两边都不行才是 0
+        assertEquals(1f, probeStepPx(canScrollForward = true, canScrollBackward = true), 0.001f)
+        assertEquals(-1f, probeStepPx(canScrollForward = true, canScrollBackward = false), 0.001f)
+        assertEquals(0f, probeStepPx(canScrollForward = false, canScrollBackward = false), 0.001f)
+    }
+
+    @Test
+    fun `内容端方向被钳死 ⇒ 主补偿改 Reposition 而不是放弃`() {
+        // AD3 #4 折叠真机读数：pos=0/8420，growth=-874，探针没推动组头，canScrollForward=false。
+        // 旧实现 Stuck→rollback，residual=874；现在按 plan 直接重定位到 8421-874=7547。
+        assertEquals(
+            CompensationMove.Reposition(index = 0, offsetPx = 7547),
+            compensationMoveAfterProbe(
+                planPx = -874f,
+                probePx = 1f,
+                probedHeaderDeltaY = 0f,
+                index = 0,
+                offsetPx = 8421,
+                canScrollForward = false,
+                canScrollBackward = true,
+            ),
+        )
+        // 探针可用但补偿方向被钳（-875 负向不可滚）⇒ 同样重定位到 8421-875=7546（合计偏移 -874）
+        assertEquals(
+            CompensationMove.Reposition(index = 0, offsetPx = 7546),
+            compensationMoveAfterProbe(
+                planPx = -874f,
+                probePx = 1f,
+                probedHeaderDeltaY = 1f,
+                index = 0,
+                offsetPx = 8421,
+                canScrollForward = false,
+                canScrollBackward = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `方向被钳死但目标偏移越界或内容短于视口 ⇒ Rollback`() {
+        // 内容端 index=0/offset=0，要往 offset<0 的方向补：物理上没余量 ⇒ 回滚
+        assertEquals(
+            CompensationMove.Rollback,
+            compensationMoveAfterProbe(
+                planPx = -120f,
+                probePx = 1f,
+                probedHeaderDeltaY = 1f,
+                index = 0,
+                offsetPx = 0,
+                canScrollForward = false,
+                canScrollBackward = true,
+            ),
+        )
+        // 内容短于视口（两边都不可滚）保持旧口径回滚，不把内容推出空白
+        assertEquals(
+            CompensationMove.Rollback,
+            compensationMoveAfterProbe(
+                planPx = 120f,
+                probePx = 1f,
+                probedHeaderDeltaY = 0f,
+                index = 0,
+                offsetPx = 0,
+                canScrollForward = false,
+                canScrollBackward = false,
+            ),
+        )
+        assertEquals(null, repositionOffset(offsetPx = 80, deltaPx = -120f))
+        assertEquals(40, repositionOffset(offsetPx = 80, deltaPx = -40f))
+    }
+
+    @Test
+    fun `正常中部仍走原 scrollBy 路径（方向没被钳）`() {
+        // 中部 canScrollForward/canScrollBackward 都 true：探针 +1 推动 1px ⇒ 主补偿仍是旧公式 119px
+        assertEquals(
+            CompensationMove.ScrollBy(119f),
+            compensationMoveAfterProbe(
+                planPx = 120f,
+                probePx = 1f,
+                probedHeaderDeltaY = 1f,
+                index = 5,
+                offsetPx = 40,
+                canScrollForward = true,
+                canScrollBackward = true,
+            ),
+        )
+        // 第二笔残差在正常中部也仍走 ScrollBy
+        assertEquals(
+            CompensationMove.ScrollBy(50f),
+            compensationMoveForRemaining(
+                remainingPx = 50f,
+                index = 3,
+                offsetPx = 80,
+                canScrollForward = true,
+                canScrollBackward = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `探针 Stuck 时的行为：内容端重定位，中部与无余量仍回滚`() {
+        // 探针方向可滚却没推动组头（中部）⇒ 保持旧口径回滚，不机械乱补
+        assertEquals(
+            CompensationMove.Rollback,
+            compensationMoveAfterProbe(
+                planPx = 120f,
+                probePx = 1f,
+                probedHeaderDeltaY = 0f,
+                index = 5,
+                offsetPx = 40,
+                canScrollForward = true,
+                canScrollBackward = true,
+            ),
+        )
+        // 内容端：补偿方向被钳且 offset 还有余量 ⇒ 重定位（不再 Stuck→放弃）
+        assertEquals(
+            CompensationMove.Reposition(index = 0, offsetPx = 696),
+            compensationMoveAfterProbe(
+                planPx = -874f,
+                probePx = 1f,
+                probedHeaderDeltaY = 0f,
+                index = 0,
+                offsetPx = 1570,
+                canScrollForward = false,
+                canScrollBackward = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `第二笔残差方向被钳 ⇒ 同样改 Reposition`() {
+        // 残差 50px 需要正向滚，但精确贴底正向被钳（canScrollBackward=false）⇒ 重定位到 offset 50
+        assertEquals(
+            CompensationMove.Reposition(index = 0, offsetPx = 50),
+            compensationMoveForRemaining(
+                remainingPx = 50f,
+                index = 0,
+                offsetPx = 0,
+                canScrollForward = true,
+                canScrollBackward = false,
+            ),
+        )
+        // 越界（offset 会变负数）⇒ 回滚
+        assertEquals(
+            CompensationMove.Rollback,
+            compensationMoveForRemaining(
+                remainingPx = -50f,
+                index = 0,
+                offsetPx = 0,
+                canScrollForward = false,
+                canScrollBackward = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `探针方向为 -1 时扣探针公式按实测增益折算`() {
+        // probePx=-1 把组头推 -1 ⇒ 增益 = (-1)/(-1) = 1，plan 120 还差 121
+        assertEquals(121f, compensationScrollPxAfterProbe(planPx = 120f, probePx = -1f, probedHeaderDeltaY = -1f), 0.001f)
+        // 探针没推动（Stuck）⇒ 0，调用方必须先走 Stuck 分支
+        assertEquals(0f, compensationScrollPxAfterProbe(planPx = 120f, probePx = 1f, probedHeaderDeltaY = 0f), 0.001f)
+    }
 }
