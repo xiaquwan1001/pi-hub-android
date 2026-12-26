@@ -9,7 +9,7 @@ import org.junit.Test
 
 /**
  * 跨端行为夹具安卓侧 runner（A8）：读 classpath 资源 `intents-fixtures.json`
- * （由 `scripts/gen-intent-fixtures.mjs` 从 `plans/cross-platform/fixtures/intents/` 各 `.json` 文件
+ * （由 `scripts/gen-intent-fixtures.mjs` 从 `docs/archive/cross-platform/fixtures/intents/` 各 `.json` 文件
  * 逐字节合并生成），逐条喂给安卓真实纯函数并比对 `expected`。
  *
  * 口径：

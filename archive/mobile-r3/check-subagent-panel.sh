@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # android-subagent-panel-r1 静态门：子代理只读页排版（P1）+ 首次任务折叠（P2）+ android-subagent-ui-r1 去只读横幅/过程组（P4）。
-# 用法：bash plans/mobile-r3/check-subagent-panel.sh
+# 用法：bash archive/mobile-r3/check-subagent-panel.sh
 # 退出码：0 全过 / 1 有 FAIL。
 #
 # 判据（PLAN §3，每条都做过「改坏必红」阴性控制，读数见 plans/android-subagent-panel-r1/B.md）：

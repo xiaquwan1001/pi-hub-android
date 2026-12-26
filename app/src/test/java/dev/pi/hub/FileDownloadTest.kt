@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * PLAN file-download-r1 §1.1/§2.3：落盘目标分档 + 同名加 `(1)`。纯决策函数，不碰文件系统也不碰
- * MediaStore（真机落盘读数见 `plans/mobile-r3/DEVICE-VERIFY.md`）。
+ * MediaStore（真机落盘读数见 `archive/mobile-r3/DEVICE-VERIFY.md`）。
  */
 class FileDownloadTest {
 

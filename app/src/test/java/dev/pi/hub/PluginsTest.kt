@@ -9,7 +9,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-16（U3=A）：插件总览三段只读视图。
  *
- * 夹具真源：`plans/cross-platform/fixtures/intents/pending/plugins-view.json`
+ * 夹具真源：`docs/archive/cross-platform/fixtures/intents/pending/plugins-view.json`
  * （`plugins-view-legacy-true` / `plugins-view-legacy-false` / `plugins-view-empty`）；
  * 坏样本：`pending/bad-samples.json#bad-plugins-legacy-renders-host`。
  */

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # B2 客户端静态验收：底栏 chip 单行横滑 + 插件面板三段语义 + LazyList key。
-# 用法：bash plans/mobile-r3/check-ui.sh
+# 用法：bash archive/mobile-r3/check-ui.sh
 # 退出码：0 全过 / 1 有 FAIL / 77 有 SKIP（无 FAIL）
 #
 # 计数（脚本自身维护，改断言就同步改这里）：编号 1–36 共 48 条（mobile-r3 / r6 / r7 / r9 / r10 /
@@ -386,7 +386,7 @@ else
 fi
 
 # 6) LazyList key 检查沿用上一轮脚本
-LK="$REPO/plans/ui-r2/check-lazy-keys.sh"
+LK="$REPO/archive/ui-r2/check-lazy-keys.sh"
 if [ -f "$LK" ]; then
   if bash "$LK" >/tmp/check-ui-lazyk.log 2>&1; then pass "6 lazy key 检查"; else fail "6 lazy key 检查 exit=$? log=/tmp/check-ui-lazyk.log"; fi
 else
@@ -7891,8 +7891,8 @@ fi
 #   ⑤ 双端：web model-settings 分类同步 + plugin-admin 面板消费新端点；SettingsLayoutTest/PluginsTest/SettingsRegistryTest 在册。
 missing=""
 SERVER147="$REPO/../pi-hub-server"
-PROTO147="$REPO/../pi-hub-protocol"
-WEB147="$REPO/../pi-hub-web"
+PROTO147="$REPO/../pi-hub-server/packages/protocol"
+WEB147="$REPO/../pi-hub-server/packages/web"
 grep -qF 'internal const val PI_HUB_REPO_URL = "https://github.com/xiaquwan1001/pi-hub"' "$SETTINGS_KT" || missing="$missing Settings.kt 缺仓库地址常量"
 for s147 in 'LocalUriHandler.current' 'uriHandler.openUri(PI_HUB_REPO_URL)' 'SettingsHostSwitcher(vm, st)' \
              'vm.openHostSettings(host.id)' 'vm.selectHost(host.id)' 'internal const val SETTINGS_SECTION_GATEWAY = "gateway"' \
@@ -7924,7 +7924,7 @@ done
   grep -qF "$id147" "$PROTO147/endpoints.json" || missing="$missing protocol 缺 $id147"
 done
 for s147 in 'npm view' 'npm search' 'git ls-remote' '["install", source]' '["remove", target]' 'normalizePluginSource' 'createPluginOps'; do
-  grep -qF "$s147" "$SERVER147/src/plugin-ops.mjs" 2>/dev/null || missing="$missing plugin-ops.mjs 缺 $s147"
+  grep -qF "$s147" "$SERVER147/src/plugin-boundary/ops.mjs" 2>/dev/null || missing="$missing plugin-boundary/ops.mjs 缺 $s147"
 done
 [ -f "$SERVER147/test/plugin-ops.mjs" ] || missing="$missing 缺 server test/plugin-ops.mjs"
 [ -f "$WEB147/plugin-admin.js" ] || missing="$missing 缺 web plugin-admin.js"

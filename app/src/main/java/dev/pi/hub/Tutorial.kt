@@ -5,7 +5,7 @@ package dev.pi.hub
  *
  * 定位：设置页/首次连接页的二级页（与 AboutScreen 同级），讲「不同网络下怎么接、手机填什么、
  * 怎么配对、连不上怎么查」。文案与 WIRING 里的接线一一对应；字符串真源见
- * plans/tutorial-r1/drafts/onboarding-copy.md。
+ * docs/archive/tutorial-r1/drafts/onboarding-copy.md。
  *
  * 只依赖仓里已有的东西（构建脚本 build.gradle.kts 的 compose BOM 2024.10.01）：
  *   - LocalPiColors / PiColors（Theme.kt）

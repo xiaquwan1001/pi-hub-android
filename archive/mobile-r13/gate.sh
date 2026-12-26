@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mobile-r13 静态验收门：思考/工具行排版一致、附件多选、已发附件可查看。
-# 用法：bash plans/mobile-r13/gate.sh [--lane A|B|C|all]
+# 用法：bash archive/mobile-r13/gate.sh [--lane A|B|C|all]
 # 退出码：0 全过 / 1 有 FAIL / 77 有 SKIP（无 FAIL）
 # 约定：只做**结构不变量**断言（能机检的部分）；编译/单测/真机截图由 lane 自己跑、L0 复核。
 # 每条断言只增不删；lane 可以往自己那段追加断言。
@@ -125,8 +125,8 @@ lane_b() {
     && printf '%s' "$reason" | grep -q 'autoShownOnce' \
     && pass "B4 折叠语义保留（override + autoShownOnce）" \
     || fail "B4 折叠语义被改（缺 override/autoShownOnce）"
-  if [ -x "$REPO/plans/mobile-r3/check-ui.sh" ] || [ -f "$REPO/plans/mobile-r3/check-ui.sh" ]; then
-    if bash "$REPO/plans/mobile-r3/check-ui.sh" >/tmp/r13-checkui.log 2>&1; then
+  if [ -x "$REPO/archive/mobile-r3/check-ui.sh" ] || [ -f "$REPO/archive/mobile-r3/check-ui.sh" ]; then
+    if bash "$REPO/archive/mobile-r3/check-ui.sh" >/tmp/r13-checkui.log 2>&1; then
       pass "B5 mobile-r3/check-ui.sh 仍为 0"
     elif [ $? -eq 77 ]; then
       skip "B5 mobile-r3/check-ui.sh 有 SKIP（无 FAIL）"

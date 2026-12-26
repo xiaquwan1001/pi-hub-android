@@ -2,7 +2,7 @@
 # LazyList key 收口静态检查：Ui.kt 里所有 item(key = ...) / items(..., key = ...) 的 key 表达式
 # 都必须带命名空间前缀，否则同一个 LazyColumn 里两个列表出现相同 id 时会抛
 # IllegalArgumentException: Key "..." was already used。
-# 用法：bash plans/ui-r2/check-lazy-keys.sh   （路径按脚本自身位置推仓库根）
+# 用法：bash archive/ui-r2/check-lazy-keys.sh   （路径按脚本自身位置推仓库根）
 # 退出码：全部带前缀 → 0；发现裸 it.id 之类无前缀写法 → 1（并打印行号）。
 set -uo pipefail
 

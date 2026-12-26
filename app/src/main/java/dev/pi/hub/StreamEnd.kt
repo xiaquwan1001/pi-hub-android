@@ -6,7 +6,7 @@ package dev.pi.hub
  * 要解决的两件事：
  *   1. 服务端会 emit `{type:"closed",reason}`（`pi-session.mjs` / `attached-session.mjs`），
  *      但**收完不关流**（实测：临时 hub 上 closed 帧之后 `: ping` 照发，读数见
- *      `plans/dispatch-r7/A1.md`）⇒ 读循环不会自己结束，客户端必须主动 cancel，
+ *      `archive/dispatch-r7/A1.md`）⇒ 读循环不会自己结束，客户端必须主动 cancel，
  *      否则「会话被停/删」只能等下一次心跳判死，和「网络断」完全分不开。
  *   2. 读循环自己结束（EOF / IOException）时，光看异常分不清「服务端进程没了」与「网线断了」，
  *      补一发 `GET /v1/sessions/:id/state`（非 live 不 spawn）才能给出正确文案。

@@ -14,7 +14,7 @@ import org.junit.Test
  * 2. `orderWorkspaces` 的反向校验（[reverseWorkspaceCheck]）只在「本机有可信证据面」时裁弱证据；
  * 3. 反向校验本身是纯函数，矩阵见下。
  *
- * 阴性控制（实测见 `plans/dispatch-r11/H1.md`）：
+ * 阴性控制（实测见 `archive/dispatch-r11/H1.md`）：
  * a) 去掉 `reverseWorkspaceCheck` 的可信证据面守卫（serverOk=false 也裁）⇒ `serverOk=false` 用例红；
  * b) 把 custom 一起裁 ⇒ `custom` 用例红；
  * c) prefs 键改回全局（`p.getString("workspaces")`）⇒ 源码断言红。

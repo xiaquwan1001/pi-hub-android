@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * slow-upstream-r1：顶栏状态兜底 —— `streaming` 期间不能渲染成空（用户看到的「idle」）。
- * 真机与根因见 `plans/slow-upstream-r1/ROOT-CAUSE.md`。
+ * 真机与根因见 `docs/archive/slow-upstream-r1/ROOT-CAUSE.md`。
  */
 class StatusTextTest {
 

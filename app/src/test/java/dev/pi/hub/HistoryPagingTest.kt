@@ -10,7 +10,7 @@ import org.junit.Test
  * 历史分页 / 本地缓存的纯逻辑单测（[HistoryPaging]）。
  *
  * 这里只碰纯函数：合并语义、更早一页的 key 区间、淘汰判据、缓存文件名。
- * 真机口径（滚动位置、缓存命中）在 `plans/mobile-r10/DEVICE-VERIFY.md` 里核。
+ * 真机口径（滚动位置、缓存命中）在 `archive/mobile-r10/DEVICE-VERIFY.md` 里核。
  */
 class HistoryPagingTest {
 

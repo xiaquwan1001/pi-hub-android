@@ -116,7 +116,7 @@ internal fun sessionRawAfterAround(
 
 /**
  * 一次「回到最早」拉全量（`/history?limit=0`）的**条数**上限：超门不吃这份全量，退回逐页翻。
- * 1200 的依据见 `plans/history-reach-r1/DRAFT.md` §3.3：本机 171 个抽样会话的全量条数
+ * 1200 的依据见 `docs/archive/history-reach-r1/DRAFT.md` §3.3：本机 171 个抽样会话的全量条数
  * p99 = 886、max = 1249 ⇒ 1200 覆盖约 99%，再往上手机解析一份全量的代价就不划算了。
  */
 internal const val FULL_MAX_ENTRIES = 1200

@@ -4,7 +4,7 @@ import kotlin.math.abs
 
 /*
  * 「更早一页」落地后的重新落位（chat-scroll-r2 B2，真机取证见
- * `plans/chat-scroll-r2/DEVICE-VERIFY.md` 的 B2 小节）。
+ * `docs/archive/chat-scroll-r2/DEVICE-VERIFY.md` 的 B2 小节）。
  *
  * 现象：长会话（大段工具输出）往上翻，隔一会儿内容突然「退一整轮」或「跳到很上方」。
  *

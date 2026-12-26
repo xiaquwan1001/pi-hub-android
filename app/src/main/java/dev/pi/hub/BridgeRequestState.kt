@@ -4,7 +4,7 @@ package dev.pi.hub
  * sudo bridge 请求（`bridge_request` / `bridge_resolved`）的作答载荷与错误映射纯函数
  * （sudo-bridge-r1 Lane3；与 web `bridge-request.js` 同一套契约语义）。
  *
- * 契约（`pi-hub-protocol/endpoints.json#session-bridge-answer`）：
+ * 契约（`pi-hub-server/packages/protocol/endpoints.json#session-bridge-answer`）：
  * - confirm：`{confirmed:true}` 允许 / `{confirmed:false}` 拒绝；
  * - password：`{password:string}`（空串禁止提交）；
  * - 取消（按钮 / 系统返回 / Esc）：`{cancelled:true}`。

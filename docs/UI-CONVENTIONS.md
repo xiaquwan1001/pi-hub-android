@@ -1,7 +1,9 @@
 # UI 口径（占位符 / 空态 / 示例路径 / 文案）
 
+> **T7 / D10 状态（2026-12-27）**：本仓原生 Compose 实现处于「过渡保留」；目标薄壳形态下业务 UI/文案归 web（`pi-hub-server/packages/web/`），安卓只留 L3。本文件在切换前仍适用于原生实现。
+
 适用范围：`app/src/main/java/dev/pi/hub/Ui.kt` 等 UI 文件（用户可见文案走 `Strings` 键表 `StringsZhCn.kt` / `StringsEn.kt`，
-占位符别名集中在 `UiCopy`）。改动后跑 `bash plans/mobile-r3/check-ui.sh` 与
+占位符别名集中在 `UiCopy`）。改动后跑 `bash archive/mobile-r3/check-ui.sh` 与
 `node scripts/check-i18n.mjs --android --strict-zero`（硬编码 CJK 清零 + 键表断言）。
 
 ## 1. 占位符（placeholder）
@@ -63,4 +65,4 @@
   表格类行（如 `StatRow`）的标签与值都要允许换行并按列对齐。确实只能单行的列表项（模型名/路径）才用省略号。
 - **等价写法**：`VersionNoticeDialog` 既有的 `heightIn(max = 420.dp).verticalScroll(rememberScrollState())` 属等价显式形式，
   由静态门 `check-ui.sh` #133 锁住；新写或改动的长内容弹层一律接 `ScrollableDialogBody`。
-- 回归门：`bash plans/mobile-r3/check-ui.sh` #133 + `DialogScrollTest`（含「去掉 `verticalScroll` / 加 `fillMaxHeight` 必红」阴控）。
+- 回归门：`bash archive/mobile-r3/check-ui.sh` #133 + `DialogScrollTest`（含「去掉 `verticalScroll` / 加 `fillMaxHeight` 必红」阴控）。

@@ -54,7 +54,7 @@ import kotlin.math.roundToInt
 
 /*
  * 会话右侧进度条（chat-scroll-r1 S1–S4，chat-scroll-r2 去吸附，**r5 全局刻度**）。口径见
- * `plans/r5-paging-focus/PLAN.md` §0.1：
+ * `docs/archive/r5-paging-focus/PLAN.md` §0.1：
  *
  * - 刻度集合来自**服务端** `GET /v1/sessions/:id/marks`（[ChatMark]），与客户端已加载多少页无关；
  * - 刻度位置**按序号均分**：`ratio_k = (k + 0.5) / N`（[markRatio]，k 从 0 = 最旧）——

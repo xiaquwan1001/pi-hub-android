@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-19 / B-20（U10=A / R-6）：工作区组头菜单项表 + 行长按 400ms 触发契约。
  *
- * 夹具真源：`plans/cross-platform/fixtures/intents/pending/workspace-menu.json`
+ * 夹具真源：`docs/archive/cross-platform/fixtures/intents/pending/workspace-menu.json`
  * （`workspace-menu-full` / `-pinned` / `-grouped` / `-order`）与 `pending/row-menu-trigger.json`
  * （`row-menu-trigger-399` / `-400` / `row-menu-same-target`）；
  * 坏样本：`pending/bad-samples.json#bad-workspace-menu-missing-copy-path`、`#bad-row-menu-trigger-uses-gt`。

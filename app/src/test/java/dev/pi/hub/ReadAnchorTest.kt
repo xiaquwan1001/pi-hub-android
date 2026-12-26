@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * mobile-r12 F3/F4：阅读焦点锚定（没贴底时新内容不许拉动阅读位置）+ 回会话时的拍底判据。
- * 纯函数，真机取证见 `plans/mobile-r3/DEVICE-VERIFY.md` §8。
+ * 纯函数，真机取证见 `archive/mobile-r3/DEVICE-VERIFY.md` §8。
  */
 class ReadAnchorTest {
 

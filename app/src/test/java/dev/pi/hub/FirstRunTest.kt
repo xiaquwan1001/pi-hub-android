@@ -7,7 +7,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-23（R-6：android 补首运引导）：首次运行引导判定。
  *
- * 夹具真源：`plans/cross-platform/fixtures/intents/pending/first-run-guide.json`
+ * 夹具真源：`docs/archive/cross-platform/fixtures/intents/pending/first-run-guide.json`
  * （`first-run-guide-true` / `-false` / `-dismissed`）；
  * 坏样本：`pending/bad-samples.json#bad-first-run-guide-still-shows`。
  */

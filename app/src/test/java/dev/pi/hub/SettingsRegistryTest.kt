@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-15（U9 逐项白名单）：设置分类表与设置项注册表。
  *
- * 夹具真源：`plans/cross-platform/fixtures/intents/pending/settings-sections.json`
+ * 夹具真源：`docs/archive/cross-platform/fixtures/intents/pending/settings-sections.json`
  * （`settings-sections-order` / `settings-sections-zh` / `settings-sections-en` / `settings-item-registry`）；
  * 坏样本：`pending/bad-samples.json#bad-settings-sections-missing-language`。
  */

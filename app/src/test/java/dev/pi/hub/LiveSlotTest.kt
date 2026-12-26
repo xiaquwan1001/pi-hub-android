@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * dual-client-align-r2 B-14（U8=A）：活跃会话计数视图（android 抽屉 N/M 入口的纯函数）。
  *
- * 夹具真源：`plans/cross-platform/fixtures/intents/pending/live-slot.json`
+ * 夹具真源：`docs/archive/cross-platform/fixtures/intents/pending/live-slot.json`
  * （`live-slot-empty` / `live-slot-half` / `live-slot-full` / `live-slot-over`）；
  * 坏样本：`pending/bad-samples.json#bad-live-slot-full-false`。
  */

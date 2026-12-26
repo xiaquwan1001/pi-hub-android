@@ -9,7 +9,7 @@ import org.junit.Test
  * r12 U-3：模型还没吐第一个 token 时，界面不能是一片空白。
  *
  * 现场：用户 2026-12-11 16:32 截图 —— 顶栏「思考中…」，消息区只有自己那句，下面是空的；
- * 过一阵才「突然」冒出工具卡。链路口径见 `plans/r12-inputbar-steer/R-FIRSTTURN-STREAM.md`
+ * 过一阵才「突然」冒出工具卡。链路口径见 `docs/archive/r12-inputbar-steer/R-FIRSTTURN-STREAM.md`
  * （live 模式逐字流存在，但首 token 前本来就没有内容；attach 模式整条消息一次到齐）。
  * 这里钉住「尾条是 user 且仍在跑 ⇒ 补一个正在写的占位」。
  */

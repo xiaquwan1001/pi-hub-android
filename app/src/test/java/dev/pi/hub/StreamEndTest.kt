@@ -9,7 +9,7 @@ import org.junit.Test
 /**
  * dispatch-r7 lane A1：安卓「流结束」裁决（PLAN §2.2 裁决表 + 父会话裁决 B）。
  *
- * 判据来自实测（读数见 `plans/dispatch-r7/A1.md`）：
+ * 判据来自实测（读数见 `archive/dispatch-r7/A1.md`）：
  *   - 服务端 `closed` 帧**不关流**（closed 之后 `: ping` 照发）⇒ 客户端必须自己 cancel；
  *   - `closed.reason` 只有 `"deleted"`（`server.mjs:2395` 的 `live.stop("deleted")` 在 `delete=1` 判断之前
  *     ⇒ **普通 stop 也发它**），所以 reason 不能直接当「真删」用，必须 `/state` 复核一次。
@@ -122,7 +122,7 @@ class StreamEndTest {
      * 14. 全局会话帧只有两类：`session_added` / `session_deleted`（PLAN dispatch-r10 §2 A1）。
      *
      * 这是 `applyEvent` 那个「当前会话早退之前先分流」的判据本身：把 `session_deleted` 从 true 集合里
-     * 删掉，本用例与 check-ui #87 同时红（阴性控制 a，读数见 `plans/dispatch-r10/A1.md`）。
+     * 删掉，本用例与 check-ui #87 同时红（阴性控制 a，读数见 `archive/dispatch-r10/A1.md`）。
      * 其余帧（本会话的文本/思考增量、`user_message`、`closed`）都是**本会话**事件，必须留在早退之后。
      */
     @Test

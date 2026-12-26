@@ -15,7 +15,7 @@ import org.junit.Test
  *    `rebuildForHost` 真的取消/作废在途、`listPathDir` 有世代+seq 双重校验、`refreshModels/Commands/Extensions`
  *    有世代校验、`deleteHost` 真走 `clearHostData` + 清缓存目录、图片缓存按 hostId 分目录、`draftKeyOf` 带 hostId。
  *
- * 阴性控制（实测见 `plans/user-todo-20261222/LANE-android-host-isolation.md`）：
+ * 阴性控制（实测见 `docs/archive/user-todo-20261222/LANE-android-host-isolation.md`）：
  * a) 把 `recentCwds` 改回 `p.getString("recentCwds")` ⇒ 「HOST 键裸访问」用例红；
  * b) 往 `Prefs` 加一个没登记的裸键 ⇒ 「未登记键」用例红；
  * c) 删 `selectHost` 里任一条复位 ⇒ `HostSwitchTest` 红；删 `rebuildForHost` 的 cancel/seq ⇒ 本文件红；

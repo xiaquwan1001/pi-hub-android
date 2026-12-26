@@ -6,7 +6,7 @@ import org.junit.Test
 /**
  * P2：契约 C-CONN §2（`docs/PROTOCOL.md`「命名空间」）的**游标归零矩阵**（纯函数 [planEpochReset]）。
  *
- * 背景（`plans/android-dup-report/RESEARCH.md` §1 面 2 / §2 R1）：`live.epoch` 变了表示服务端换了
+ * 背景（`docs/archive/android-dup-report/RESEARCH.md` §1 面 2 / §2 R1）：`live.epoch` 变了表示服务端换了
  * seq 命名空间（hub 重启 / 会话对象重建），契约要求客户端把游标归零；安卓解析层以前把 epoch 丢了，
  * 重连拿着旧游标去撞新命名空间 ⇒ 服务端 `gapFrom` 两条判据都不命中 ⇒ 不发 gap、直接回放新帧 ⇒
  * 同一段正文再建一条 item。
