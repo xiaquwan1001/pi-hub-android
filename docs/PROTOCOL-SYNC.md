@@ -1,19 +1,21 @@
 # 协议同步（客户端侧的自足判据）
 
+> **T7 / D10 状态（2026-12-27）**：本仓原生实现过渡保留；目标薄壳形态下协议业务消费方是 web（`pi-hub-server/packages/web/`），但 T7 阶段**三端锁对拍与 `--require-contract` 不弱化**（门禁 web-only 化与 D6 冻结冲突，见 `T7-REPORT.md`）。
+>
 > 真源：`protocol.lock.json` + `app/src/main/java/dev/pi/hub/ProtocolGenerated.kt`
 > + `app/src/test/resources/protocol-fixtures.json`；门：`node scripts/protocol-check.mjs`
-> （`client-intent-r1` L1）。契约本体在独立仓 `pi-hub-protocol` 的 `endpoints.json`（npm 包 `pi-hub-protocol`），本仓**只消费**。
+> （`client-intent-r1` L1）。契约本体 = `pi-hub-server/packages/protocol/endpoints.json`（maintenance-slim-r2 T6 / D5 起协议已并入 server，不再是独立仓/独立 npm 包），本仓**只消费**。
 
 ## 1. 为什么客户端不再依赖同级 hub 仓
 
-生成物由契约包 `pi-hub-protocol` 的生成器 `bin/gen.mjs` 落盘，但「生成物 ↔ 契约」过去只有服务端侧的
+生成物由服务端仓内协议目录 `packages/protocol/bin/gen.mjs` 生成，但「生成物 ↔ 契约」过去只有服务端侧的
 `gen.mjs --check` 在核；安卓仓缺席时那一步只打 `SKIP`（`androidReady`），而 `SKIP` 不是绿。
 于是只有本仓时（CI、npm tarball 解包、单独 clone 安卓仓）客户端**一条协议判据都没有**。
 
 `scripts/protocol-check.mjs` 补上的是「我这份生成物与锁一致」的自证：第 1–3 项只读本仓文件，
-在没有契约的环境里照样能跑；第 4 项只在契约在场时做三方比对。同级独立仓 `../pi-hub-protocol`
-只是**本机便利**（让人跑门时顺手拿到契约），不是依赖 —— CI 从 npm 装 `pi-hub-protocol` 并
-用 `--require-contract` 要求 4 项真跑。
+在没有契约的环境里照样能跑；第 4 项只在契约在场时做三方比对。套件布局下的兄弟仓
+`../pi-hub-server/packages/protocol` 只供本机跑门时顺手拿到契约（`source=sibling`），不是 npm 依赖 ——
+CI 检出 `../pi-hub-server` 兄弟仓并用 `--require-contract` 要求 4 项真跑。
 
 ## 2. 4 项判据
 
@@ -27,10 +29,10 @@
 ## 3. 契约取数顺序（冻结）
 
 `--contract <path>`（文件或目录） > `$PI_HUB_PROTOCOL_DIR`（目录） >
-`<repo>/node_modules/pi-hub-protocol` > 套件布局兄弟仓 `../pi-hub-protocol`（取 `endpoints.json`，仅本机便利，非依赖）。
+套件布局兄弟仓 `../pi-hub-server/packages/protocol`（取 `endpoints.json`，仅本机便利，非 npm 依赖）。
 旧路径 `../pi-hub/protocol` 已随兼容软链一并删除，不再作候选。
 
-命中的来源会打印成 `[protocol] 契约来源 source=arg|env|package|sibling <路径>` —— 「装没装」
+命中的来源会打印成 `[protocol] 契约来源 source=arg|env|sibling <路径>` —— 「契约从哪来」
 不靠猜。前两者是**显式声明**：指到空目录/不存在时不会静默回落到后两者（否则「以为在验包，
 其实在验同级仓」）。
 
@@ -46,33 +48,34 @@
 `--require-contract` 把缺席的 `77` 升成 `1`：CI 的绿必须意味着「4 项真跑了」。
 `--selftest` 在 `mktemp -d` 的合成副本上跑 5 组坏样本（改 lock sha / 改 `.kt` 头 sha /
 改夹具 version / 契约 sha 不符 / 无契约 ⇒ 77）+ 基线必绿 + 缺席时 `--require-contract` 必红，
-再加默认候选的正反控（合成兄弟仓 `../pi-hub-protocol` ⇒ 不带 `--contract` 也 rc=0、`source=sibling`；
+再加默认候选的正反控（合成兄弟仓 `../pi-hub-server/packages/protocol` ⇒ 不带 `--contract` 也 rc=0、`source=sibling`；
 删掉该兄弟仓 ⇒ 同一无参调用必须 rc=77 而不是 0），
 每组断言退出码；自测不依赖本机有没有契约。
 
 ## 5. 升契约时的三步
 
-1. **改契约与包版本**：契约仓 `pi-hub-protocol` 改 `endpoints.json`（改协议就同时升 `protocolVersion`），
-   并升 `pi-hub-protocol/package.json` 的 `version`（`packageVersion` 的来源）。
-2. **重生成**：`node pi-hub-protocol/bin/gen.mjs --write`（或包内 bin `pi-hub-protocol-gen --write`）—— 由它写 `ProtocolGenerated.kt`、夹具快照与
-   android `protocol.lock.json`（**别手改产物，也别手改 lock**；漂移检查靠字节相等）。
+1. **改契约与版本**：服务端仓 `pi-hub-server/packages/protocol` 改 `endpoints.json`（改协议就同时升 `protocolVersion`），
+   并升 `packages/protocol/package.json` 的 `version`（`packageVersion` 的来源；该文件是 private 元数据，不是独立发布包）。
+2. **重生成**：`node pi-hub-server/packages/protocol/bin/gen.mjs --write`（或服务端 `scripts/gen-protocol.mjs --write` 转发壳）——
+   由它写 `ProtocolGenerated.kt`、夹具快照与 android `protocol.lock.json`（**别手改产物，也别手改 lock**；漂移检查靠字节相等）。
 3. **本地自证**：在本仓跑 `node scripts/protocol-check.mjs`，必须 4/4 PASS（`source=` 指向
-   实际那份契约）再提交；CI 随后用 `npm i pi-hub-protocol@latest` + `--require-contract` 复核。
+   实际那份契约）再提交；CI 检出 `../pi-hub-server` 后用 `--require-contract` 复核。
 
-> 本批（`client-intent-r1`）**不动契约端点**：`protocolVersion` 仍 1；`packageVersion` 由发布 lane
-> 从 1.0.0 提到 1.1.0 并重发 npm 包（见下一节）。
+> 本节为历史入口记录（`client-intent-r1`）；T6 后协议不再独立发 npm 包，`packageVersion` 仍随
+> `packages/protocol/package.json` 递增并随 server 同仓提交。
 
-## 6. 发版硬线：契约一变就必须重发协议包
+## 6. 发版硬线：契约一变就必须同步客户端生成物与 lock
 
-**CI 装的是 npm 上已发布的 `pi-hub-protocol`，不是同级 `../pi-hub` 仓**，所以：
+**T6（D5）后不存在独立 npm 协议包**：协议真源在 `pi-hub-server/packages/protocol/`，
+安卓 CI 检出 `../pi-hub-server` 兄弟仓并 `--require-contract`（契约缺席即红，不许退化成 SKIP）；所以：
 
-- 本地 `source=sibling` 4/4 绿 **≠** registry 绿；只证「生成物与本地契约同源」，不证「已发布包同源」。
-- **`pi-hub-protocol` 的 `endpoints.json` 一变，就必须同步 bump `pi-hub-protocol/package.json` 的 `version` 并
-  `npm publish`**（同时重生成 android 三件产物 + lock）；漏了这一步安卓 CI 会红 —— **红是对的，
-  不是噪音**：它说明已发布包与客户端 lock 不是同一次生成。
-- 反例（2026-12-14 实测）：契约在 `1.0.0` 发布后又改过，`npm i pi-hub-protocol@^1.0.0` 装到的
-  tarball 内 `endpoints.json` sha = `23e3d989…`，而安卓 lock = `8c53722c…` ⇒ `--require-contract`
-  rc=1。修法只能是重发协议包（本批提到 `1.1.0`），**不许**放宽 `--require-contract` 或给 CI 加 SKIP 后门。
+- 本地 `source=sibling` 4/4 绿只证「生成物与本地契约同源」；推送前必须确认生成物/lock 已随契约
+  同一次 `gen.mjs --write` 落地。
+- **`packages/protocol/endpoints.json` 一变，就必须同步 bump `packages/protocol/package.json` 的 `version`
+  并重生成 android 三件产物 + lock**；漏了这一步安卓 CI 会红 —— **红是对的，不是噪音**：
+  它说明契约与客户端 lock 不是同一次生成。
+- 反例（2026-12-14 实测）：契约改动后没同步发布/重生成，`--require-contract` 读到旧契约 sha ≠ android lock
+  ⇒ rc=1。修法只能是同步重生成，**不许**放宽 `--require-contract` 或给 CI 加 SKIP 后门。
 
-发版顺序：契约仓 bump `pi-hub-protocol/package.json` → `npm publish` → `node pi-hub-protocol/bin/gen.mjs --write`
+发版顺序：服务端仓 bump `packages/protocol/package.json` → `node packages/protocol/bin/gen.mjs --write`
 （落 android 产物与 lock）→ 本仓 `node scripts/protocol-check.mjs` 4/4 → 推 tag 让 CI 复核。

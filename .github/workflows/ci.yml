@@ -60,15 +60,15 @@ jobs:
           path: out/app-debug.apk
           if-no-files-found: error
 
-      # 客户端协议自足（client-intent-r1 L1）：从 npm 装协议包，绿必须意味着 4 项判据真跑了。
-      # 不用同级 `../pi-hub` 仓（CI 里没有），也不许退化成 77 ⇒ `--require-contract`。
-      # 装的是**已发布包**，不是同级仓：本地 sibling 绿 ≠ registry 绿，契约一变就必须重发协议包。
+      # 客户端协议自足（client-intent-r1 L1）：maintenance-slim-r2 T6 / D5 起协议已并入
+      # pi-hub-server/packages/protocol（不再有独立 npm 包 pi-hub-protocol）。
+      # 套件布局 checkout 服务端兄弟仓到 ../pi-hub-server，绿必须意味着 4 项判据真跑了
+      # ⇒ `--require-contract`（契约缺席即红，不许退化成 77）。
       - name: Protocol self-sufficiency (client-side)
         run: |
           set -euo pipefail
-          npm i --no-save --prefix "$RUNNER_TEMP/proto" pi-hub-protocol@latest
-          PI_HUB_PROTOCOL_DIR="$RUNNER_TEMP/proto/node_modules/pi-hub-protocol" \
-            node scripts/protocol-check.mjs --require-contract
+          git clone --depth 1 https://github.com/xiaquwan1001/pi-hub.git ../pi-hub-server
+          node scripts/protocol-check.mjs --require-contract
 
       # A5 平台边界棘轮（plan platform-intent-r1 / PLAN-IMPL P0-1）：P1 平台导入白名单（20 文件逐条理由）
       # + P2 纯逻辑占比 ≥ 19.2%（6843/35732，剔除生成物/键表）。--selftest 的阴控同一条 step 进 CI。
@@ -88,7 +88,7 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          git clone --depth 1 https://github.com/xiaquwan1001/pi-hub.git ../pi-hub-server
+          [ -d ../pi-hub-server ] || git clone --depth 1 https://github.com/xiaquwan1001/pi-hub.git ../pi-hub-server
           node ../pi-hub-server/scripts/check-platform-boundary.mjs --side android --root .
           node ../pi-hub-server/scripts/check-platform-boundary.mjs --selftest
 

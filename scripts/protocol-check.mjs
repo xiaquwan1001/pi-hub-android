@@ -21,10 +21,10 @@
  *      路径消费必须走 `ProtocolPaths.path("<endpoint id>", ...)`。
  *
  * 契约取数顺序（冻结，命中即停，并打印 `source=`）：
- *   `--contract <path>` > `$PI_HUB_PROTOCOL_DIR` > `<repo>/node_modules/pi-hub-protocol` > `../pi-hub-protocol`
+ *   `--contract <path>` > `$PI_HUB_PROTOCOL_DIR` > `../pi-hub-server/packages/protocol`
  *   —— 前两者是显式声明（指到空目录/不存在也**不**静默回落，源码里就是 `source=arg|env`）；
- *   后两者是本机便利（套件布局下的独立协议仓，只为本机能跑，不构成依赖，见 docs/PROTOCOL-SYNC.md）。
- *   旧路径 `../pi-hub/protocol` 已随兼容软链一并删除，不再作候选。
+ *   后者是本机便利（maintenance-slim-r2 T6 起协议并入 server 仓内 packages/protocol，只为本机能跑，
+ *   不构成独立 npm 依赖，见 docs/PROTOCOL-SYNC.md）。`pi-hub-protocol` 不再是独立 npm 包。
  *
  * 退出码（冻结）：
  *   0  = 4 项全跑且全 PASS；
@@ -35,8 +35,8 @@
  * `--selftest`：在 `mktemp -d` 里合成一份最小仓副本，跑坏样本（改 lock sha / 改 .kt 头 sha /
  * 改夹具 version / 契约 sha 不符 / Api.kt 残留端点路径字面量（无占位与带占位符）/ 无契约）并断言
  * 各自的退出码；另加基线（必绿，含注释引用与白名单文本不误报）与 `--require-contract` 升红两条；
- * 末尾补默认候选的正反控：合成兄弟仓 `../pi-hub-protocol` ⇒ 不带 `--contract` 也 rc=0（source=sibling），
- * 把该兄弟仓删掉（禁用默认候选）⇒ 同一无参调用必须 rc=77 而不是 0。
+ * 末尾补默认候选的正反控：合成兄弟仓 `../pi-hub-server/packages/protocol` ⇒ 不带 `--contract` 也 rc=0（source=sibling），
+ * 把该协议目录删掉（禁用默认候选）⇒ 同一无参调用必须 rc=77 而不是 0。
  * 自测**不依赖**本机有没有契约（契约、lock 与兄弟仓都是合成的）。
  *
  * 零依赖：只用 `node:fs` / `node:path` / `node:crypto` / `node:url`。
@@ -236,10 +236,8 @@ function resolveContract(repo, contractArg, envDir) {
     return { source: "arg", dir: isDir ? abs : path.dirname(abs), entry: isDir ? null : abs };
   }
   if (envDir) return { source: "env", dir: path.resolve(envDir), entry: null };
-  const pkgDir = path.join(repo, "node_modules", LOCK_PACKAGE);
-  if (fs.existsSync(path.join(pkgDir, "endpoints.json"))) return { source: "package", dir: pkgDir, entry: null };
-  // 套件布局下的独立协议仓（与 repo-paths 同口径）：../pi-hub-protocol/endpoints.json
-  const sibling = path.resolve(repo, "..", "pi-hub-protocol");
+  // 套件布局下的 server 仓内协议目录（T6 / D5：协议已并入 pi-hub-server/packages/protocol，无独立 npm 包）
+  const sibling = path.resolve(repo, "..", "pi-hub-server", "packages", "protocol");
   if (fs.existsSync(path.join(sibling, "endpoints.json"))) return { source: "sibling", dir: sibling, entry: null };
   return null;
 }
@@ -396,7 +394,7 @@ function selftest() {
   const tmp = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR ?? "/tmp"), "protocol-check-android-"));
   const repo = path.join(tmp, "pi-hub-android");
   const contractDir = path.join(tmp, "contract");
-  const siblingDir = path.join(tmp, "pi-hub-protocol");
+  const siblingDir = path.join(tmp, "pi-hub-server", "packages", "protocol");
   const lockFile = path.join(repo, LOCK_FILE);
   const ktFile = path.join(repo, KT_FILE);
   const fixturesFile = path.join(repo, FIXTURES_FILE);
@@ -542,7 +540,7 @@ function selftest() {
     // ⑧ --require-contract 时同一缺席 ⇒ 1（不是 77）：CI 的绿必须意味着 4 项真跑了
     expect("契约缺席 + --require-contract", run({ requireContract: true }), 1);
 
-    // ⑨ 默认候选正控：套件布局下合成兄弟仓 ../pi-hub-protocol ⇒ 不带 --contract 也 rc=0
+    // ⑨ 默认候选正控：套件布局下合成兄弟仓 ../pi-hub-server/packages/protocol ⇒ 不带 --contract 也 rc=0
     fs.mkdirSync(siblingDir, { recursive: true });
     fs.writeFileSync(path.join(siblingDir, "endpoints.json"), contractText);
     fs.writeFileSync(
@@ -550,13 +548,13 @@ function selftest() {
       `${JSON.stringify({ name: LOCK_PACKAGE, version: "1.0.0" }, null, 2)}\n`,
     );
     const siblingRun = run();
-    expect("默认候选命中兄弟仓 ../pi-hub-protocol（无 --contract）", siblingRun, 0);
+    expect("默认候选命中兄弟仓 ../pi-hub-server/packages/protocol（无 --contract）", siblingRun, 0);
     if (!siblingRun.out.includes("source=sibling") || !siblingRun.out.includes("PASS（4/4 项")) {
       console.log("SELFTEST FAIL 兄弟仓默认解析的输出缺 source=sibling / 4/4");
       bad++;
     }
 
-    // ⑩ 默认候选阴控：禁用兄弟仓候选（删掉 ../pi-hub-protocol）⇒ 必须 rc=77 而不是 0
+    // ⑩ 默认候选阴控：禁用兄弟仓候选（删掉 ../pi-hub-server/packages/protocol）⇒ 必须 rc=77 而不是 0
     fs.rmSync(siblingDir, { recursive: true, force: true });
     expect("禁用兄弟仓候选后无参调用", run(), 77);
 

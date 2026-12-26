@@ -2,10 +2,13 @@
 
 [![CI](https://github.com/xiaquwan1001/pi-hub-android/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaquwan1001/pi-hub-android/actions/workflows/ci.yml)
 
-通过 `pi-hub`（HTTP + SSE）遥控电脑上 pi agent 的安卓客户端：Kotlin / Jetpack Compose，无 WebView、无 Flutter、无第三方 UI 框架。
+通过 `pi-hub`（HTTP + SSE）遥控电脑上 pi agent 的安卓原生客户端：Kotlin / Jetpack Compose，无 WebView、无 Flutter、无第三方 UI 框架。
 支持三档语言（跟随系统 / 简体中文 / English）与本地化日期/数字格式。
 
-- 服务端：npm `pi-hub-server`（CLI `pi-hub`）｜协议契约：`pi-hub-protocol`｜网页端：`pi-hub-web`
+> **T7 / D10 形态说明（2026-12-27）**：目标形态是**薄壳 APK + web + L3 薄层**——web（`pi-hub-server/packages/web/`）为唯一第一方客户端业务实现，安卓退为薄壳（WebView 承载 web 同源页 + L3 平台适配：Keystore 令牌、TLS pin、外部分享入、分享卡片/分享出口、TTS、返回手势、安全区/全屏、系统语言/设备身份）。
+> 本仓当前**仍是 Kotlin/Compose 原生实现并原样保留**（含原生签名链与全部安全断言）；薄壳 PoC 在套件根 `pi-hub-shell/`，**PoC 绿 + 真机验证通过前不归档本仓、不删原生实现**。切换清单/回滚见 `docs/maintenance-slim-r2/T7-SWITCH-CHECKLIST.md`。
+
+- 服务端：npm `pi-hub-server`（CLI `pi-hub`）｜协议契约：内嵌 `pi-hub-server/packages/protocol/`（已并入 server）｜网页端：内嵌 `pi-hub-server/packages/web/`
 - 与桌面共用同一批会话文件（`~/.pi/agent/sessions`），手机上的会话桌面 `pi --resume` 可见
 - 版本以 [`CHANGELOG.md`](CHANGELOG.md) 与 [Releases](https://github.com/xiaquwan1001/pi-hub-android/releases) 为准
 
