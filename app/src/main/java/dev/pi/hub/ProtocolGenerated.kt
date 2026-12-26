@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 d5f4a2cd9c8a85bd74155c1cd3fbc22286f7b9ca1c6d5c702c305bbbfc9cf72e）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 17f6ae974067b67fe89f1f5f040a03eb4470e36dfd63dbe62a4b13aaed3d70d8）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -2241,7 +2241,9 @@ object ProtocolGenerated {
             )
         ),
         "session-export" to EndpointFields(
-            request = emptyList(),
+            request = listOf(
+                ProtoField(name = "format", type = "string", required = false, nullable = false)
+            ),
             response = listOf(
                 ProtoField(name = "path", type = "string", required = true, nullable = false),
                 ProtoField(name = "size", type = "integer", required = true, nullable = false)

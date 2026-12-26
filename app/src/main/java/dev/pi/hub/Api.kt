@@ -403,16 +403,13 @@ data class SessionState(val live: Boolean)
 
 /**
  * `GET /v1/sessions/:id/state` 的索引字段投影（会话行 ⋮「复制会话索引信息」用）：
- * 只读同一份 `state` 快照（不 spawn）；`sessionFile` 是服务端主机上的绝对路径（live 未落盘可为 null）。
+ * 只读同一份 `state` 快照（不 spawn），只取标题/cwd 兜底。
  */
 data class SessionIndexState(
     val live: Boolean,
-    val sessionFile: String? = null,
     val cwd: String? = null,
     val name: String? = null,
     val firstUserText: String? = null,
-    val model: SessionIndexModel? = null,
-    val lastActivity: String? = null,
 )
 
 /**
@@ -1827,26 +1824,11 @@ class HubApi(@Volatile var cfg: HubConfig) {
         val state = obj.optJSONObject("state") ?: JSONObject()
         return SessionIndexState(
             live = obj.optBoolean("live", false),
-            sessionFile = state.optStringOrNull("sessionFile"),
             cwd = state.optStringOrNull("cwd"),
             name = state.optStringOrNull("name"),
             firstUserText = state.optStringOrNull("firstUserText"),
-            model = sessionIndexModelOf(state),
-            lastActivity = state.optStringOrNull("lastActivity"),
         )
     }
-
-    /** `state.model` 兼容字符串与 `{provider,id}` 对象（web 口径同）；其他形状按无模型处理。 */
-    private fun sessionIndexModelOf(state: JSONObject): SessionIndexModel? =
-        when (val raw = state.opt("model")) {
-            null, JSONObject.NULL -> null
-            is String -> raw.takeIf { it.isNotEmpty() }?.let { SessionIndexModel.Text(it) }
-            is JSONObject -> SessionIndexModel.ProviderId(
-                provider = raw.optStringOrNull("provider"),
-                id = raw.optStringOrNull("id"),
-            ).takeIf { it.provider != null || it.id != null }
-            else -> null
-        }
 
     /** `POST /v1/sessions/:id/lease`：只续服务端活动时间，绝不 spawn；live=false 表示已被回收。 */
     fun lease(id: String): LeaseState {

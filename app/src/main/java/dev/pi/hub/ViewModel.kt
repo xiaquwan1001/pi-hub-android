@@ -5782,9 +5782,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 会话行 ⋮「复制会话索引信息」（对齐 web `actions.js#copySessionInfo(id)`）：
-     * 并行现拉 `/state`（sessionFile/cwd/name/firstUserText/model/lastActivity）与 `/stats`（消息数），
-     * 单个请求失败可空，缺失字段回落到列表行已有快照；文本口径 = [sessionResumeInfoText]（与 web 逐字同文）。
-     * 年龄优先取列表行 `updatedAt`（文件 mtime，与 pi TUI 列表同口径），缺失才回落 `/state.lastActivity`。
+     * 只现拉 `/state` 补标题/cwd（失败可空，回落到列表行已有快照）；文本口径 = [sessionResumeInfoText]
+     * （只含 resume 命令 + 标题 + 工作目录，与 web 逐字同文）。
      */
     fun copySessionIndexInfo(id: String) {
         if (id.isBlank()) {
@@ -5793,10 +5792,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val row = _state.value.sessions.find { it.id == id }
         viewModelScope.launch {
-            val stateRead = async(Dispatchers.IO) { runCatching { ensureApi().indexState(id) }.getOrNull() }
-            val statsRead = async(Dispatchers.IO) { runCatching { ensureApi().stats(id) }.getOrNull() }
-            val snap = stateRead.await()
-            val stats = statsRead.await()
+            val snap = async(Dispatchers.IO) { runCatching { ensureApi().indexState(id) }.getOrNull() }.await()
             val title = listOfNotNull(row?.name, row?.preview, snap?.name, snap?.firstUserText)
                 .firstOrNull { it.isNotBlank() }.orEmpty()
             val text = sessionResumeInfoText(
@@ -5804,11 +5800,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     id = id,
                     title = title,
                     cwd = snap?.cwd ?: row?.cwd.orEmpty(),
-                    file = snap?.sessionFile.orEmpty(),
-                    messages = stats?.totalMessages,
-                    model = snap?.model
-                        ?: row?.model?.takeIf { it.isNotBlank() }?.let { SessionIndexModel.Text(it) },
-                    updatedAt = row?.updatedAt ?: snap?.lastActivity.orEmpty(),
                 ),
             )
             // 成功反馈走统一 copyToClipboard（Android 13+ 由系统剪贴板预览兜底，不再重复自弹 Toast）；失败才提示。
