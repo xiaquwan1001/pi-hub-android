@@ -21,7 +21,7 @@ CI 检出 `../pi-hub-server` 兄弟仓并用 `--require-contract` 要求 4 项�
 
 | # | 判据 | 读的文件 | 缺席/不一致 |
 |---|---|---|---|
-| 1 | lock 自洽：`package === "pi-hub-protocol"`、`packageVersion` semver、`protocolVersion` 正整数、`contractSha256` 64 位小写 hex | `protocol.lock.json` | FAIL（第 1 项坏掉就没有比对基准，直接收口 rc=1） |
+| 1 | lock 自洽：`package === "@pi-hub/protocol"`、`packageVersion` semver、`protocolVersion` 正整数、`contractSha256` 64 位小写 hex | `protocol.lock.json` | FAIL（第 1 项坏掉就没有比对基准，直接收口 rc=1） |
 | 2 | 生成物头注释里的 `sha256`/`protocolVersion` = lock（只看头 5 行，后面是手写常量区） | `app/src/main/java/dev/pi/hub/ProtocolGenerated.kt` | FAIL |
 | 3 | 夹具快照的 `sha256`/`protocolVersion` = lock（字段名以 `gen.mjs` 产出为准：顶层是 `sha256`） | `app/src/test/resources/protocol-fixtures.json` | FAIL |
 | 4 | 契约在场时：`sha256(契约字节)` = `lock.contractSha256`、契约 `protocolVersion` = lock、契约旁 `package.json.version` = `lock.packageVersion` | 契约 + 同级 `package.json` | 契约缺席 ⇒ 整体 rc=77（SKIP 不是 PASS） |

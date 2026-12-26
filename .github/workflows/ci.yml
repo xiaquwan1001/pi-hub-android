@@ -61,7 +61,7 @@ jobs:
           if-no-files-found: error
 
       # 客户端协议自足（client-intent-r1 L1）：maintenance-slim-r2 T6 / D5 起协议已并入
-      # pi-hub-server/packages/protocol（不再有独立 npm 包 pi-hub-protocol）。
+      # pi-hub-server/packages/protocol（不再有独立 npm 协议包）。
       # 套件布局 checkout 服务端兄弟仓到 ../pi-hub-server，绿必须意味着 4 项判据真跑了
       # ⇒ `--require-contract`（契约缺席即红，不许退化成 77）。
       - name: Protocol self-sufficiency (client-side)

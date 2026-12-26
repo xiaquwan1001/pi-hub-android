@@ -24,7 +24,7 @@
  *   `--contract <path>` > `$PI_HUB_PROTOCOL_DIR` > `../pi-hub-server/packages/protocol`
  *   —— 前两者是显式声明（指到空目录/不存在也**不**静默回落，源码里就是 `source=arg|env`）；
  *   后者是本机便利（maintenance-slim-r2 T6 起协议并入 server 仓内 packages/protocol，只为本机能跑，
- *   不构成独立 npm 依赖，见 docs/PROTOCOL-SYNC.md）。`pi-hub-protocol` 不再是独立 npm 包。
+ *   不构成独立 npm 依赖，见 docs/PROTOCOL-SYNC.md）。协议不再有独立发布包（元数据 `@pi-hub/protocol`）。
  *
  * 退出码（冻结）：
  *   0  = 4 项全跑且全 PASS；
@@ -53,7 +53,7 @@ const LOCK_FILE = "protocol.lock.json";
 const KT_FILE = "app/src/main/java/dev/pi/hub/ProtocolGenerated.kt";
 const FIXTURES_FILE = "app/src/test/resources/protocol-fixtures.json";
 const API_FILE = "app/src/main/java/dev/pi/hub/Api.kt";
-const LOCK_PACKAGE = "pi-hub-protocol";
+const LOCK_PACKAGE = "@pi-hub/protocol";
 const SHA_RE = /^[0-9a-f]{64}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 /** `.kt` 头注释只有 5 行是生成器写的；再往后手写的常量不该被当协议元数据解析。 */
@@ -429,7 +429,7 @@ function selftest() {
     [
       "package dev.pi.hub",
       "",
-      "// 由 pi-hub-protocol 生成器（protocol/bin/gen.mjs）生成，勿手改。",
+      "// 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。",
       `// 契约：protocol/endpoints.json（sha256 ${sha}）· protocolVersion 1`,
       "// 重新生成：node protocol/bin/gen.mjs --write",
       "",
