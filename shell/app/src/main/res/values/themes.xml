@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 无 ActionBar + 深色窗口底（与 web theme_color #0f1115 一致，首帧不闪白）。 -->
+    <style name="Theme.PiHubShell" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0f1115</item>
+        <item name="android:statusBarColor">#0f1115</item>
+        <item name="android:navigationBarColor">#0f1115</item>
+    </style>
+</resources>

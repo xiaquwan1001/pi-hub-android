@@ -1,0 +1,405 @@
+#!/usr/bin/env node
+/**
+ * 薄壳 PoC 静态门（T7）：锁住「L3 桥面只接清单能力」与安全断言不被放宽。
+ * 不是 pi-hub-server/scripts/check-*.mjs（D6 冻结那组不动），是薄壳自己的仓内自检。
+ *
+ * 判据：
+ *   S1 桥面白名单：ShellBridge.kt 的 @JavascriptInterface 方法集合必须恰好等于 L3 清单（不多不少）。
+ *   S2 Keystore 不降级：SecretStore.kt 必须使用 AndroidKeyStore + AES/GCM + 256-bit + 非用户认证 + enc:v1。
+ *   S3 TLS pin 不降级：MainActivity.kt 有 onReceivedSslError，只有 pin 命中分支才 proceed，其余 cancel；
+ *      禁止无条件 proceed、禁止把 trust-all 写死。
+ *   S4 WebView 安全设置：禁 file/content 访问、禁混合内容、禁 JS 弹窗、允许 DOM storage。
+ *   S5 Manifest 安全面：allowBackup=false、权限恰为 INTERNET/ACCESS_NETWORK_STATE/WAKE_LOCK、
+ *      分享入 ACTION_SEND(text/plain)、FileProvider exported=false 且 file_paths 挂上。
+ *   S6 同源锁：跨源导航交外部浏览器（桥不被任意站点调用）。
+ *   S7 冒烟资产在场：shell-shim.js / smoke.html / smoke.js。
+ *   S8 按页防截屏（FLAG_SECURE）：桥有 setSecureScreen，MainActivity.applySecureScreen 在 `if (enabled)` 守卫下
+ *      addFlags/clearFlags FLAG_SECURE（不得无条件常驻），Manifest 不得新增存储/相机/通知等无关权限。
+ *   S9 附件选择 / 下载安全面：onShowFileChooser 走 ACTION_OPEN_DOCUMENT、取消必回调 onReceiveValue(null)、
+ *      不发运行时权限请求；DownloadListener 走 normalizeDownloadUrl 协议白名单（仅 http/https）+
+ *      DownloadManager 公共 Downloads + CookieManager Cookie 头。
+ *
+ * 退出码：0=全 PASS；1=有 FAIL；2=用法错。
+ * `--selftest`：临时副本上跑 10 组坏样本（多一个桥方法 / 混合内容 ALWAYS_ALLOW / 删 cancel / allowBackup=true /
+ * 删 ACTION_SEND / FLAG_SECURE 删 clearFlags / 无权守卫改成 if(true) / 文件选择取消不回调 null /
+ * 下载绕过协议白名单 / 新增存储权限），每组必 FAIL，基线必全 PASS。
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SELF = fileURLToPath(import.meta.url);
+const DEFAULT_ROOT = path.resolve(path.dirname(SELF), "..");
+
+const EXPECTED_BRIDGE = [
+  "platformTag",
+  "sdkInt",
+  "languageTags",
+  "secretRead",
+  "secretWrite",
+  "tlsPins",
+  "setTlsPins",
+  "insets",
+  "shareText",
+  "shareMarkdown",
+  "speak",
+  "stopSpeak",
+  "takePendingShare",
+  "setFullscreen",
+  "shareFile",
+  "setSecureScreen",
+];
+
+const SRC = "app/src/main/java/dev/pi/hub/shell";
+const MAIN = `${SRC}/MainActivity.kt`;
+const BRIDGE = `${SRC}/ShellBridge.kt`;
+const SECRET = `${SRC}/SecretStore.kt`;
+const MANIFEST = "app/src/main/AndroidManifest.xml";
+const FILE_PATHS = "app/src/main/res/xml/file_paths.xml";
+const ASSETS = "app/src/main/assets";
+const DOWNLOAD_POLICY = `${SRC}/DownloadPolicy.kt`;
+const FILE_PICKER_POLICY = `${SRC}/FilePickerPolicy.kt`;
+
+/** 取某函数签名起、到下一个 4 空格缩进 `}` 为止的函数体（用于把断言限定在单个函数内）。 */
+function blockAfter(source, anchor) {
+  const start = source.indexOf(anchor);
+  if (start < 0) return null;
+  const end = source.indexOf("\n    }", start);
+  return end < 0 ? source.slice(start) : source.slice(start, end + 6);
+}
+
+function read(root, rel) {
+  try {
+    return fs.readFileSync(path.join(root, rel), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function runChecks(root) {
+  const rows = [];
+  const row = (id, name, problems) => rows.push({ id, name, problems });
+
+  const bridge = read(root, BRIDGE);
+  if (bridge === null) {
+    row("S1", "L3 桥面白名单", [`缺 ${BRIDGE}`]);
+  } else {
+    const methods = [...bridge.matchAll(/@JavascriptInterface\s+(?:public\s+)?fun\s+(\w+)/g)].map((m) => m[1]);
+    const problems = [];
+    const extra = methods.filter((m) => !EXPECTED_BRIDGE.includes(m));
+    const missing = EXPECTED_BRIDGE.filter((m) => !methods.includes(m));
+    if (extra.length) problems.push(`桥面多出非 L3 方法：${extra.join(", ")}`);
+    if (missing.length) problems.push(`桥面缺少 L3 方法：${missing.join(", ")}`);
+    if (new Set(methods).size !== methods.length) problems.push("桥面方法名重复");
+    row("S1", "L3 桥面白名单", problems);
+  }
+
+  const secret = read(root, SECRET);
+  if (secret === null) {
+    row("S2", "Keystore 不降级", [`缺 ${SECRET}`]);
+  } else {
+    const problems = [];
+    for (const needle of [
+      "AndroidKeyStore",
+      "AES/GCM/NoPadding",
+      "setKeySize(256)",
+      "setUserAuthenticationRequired(false)",
+      'PREFIX = "enc:v1:"',
+    ]) {
+      if (!secret.includes(needle)) problems.push(`SecretStore 缺断言：${needle}`);
+    }
+    row("S2", "Keystore 不降级", problems);
+  }
+
+  const main = read(root, MAIN);
+  if (main === null) {
+    row("S3", "TLS pin 不降级", [`缺 ${MAIN}`]);
+  } else {
+    const problems = [];
+    const proceedCount = (main.match(/handler\.proceed\(\)/g) ?? []).length;
+    const cancelCount = (main.match(/handler\.cancel\(\)/g) ?? []).length;
+    if (!main.includes("override fun onReceivedSslError")) problems.push("缺 onReceivedSslError 覆写");
+    if (!main.includes("spkiPin(")) problems.push("缺 spkiPin 证书指纹计算");
+    if (!main.includes("matchesPin(pins, certPin)")) problems.push("缺 matchesPin 指纹命中判定");
+    if (proceedCount !== 1) problems.push(`handler.proceed() 必须恰 1 处（当前 ${proceedCount}）`);
+    if (cancelCount < 1) problems.push("缺 handler.cancel()（fail-closed）");
+    const guardIdx = main.indexOf("if (pins.isNotEmpty() && certPin != null && matchesPin(pins, certPin))");
+    const proceedIdx = main.indexOf("handler.proceed()");
+    const cancelIdx = main.indexOf("handler.cancel()");
+    if (guardIdx < 0) problems.push("缺 pin 命中守卫条件（pins 非空 + 证书 pin + matchesPin）");
+    else if (!(guardIdx < proceedIdx)) problems.push("handler.proceed() 不在 pin 命中守卫之后");
+    if (cancelIdx >= 0 && guardIdx >= 0 && !(cancelIdx > proceedIdx)) problems.push("handler.cancel() 必须是守卫的 else 分支");
+    row("S3", "TLS pin 不降级", problems);
+  }
+
+  if (main !== null) {
+    const problems = [];
+    const forbid = [
+      [/setAllowFileAccess\s*\(\s*true/, "setAllowFileAccess(true)"],
+      [/setAllowContentAccess\s*\(\s*true/, "setAllowContentAccess(true)"],
+      [/setAllowUniversalAccessFromFileURLs\s*\(\s*true/, "setAllowUniversalAccessFromFileURLs(true)"],
+      [/setAllowFileAccessFromFileURLs\s*\(\s*true/, "setAllowFileAccessFromFileURLs(true)"],
+      [/setJavaScriptCanOpenWindowsAutomatically\s*\(\s*true/, "setJavaScriptCanOpenWindowsAutomatically(true)"],
+      [/MIXED_CONTENT_ALWAYS_ALLOW/, "MIXED_CONTENT_ALWAYS_ALLOW"],
+      [/setWebContentsDebuggingEnabled\s*\(\s*true/, "setWebContentsDebuggingEnabled(true)"],
+    ];
+    for (const [re, label] of forbid) if (re.test(main)) problems.push(`禁用设置命中：${label}`);
+    for (const needle of [
+      "allowFileAccess = false",
+      "allowContentAccess = false",
+      "MIXED_CONTENT_NEVER_ALLOW",
+      "javaScriptCanOpenWindowsAutomatically = false",
+      "domStorageEnabled = true",
+      "javaScriptEnabled = true",
+    ]) {
+      if (!main.includes(needle)) problems.push(`缺 WebView 设置：${needle}`);
+    }
+    row("S4", "WebView 安全设置", problems);
+  }
+
+  const manifest = read(root, MANIFEST);
+  const filePaths = read(root, FILE_PATHS);
+  if (manifest === null) {
+    row("S5", "Manifest 安全面", [`缺 ${MANIFEST}`]);
+  } else {
+    const problems = [];
+    if (!manifest.includes('android:allowBackup="false"')) problems.push("allowBackup 必须为 false");
+    const perms = [...manifest.matchAll(/<uses-permission\s+android:name="android\.permission\.(\w+)"/g)].map((m) => m[1]);
+    const expected = ["INTERNET", "ACCESS_NETWORK_STATE", "WAKE_LOCK"];
+    if (JSON.stringify([...perms].sort()) !== JSON.stringify([...expected].sort())) {
+      problems.push(`权限面应恰为 ${expected.join("/")}，实际 ${perms.join("/") || "空"}`);
+    }
+    if (!/android\.intent\.action\.SEND/.test(manifest)) problems.push("缺外部分享入 ACTION_SEND intent-filter");
+    if (!/android:mimeType="text\/plain"/.test(manifest)) problems.push("分享入需声明 text/plain");
+    if (!manifest.includes("androidx.core.content.FileProvider")) problems.push("缺 FileProvider");
+    if (!manifest.includes('android:exported="false"')) problems.push("FileProvider 必须 exported=false");
+    if (!manifest.includes("android.support.FILE_PROVIDER_PATHS")) problems.push("缺 FILE_PROVIDER_PATHS meta-data");
+    row("S5", "Manifest 安全面", problems);
+  }
+
+  if (filePaths === null) {
+    row("S5b", "分享路径白名单", [`缺 ${FILE_PATHS}`]);
+  } else {
+    const problems = [];
+    if (!/<cache-path\s+name="share"\s+path="share\/"\s*\/>/.test(filePaths)) {
+      problems.push("file_paths.xml 必须有且只暴露 cache-path share/");
+    }
+    if (/<root-path|<external-path|<files-path/.test(filePaths)) {
+      problems.push("file_paths.xml 不得暴露 root/external/files 宽路径");
+    }
+    row("S5b", "分享路径白名单", problems);
+  }
+
+  if (main !== null) {
+    const problems = [];
+    if (!main.includes("override fun shouldOverrideUrlLoading")) problems.push("缺 shouldOverrideUrlLoading 导航守卫");
+    if (!main.includes("if (isSameOrigin(url)) return false")) problems.push("缺同源放行判定");
+    if (!main.includes("openExternal(url)")) problems.push("跨源导航未交外部浏览器");
+    if (!main.includes("originOf(url) == baseOrigin")) problems.push("同源比较未按 origin（scheme/host/port）");
+    row("S6", "同源锁", problems);
+  }
+
+  {
+    const problems = [];
+    for (const file of ["shell-shim.js", "smoke.html", "smoke.js"]) {
+      if (read(root, `${ASSETS}/${file}`) === null) problems.push(`缺冒烟/垫片资产 ${ASSETS}/${file}`);
+    }
+    row("S7", "冒烟资产", problems);
+  }
+
+  {
+    const problems = [];
+    if (bridge === null) {
+      problems.push(`缺 ${BRIDGE}`);
+    } else if (!/@JavascriptInterface\s+(?:public\s+)?fun\s+setSecureScreen\s*\(/.test(bridge)) {
+      problems.push("ShellBridge 缺 @JavascriptInterface setSecureScreen");
+    }
+    if (main === null) {
+      problems.push(`缺 ${MAIN}`);
+    } else {
+      const body = blockAfter(main, "fun applySecureScreen(enabled: Boolean)");
+      if (body === null) {
+        problems.push("缺 applySecureScreen(enabled: Boolean)");
+      } else {
+        const guardIdx = body.indexOf("if (enabled) {");
+        const addIdx = body.indexOf("addFlags(WindowManager.LayoutParams.FLAG_SECURE)");
+        const elseIdx = guardIdx >= 0 ? body.indexOf("} else {", guardIdx) : -1;
+        const clearIdx = body.indexOf("clearFlags(WindowManager.LayoutParams.FLAG_SECURE)");
+        if (guardIdx < 0) problems.push("FLAG_SECURE 缺 `if (enabled)` 按页守卫（不得无条件常驻）");
+        if (addIdx < 0) problems.push("缺 addFlags(WindowManager.LayoutParams.FLAG_SECURE)");
+        if (clearIdx < 0) problems.push("缺 clearFlags(WindowManager.LayoutParams.FLAG_SECURE)（离开凭据页关不掉）");
+        if (guardIdx >= 0 && addIdx >= 0 && !(addIdx > guardIdx)) problems.push("addFlags 必须在 if (enabled) 守卫内");
+        if (addIdx >= 0 && elseIdx >= 0 && !(elseIdx > addIdx)) problems.push("else 分支必须在 addFlags 之后");
+        if (elseIdx >= 0 && clearIdx >= 0 && !(clearIdx > elseIdx)) problems.push("clearFlags 必须位于 else 分支");
+      }
+      const addCount = (main.match(/addFlags\(WindowManager\.LayoutParams\.FLAG_SECURE\)/g) ?? []).length;
+      const clearCount = (main.match(/clearFlags\(WindowManager\.LayoutParams\.FLAG_SECURE\)/g) ?? []).length;
+      if (addCount !== 1) problems.push(`addFlags(FLAG_SECURE) 必须恰 1 处（当前 ${addCount}）`);
+      if (clearCount !== 1) problems.push(`clearFlags(FLAG_SECURE) 必须恰 1 处（当前 ${clearCount}）`);
+    }
+    if (manifest === null) {
+      problems.push(`缺 ${MANIFEST}`);
+    } else {
+      const forbidden = manifest.match(
+        /<uses-permission\s+android:name="android\.permission\.(READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_\w+|MANAGE_EXTERNAL_STORAGE|CAMERA|POST_NOTIFICATIONS|REQUEST_INSTALL_PACKAGES)"/g,
+      );
+      if (forbidden) problems.push(`Manifest 不得新增无关/运行时权限：${forbidden.join(", ")}`);
+    }
+    row("S8", "按页防截屏（FLAG_SECURE）", problems);
+  }
+
+  {
+    const problems = [];
+    if (main === null) {
+      problems.push(`缺 ${MAIN}`);
+    } else {
+      if (!main.includes("override fun onShowFileChooser")) problems.push("缺 onShowFileChooser 覆写");
+      if (!main.includes("Intent.ACTION_OPEN_DOCUMENT")) problems.push("文件选择应走 ACTION_OPEN_DOCUMENT（SAF）");
+      if (!/resultCode != RESULT_OK\)[\s\S]{0,240}onReceiveValue\(null\)/.test(main)) {
+        problems.push("文件选择取消分支必须回调 onReceiveValue(null)");
+      }
+      if (!main.includes(".onReceiveValue(null)")) problems.push("缺 filePathCallback 的 onReceiveValue(null) 兜底");
+      if (/\brequestPermissions\s*\(/.test(main)) problems.push("不得请求运行时权限（文件选择走 SAF）");
+      if (!main.includes("setDownloadListener")) problems.push("缺 setDownloadListener 下载监听");
+      if (!main.includes("DownloadManager.Request")) problems.push("下载必须走系统 DownloadManager");
+      if (!main.includes("CookieManager.getInstance().getCookie")) problems.push("下载缺 CookieManager Cookie 头（保留鉴权）");
+      if (!main.includes("setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS")) {
+        problems.push("下载必须落公共 Downloads 目录");
+      }
+      const dlBody = blockAfter(main, "private fun handleDownload(");
+      if (dlBody === null) {
+        problems.push("缺 handleDownload 实现");
+      } else {
+        if (!dlBody.includes("normalizeDownloadUrl(url)")) problems.push("下载必须经 normalizeDownloadUrl 协议白名单");
+        if (!/if \(safeUrl == null\)[\s\S]{0,160}return/.test(dlBody)) problems.push("非 http/https 下载必须拒绝返回");
+      }
+    }
+    const policy = read(root, DOWNLOAD_POLICY);
+    if (policy === null) {
+      problems.push(`缺 ${DOWNLOAD_POLICY}`);
+    } else if (!policy.includes('scheme != "http" && scheme != "https"')) {
+      problems.push("DownloadPolicy 缺 http/https 协议白名单（file/content/data/javascript 必须拒绝）");
+    }
+    if (read(root, FILE_PICKER_POLICY) === null) problems.push(`缺 ${FILE_PICKER_POLICY}`);
+    row("S9", "附件选择 / 下载安全面", problems);
+  }
+
+  return rows;
+}
+
+function report(rows) {
+  let fails = 0;
+  for (const r of rows) {
+    if (r.problems.length === 0) {
+      console.log(`PASS ${r.id} ${r.name}`);
+    } else {
+      fails += 1;
+      console.log(`FAIL ${r.id} ${r.name}`);
+      for (const p of r.problems) console.log(`     - ${p}`);
+    }
+  }
+  console.log(`[shell-check] ${fails === 0 ? "PASS" : "FAIL"}（${rows.length - fails}/${rows.length} 项）`);
+  return fails;
+}
+
+function copyProject(srcRoot, dstRoot) {
+  for (const rel of [SRC, MANIFEST, FILE_PATHS, ASSETS]) {
+    const from = path.join(srcRoot, rel);
+    if (!fs.existsSync(from)) continue;
+    const to = path.join(dstRoot, rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.cpSync(from, to, { recursive: true });
+  }
+}
+
+function mutate(file, fn) {
+  const text = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, fn(text));
+}
+
+function selftest() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-hub-shell-check-"));
+  try {
+    const base = path.join(tmp, "base");
+    copyProject(DEFAULT_ROOT, base);
+    const baseline = report(runChecks(base));
+    let bad = baseline === 0 ? 0 : 1;
+
+    const cases = [
+      {
+        name: "多一个桥方法",
+        rel: BRIDGE,
+        fn: (s) => s.replace("class ShellBridge", 'class ShellBridge_extra {}\nclass ShellBridge') + "\nclass Extra { @JavascriptInterface fun copyClipboard() {} }\n",
+      },
+      { name: "混合内容 ALWAYS_ALLOW", rel: MAIN, fn: (s) => s.replace("MIXED_CONTENT_NEVER_ALLOW", "MIXED_CONTENT_ALWAYS_ALLOW") },
+      { name: "删 cancel（fail-open）", rel: MAIN, fn: (s) => s.replace("handler.cancel()", "/* removed */") },
+      {
+        name: "allowBackup=true",
+        rel: MANIFEST,
+        fn: (s) => s.replace('android:allowBackup="false"', 'android:allowBackup="true"'),
+      },
+      {
+        name: "删 ACTION_SEND 分享入",
+        rel: MANIFEST,
+        fn: (s) => s.replace(/<!-- L3 外部分享入[\s\S]*?<\/intent-filter>/, ""),
+      },
+      {
+        name: "FLAG_SECURE 删 clearFlags（关不掉防截屏）",
+        rel: MAIN,
+        fn: (s) => s.replace("window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)", "/* removed */"),
+      },
+      {
+        name: "FLAG_SECURE 无守卫改 if(true)（常驻防截屏）",
+        rel: MAIN,
+        fn: (s) =>
+          s.replace(
+            "fun applySecureScreen(enabled: Boolean) {\n        if (enabled) {",
+            "fun applySecureScreen(enabled: Boolean) {\n        if (true) {",
+          ),
+      },
+      {
+        name: "文件选择取消不回调 null",
+        rel: MAIN,
+        fn: (s) => s.split("callback.onReceiveValue(null)").join("/* removed */"),
+      },
+      {
+        name: "下载绕过协议白名单",
+        rel: MAIN,
+        fn: (s) => s.replace("normalizeDownloadUrl(url)", "url"),
+      },
+      {
+        name: "Manifest 新增存储权限",
+        rel: MANIFEST,
+        fn: (s) =>
+          s.replace(
+            "<application",
+            '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />\n\n    <application',
+          ),
+      },
+    ];
+    for (const c of cases) {
+      const dir = path.join(tmp, `case-${cases.indexOf(c)}`);
+      copyProject(DEFAULT_ROOT, dir);
+      mutate(path.join(dir, c.rel), c.fn);
+      const fails = runChecks(dir).reduce((n, r) => n + (r.problems.length ? 1 : 0), 0);
+      if (fails > 0) console.log(`SELFTEST OK 坏样本必红：${c.name}`);
+      else {
+        console.log(`SELFTEST FAIL 坏样本仍绿：${c.name}`);
+        bad = 1;
+      }
+    }
+    console.log(`[shell-check] SELFTEST ${bad === 0 ? "OK" : "FAIL"}`);
+    process.exit(bad);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+const argv = process.argv.slice(2);
+if (argv.includes("--selftest")) {
+  selftest();
+} else {
+  const fails = report(runChecks(DEFAULT_ROOT));
+  process.exit(fails === 0 ? 0 : 1);
+}

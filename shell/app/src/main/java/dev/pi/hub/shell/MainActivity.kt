@@ -1,0 +1,454 @@
+package dev.pi.hub.shell
+
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.util.Log
+import android.view.WindowManager
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import org.json.JSONObject
+import java.util.Locale
+
+/**
+ * 薄壳 PoC 的唯一 Activity：WebView 承载 `pi-hub-server/packages/web`（不内嵌副本，直接加载服务器同源页面），
+ * 只通过 [ShellBridge] 暴露 L3 平台能力（Keystore / TLS pin / 分享入出 / TTS / 返回 / 安全区 / 全屏 / 防截屏）。
+ *
+ * 安全口径：
+ * - 只允许加载用户配置的服务器同源页面；跨源链接交给外部浏览器（桥不被任意站点调用）；
+ * - `onReceivedSslError` 只认已存 pin 的叶子 SPKI 指纹（`proceed()`），否则 `cancel()`（fail-closed）；
+ * - WebView 设置：禁 file/content 访问、禁混合内容、禁 JS 弹窗、允许 DOM storage 供 web 会话使用；
+ * - 附件选择走系统文档选择器（ACTION_OPEN_DOCUMENT，多选），不请求任何存储权限；取消/失败必回调 `null`；
+ * - 下载只允许 http/https，经系统 DownloadManager 落公共 Downloads/pi-hub（不申请存储权限），
+ *   Cookie 头取自 CookieManager 以保留同源鉴权；
+ * - `FLAG_SECURE` 按页开关（web 驱动），默认不全局开（理由见 [applySecureScreen]）。
+ */
+class MainActivity : Activity() {
+
+    lateinit var secretStore: SecretStore
+    lateinit var tts: TtsEngine
+
+    private var webView: WebView? = null
+    private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
+    @Volatile private var insetsPx: IntArray = intArrayOf(0, 0, 0, 0)
+    @Volatile private var pendingShareJson: String? = null
+    private var baseOrigin: String = ""
+    private var selftest: Boolean = false
+    private var pendingFileChooserCallback: ValueCallback<Array<Uri>>? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        secretStore = SecretStore(this)
+        tts = TtsEngine(this).also { engine -> engine.onError = { msg -> Log.w(TAG, "tts_error=$msg") } }
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        val wv = WebView(this)
+        webView = wv
+        configureWebView(wv)
+        setContentView(wv)
+        WindowInsetsControllerCompat(window, wv).isAppearanceLightStatusBars = false
+        ViewCompat.setOnApplyWindowInsetsListener(wv) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            insetsPx = intArrayOf(bars.top, bars.bottom, bars.left, bars.right)
+            injectInsets()
+            insets
+        }
+
+        selftest = intent?.getBooleanExtra(EXTRA_SELFTEST, false) == true
+        handleShareIntent(intent)
+        if (selftest) {
+            Log.i(TAG, "load selftest")
+            wv.loadUrl("file:///android_asset/smoke.html")
+        } else {
+            val base = resolveBaseUrl(intent)
+            baseOrigin = originOf(base)
+            Log.i(TAG, "load base=$base")
+            wv.loadUrl(base)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun configureWebView(wv: WebView) {
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            mediaPlaybackRequiresUserGesture = true
+            userAgentString = "$userAgentString PiHubShell/0.1.0"
+        }
+        wv.setBackgroundColor(Color.parseColor("#0f1115"))
+        wv.addJavascriptInterface(ShellBridge(this), "PiHubNative")
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString() ?: return true
+                if (selftest && url.startsWith("file:///android_asset/")) return false
+                if (isSameOrigin(url)) return false
+                openExternal(url)
+                return true
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                injectShim()
+                injectInsets()
+                deliverPendingShare()
+            }
+
+            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler, error: android.net.http.SslError?) {
+                val url = error?.url.orEmpty()
+                val host = Uri.parse(url).host?.lowercase(Locale.ROOT).orEmpty()
+                val pins = pinsForHost(host)
+                val certPin = runCatching { error?.certificate?.x509Certificate?.let { spkiPin(it) } }.getOrNull()
+                if (pins.isNotEmpty() && certPin != null && matchesPin(pins, certPin)) {
+                    Log.i(TAG, "tls_pin_match host=$host")
+                    handler.proceed()
+                } else {
+                    Log.w(TAG, "tls_pin_reject host=$host pins=${pins.size}")
+                    handler.cancel()
+                }
+            }
+        }
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(msg: ConsoleMessage?): Boolean {
+                Log.i(TAG + "Console", msg?.message().orEmpty())
+                return true
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                val t = title.orEmpty()
+                if (t.startsWith("SMOKE") || t.startsWith("BACK")) Log.i(TAG_SMOKE, t)
+                else Log.i(TAG, "title=$t")
+            }
+
+            override fun onShowFileChooser(
+                view: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: WebChromeClient.FileChooserParams?,
+            ): Boolean = handleShowFileChooser(filePathCallback, fileChooserParams)
+        }
+        wv.setDownloadListener { url, _, contentDisposition, mimetype, _ ->
+            handleDownload(url, contentDisposition, mimetype)
+        }
+    }
+
+    /**
+     * L3-11 附件选择：系统性文件选择（ACTION_OPEN_DOCUMENT，支持多选与 MIME/图片过滤），不申请存储权限。
+     * 安全口径：新请求先回落旧回调 `null`（WebView 要求每个 filePathCallback 恰回调一次）；
+     * 取消/异常/无结果都回调 `null`；不打开 file/content 访问（WebView 设置保持 false）。
+     */
+    private fun handleShowFileChooser(
+        callback: ValueCallback<Array<Uri>>?,
+        params: WebChromeClient.FileChooserParams?,
+    ): Boolean {
+        if (callback == null) return false
+        pendingFileChooserCallback?.let { stale -> runCatching { stale.onReceiveValue(null) } }
+        pendingFileChooserCallback = callback
+        val accept = normalizeChooserAcceptTypes(params?.acceptTypes?.toList())
+        val allowMultiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (accept.size == 1) accept[0] else "*/*"
+            if (accept.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, accept.toTypedArray())
+            if (allowMultiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        val started = runCatching { startActivityForResult(intent, REQUEST_FILE_CHOOSER) }.isSuccess
+        if (!started) {
+            pendingFileChooserCallback = null
+            runCatching { callback.onReceiveValue(null) }
+            Log.w(TAG, "file_chooser_start_failed")
+        }
+        return started
+    }
+
+    private fun finishFileChooser(resultCode: Int, data: Intent?) {
+        val callback = pendingFileChooserCallback ?: return
+        pendingFileChooserCallback = null
+        if (resultCode != RESULT_OK) {
+            callback.onReceiveValue(null)
+            Log.i(TAG, "file_chooser cancelled")
+            return
+        }
+        val picked = collectChooserUris(data?.data, data?.clipData)
+        callback.onReceiveValue(picked)
+        Log.i(TAG, "file_chooser picked=${picked?.size ?: 0}")
+    }
+
+    private fun collectChooserUris(single: Uri?, clip: ClipData?): Array<Uri>? {
+        val uris = ArrayList<Uri>()
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let { uris.add(it) }
+        }
+        if (uris.isEmpty() && single != null) uris.add(single)
+        return if (uris.isEmpty()) null else uris.toTypedArray()
+    }
+
+    /**
+     * L3-11 下载：只允许 http/https（file/content/data/javascript/blob 一律拒绝并记日志）；
+     * 用系统 DownloadManager 落公共 `Downloads/pi-hub/`（无需运行时存储权限），文件名消毒防穿越，
+     * 带 CookieManager 的 Cookie 头保留 WebView 同源鉴权。仅记录文件名/协议/id，不记录 Cookie 值。
+     */
+    private fun handleDownload(url: String, contentDisposition: String?, mime: String?) {
+        val safeUrl = normalizeDownloadUrl(url)
+        if (safeUrl == null) {
+            Log.w(TAG, "download_blocked scheme=${schemeOfUrl(url)}")
+            return
+        }
+        val fileName = downloadFileName(safeUrl, contentDisposition, mime)
+        val safeMime = normalizeDownloadMime(mime)
+        val cookie = runCatching { CookieManager.getInstance().getCookie(safeUrl) }.getOrNull()
+        Log.i(TAG, "download_start file=$fileName mime=${safeMime ?: "?"} cookie=${!cookie.isNullOrBlank()}")
+        runCatching {
+            val request = DownloadManager.Request(Uri.parse(safeUrl)).apply {
+                setTitle(fileName)
+                setDescription("pi-hub")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                // API 29+ 直接指定公共 Downloads/pi-hub（分区存储下无需权限）；26–28 不申请存储权限，
+                // 交给 DownloadManager 默认落公共 Downloads（系统自己处理文件名，App 不触碰路径）。
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "$DOWNLOAD_SUBDIR/$fileName")
+                }
+                if (!cookie.isNullOrBlank()) addRequestHeader("Cookie", cookie)
+                if (safeMime != null) setMimeType(safeMime)
+            }
+            val manager = getSystemService(DOWNLOAD_SERVICE) as? DownloadManager
+            val id = manager?.enqueue(request) ?: -1L
+            Log.i(TAG, "download_enqueued id=$id file=$fileName")
+        }.onFailure { Log.w(TAG, "download_failed ${it.javaClass.simpleName}: ${it.message}") }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_FILE_CHOOSER) finishFileChooser(resultCode, data)
+    }
+
+    private fun resolveBaseUrl(intent: Intent?): String {
+        val extra = intent?.getStringExtra(EXTRA_BASE_URL)?.trim().orEmpty()
+        val candidate = if (extra.isNotEmpty()) extra else prefs.getString(PREFS_KEY_BASE_URL, DEFAULT_BASE_URL).orEmpty()
+        return if (isValidBaseUrl(candidate)) {
+            if (extra.isNotEmpty()) prefs.edit().putString(PREFS_KEY_BASE_URL, extra).apply()
+            candidate
+        } else {
+            DEFAULT_BASE_URL
+        }
+    }
+
+    private fun isValidBaseUrl(url: String): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        return (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
+    }
+
+    private fun originOf(url: String): String {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return ""
+        val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        val port = if (uri.port > 0) ":${uri.port}" else ""
+        return if (scheme.isEmpty() || host.isEmpty()) "" else "$scheme://$host$port"
+    }
+
+    private fun isSameOrigin(url: String): Boolean {
+        if (baseOrigin.isEmpty()) return false
+        return originOf(url) == baseOrigin
+    }
+
+    private fun openExternal(url: String) {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        if (scheme != "http" && scheme != "https") {
+            Log.w(TAG, "blocked_navigation scheme=$scheme")
+            return
+        }
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    private fun injectShim() {
+        val js = runCatching {
+            assets.open("shell-shim.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrNull() ?: return
+        webView?.evaluateJavascript(js, null)
+    }
+
+    private fun injectInsets() {
+        val (top, bottom, left, right) = insetsPx
+        webView?.evaluateJavascript(
+            "window.PiHubShell&&window.PiHubShell._applyInsets&&window.PiHubShell._applyInsets($top,$bottom,$left,$right)",
+            null,
+        )
+    }
+
+    /**
+     * TTS 播完通知 web（E-T7-2）：走 evaluateJavascript 调 shim 的 `_onSpeakDone`，不新增
+     * `@JavascriptInterface` 方法（S1 白名单仍 16）。必须在 UI 线程调用。
+     */
+    internal fun notifySpeakDone() {
+        webView?.evaluateJavascript("window.PiHubShell&&window.PiHubShell._onSpeakDone&&window.PiHubShell._onSpeakDone()", null)
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val type = intent.type.orEmpty()
+        if (!type.startsWith("text/")) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (text.isEmpty()) return
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
+        val payload = JSONObject().put("text", text).put("subject", subject).toString()
+        pendingShareJson = payload
+        Log.i(TAG, "share_in len=${text.length}")
+        deliverPendingShare()
+    }
+
+    private fun deliverPendingShare() {
+        val payload = pendingShareJson ?: return
+        val wv = webView ?: return
+        wv.evaluateJavascript(
+            "window.PiHubShell&&window.PiHubShell._receiveShare&&window.PiHubShell._receiveShare(${JSONObject.quote(payload)})",
+            null,
+        )
+        pendingShareJson = null
+    }
+
+    fun takePendingShare(): String {
+        val p = pendingShareJson ?: ""
+        pendingShareJson = null
+        return p
+    }
+
+    fun languageTags(): String = resources.configuration.locales.toLanguageTags()
+
+    fun insetsJson(): String = JSONObject()
+        .put("top", insetsPx[0])
+        .put("bottom", insetsPx[1])
+        .put("left", insetsPx[2])
+        .put("right", insetsPx[3])
+        .toString()
+
+    fun tlsPinsCsv(host: String): String = pinsForHost(host).joinToString(",")
+
+    private fun pinsForHost(host: String): List<String> {
+        val key = host.trim().lowercase(Locale.ROOT)
+        if (key.isEmpty()) return emptyList()
+        val raw = prefs.getString(PREFS_KEY_TLS_PINS + key, "").orEmpty()
+        return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    fun setTlsPins(host: String, pinsCsv: String) {
+        val key = host.trim().lowercase(Locale.ROOT)
+        if (key.isEmpty()) return
+        val normalized = pinsCsv.split(',').mapNotNull { TlsPin.toPin(it) }.distinct()
+        if (normalized.isEmpty()) {
+            prefs.edit().remove(PREFS_KEY_TLS_PINS + key).apply()
+        } else {
+            prefs.edit().putString(PREFS_KEY_TLS_PINS + key, normalized.joinToString(",")).apply()
+        }
+    }
+
+    fun applyFullscreen(enabled: Boolean) {
+        val wv = webView ?: return
+        val controller = WindowInsetsControllerCompat(window, wv)
+        if (enabled) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+        Log.i(TAG, "fullscreen=$enabled")
+    }
+
+    /**
+     * 按页防截屏（FLAG_SECURE）：web 驱动的开关，**默认不全局开**。
+     * 策略：令牌/登录/设置等含凭据的页面进入时 `setSecureScreen(true)`，离开时 `setSecureScreen(false)`；
+     * 理由：常驻 FLAG_SECURE 会禁止全 App 截图/录屏（普通会话页用户需要截图分享），且让最近任务缩略图
+     * 永远空白；旧端也是只在凭据屏加、退出即清（pi-hub-android/Ui.kt:538-542）。不要在 onCreate 无条件 addFlags。
+     */
+    fun applySecureScreen(enabled: Boolean) {
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        Log.i(TAG, "secure_screen=$enabled")
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        val wv = webView
+        if (wv == null) {
+            finish()
+            return
+        }
+        wv.evaluateJavascript(
+            "(function(){try{return window.PiHubShell&&window.PiHubShell.onBack?String(window.PiHubShell.onBack()):'';}catch(e){return '';}})()",
+        ) { result ->
+            val handled = result?.trim('"') == "handled"
+            val list = wv.copyBackForwardList()
+            val canBack = wv.canGoBack() || ((list?.currentIndex ?: 0) > 0)
+            if (handled) {
+                Log.i(TAG, "back_handled_by_web")
+                return@evaluateJavascript
+            }
+            if (canBack) {
+                // 部分 WebView（vivo Android 17 / WebView 144 实测）在 list idx>0 时 canGoBack() 仍返回 false，
+                // 且 goBack() 静默 no-op；改用页面 history.back() 可靠退回上一历史项。
+                Log.i(TAG, "back_to_history idx=${list?.currentIndex}/${list?.size}")
+                wv.evaluateJavascript("history.back()", null)
+            } else {
+                finish()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        pendingFileChooserCallback?.let { cb ->
+            pendingFileChooserCallback = null
+            runCatching { cb.onReceiveValue(null) }
+        }
+        runCatching { tts.shutdown() }
+        webView?.let { wv ->
+            wv.removeJavascriptInterface("PiHubNative")
+            wv.destroy()
+        }
+        webView = null
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "PiHubShell"
+        private const val TAG_SMOKE = "PiHubShellSmoke"
+        private const val PREFS = "pi-hub-shell"
+        private const val PREFS_KEY_BASE_URL = "baseUrl"
+        private const val PREFS_KEY_TLS_PINS = "tlsPins."
+        private const val DEFAULT_BASE_URL = "http://127.0.0.1:6768"
+        const val EXTRA_BASE_URL = "shell.baseUrl"
+        const val EXTRA_SELFTEST = "shell.selftest"
+        private const val REQUEST_FILE_CHOOSER = 4101
+    }
+}

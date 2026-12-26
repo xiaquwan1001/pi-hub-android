@@ -1,0 +1,149 @@
+name: Shell Release
+
+# D18：薄壳（新安卓客户端）复用公开仓 pi-hub-android 发布，不再新建仓库、不再使用私有容器仓。
+# - tag `v*`：CI 云 runner 构建 shell/ 签名 release APK 并传 GitHub Release；
+#   旧原生 v1.x tag 的 release 链在 ci.yml（if v1.*），新 v2+ 走这里。
+# - 分支 / PR：只跑 shell/ debug 单测 + debug 构建（不触碰签名）。
+# - 缺签名 secrets：notice + 跳过发布，不把 debug 包或未签名包当正式包发。
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "shell/**"
+      - ".github/workflows/shell-release.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: shell-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    name: shell debug build + unit tests
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: shell
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      # 直接用 runner 预装 SDK：android-actions/setup-android@v3 在 ubuntu-latest 上会调
+      # `sdkmanager tools`（已废弃包）而失败，故不用它；缺包时再补装。
+      - name: Android SDK (runner preinstalled)
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-35" "build-tools;36.0.0" >/dev/null
+          fi
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+
+      - name: Unit tests + debug APK
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+
+  release:
+    name: shell assembleRelease (signed, tag only)
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: shell
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Android SDK (runner preinstalled)
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-35" "build-tools;36.0.0" >/dev/null
+          fi
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+
+      - name: Check signing secrets
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.PIHUB_SHELL_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.PIHUB_SHELL_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.PIHUB_SHELL_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PIHUB_SHELL_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "$KEYSTORE_B64" ] || missing+=("PIHUB_SHELL_KEYSTORE_B64")
+          [ -n "$STORE_PASSWORD" ] || missing+=("PIHUB_SHELL_STORE_PASSWORD")
+          [ -n "$KEY_PASSWORD" ] || missing+=("PIHUB_SHELL_KEY_PASSWORD")
+          [ -n "$KEY_ALIAS" ] || missing+=("PIHUB_SHELL_KEY_ALIAS")
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::缺少薄壳签名 secrets（${missing[*]}），跳过正式包构建与发布（不会把 debug/未签名包当正式包发）"
+            {
+              echo "### 薄壳正式包：已跳过"
+              echo ""
+              echo "缺少签名 secrets：\`${missing[*]}\`。本 tag 未产出、未上传任何 APK。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build signed release APK
+        if: steps.signing.outputs.present == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.PIHUB_SHELL_KEYSTORE_B64 }}
+          PIHUB_SHELL_STORE_PASSWORD: ${{ secrets.PIHUB_SHELL_STORE_PASSWORD }}
+          PIHUB_SHELL_KEY_PASSWORD: ${{ secrets.PIHUB_SHELL_KEY_PASSWORD }}
+          PIHUB_SHELL_KEY_ALIAS: ${{ secrets.PIHUB_SHELL_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/pihub-shell-release.keystore"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
+          chmod 600 "$KS"
+          export PIHUB_SHELL_KEYSTORE="$KS"
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER=$(ls -1d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK"
+          ASSET="pi-hub-android-${GITHUB_REF_NAME}-release.apk"
+          mkdir -p out
+          cp "$APK" "out/$ASSET"
+          (cd out && sha256sum "$ASSET" | tee "$ASSET.sha256")
+          ls -l out
+
+      - name: Publish signed APK to GitHub Release
+        if: steps.signing.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ASSET="pi-hub-android-${GITHUB_REF_NAME}-release.apk"
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --title "pi-hub-android ${GITHUB_REF_NAME}" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" "out/$ASSET" "out/$ASSET.sha256" --clobber

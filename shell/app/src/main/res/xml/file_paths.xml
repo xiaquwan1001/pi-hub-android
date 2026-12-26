@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- L3 分享出口：生成的 .md 落 cacheDir/share，通过 FileProvider 给其他 App 可读 URI。 -->
+<paths>
+    <cache-path name="share" path="share/" />
+</paths>

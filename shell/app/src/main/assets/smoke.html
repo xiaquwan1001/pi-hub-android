@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>PiHubShell Smoke</title>
+    <style>
+      body{margin:0;padding:16px;background:#0f1115;color:#e6e6e6;font:13px/1.5 monospace;white-space:pre-wrap}
+      hr{border:0;border-top:1px solid #3a4252;margin:12px 0}
+      button{font:inherit;background:#243244;color:#f2f3f6;border:1px solid #4a5568;border-radius:6px;padding:6px 10px;margin:4px 6px 4px 0}
+      input{font:inherit;background:#161b23;color:#e6e6e6;border:1px solid #4a5568;border-radius:6px;padding:4px 6px}
+      #dl-url{width:72%}
+      #action-out{color:#9fd0ff;margin-top:8px}
+    </style>
+  </head>
+  <body>
+    <pre id="out">running…</pre>
+    <hr />
+    <div id="actions">
+      <div>
+        <button id="btn-share-png">分享 PNG（shareFile）</button>
+        <button id="btn-share-traversal">shareFile 糟糕文件名（消毒）</button>
+      </div>
+      <div>
+        <button id="btn-pick">选择文件（onShowFileChooser）</button>
+        <input id="pick-accept" value="image/*,text/*" size="18" />
+      </div>
+      <div>
+        <button id="btn-secure">切换 FLAG_SECURE</button>
+        <span id="secure-state">off</span>
+      </div>
+      <div>
+        <input id="dl-url" value="http://127.0.0.1:6768/" />
+        <button id="btn-download">下载（DownloadListener）</button>
+      </div>
+      <input type="file" id="file-input" multiple accept="image/*,text/*" style="display:none" />
+      <div id="action-out"></div>
+    </div>
+    <script src="smoke.js"></script>
+  </body>
+</html>

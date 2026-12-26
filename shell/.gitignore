@@ -1,0 +1,15 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+out/
+# 签名材料绝不入库（keystore 只由 CI secrets / 本地 env 注入）
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+signing.properties

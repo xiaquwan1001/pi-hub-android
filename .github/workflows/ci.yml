@@ -96,8 +96,9 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
   release:
-    name: assembleRelease (signed, tag only)
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: assembleRelease (legacy native, v1.x tag only)
+    # D18：v2+ 发布走薄壳（shell-release.yml，复用本公开仓）；旧原生 v1.x 链保留但不参与新 tag。
+    if: startsWith(github.ref, 'refs/tags/v1.')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
