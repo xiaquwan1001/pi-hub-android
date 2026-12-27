@@ -14,6 +14,7 @@
 - `TtsEngine.kt` / `TtsChunk.kt`：系统 TTS（分句/打断/音频焦点），语义与旧端同口径。
 - `ShareOut.kt`：文本 / markdown / 白名单 MIME 文件或 PNG（`shareFile(filename,mime,base64Data)`，`cache/share` + FileProvider）系统分享出口；文件名消毒、base64 严格校验与 8MB 上限。
 - `assets/shell-shim.js`：极薄 JS 垫片（`window.PiHubShell`，返回/分享入回调、CSS 安全区变量），无业务逻辑。
+- **承载面唯一性（S10，T9 收口）**：`ui_request` 的 `masked/sensitive` 密码框由服务器同源 web（`pi-hub-server/packages/web/ui-request.js`）渲染为 `type=password`；薄壳 Kotlin+assets 零 `ui_request`/`session-ui-answer`/密码渲染旁路、assets 不内嵌 web 副本、不依赖旧原生 `pi-hub-android` 工程。
 - `assets/smoke.html` / `smoke.js`：真机冒烟页，只调 L3 桥并把结果写 `document.title`/console（落 logcat）。
 
 ## 怎么验证

@@ -18,11 +18,15 @@
  *   S9 附件选择 / 下载安全面：onShowFileChooser 走 ACTION_OPEN_DOCUMENT、取消必回调 onReceiveValue(null)、
  *      不发运行时权限请求；DownloadListener 走 normalizeDownloadUrl 协议白名单（仅 http/https）+
  *      DownloadManager 公共 Downloads + CookieManager Cookie 头。
+ *   S10 承载面唯一性（T9 masked ui_request 收口）：薄壳只从服务器同源加载 web（`wv.loadUrl(base)`；
+ *      仅 selftest 加载 assets/smoke.html），assets 恰为薄壳垫片/冒烟三件（不内嵌 web 业务副本），
+ *      Kotlin+assets 零 `ui_request`/`session-ui-answer`/`masked`/`password` 明文旁路，
+ *      构建不依赖旧原生 pi-hub-android（无 project 依赖、只有 :app、无旧包 import）。
  *
  * 退出码：0=全 PASS；1=有 FAIL；2=用法错。
- * `--selftest`：临时副本上跑 10 组坏样本（多一个桥方法 / 混合内容 ALWAYS_ALLOW / 删 cancel / allowBackup=true /
+ * `--selftest`：临时副本上跑 12 组坏样本（多一个桥方法 / 混合内容 ALWAYS_ALLOW / 删 cancel / allowBackup=true /
  * 删 ACTION_SEND / FLAG_SECURE 删 clearFlags / 无权守卫改成 if(true) / 文件选择取消不回调 null /
- * 下载绕过协议白名单 / 新增存储权限），每组必 FAIL，基线必全 PASS。
+ * 下载绕过协议白名单 / 新增存储权限 / 垫片注入 ui_request 业务旁路 / 改加载本地 web 副本），每组必 FAIL，基线必全 PASS。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -285,6 +289,57 @@ function runChecks(root) {
     row("S9", "附件选择 / 下载安全面", problems);
   }
 
+  {
+    // T9 收口：android 消费端 masked 密码框完全由服务器同源 web（packages/web/ui-request.js）渲染，
+    // 薄壳不写业务、不存副本、不解析 ui_request；旧原生 pi-hub-android 不是 shell 的依赖。
+    const problems = [];
+    if (main === null) {
+      problems.push(`缺 ${MAIN}`);
+    } else {
+      if (!main.includes("wv.loadUrl(base)")) problems.push("薄壳必须加载服务器同源 web（缺 wv.loadUrl(base)）");
+      const assetLoads = [...main.matchAll(/loadUrl\(\s*"file:\/\/\/android_asset\/([^"]+)"\s*\)/g)].map((m) => m[1]);
+      if (JSON.stringify(assetLoads) !== JSON.stringify(["smoke.html"])) {
+        problems.push(`只允许 selftest 加载 assets/smoke.html，实际 file 加载：${assetLoads.join(",") || "无"}`);
+      }
+    }
+    const assetsDir = path.join(root, ASSETS);
+    if (fs.existsSync(assetsDir)) {
+      const names = fs.readdirSync(assetsDir, { withFileTypes: true }).map((e) => e.name).sort();
+      const expectedAssets = ["shell-shim.js", "smoke.html", "smoke.js"];
+      if (JSON.stringify(names) !== JSON.stringify(expectedAssets)) {
+        problems.push(`assets 必须恰为薄壳垫片/冒烟三件（不得内嵌 web 业务副本），实际：${names.join(",")}`);
+      }
+    }
+    const scannable = [];
+    const walk = (dir, base) => {
+      if (!fs.existsSync(dir)) return;
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) walk(full, base);
+        else if (/\.(kt|js|html)$/.test(e.name)) scannable.push({ rel: path.relative(base, full), text: fs.readFileSync(full, "utf8") });
+      }
+    };
+    walk(path.join(root, SRC), root);
+    walk(assetsDir, root);
+    const bypass = /ui_request|ui-request|session-ui-answer|masked|sensitive|type\s*=\s*["']password/i;
+    for (const file of scannable) {
+      const m = file.text.match(bypass);
+      if (m) problems.push(`${file.rel}: 薄壳侧不得出现 ui_request/密码渲染旁路（命中 ${m[0]}）`);
+    }
+    const settings = read(root, "settings.gradle.kts") ?? "";
+    const includes = [...settings.matchAll(/include\(\s*"([^"]+)"\s*\)/g)].map((m) => m[1]);
+    if (JSON.stringify(includes) !== JSON.stringify([":app"])) {
+      problems.push(`settings.gradle.kts 只允许 include(":app")（不得挂旧原生工程），实际：${includes.join(",") || "无"}`);
+    }
+    const gradle = read(root, "app/build.gradle.kts") ?? "";
+    if (/project\(\s*["'][^"']*["']\s*\)/.test(gradle)) problems.push("app/build.gradle.kts 不得依赖旧原生工程（project(...)）");
+    for (const file of scannable) {
+      const m = file.text.match(/^import\s+dev\.pi\.hub\.(?!shell\b)/m);
+      if (m) problems.push(`${file.rel}: 不得 import 旧原生包（${m[0].trim()}）`);
+    }
+    row("S10", "承载面唯一性（web 渲染 ui_request / 无旧原生依赖）", problems);
+  }
+
   return rows;
 }
 
@@ -304,7 +359,7 @@ function report(rows) {
 }
 
 function copyProject(srcRoot, dstRoot) {
-  for (const rel of [SRC, MANIFEST, FILE_PATHS, ASSETS]) {
+  for (const rel of [SRC, MANIFEST, FILE_PATHS, ASSETS, "settings.gradle.kts", "app/build.gradle.kts"]) {
     const from = path.join(srcRoot, rel);
     if (!fs.existsSync(from)) continue;
     const to = path.join(dstRoot, rel);
@@ -376,6 +431,16 @@ function selftest() {
             "<application",
             '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />\n\n    <application',
           ),
+      },
+      {
+        name: "垫片注入 ui_request 密码旁路",
+        rel: `${ASSETS}/shell-shim.js`,
+        fn: (s) => s.replace("window.PiHubShell = shell;", "window.PiHubShell = shell;\n// session-ui-answer bypass"),
+      },
+      {
+        name: "改加载本地 web 副本（不再承载服务器 web）",
+        rel: MAIN,
+        fn: (s) => s.replace('wv.loadUrl(base)', 'wv.loadUrl("file:///android_asset/index.html")'),
       },
     ];
     for (const c of cases) {
