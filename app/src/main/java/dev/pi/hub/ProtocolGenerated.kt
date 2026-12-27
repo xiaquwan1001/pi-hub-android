@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 17f6ae974067b67fe89f1f5f040a03eb4470e36dfd63dbe62a4b13aaed3d70d8）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 4b2cfa0c2eca47c4deb0799ba859d0a94b2c67fad50321bf4fda72f331668d00）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -102,7 +102,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（148 条）。 */
+    /** 契约 errors[].code（149 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -251,7 +251,8 @@ object ProtocolGenerated {
         "plugin_operation_busy",
         "plugin_search_failed",
         "plugin_install_failed",
-        "plugin_remove_failed"
+        "plugin_remove_failed",
+        "plugins_unavailable"
     )
 
     /** 契约 endpoints[].id → path 模板（93 条，按契约顺序；`:name` 占位符）。 */
@@ -745,7 +746,9 @@ object ProtocolGenerated {
             ProtoField(name = "options", type = "array", required = true, nullable = true, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
             ProtoField(name = "placeholder", type = "string", required = true, nullable = true),
             ProtoField(name = "prefill", type = "string", required = true, nullable = true),
-            ProtoField(name = "timeout", type = "integer", required = true, nullable = true)
+            ProtoField(name = "timeout", type = "integer", required = true, nullable = true),
+            ProtoField(name = "masked", type = "boolean", required = false, nullable = false),
+            ProtoField(name = "sensitive", type = "boolean", required = false, nullable = false)
         ),
         "usage" to listOf(
             ProtoField(name = "type", type = "string", required = true, nullable = false),
