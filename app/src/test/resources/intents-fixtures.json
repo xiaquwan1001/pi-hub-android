@@ -9010,7 +9010,7 @@
         },
         "needle": "PI-HUB"
       },
-      "expected": true
+      "expected": false
     },
     {
       "id": "search-path-row-matches-cwd",
@@ -9028,7 +9028,7 @@
         },
         "needle": "netease"
       },
-      "expected": true
+      "expected": false
     },
     {
       "id": "search-path-row-matches-ignores-attachment-tail",
@@ -9064,7 +9064,7 @@
         },
         "needle": "net"
       },
-      "expected": true
+      "expected": false
     },
     {
       "id": "search-path-row-matches-cwd-exists-false",

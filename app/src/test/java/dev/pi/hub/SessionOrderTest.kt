@@ -192,20 +192,20 @@ class SessionOrderTest {
         assertEquals(WorkspaceTier.DORMANT_7D, workspaceTier(later.ranks.getValue("a"), 1_000L + 8 * day))
     }
 
-    /** 11. 搜索按相关度（标题命中优先）排，且不写回稳定顺序（搜索前后 ids 相同）。 */
+    /** 11. 搜索按相关度（标题命中优先）排，且不写回稳定顺序（搜索前后 ids 相同）；简单搜索不搜正文/全路径。 */
     @Test
     fun searchRelevanceOrderDoesNotWriteBack() {
         val state = prev(listOf("a", "b"), mapOf("a" to 900L, "b" to 1_000L))
         val before = state.ids
         assertEquals(0, searchRelevance("rust 入门", "……", "/w", "rust 入门", "rust"))
-        assertEquals(1, searchRelevance("标题", "讲 rust 的正文", "/w", null, "rust"))
+        assertNull(searchRelevance("标题", "讲 rust 的正文", "/w", null, "rust"))
         assertEquals(2, searchRelevance("标题", "正文", "/work/rust", null, "rust"))
         assertNull(searchRelevance("标题", "正文", "/work", null, "rust"))
         val ranked = listOf(
-            "body" to searchRelevance("标题", "rust 正文", "/w", null, "rust"),
-            "title" to searchRelevance("rust 标题", "正文", "/w", null, "rust"),
+            "workspace" to searchRelevance("标题", "正文", "/work/rust", null, "rust"),
+            "title" to searchRelevance("rust 标题", "正文", "/w", "rust 标题", "rust"),
         ).sortedBy { it.second }
-        assertEquals(listOf("title", "body"), ranked.map { it.first })
+        assertEquals(listOf("title", "workspace"), ranked.map { it.first })
         assertEquals(before, state.ids)
     }
 

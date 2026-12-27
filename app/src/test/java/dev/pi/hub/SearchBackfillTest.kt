@@ -53,23 +53,22 @@ class SearchBackfillTest {
     }
 
     @Test
-    fun `searchRowMatches 三字段大小写不敏感子串（名称、首条用户消息摘要、工作区路径）`() {
+    fun `searchRowMatches 两字段大小写不敏感子串（名称、工作区名称）`() {
         assertTrue(searchRowMatches("Netease 同步", "", "/w/a", "  nEtEaSe "))
-        assertTrue(searchRowMatches("别的", "修 netease 的抽屉", "/w/a", "netease"))
+        assertFalse(searchRowMatches("别的", "修 netease 的抽屉", "/w/a", "netease"))
         assertTrue(searchRowMatches("别的", "别的", "/home/u/work/netease-music", "netease"))
+        assertFalse(searchRowMatches("别的", "别的", "/home/u/work/netease/sub", "netease"))
         assertFalse(searchRowMatches("别的会话", "别的预览", "/w/a", "netease"))
         assertFalse(searchRowMatches("netease", "", "/w/a", "   "))
         assertFalse(searchRowMatches(null, null, null, "x"))
     }
 
     @Test
-    fun `searchRowMatches 剥掉摘要尾部附件尾注（hub 元数据路径不算命中）`() {
-        // 2026-12-24 Bug 1：搜 pi-hub 不能命中只是带了 ~/.cache/pi-hub/uploads 附件的无关会话
+    fun `searchRowMatches 简单搜索不搜 preview（正文走高级搜索）`() {
         assertFalse(searchRowMatches(null, "这个按钮是什么\n\n[附件] /home/u/.cache/pi-hub/uploads/x.png", "/w/bettbox", "pi-hub"))
-        assertTrue(searchRowMatches(null, "这个按钮是什么\n\n[附件] /home/u/.cache/pi-hub/uploads/x.png", "/w/bettbox", "按钮"))
+        assertFalse(searchRowMatches(null, "这个按钮是什么\n\n[附件] /home/u/.cache/pi-hub/uploads/x.png", "/w/bettbox", "按钮"))
         assertFalse(searchRowMatches(null, "看下这个\n📎 /home/u/.cache/pi-hub/uploads/y.png", "/w/a", "pi-hub"))
-        // 正文中间的 [附件] 不被误剥（仍按原文匹配）
-        assertTrue(searchRowMatches(null, "讨论 [附件] 这个标记的写法", "/w/a", "[附件]"))
+        assertFalse(searchRowMatches(null, "讨论 [附件] 这个标记的写法", "/w/a", "[附件]"))
         assertEquals("看下这个", searchablePreview("看下这个\n\n[附件] /x.png"))
         assertEquals("讨论 [附件] 的写法", searchablePreview("讨论 [附件] 的写法"))
     }

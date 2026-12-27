@@ -237,19 +237,28 @@ internal fun searchablePreview(preview: String?): String {
 }
 
 /**
- * 抽屉搜索的命中判据（**唯一**一份，android-search-backfill-r1 对齐 web `drawer.js#searchRowMatches`）：
- * 会话名 / 首条用户消息摘要（`preview`，先剥尾部附件尾注）/ 工作区路径（`cwd`）三个字段的大小写不敏感子串匹配；
+ * 抽屉搜索的命中判据（**唯一**一份，对齐 web `drawer-search.js#searchRowMatches`）：
+ * 会话名（`name`）+ 工作区名称（`cwd` 末段）两个字段的大小写不敏感子串匹配；
+ * **不搜正文/preview**（正文搜索走高级搜索面板），也不搜 cwd 全路径；
  * 搜索词首尾空白忽略，空搜索词不算命中；`cwdExists=false`（已移动/已删除的旧工作区会话）不算命中
  * （旧服务端缺字段 = true，不滤旧行为）。列表过滤与补拉页的「新增命中」计数都走它。
  */
 fun searchRowMatches(name: String?, preview: String?, cwd: String?, query: String): Boolean {
+    @Suppress("UNUSED_VARIABLE")
+    val body = preview
     val needle = query.trim().lowercase()
     if (needle.isEmpty()) return false
-    val body = preview
-    return run {
-        val preview = searchablePreview(body)
-        listOfNotNull(name, preview, cwd).any { it.lowercase().contains(needle) }
-    }
+    return listOfNotNull(name, workspaceNameOf(cwd)).any { it.lowercase().contains(needle) }
+}
+
+/** 工作区名称（cwd 末段，与 web `drawer-search.js#workspaceNameOf` 同口径；根目录返回 `/`）。 */
+internal fun workspaceNameOf(cwd: String?): String {
+    val raw = cwd.orEmpty().trim()
+    if (raw.isEmpty()) return ""
+    if (raw == "/") return "/"
+    val trimmed = raw.trimEnd('/', '\\')
+    if (trimmed.isEmpty()) return "/"
+    return trimmed.split('/', '\\').lastOrNull().orEmpty()
 }
 
 /**
@@ -260,8 +269,8 @@ fun searchRowMatches(name: String?, preview: String?, cwd: String?, query: Strin
     cwdExists && searchRowMatches(name, preview, cwd, query)
 
 /**
- * 搜索相关度档位（PLAN §1.7，纯函数）：0 = 标题命中（`title` 已含 name 回退链），1 = 正文/preview 命中，
- * 2 = 路径或会话名命中，null = 不匹配。命中闸门 = [searchRowMatches]（与 web 同一份三字段判据），
+ * 搜索相关度档位（纯函数，对齐 web 简单搜索口径）：0 = 标题命中（`title` 已含 name 回退链），
+ * 2 = 工作区名称命中，null = 不匹配。命中闸门 = [searchRowMatches]（同一份 name+workspaceName 判据），
  * 搜索态只用它排一组临时顺序，**不写回** [SessionOrderState]。
  */
 fun searchRelevance(
@@ -274,7 +283,6 @@ fun searchRelevance(
     if (!searchRowMatches(name, preview, cwd, query)) return null
     val q = query.trim().lowercase()
     if (title.lowercase().contains(q)) return 0
-    if (searchablePreview(preview).lowercase().contains(q)) return 1
     return 2
 }
 
