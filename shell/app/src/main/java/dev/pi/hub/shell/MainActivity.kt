@@ -9,17 +9,27 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.text.InputType
 import android.util.Log
+import android.view.Gravity
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -51,6 +61,7 @@ class MainActivity : Activity() {
     @Volatile private var pendingShareJson: String? = null
     private var baseOrigin: String = ""
     private var selftest: Boolean = false
+    private var setupVisible: Boolean = false
     private var pendingFileChooserCallback: ValueCallback<Array<Uri>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,7 +73,6 @@ class MainActivity : Activity() {
         val wv = WebView(this)
         webView = wv
         configureWebView(wv)
-        setContentView(wv)
         WindowInsetsControllerCompat(window, wv).isAppearanceLightStatusBars = false
         ViewCompat.setOnApplyWindowInsetsListener(wv) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
@@ -75,12 +85,11 @@ class MainActivity : Activity() {
         handleShareIntent(intent)
         if (selftest) {
             Log.i(TAG, "load selftest")
+            setupVisible = false
+            setContentView(wv)
             wv.loadUrl("file:///android_asset/smoke.html")
         } else {
-            val base = resolveBaseUrl(intent)
-            baseOrigin = originOf(base)
-            Log.i(TAG, "load base=$base")
-            wv.loadUrl(base)
+            startWithConfiguredBase()
         }
     }
 
@@ -118,6 +127,14 @@ class MainActivity : Activity() {
                 injectShim()
                 injectInsets()
                 deliverPendingShare()
+            }
+
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                if (request?.isForMainFrame != true) return
+                val desc = error?.description?.toString().orEmpty()
+                Log.w(TAG, "load_error main host=${request.url?.host} desc=$desc")
+                val current = prefs.getString(PREFS_KEY_BASE_URL, "").orEmpty()
+                runOnUiThread { showSetup("无法连接主机（$desc）。请检查地址与网络后重试。", current) }
             }
 
             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler, error: android.net.http.SslError?) {
@@ -248,21 +265,118 @@ class MainActivity : Activity() {
         if (requestCode == REQUEST_FILE_CHOOSER) finishFileChooser(resultCode, data)
     }
 
-    private fun resolveBaseUrl(intent: Intent?): String {
+    /**
+     * 启动入口：不再回落到硬编码 127.0.0.1。优先级 intent extra `shell.baseUrl` → 已保存地址 → 首配界面。
+     * 首次安装/无有效地址时展示原生主机地址配置页（L3 配置，不写 web 业务逻辑）。
+     */
+    private fun startWithConfiguredBase() {
         val extra = intent?.getStringExtra(EXTRA_BASE_URL)?.trim().orEmpty()
-        val candidate = if (extra.isNotEmpty()) extra else prefs.getString(PREFS_KEY_BASE_URL, DEFAULT_BASE_URL).orEmpty()
-        return if (isValidBaseUrl(candidate)) {
-            if (extra.isNotEmpty()) prefs.edit().putString(PREFS_KEY_BASE_URL, extra).apply()
-            candidate
+        if (extra.isNotEmpty()) {
+            val normalized = normalizeBaseUrl(extra)
+            if (normalized != null) {
+                prefs.edit().putString(PREFS_KEY_BASE_URL, normalized).apply()
+                loadBase(normalized)
+            } else {
+                showSetup("地址无效：需为 http:// 或 https:// 加主机名。", extra)
+            }
+            return
+        }
+        val saved = prefs.getString(PREFS_KEY_BASE_URL, "").orEmpty()
+        val normalized = normalizeBaseUrl(saved)
+        if (normalized != null) {
+            loadBase(normalized)
         } else {
-            DEFAULT_BASE_URL
+            showSetup(null, saved)
         }
     }
 
-    private fun isValidBaseUrl(url: String): Boolean {
-        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-        val scheme = uri.scheme?.lowercase(Locale.ROOT)
-        return (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
+    private fun loadBase(base: String) {
+        setupVisible = false
+        baseOrigin = originOf(base)
+        val wv = webView
+        if (wv != null) {
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            setContentView(wv)
+            wv.loadUrl(base)
+        }
+        Log.i(TAG, "load base host=${Uri.parse(base).host}")
+    }
+
+    private fun showSetup(message: String?, prefill: String) {
+        setupVisible = true
+        val d = resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0f1115"))
+            gravity = Gravity.CENTER_VERTICAL
+            clipToPadding = false
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+        }
+        val title = TextView(this).apply {
+            text = "连接 Pi Hub 主机"
+            textSize = 22f
+            setTextColor(Color.parseColor("#e6e8eb"))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, dp(12))
+        }
+        val hintView = TextView(this).apply {
+            text = "填写主机地址（如 http://192.168.1.10:6768）。省略协议时自动补 http://；127.0.0.1 指手机自身，仅用于 USB 反向转发。"
+            textSize = 14f
+            setTextColor(Color.parseColor("#9aa3ad"))
+            setPadding(0, 0, 0, dp(12))
+        }
+        val input = EditText(this).apply {
+            setHint("http://host:6768")
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setText(prefill)
+            setTextColor(Color.parseColor("#e6e8eb"))
+            setHintTextColor(Color.parseColor("#6b7280"))
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+        }
+        val error = TextView(this).apply {
+            text = message.orEmpty()
+            textSize = 13f
+            setTextColor(Color.parseColor("#ff6b6b"))
+            setPadding(0, dp(8), 0, 0)
+        }
+        val button = Button(this).apply {
+            text = "连接"
+            setOnClickListener { connect(input.text?.toString(), error) }
+        }
+        input.setOnEditorActionListener { _, _, _ ->
+            connect(input.text?.toString(), error)
+            true
+        }
+        root.addView(title)
+        root.addView(hintView)
+        root.addView(input)
+        root.addView(error)
+        root.addView(button)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            v.setPadding(dp(24), dp(24) + bars.top, dp(24), dp(24) + bars.bottom)
+            insets
+        }
+        setContentView(root)
+        root.requestApplyInsets()
+        input.requestFocus()
+    }
+
+    private fun connect(raw: String?, errorView: TextView) {
+        val normalized = normalizeBaseUrl(raw)
+        if (normalized == null) {
+            errorView.text = "地址无效：需为 http:// 或 https:// 加主机名（可省略协议，自动补 http://）。"
+            return
+        }
+        prefs.edit().putString(PREFS_KEY_BASE_URL, normalized).apply()
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(errorView.windowToken, 0)
+        errorView.text = ""
+        Log.i(TAG, "base_configured host=${Uri.parse(normalized).host}")
+        loadBase(normalized)
     }
 
     private fun originOf(url: String): String {
@@ -400,6 +514,10 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (setupVisible) {
+            finish()
+            return
+        }
         val wv = webView
         if (wv == null) {
             finish()
@@ -446,7 +564,6 @@ class MainActivity : Activity() {
         private const val PREFS = "pi-hub-shell"
         private const val PREFS_KEY_BASE_URL = "baseUrl"
         private const val PREFS_KEY_TLS_PINS = "tlsPins."
-        private const val DEFAULT_BASE_URL = "http://127.0.0.1:6768"
         const val EXTRA_BASE_URL = "shell.baseUrl"
         const val EXTRA_SELFTEST = "shell.selftest"
         private const val REQUEST_FILE_CHOOSER = 4101

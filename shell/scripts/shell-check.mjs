@@ -22,6 +22,8 @@
  *      仅 selftest 加载 assets/smoke.html），assets 恰为薄壳垫片/冒烟三件（不内嵌 web 业务副本），
  *      Kotlin+assets 零 `ui_request`/`session-ui-answer`/`masked`/`password` 明文旁路，
  *      构建不依赖旧原生 pi-hub-android（无 project 依赖、只有 :app、无旧包 import）。
+ *   S11 主机地址首配（无硬编码 127 默认）：首次无保存地址必须走原生配置页（showSetup），
+ *      地址经 normalizeBaseUrl 归一校验（http/https + host、禁 userinfo），不得回落 DEFAULT_BASE_URL。
  *
  * 退出码：0=全 PASS；1=有 FAIL；2=用法错。
  * `--selftest`：临时副本上跑 12 组坏样本（多一个桥方法 / 混合内容 ALWAYS_ALLOW / 删 cancel / allowBackup=true /
@@ -64,6 +66,7 @@ const FILE_PATHS = "app/src/main/res/xml/file_paths.xml";
 const ASSETS = "app/src/main/assets";
 const DOWNLOAD_POLICY = `${SRC}/DownloadPolicy.kt`;
 const FILE_PICKER_POLICY = `${SRC}/FilePickerPolicy.kt`;
+const BASE_URL_POLICY = `${SRC}/BaseUrlPolicy.kt`;
 
 /** 取某函数签名起、到下一个 4 空格缩进 `}` 为止的函数体（用于把断言限定在单个函数内）。 */
 function blockAfter(source, anchor) {
@@ -340,6 +343,28 @@ function runChecks(root) {
     row("S10", "承载面唯一性（web 渲染 ui_request / 无旧原生依赖）", problems);
   }
 
+  {
+    const problems = [];
+    if (main === null) {
+      problems.push(`缺 ${MAIN}`);
+    } else {
+      for (const needle of ["private fun startWithConfiguredBase()", "showSetup(null, saved)", "normalizeBaseUrl("]) {
+        if (!main.includes(needle)) problems.push(`MainActivity 缺主机地址首配断言：${needle}`);
+      }
+      if (main.includes("DEFAULT_BASE_URL")) problems.push("MainActivity 不得保留硬编码默认主机地址 DEFAULT_BASE_URL");
+    }
+    const policy = read(root, BASE_URL_POLICY);
+    if (policy === null) {
+      problems.push(`缺 ${BASE_URL_POLICY}`);
+    } else {
+      if (!policy.includes('scheme != "http" && scheme != "https"')) {
+        problems.push("BaseUrlPolicy 缺 http/https 协议白名单");
+      }
+      if (!policy.includes("uri.userInfo != null")) problems.push("BaseUrlPolicy 必须拒绝带 userinfo 的地址");
+    }
+    row("S11", "主机地址首配（无硬编码 127 默认）", problems);
+  }
+
   return rows;
 }
 
@@ -441,6 +466,11 @@ function selftest() {
         name: "改加载本地 web 副本（不再承载服务器 web）",
         rel: MAIN,
         fn: (s) => s.replace('wv.loadUrl(base)', 'wv.loadUrl("file:///android_asset/index.html")'),
+      },
+      {
+        name: "恢复硬编码 127 默认地址（跳过首配页）",
+        rel: MAIN,
+        fn: (s) => s.replace("showSetup(null, saved)", 'loadBase("http://127.0.0.1:6768")'),
       },
     ];
     for (const c of cases) {

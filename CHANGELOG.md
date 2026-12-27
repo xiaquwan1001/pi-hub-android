@@ -1,5 +1,12 @@
 # 变更记录（pi-hub-android）
 
+## v2.0.2 — 2026-12-27（versionCode 20002；薄壳首次安装主机地址配置，修复默认 127 连不上）
+
+- **修复**：薄壳首次安装不再回落到硬编码 `http://127.0.0.1:6768`（手机自身，必然连不上主机）；无保存地址时显示原生主机地址配置页，保存后加载同源 web。
+- **地址策略**：新增 `BaseUrlPolicy.kt#normalizeBaseUrl`（省略协议补 `http://`、仅 http/https + host、拒绝 userinfo/畸形串），JVM 单测 `BaseUrlPolicyTest` 覆盖；intent extra `shell.baseUrl` 仍优先并校验。
+- **失败恢复**：主框架 `onReceivedError` 回到配置页并带错误描述与当前地址，可直接改地址重试；返回键在配置页退出。
+- **门禁/文档**：`shell-check.mjs` 新增 S11（主机地址首配 + 禁 `DEFAULT_BASE_URL`，含坏样本自证）；`shell/README.md` 同步。`gate.sh --all` PASS。
+
 ## v2.0.1 — 2026-12-27（versionCode 20001；薄壳 protocol.lock 1.22.0 对齐 + T9 S10 承载面收口）
 
 - **协议生成物/夹具/锁同步 1.22.0**：`app/src/main/java/dev/pi/hub/ProtocolGenerated.kt`、`app/src/test/resources/protocol-fixtures.json`、`protocol.lock.json` 对齐 `@pi-hub/protocol` 1.22.0（含 `ui_request` masked/sensitive additive、`plugins_unavailable`）。

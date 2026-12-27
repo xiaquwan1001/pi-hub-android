@@ -5,7 +5,7 @@
 
 ## 做什么
 
-- `MainActivity.kt`：单个 WebView，直接加载用户配置的服务器同源页面（默认 `http://127.0.0.1:6768`，可用 intent extra `shell.baseUrl` 覆盖）；只允许同源导航，跨源交外部浏览器。
+- `MainActivity.kt`：单个 WebView，加载用户配置的服务器同源页面；只允许同源导航，跨源交外部浏览器。**首次安装/无保存地址时显示原生主机地址配置页**（`BaseUrlPolicy.kt` 归一并校验 http/https + host；不再硬编码 `127.0.0.1` 默认），连接失败（主框架 `onReceivedError`）回到配置页可改地址重试；地址来源优先级：intent extra `shell.baseUrl` → 已保存地址 → 首配页。
 - `ShellBridge.kt`：唯一 JS 桥（`PiHubNative`），**恰好 16 个** L3 方法（`shell-check.mjs` S1 锁死）：
   `platformTag` · `sdkInt` · `languageTags` · `secretRead` · `secretWrite` · `tlsPins` · `setTlsPins` · `insets` · `shareText` · `shareMarkdown` · `shareFile` · `speak` · `stopSpeak` · `takePendingShare` · `setFullscreen` · `setSecureScreen`
 - `MainActivity.kt`：`onShowFileChooser`（系统文档选择器，多选/按 accept 过滤，无存储权限）、`DownloadListener`（仅 http/https，DownloadManager 落 `Downloads/pi-hub/` + Cookie 头）、`setSecureScreen`（按页 `FLAG_SECURE` 开关）。
