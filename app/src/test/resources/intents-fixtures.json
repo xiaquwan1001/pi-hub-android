@@ -4822,7 +4822,7 @@
         "role": "user",
         "hasText": true,
         "hasUsage": false,
-        "canFork": false,
+        "canFork": true,
         "canShare": false,
         "canEditResend": true,
         "canSelectTurn": false
@@ -4830,6 +4830,7 @@
       "expected": [
         "copy",
         "rewind",
+        "fork",
         "editAndSend"
       ]
     },
@@ -4855,8 +4856,7 @@
         "rewind",
         "fork",
         "usage",
-        "share",
-        "selectTurn"
+        "share"
       ]
     },
     {

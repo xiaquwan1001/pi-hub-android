@@ -24,14 +24,14 @@ class MessageMenuTest {
     }
 
     @Test
-    fun `message-menu-user：用户消息给 copy、rewind、editAndSend（无 speak）`() {
+    fun `message-menu-user：用户消息给 copy、rewind、fork、editAndSend（无 speak）`() {
         assertEquals(
-            listOf("copy", "rewind", "editAndSend"),
+            listOf("copy", "rewind", "fork", "editAndSend"),
             messageMenuActions(
                 role = "user",
                 hasText = true,
                 hasUsage = false,
-                canFork = false,
+                canFork = true,
                 canShare = false,
                 canEditResend = true,
                 canSelectTurn = false,
@@ -40,9 +40,9 @@ class MessageMenuTest {
     }
 
     @Test
-    fun `message-menu-order：全能力时项序固定为 copy speak rewind fork usage share selectTurn`() {
+    fun `message-menu-order：全能力时项序固定为 copy speak rewind fork usage share`() {
         assertEquals(
-            listOf("copy", "speak", "rewind", "fork", "usage", "share", "selectTurn"),
+            listOf("copy", "speak", "rewind", "fork", "usage", "share"),
             messageMenuActions(
                 role = "assistant",
                 hasText = true,

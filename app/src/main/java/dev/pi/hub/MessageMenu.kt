@@ -9,10 +9,10 @@ package dev.pi.hub
  */
 
 /**
- * 消息菜单的唯一有序动作表：`copy → speak → rewind → fork → usage → share → editAndSend → selectTurn`，
- * 按 role / 能力裁剪：
+ * 消息菜单的唯一有序动作表：`copy → speak → rewind → fork → usage → share → editAndSend`，
+ * 按 role / 能力裁剪（mobile-menu-r1：分享与选择此轮合并为单一 share，不再有独立 selectTurn）：
  * - `copy` 需 `hasText`；`speak` 仅 assistant 且有正文；`rewind`（回滚编辑）对 assistant / user 都出（U13=A）；
- * - `fork` / `usage` / `share` / `selectTurn` 各按 `canFork` / `hasUsage` / `canShare` / `canSelectTurn`；
+ * - `fork` / `usage` / `share` 各按 `canFork` / `hasUsage` / `canShare || canSelectTurn`；
  * - `editAndSend` 仅 user 且有 `canEditResend`。
  */
 internal fun messageMenuActions(
@@ -30,9 +30,8 @@ internal fun messageMenuActions(
     if (role == "assistant" || role == "user") out += "rewind"
     if (canFork) out += "fork"
     if (hasUsage) out += "usage"
-    if (canShare) out += "share"
+    if (canShare || canSelectTurn) out += "share"
     if (role == "user" && canEditResend) out += "editAndSend"
-    if (canSelectTurn) out += "selectTurn"
     return out
 }
 
