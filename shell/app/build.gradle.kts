@@ -34,8 +34,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // 发布时在打 tag（`vX.Y.Z`）前 bump，与 tag 版本对齐（D18：复用公开仓 pi-hub-android）。
-        versionCode = 20000
-        versionName = "2.0.0"
+        versionCode = 20001
+        versionName = "2.0.1"
     }
 
     signingConfigs {

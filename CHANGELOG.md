@@ -1,5 +1,12 @@
 # 变更记录（pi-hub-android）
 
+## v2.0.1 — 2026-12-27（versionCode 20001；薄壳 protocol.lock 1.22.0 对齐 + T9 S10 承载面收口）
+
+- **协议生成物/夹具/锁同步 1.22.0**：`app/src/main/java/dev/pi/hub/ProtocolGenerated.kt`、`app/src/test/resources/protocol-fixtures.json`、`protocol.lock.json` 对齐 `@pi-hub/protocol` 1.22.0（含 `ui_request` masked/sensitive additive、`plugins_unavailable`）。
+- **会话索引复制瘦身**：原生端 resume 命令索引只保留所需字段（title/cwd），删冗余复制与测试夹具（零协议破坏）。
+- **薄壳 S10 承载面锁死（T9 收口）**：`shell/scripts/shell-check.mjs` 锁定 web-only `ui_request` masked 渲染路径（薄壳 Kotlin+assets 零 `ui_request`/`session-ui-answer`/密码渲染旁路、不内嵌 web 副本），`shell/README.md` 同步说明。
+- **版本**：`shell/app/build.gradle.kts` versionCode `20001` / versionName `2.0.1`；原生 versionName 仍 `0.67.0`（compat 矩阵行不变）。
+
 ## v0.67.0 — 2026-12-25（versionCode 105）
 
 - **状态标签语义统一**：会话行/活跃清单 live-idle 统一「空闲」/Idle（原「运行中」合并至此）；「生成中」只用于 active/streaming；保留待唤醒/不活跃；子代理 running 改「进行中」；工具执行中保留动作语境。
