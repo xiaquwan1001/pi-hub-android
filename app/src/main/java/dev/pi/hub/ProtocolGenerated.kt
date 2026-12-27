@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 4b2cfa0c2eca47c4deb0799ba859d0a94b2c67fad50321bf4fda72f331668d00）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 61dd8972f20f791a240ff81aae5728fd2a282a3cd8ddacff7f21152a60bd46ea）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -28,6 +28,18 @@ object ProtocolGenerated {
         val WORKSPACE_TIER_DAYS: List<Int> = listOf(7, 30)
         const val WORKSPACE_TIER_WARM_DAYS: Int = 7
         const val WORKSPACE_TIER_COLD_DAYS: Int = 30
+        const val SESSION_SEARCH_MIN_QUERY: Int = 2
+        const val SESSION_SEARCH_MAX_QUERY: Int = 200
+        const val SESSION_SEARCH_LIMIT: Int = 20
+        const val SESSION_SEARCH_LIMIT_MAX: Int = 50
+        const val SESSION_SEARCH_SNIPPET_RADIUS: Int = 40
+        const val SESSION_SEARCH_SNIPPET_MAX: Int = 140
+        const val SESSION_SEARCH_MAX_SNIPPETS: Int = 3
+        const val SESSION_SEARCH_MAX_FILES_PER_REQUEST: Int = 200
+        const val SESSION_SEARCH_MAX_BYTES_PER_REQUEST: Long = 33554432L
+        const val SESSION_SEARCH_MAX_FILE_BYTES: Long = 67108864L
+        const val SESSION_SEARCH_RATE_PER_MINUTE: Int = 30
+        const val SESSION_SEARCH_SCHEMA_VERSION: Int = 1
     }
 
     /** 字段 schema 节点（由契约 events[].fields / endpoints[].request|response.fields 派生）。 */
@@ -102,7 +114,7 @@ object ProtocolGenerated {
         "user_message"
     )
 
-    /** 契约 errors[].code（149 条）。 */
+    /** 契约 errors[].code（150 条）。 */
     val ERROR_CODES: Set<String> = setOf(
         "admin_requires_token",
         "already_approved",
@@ -145,6 +157,7 @@ object ProtocolGenerated {
         "invalid_pair_id",
         "invalid_platform",
         "invalid_public_key",
+        "invalid_q",
         "invalid_queue_index",
         "invalid_queue_kind",
         "invalid_queue_move",
@@ -255,7 +268,7 @@ object ProtocolGenerated {
         "plugins_unavailable"
     )
 
-    /** 契约 endpoints[].id → path 模板（93 条，按契约顺序；`:name` 占位符）。 */
+    /** 契约 endpoints[].id → path 模板（94 条，按契约顺序；`:name` 占位符）。 */
     val ENDPOINT_PATHS: Map<String, String> = mapOf(
         "health" to "/v1/health",
         "web-login" to "/v1/web/login",
@@ -286,6 +299,7 @@ object ProtocolGenerated {
         "plugins-install" to "/v1/plugins/install",
         "plugins-remove" to "/v1/plugins/remove",
         "sessions-list" to "/v1/sessions",
+        "sessions-search" to "/v1/sessions/search",
         "sessions-create" to "/v1/sessions",
         "workspaces" to "/v1/workspaces",
         "workspaces-inactive" to "/v1/workspaces/inactive",
@@ -779,7 +793,7 @@ object ProtocolGenerated {
         )
     )
 
-    /** 契约 endpoints[].request/response.fields（55 条端点字段 schema）。 */
+    /** 契约 endpoints[].request/response.fields（56 条端点字段 schema）。 */
     val ENDPOINT_FIELDS: Map<String, EndpointFields> = mapOf(
         "health" to EndpointFields(
             request = emptyList(),
@@ -1286,6 +1300,46 @@ object ProtocolGenerated {
                 ProtoField(name = "total", type = "integer", required = true, nullable = false),
                 ProtoField(name = "truncated", type = "boolean", required = true, nullable = false),
                 ProtoField(name = "live", type = "boolean", required = false, nullable = false)
+            )
+        ),
+        "sessions-search" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "q", type = "string", required = true, nullable = false),
+                ProtoField(name = "limit", type = "string", required = false, nullable = false),
+                ProtoField(name = "cursor", type = "string", required = false, nullable = false),
+                ProtoField(name = "scope", type = "string", required = false, nullable = false),
+                ProtoField(name = "cwd", type = "string", required = false, nullable = false)
+            ),
+            response = listOf(
+                ProtoField(name = "hits", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                            ProtoField(name = "sessionId", type = "string", required = true, nullable = false),
+                            ProtoField(name = "name", type = "string", required = true, nullable = true),
+                            ProtoField(name = "cwd", type = "string", required = true, nullable = true),
+                            ProtoField(name = "cwdExists", type = "boolean", required = true, nullable = false),
+                            ProtoField(name = "updatedAt", type = "string", required = true, nullable = true),
+                            ProtoField(name = "live", type = "boolean", required = true, nullable = false),
+                            ProtoField(name = "lastStatus", type = "string", required = true, nullable = false),
+                            ProtoField(name = "hitCount", type = "integer", required = true, nullable = false),
+                            ProtoField(name = "bestRole", type = "string", required = true, nullable = false),
+                            ProtoField(name = "matches", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
+                                        ProtoField(name = "entryId", type = "string", required = true, nullable = true),
+                                        ProtoField(name = "role", type = "string", required = true, nullable = true),
+                                        ProtoField(name = "blockType", type = "string", required = true, nullable = false),
+                                        ProtoField(name = "turnIndex", type = "integer", required = true, nullable = true),
+                                        ProtoField(name = "messageIndex", type = "integer", required = true, nullable = true),
+                                        ProtoField(name = "snippet", type = "string", required = true, nullable = false),
+                                        ProtoField(name = "matchStart", type = "integer", required = true, nullable = false),
+                                        ProtoField(name = "matchLen", type = "integer", required = true, nullable = false)
+                                    )))
+                        ))),
+                ProtoField(name = "total", type = "integer", required = true, nullable = false),
+                ProtoField(name = "truncated", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "nextCursor", type = "string", required = true, nullable = true),
+                ProtoField(name = "budget", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "filesScanned", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "bytesRead", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "skippedLarge", type = "integer", required = true, nullable = false)
+                    ))
             )
         ),
         "sessions-create" to EndpointFields(
