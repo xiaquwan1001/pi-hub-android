@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色主题（对齐旧原生 Dark / web :root 口径）：bg #0F1115、正文 #E6E9EF、
+         次文 #97A0B3、分隔线 #262D3B、危险 #FF6B6B、主色 #5AA9FF。 -->
+    <color name="window_bg">#0F1115</color>
+    <color name="setup_title">#E6E9EF</color>
+    <color name="setup_secondary">#97A0B3</color>
+    <color name="setup_text">#E6E9EF</color>
+    <color name="setup_hint">#6B7280</color>
+    <color name="setup_line">#262D3B</color>
+    <color name="setup_danger">#FF6B6B</color>
+    <color name="setup_primary">#5AA9FF</color>
+    <color name="setup_on_primary">#0F1115</color>
+</resources>
