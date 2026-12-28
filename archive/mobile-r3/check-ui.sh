@@ -4679,8 +4679,10 @@ SRM104=$(awk 'index($0,"fun searchRowMatches("){b=1} b{print} b && /^}$/{exit}' 
 if [ -z "$SRM104" ]; then
   missing="$missing 抽不到 searchRowMatches 函数体"
 else
-  grep -qF 'listOfNotNull(name, preview, cwd)' <<< "$SRM104" ||
-    missing="$missing searchRowMatches 没扫三字段 name/preview/cwd"
+  grep -qF 'listOfNotNull(name, workspaceNameOf(cwd))' <<< "$SRM104" ||
+    missing="$missing searchRowMatches 没扫两字段 name/workspaceNameOf(cwd)"
+  grep -qF 'preview' <<< "$SRM104" && grep -qF 'listOfNotNull(preview' <<< "$SRM104" &&
+    missing="$missing searchRowMatches 不应把 preview 计入简单搜索（正文走高级搜索）"
   grep -qF 'lowercase()' <<< "$SRM104" ||
     missing="$missing searchRowMatches 不是大小写不敏感"
   grep -qF 'contains(needle)' <<< "$SRM104" ||
@@ -4742,7 +4744,8 @@ grep -qF 'vm.scheduleSearchBackfill(searchQuery)' "$UI_MAIN" ||
   missing="$missing MainScreen 没接线 vm.scheduleSearchBackfill(searchQuery)"
 if [ -f "$SBT104" ]; then
   for t104 in '补拉常量对齐 web（250ms 去抖、100 条一页、5 页、400 行、连续 2 页零新增）' \
-               'searchRowMatches 三字段大小写不敏感子串（名称、首条用户消息摘要、工作区路径）' \
+               'searchRowMatches 两字段大小写不敏感子串（名称、工作区名称）' \
+               'searchRowMatches 简单搜索不搜 preview（正文走高级搜索）' \
                '初始进度：页行命中零新增全 0、未停、可带起链游标' \
                '该不该继续补拉：停止原因按优先级返回' \
                '记录一页：累加页行命中、新增命中重置零新增、游标取本页最后一行' \
@@ -4754,7 +4757,7 @@ else
   missing="$missing 缺单测 SearchBackfillTest.kt"
 fi
 if [ -z "$missing" ]; then
-  pass "#104 android-search-backfill-r1：searchRowMatches 三字段唯一判据（name/preview/cwd，searchRelevance 同闸门）+ DrawerRows 补拉纯函数（250ms/100/5 页/400 行/2 页零新增）+ ViewModel 去抖链 sessions(before=游标, hideEmpty) 整页并入 + Ui 接线 + SearchBackfillTest 7 条在册"
+  pass "#104 android-search-backfill-r1：searchRowMatches 两字段唯一判据（name/workspaceNameOf(cwd)，preview 不进简单搜索，searchRelevance 同闸门）+ DrawerRows 补拉纯函数（250ms/100/5 页/400 行/2 页零新增）+ ViewModel 去抖链 sessions(before=游标, hideEmpty) 整页并入 + Ui 接线 + SearchBackfillTest 7 条在册"
 else
   fail "#104 android-search-backfill-r1 搜索补拉缺:$missing"
 fi
@@ -7923,14 +7926,22 @@ done
 [ -f "$PROTO147/endpoints.json" ] && for id147 in '"id": "plugins-search"' '"id": "plugins-install"' '"id": "plugins-remove"'; do
   grep -qF "$id147" "$PROTO147/endpoints.json" || missing="$missing protocol 缺 $id147"
 done
-for s147 in 'npm view' 'npm search' 'git ls-remote' '["install", source]' '["remove", target]' 'normalizePluginSource' 'createPluginOps'; do
-  grep -qF "$s147" "$SERVER147/src/plugin-boundary/ops.mjs" 2>/dev/null || missing="$missing plugin-boundary/ops.mjs 缺 $s147"
-done
-[ -f "$SERVER147/test/plugin-ops.mjs" ] || missing="$missing 缺 server test/plugin-ops.mjs"
-[ -f "$WEB147/plugin-admin.js" ] || missing="$missing 缺 web plugin-admin.js"
+# unbind-plugin-server（0.87.0）后服务端 per-plugin ops 与 web plugin-admin 已按边界物理退场；
+# 协议端点按冻结保留（上面已断言 endpoints.json 三端点仍在），此处断言旧实现确已移除（防悄悄回流）。
+[ -e "$SERVER147/src/plugin-boundary/ops.mjs" ] && missing="$missing 已退场的 server plugin-boundary/ops.mjs 又回流"
+[ -e "$SERVER147/test/plugin-ops.mjs" ] && missing="$missing 已退场的 server test/plugin-ops.mjs 又回流"
+[ -f "$WEB147/plugin-admin.js" ] || missing="$missing 缺 web plugin-admin.js（只读插件清单面板）"
+if [ -f "$WEB147/plugin-admin.js" ]; then
+  grep -qF 'export async function renderSettingsPlugins()' "$WEB147/plugin-admin.js" ||
+    missing="$missing web plugin-admin.js 缺 renderSettingsPlugins 只读入口"
+  grep -qF 'endpointPath("plugins")' "$WEB147/plugin-admin.js" ||
+    missing="$missing web plugin-admin.js 没走插件清单契约端点"
+  grep -qE 'plugins-(search|install|remove)' "$WEB147/plugin-admin.js" &&
+    missing="$missing web plugin-admin.js 又出现已退场的插件写端点（搜索/安装/删除应归 pi CLI）"
+fi
 grep -qF '"gateway"' "$WEB147/model-settings.js" || missing="$missing web model-settings 缺 gateway 分类"
 if [ -z "$missing" ]; then
-  pass "#147 2026-12-23 用户设置页改版：设置首页底部 GitHub 仓库地址可点 + 主机切换区上提至分类行之间 + 插件管理并入主机详情服务端运维（搜索/确认安装/确认删除，hostId 隔离）+ 模型网关独立分类；双端协议 plugins-search/install/remove + 服务端 plugin-ops + web plugin-admin + SettingsLayoutTest 正/阴控"
+  pass "#147 2026-12-23 用户设置页改版：设置首页底部 GitHub 仓库地址可点 + 主机切换区上提至分类行之间 + 插件管理并入主机详情服务端运维（搜索/确认安装/确认删除，hostId 隔离）+ 模型网关独立分类；协议 plugins-search/install/remove 冻结保留 + 服务端 plugin-ops 与 web plugin-admin 已按 unbind-plugin-server 退场（防回流）+ SettingsLayoutTest 正/阴控"
 else
   fail "#147 设置页改版缺:$missing"
 fi

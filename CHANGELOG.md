@@ -1,5 +1,12 @@
 # 变更记录（pi-hub-android）
 
+## v2.0.3 — 2026-12-28（versionCode 20003；薄壳界面/主题对齐与协议同步）
+
+- **界面/主题对齐**：薄壳首配页、浅色/深色主题与系统栏适配对齐旧原生（`feat/ui-parity-r1`），补充对应资源与静态门 S12；首配失败回配置页可重试。
+- **协议同步**：生成物/夹具/协议锁同步会话推理档位字段（`thinkingLevel` additive），`protocolVersion=1` 不变。
+- **门禁**：`shell/scripts/gate.sh --all` PASS；旧原生历史静态门 #104/#147 对齐现行搜索两字段与插件写路由退场语义，`scripts/gate.sh --fast` 全绿。
+- **版本**：`shell/app/build.gradle.kts` versionCode `20003` / versionName `2.0.3`；原生 versionName 仍 `0.67.0`。
+
 ## v2.0.2 — 2026-12-27（versionCode 20002；薄壳首次安装主机地址配置，修复默认 127 连不上）
 
 - **修复**：薄壳首次安装不再回落到硬编码 `http://127.0.0.1:6768`（手机自身，必然连不上主机）；无保存地址时显示原生主机地址配置页，保存后加载同源 web。
