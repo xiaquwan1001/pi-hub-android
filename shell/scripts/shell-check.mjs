@@ -24,11 +24,16 @@
  *      构建不依赖旧原生 pi-hub-android（无 project 依赖、只有 :app、无旧包 import）。
  *   S11 主机地址首配（无硬编码 127 默认）：首次无保存地址必须走原生配置页（showSetup），
  *      地址经 normalizeBaseUrl 归一校验（http/https + host、禁 userinfo），不得回落 DEFAULT_BASE_URL。
+ *   S12 系统栏/主题对齐（P0-5）：values/values-night 分别提供 Light/Dark 主题（透明状态栏/导航栏、
+ *      @color/window_bg 浅 #FFFFFF/深 #0F1115）与首配页配色；MainActivity 图标明暗跟随系统 uiMode
+ *      （isAppearanceLightStatusBars/NavigationBars = !night）、onConfigurationChanged 重算，
+ *      且无硬编码颜色（首配页不再恒暗）。
  *
  * 退出码：0=全 PASS；1=有 FAIL；2=用法错。
- * `--selftest`：临时副本上跑 12 组坏样本（多一个桥方法 / 混合内容 ALWAYS_ALLOW / 删 cancel / allowBackup=true /
+ * `--selftest`：临时副本上跑多组坏样本（多一个桥方法 / 混合内容 ALWAYS_ALLOW / 删 cancel / allowBackup=true /
  * 删 ACTION_SEND / FLAG_SECURE 删 clearFlags / 无权守卫改成 if(true) / 文件选择取消不回调 null /
- * 下载绕过协议白名单 / 新增存储权限 / 垫片注入 ui_request 业务旁路 / 改加载本地 web 副本），每组必 FAIL，基线必全 PASS。
+ * 下载绕过协议白名单 / 新增存储权限 / 垫片注入 ui_request 业务旁路 / 改加载本地 web 副本 /
+ * 系统栏图标恒暗不跟随 uiMode / 窗口或首配页硬编码暗色），每组必 FAIL，基线必全 PASS。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -62,6 +67,11 @@ const MAIN = `${SRC}/MainActivity.kt`;
 const BRIDGE = `${SRC}/ShellBridge.kt`;
 const SECRET = `${SRC}/SecretStore.kt`;
 const MANIFEST = "app/src/main/AndroidManifest.xml";
+const RES = "app/src/main/res";
+const THEMES = "app/src/main/res/values/themes.xml";
+const THEMES_NIGHT = "app/src/main/res/values-night/themes.xml";
+const COLORS = "app/src/main/res/values/colors.xml";
+const COLORS_NIGHT = "app/src/main/res/values-night/colors.xml";
 const FILE_PATHS = "app/src/main/res/xml/file_paths.xml";
 const ASSETS = "app/src/main/assets";
 const DOWNLOAD_POLICY = `${SRC}/DownloadPolicy.kt`;
@@ -365,6 +375,95 @@ function runChecks(root) {
     row("S11", "主机地址首配（无硬编码 127 默认）", problems);
   }
 
+  {
+    const problems = [];
+    const themes = read(root, THEMES);
+    const themesNight = read(root, THEMES_NIGHT);
+    const colors = read(root, COLORS);
+    const colorsNight = read(root, COLORS_NIGHT);
+    if (themes === null) {
+      problems.push(`缺 ${THEMES}`);
+    } else {
+      if (!themes.includes('parent="@android:style/Theme.Material.Light.NoActionBar"')) {
+        problems.push("themes.xml 浅色主题需用 Theme.Material.Light.NoActionBar");
+      }
+      if (!themes.includes('<item name="android:windowBackground">@color/window_bg</item>')) {
+        problems.push("themes.xml 窗口底需走 @color/window_bg（浅/深资源分离）");
+      }
+      if (!/<item name="android:statusBarColor">@android:color\/transparent<\/item>/.test(themes)) {
+        problems.push("themes.xml 状态栏需透明（交给 edge-to-edge + web 安全区）");
+      }
+      if (!/<item name="android:navigationBarColor">@android:color\/transparent<\/item>/.test(themes)) {
+        problems.push("themes.xml 导航栏需透明");
+      }
+      if (!themes.includes('<item name="android:windowLightStatusBar">true</item>')) {
+        problems.push("themes.xml 浅色需 windowLightStatusBar=true");
+      }
+    }
+    if (themesNight === null) {
+      problems.push(`缺 ${THEMES_NIGHT}`);
+    } else {
+      if (!themesNight.includes('parent="@android:style/Theme.Material.NoActionBar"')) {
+        problems.push("values-night/themes.xml 需用暗色 Theme.Material.NoActionBar");
+      }
+      if (!themesNight.includes('<item name="android:windowBackground">@color/window_bg</item>')) {
+        problems.push("values-night/themes.xml 窗口底需走 @color/window_bg");
+      }
+      if (!/<item name="android:statusBarColor">@android:color\/transparent<\/item>/.test(themesNight)) {
+        problems.push("values-night/themes.xml 状态栏需透明");
+      }
+      if (!themesNight.includes('<item name="android:windowLightStatusBar">false</item>')) {
+        problems.push("values-night/themes.xml 需 windowLightStatusBar=false");
+      }
+    }
+    if (colors === null || !colors.includes('<color name="window_bg">#FFFFFF</color>')) {
+      problems.push("values/colors.xml 缺浅色 window_bg=#FFFFFF");
+    }
+    if (colorsNight === null || !colorsNight.includes('<color name="window_bg">#0F1115</color>')) {
+      problems.push("values-night/colors.xml 缺深色 window_bg=#0F1115");
+    }
+    if (main === null) {
+      problems.push(`缺 ${MAIN}`);
+    } else {
+      if (!main.includes("private fun applySystemBars()")) problems.push("MainActivity 缺 applySystemBars()");
+      if (!main.includes("isAppearanceLightStatusBars = !night")) {
+        problems.push("状态栏图标明暗必须跟随系统 uiMode（isAppearanceLightStatusBars = !night）");
+      }
+      if (!main.includes("isAppearanceLightNavigationBars = !night")) {
+        problems.push("导航栏图标明暗必须跟随系统 uiMode（isAppearanceLightNavigationBars = !night）");
+      }
+      if (!main.includes("override fun onConfigurationChanged(newConfig: Configuration)")) {
+        problems.push("缺 onConfigurationChanged（uiMode 变化时重算系统栏/配色）");
+      }
+      if (!main.includes("window.statusBarColor = Color.TRANSPARENT")) problems.push("缺运行时透明状态栏");
+      if (!main.includes("window.navigationBarColor = Color.TRANSPARENT")) problems.push("缺运行时透明导航栏");
+      if (/Color\.parseColor\("#/.test(main)) problems.push("MainActivity 不得硬编码颜色（改用 values/values-night 资源）");
+      const setupBody = blockAfter(main, "private fun showSetup(");
+      if (setupBody === null) {
+        problems.push("缺 showSetup 实现");
+      } else if (!setupBody.includes("applySetupTheme(")) {
+        problems.push("showSetup 必须按主题资源应用配色（applySetupTheme）");
+      }
+      const setupThemeBody = blockAfter(main, "private fun applySetupTheme(");
+      if (setupThemeBody === null) {
+        problems.push("缺 applySetupTheme 实现");
+      } else {
+        for (const needle of [
+          "R.color.window_bg",
+          "R.color.setup_title",
+          "R.color.setup_secondary",
+          "R.color.setup_text",
+          "R.color.setup_hint",
+          "R.color.setup_danger",
+          "R.color.setup_primary",
+        ]) {
+          if (!setupThemeBody.includes(needle)) problems.push(`首配页配色缺资源 ${needle}`);
+        }
+      }
+    }
+    row("S12", "系统栏/主题对齐（Light/Dark 资源 + 图标明暗）", problems);
+  }
+
   return rows;
 }
 
@@ -384,7 +483,7 @@ function report(rows) {
 }
 
 function copyProject(srcRoot, dstRoot) {
-  for (const rel of [SRC, MANIFEST, FILE_PATHS, ASSETS, "settings.gradle.kts", "app/build.gradle.kts"]) {
+  for (const rel of [SRC, MANIFEST, RES, ASSETS, "settings.gradle.kts", "app/build.gradle.kts"]) {
     const from = path.join(srcRoot, rel);
     if (!fs.existsSync(from)) continue;
     const to = path.join(dstRoot, rel);
@@ -471,6 +570,21 @@ function selftest() {
         name: "恢复硬编码 127 默认地址（跳过首配页）",
         rel: MAIN,
         fn: (s) => s.replace("showSetup(null, saved)", 'loadBase("http://127.0.0.1:6768")'),
+      },
+      {
+        name: "系统栏图标恒暗（不跟随 uiMode）",
+        rel: MAIN,
+        fn: (s) => s.replace("isAppearanceLightStatusBars = !night", "isAppearanceLightStatusBars = false"),
+      },
+      {
+        name: "WebView 底色硬编码暗色（浅色首帧闪黑）",
+        rel: MAIN,
+        fn: (s) => s.replace("wv.setBackgroundColor(getColor(R.color.window_bg))", 'wv.setBackgroundColor(Color.parseColor("#0f1115"))'),
+      },
+      {
+        name: "首配页恢复硬编码暗色底",
+        rel: MAIN,
+        fn: (s) => s.replace("v.root.setBackgroundColor(getColor(R.color.window_bg))", 'v.root.setBackgroundColor(Color.parseColor("#0f1115"))'),
       },
     ];
     for (const c of cases) {

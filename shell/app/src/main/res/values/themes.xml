@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 无 ActionBar + 深色窗口底（与 web theme_color #0f1115 一致，首帧不闪白）。 -->
-    <style name="Theme.PiHubShell" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0f1115</item>
-        <item name="android:statusBarColor">#0f1115</item>
-        <item name="android:navigationBarColor">#0f1115</item>
+    <!-- 浅色系统主题（P0-5）：无 ActionBar + 浅色窗口底（与旧原生 Light 一致，首帧不闪黑）。
+         状态栏/导航栏透明交给 edge-to-edge + web 安全区变量（safe-top/safe-bottom），图标用深色。 -->
+    <style name="Theme.PiHubShell" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

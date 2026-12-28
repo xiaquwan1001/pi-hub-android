@@ -4,7 +4,10 @@ import android.app.Activity
 import android.app.DownloadManager
 import android.content.ClipData
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -49,6 +52,10 @@ import java.util.Locale
  * - 下载只允许 http/https，经系统 DownloadManager 落公共 Downloads/pi-hub（不申请存储权限），
  *   Cookie 头取自 CookieManager 以保留同源鉴权；
  * - `FLAG_SECURE` 按页开关（web 驱动），默认不全局开（理由见 [applySecureScreen]）。
+ *
+ * 主题/系统栏（P0-5）：状态栏/导航栏透明交给 edge-to-edge（`setDecorFitsSystemWindows(false)` + web 安全区注入），
+ * 图标明暗与窗口/WebView/首配页配色按系统 uiMode 走 `values`（Light）/`values-night`（Dark）资源，
+ * 浅色系统下不再出现顶部黑条或恒暗首配页，深色系统保持暗色外观。
  */
 class MainActivity : Activity() {
 
@@ -73,7 +80,7 @@ class MainActivity : Activity() {
         val wv = WebView(this)
         webView = wv
         configureWebView(wv)
-        WindowInsetsControllerCompat(window, wv).isAppearanceLightStatusBars = false
+        applySystemBars()
         ViewCompat.setOnApplyWindowInsetsListener(wv) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
             insetsPx = intArrayOf(bars.top, bars.bottom, bars.left, bars.right)
@@ -99,6 +106,34 @@ class MainActivity : Activity() {
         handleShareIntent(intent)
     }
 
+    /** Manifest 声明 configChanges=uiMode：系统切换浅/深色不重建 Activity，这里重算系统栏图标与页面配色。 */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applySystemBars()
+        if (setupVisible) setupViews?.let { applySetupTheme(it) }
+    }
+
+    private fun isNightMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    /**
+     * 系统栏与窗口底色（P0-5）：透明状态栏/导航栏 + 图标明暗跟随系统 uiMode。
+     * 底色用 @color/window_bg（Light #FFFFFF / Dark #0F1115）同时设给窗口与 WebView，
+     * 避免浅色系统首帧/web 背后闪黑；深色系统恢复暗色。不新增任何 JS 桥方法。
+     */
+    @Suppress("DEPRECATION")
+    private fun applySystemBars() {
+        val night = isNightMode()
+        val bg = getColor(R.color.window_bg)
+        window.setBackgroundDrawable(ColorDrawable(bg))
+        webView?.setBackgroundColor(bg)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        val controller = WindowInsetsControllerCompat(window, webView ?: window.decorView)
+        controller.isAppearanceLightStatusBars = !night
+        controller.isAppearanceLightNavigationBars = !night
+    }
+
     private fun configureWebView(wv: WebView) {
         wv.settings.apply {
             javaScriptEnabled = true
@@ -111,7 +146,7 @@ class MainActivity : Activity() {
             mediaPlaybackRequiresUserGesture = true
             userAgentString = "$userAgentString PiHubShell/0.1.0"
         }
-        wv.setBackgroundColor(Color.parseColor("#0f1115"))
+        wv.setBackgroundColor(getColor(R.color.window_bg))
         wv.addJavascriptInterface(ShellBridge(this), "PiHubNative")
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -292,6 +327,7 @@ class MainActivity : Activity() {
 
     private fun loadBase(base: String) {
         setupVisible = false
+        setupViews = null
         baseOrigin = originOf(base)
         val wv = webView
         if (wv != null) {
@@ -302,13 +338,23 @@ class MainActivity : Activity() {
         Log.i(TAG, "load base host=${Uri.parse(base).host}")
     }
 
+    private data class SetupViews(
+        val root: LinearLayout,
+        val title: TextView,
+        val hint: TextView,
+        val input: EditText,
+        val error: TextView,
+        val button: Button,
+    )
+
+    private var setupViews: SetupViews? = null
+
     private fun showSetup(message: String?, prefill: String) {
         setupVisible = true
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0f1115"))
             gravity = Gravity.CENTER_VERTICAL
             clipToPadding = false
             setPadding(dp(24), dp(24), dp(24), dp(24))
@@ -316,14 +362,12 @@ class MainActivity : Activity() {
         val title = TextView(this).apply {
             text = "连接 Pi Hub 主机"
             textSize = 22f
-            setTextColor(Color.parseColor("#e6e8eb"))
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, 0, 0, dp(12))
         }
         val hintView = TextView(this).apply {
             text = "填写主机地址（如 http://192.168.1.10:6768）。省略协议时自动补 http://；127.0.0.1 指手机自身，仅用于 USB 反向转发。"
             textSize = 14f
-            setTextColor(Color.parseColor("#9aa3ad"))
             setPadding(0, 0, 0, dp(12))
         }
         val input = EditText(this).apply {
@@ -332,20 +376,19 @@ class MainActivity : Activity() {
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_DONE
             setText(prefill)
-            setTextColor(Color.parseColor("#e6e8eb"))
-            setHintTextColor(Color.parseColor("#6b7280"))
-            setPadding(dp(8), dp(12), dp(8), dp(12))
         }
         val error = TextView(this).apply {
             text = message.orEmpty()
             textSize = 13f
-            setTextColor(Color.parseColor("#ff6b6b"))
             setPadding(0, dp(8), 0, 0)
         }
         val button = Button(this).apply {
             text = "连接"
             setOnClickListener { connect(input.text?.toString(), error) }
         }
+        val views = SetupViews(root, title, hintView, input, error, button)
+        setupViews = views
+        applySetupTheme(views)
         input.setOnEditorActionListener { _, _, _ ->
             connect(input.text?.toString(), error)
             true
@@ -357,12 +400,27 @@ class MainActivity : Activity() {
         root.addView(button)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
-            v.setPadding(dp(24), dp(24) + bars.top, dp(24), dp(24) + bars.bottom)
+            v.setPadding(dp(24) + bars.left, dp(24) + bars.top, dp(24) + bars.right, dp(24) + bars.bottom)
             insets
         }
         setContentView(root)
         root.requestApplyInsets()
         input.requestFocus()
+    }
+
+    /** 首配页浅/深配色（旧原生 Light 白底深字/蓝按钮；Dark 延续 #0F1115 暗底）。uiMode 变化时重应用。 */
+    private fun applySetupTheme(v: SetupViews) {
+        val inputPad = (12 * resources.displayMetrics.density).toInt()
+        v.root.setBackgroundColor(getColor(R.color.window_bg))
+        v.title.setTextColor(getColor(R.color.setup_title))
+        v.hint.setTextColor(getColor(R.color.setup_secondary))
+        v.input.setTextColor(getColor(R.color.setup_text))
+        v.input.setHintTextColor(getColor(R.color.setup_hint))
+        v.input.setBackgroundResource(R.drawable.setup_input_bg)
+        v.input.setPadding(inputPad, inputPad, inputPad, inputPad)
+        v.error.setTextColor(getColor(R.color.setup_danger))
+        v.button.backgroundTintList = ColorStateList.valueOf(getColor(R.color.setup_primary))
+        v.button.setTextColor(getColor(R.color.setup_on_primary))
     }
 
     private fun connect(raw: String?, errorView: TextView) {
