@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "1a5f477c9b8401316d1cbab747b8b7a40dd9f935a5a67d6e087fab728bcec8d0",
+  "sha256": "a95060fdeb78e10e9e59d75f8d3466ad61756b2549ae292458cc9a39ae1bbc06",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -865,6 +865,7 @@
           "name": "协议三期",
           "firstUserText": "今天继续做协议字段 schema",
           "model": "ustc-dsf",
+          "thinkingLevel": "medium",
           "status": "idle",
           "ready": true,
           "isStreaming": false,
@@ -1364,7 +1365,8 @@
             "mode": "all",
             "hubExtensions": true,
             "controllable": true
-          }
+          },
+          "thinkingLevel": "medium"
         },
         "live": true
       }

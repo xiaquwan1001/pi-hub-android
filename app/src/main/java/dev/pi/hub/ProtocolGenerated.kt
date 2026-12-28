@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 1a5f477c9b8401316d1cbab747b8b7a40dd9f935a5a67d6e087fab728bcec8d0）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 a95060fdeb78e10e9e59d75f8d3466ad61756b2549ae292458cc9a39ae1bbc06）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -1861,6 +1861,7 @@ object ProtocolGenerated {
                         ProtoField(name = "name", type = "string", required = true, nullable = true),
                         ProtoField(name = "firstUserText", type = "string", required = true, nullable = true),
                         ProtoField(name = "model", type = "string", required = true, nullable = true),
+                        ProtoField(name = "thinkingLevel", type = "string", required = false, nullable = true),
                         ProtoField(name = "status", type = "string", required = true, nullable = false),
                         ProtoField(name = "ready", type = "boolean", required = true, nullable = false),
                         ProtoField(name = "isStreaming", type = "boolean", required = true, nullable = false),
@@ -2040,6 +2041,7 @@ object ProtocolGenerated {
                         ProtoField(name = "name", type = "string", required = true, nullable = true),
                         ProtoField(name = "firstUserText", type = "string", required = false, nullable = true),
                         ProtoField(name = "model", type = "any", required = true, nullable = true),
+                        ProtoField(name = "thinkingLevel", type = "string", required = false, nullable = true),
                         ProtoField(name = "status", type = "string", required = true, nullable = false),
                         ProtoField(name = "ready", type = "boolean", required = true, nullable = false),
                         ProtoField(name = "isStreaming", type = "boolean", required = true, nullable = false),
