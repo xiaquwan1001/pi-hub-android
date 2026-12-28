@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 a95060fdeb78e10e9e59d75f8d3466ad61756b2549ae292458cc9a39ae1bbc06）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 ccf6efe59414d4db30c14445c94beacaf1d823f609ac5b4da71fe71f9e23f93b）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -1765,6 +1765,8 @@ object ProtocolGenerated {
                             ProtoField(name = "failureReason", type = "string", required = true, nullable = true),
                             ProtoField(name = "alive", type = "boolean", required = true, nullable = false),
                             ProtoField(name = "steerable", type = "boolean", required = false, nullable = false),
+                            ProtoField(name = "actions", type = "array", required = false, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
+                            ProtoField(name = "actionsReason", type = "string", required = false, nullable = true),
                             ProtoField(name = "ownerSessionId", type = "string", required = false, nullable = true),
                             ProtoField(name = "childSessionId", type = "string", required = true, nullable = true)
                         ))),
