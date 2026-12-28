@@ -13,3 +13,6 @@ out/
 
 # 「关于 → 本版更新内容」的离线真源：由 gradle 任务 copyChangelog 从仓根 CHANGELOG.md 生成
 app/src/main/assets/CHANGELOG.md
+
+# 运行日志不入库
+*.log
