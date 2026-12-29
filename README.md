@@ -2,17 +2,17 @@
 
 [![CI](https://github.com/xiaquwan1001/pi-hub-android/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaquwan1001/pi-hub-android/actions/workflows/ci.yml)
 
-通过 `pi-hub`（HTTP + SSE）遥控电脑上 pi agent 的安卓原生客户端：Kotlin / Jetpack Compose，无 WebView、无 Flutter、无第三方 UI 框架。
-支持三档语言（跟随系统 / 简体中文 / English）与本地化日期/数字格式。
+**当前 v2+ 正式包来自 [shell/](shell/README.md)**，用 WebView 加载 [pi-hub-server](https://github.com/xiaquwan1001/pi-hub) 同源网页。会话、工作区、命令和消息操作由服务端随附的 Web 实现；APK 提供系统分享、文件选择、下载、TTS、Keystore、TLS 错误处理、返回手势与安全区等平台适配。
 
-> **T7 / D10 形态说明（2026-12-27）**：目标形态是**薄壳 APK + web + L3 薄层**——web（`pi-hub-server/packages/web/`）为唯一第一方客户端业务实现，安卓退为薄壳（WebView 承载 web 同源页 + L3 平台适配：Keystore 令牌、TLS pin、外部分享入、分享卡片/分享出口、TTS、返回手势、安全区/全屏、系统语言/设备身份）。
-> 本仓当前**仍是 Kotlin/Compose 原生实现并原样保留**（含原生签名链与全部安全断言）；薄壳工程在 `shell/`（D18：复用本公开仓发布 v2+，不新建仓）；**薄壳 UI 复验通过前不归档原生实现**。切换清单/回滚见 `docs/archive/maintenance-slim-r2/T7-SWITCH-CHECKLIST.md`。
+首次打开填写手机可达的服务器地址。登录时可在主机运行 `pi-hub web --no-open`，在手机登录页输入链接中 `#code=` 后的 8 位一次性码（2 分钟内使用一次）。不要把链接或登录凭据发给他人。登录凭据是 HttpOnly 会话 Cookie，Keystore 中保存的是登录状态标记，不是旧原生设备令牌。
+
+旧版 [app/](app/) 是 Kotlin / Compose 客户端，保留作迁移对照和回退，包名不同，不会自动转移登录状态。
 
 - 服务端：npm `pi-hub-server`（CLI `pi-hub`）｜协议契约：内嵌 `pi-hub-server/packages/protocol/`（已并入 server）｜网页端：内嵌 `pi-hub-server/packages/web/`
 - 与桌面共用同一批会话文件（`~/.pi/agent/sessions`），手机上的会话桌面 `pi --resume` 可见
 - 版本以 [`CHANGELOG.md`](CHANGELOG.md) 与 [Releases](https://github.com/xiaquwan1001/pi-hub-android/releases) 为准
 
-## 主要功能
+## 旧原生端功能对照（非 v2 验收清单）
 
 - **会话与流式**：抽屉按工作区分组/折叠/搜索/分页、全局 SSE 实时状态、流式正文与思考折叠、停止/排队/插队、断线重连（`since` + `: live` 去重）、心跳判活。
 - **消息操作**：复制/朗读/用量统计/分叉/选择文本/分享此轮/回到此处；过程块（思考、工具调用、工具输出）与系统通知均支持长按回到此处。
@@ -32,21 +32,19 @@
 <https://github.com/xiaquwan1001/pi-hub-android/releases/latest>
 
 下载 `pi-hub-android-<tag>-release.apk` 安装（`adb install -r` 或手机上允许未知来源）。
-Actions 的 `app-debug-apk` artifact 为 debug 签名，仅供自用，与 release 签名不同、不能直接覆盖。
+同名 `.sha256` 用于校验下载。`app-debug-apk` 是旧原生调试产物，不是 v2 正式包。
 
-## 从源码构建
+## 从源码构建 v2 薄壳
 
 ```bash
 export JAVA_HOME=$HOME/android-dev/jdk ANDROID_HOME=$HOME/android-dev/sdk
-./gradlew :app:assembleDebug
-./gradlew :app:testDebugUnitTest --offline -q
+cd shell
+bash scripts/gate.sh --all
 ```
 
-- minSdk 26 / target 35；Gradle wrapper 9.9.3、AGP 9.5.3（内置 Kotlin 2.2.21）、Compose、OkHttp（无 Room / Hilt / 导航库）。
-- 首次启动填服务器地址与 token（`~/.config/pi-hub/token`），或直接用 6 位码配对；地址默认 `http://127.0.0.1:6768`，工作目录出厂为空。
-- CI：`.github/workflows/ci.yml` 在 `ubuntu-latest` 跑 `assembleDebug` 并上传 artifact；推 `v*` tag 额外生成签名 Release。
+minSdk 26 / target 35。正式包由 [Shell Release](.github/workflows/shell-release.yml) 在云端签名并检查 APK 图标。debug 与正式版包名相同、签名不同，不可互相覆盖。
 
-## 设备配对（6 位码）
+## 旧原生端设备配对（6 位码，非 v2 登录码）
 
 ```bash
 pi-hub start            # 启动 banner 打印配对码

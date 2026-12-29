@@ -1,7 +1,7 @@
 # pi-hub-android/shell（薄壳客户端，D18 起复用公开仓）
 
-> 状态：**D18 起复用公开仓 `xiaquwan1001/pi-hub-android` 发布**（不新建仓；v2+ tag 由本目录 `shell/` 出薄壳签名 APK）。按 `docs/maintenance-slim-r2/DECISIONS.md` **D10/D18**：web（`pi-hub-server/packages/web/`）是唯一第一方客户端业务实现；安卓为薄壳 APK + L3 薄层。
-> 本目录**不内嵌/不复制** web 业务源码；原生 Compose 实现保留 v1.x 历史/Release，薄壳 UI 复验通过前不归档。切换/回滚见 `docs/archive/maintenance-slim-r2/T7-SWITCH-CHECKLIST.md`。
+> v2+ 正式 APK 由本目录构建。[服务端 Web](https://github.com/xiaquwan1001/pi-hub/tree/master/packages/web) 是唯一第一方客户端业务实现，安卓负责 WebView 承载和平台适配。
+> 本目录不内嵌 Web 业务源码。[旧原生 Compose 工程](../app/) 保留作迁移对照和回退。
 
 ## 做什么
 
@@ -23,7 +23,7 @@
 export JAVA_HOME=$HOME/android-dev/jdk ANDROID_HOME=$HOME/android-dev/sdk
 bash scripts/gate.sh --static     # 静态门 + 10 组坏样本自证（node scripts/shell-check.mjs [--selftest]）
 bash scripts/gate.sh --fast       # + :app:testDebugUnitTest
-bash scripts/gate.sh --all        # + :app:assembleDebug（产出 debug APK）
+bash scripts/gate.sh --all        # + :app:assembleDebug 和实际 APK 启动图标检查
 bash scripts/device-smoke.sh      # 可选 serial；有 adb 设备时装独立包 dev.pi.hub.shell 冒烟后卸载
 ```
 
@@ -95,10 +95,9 @@ git push origin v2.0.0
 ### 人工待办
 
 1. **keyring 备份**：`app=shell-release type=keystore-b64`（及密码）是正式签名材料的唯一副本，请由维护者离线备份（丢失将无法覆盖升级已装正式包）；已配置好 keyring 条目与 GitHub secrets（2026-12-26）。
-2. 首次正式 tag 前在真机确认 release 包与 `dev.pi.hub` 并存/迁移行为（见 `docs/archive/maintenance-slim-r2/T7-SWITCH-CHECKLIST.md` §B-1）；装过 debug 包需先卸载 `dev.pi.hub.shell` 再装正式包。
 
-## 边界与未完成（切换前置）
+## 迁移边界
 
-- L3 缺口（附件选择 `onShowFileChooser`、下载 `DownloadListener`、PNG/文件分享 `shareFile`、按页 `FLAG_SECURE` `setSecureScreen`）已由任务 `t-20261226-4e03b4` 补齐；web 侧消费（`t-20261226-58c599`）接线与真机全链路取证仍在切换前置中。
-- TLS pin 边界已裁定 **D15**：仅覆盖 TLS 错误路径（自签/握手错误主机 fail-closed）；系统 CA 证书主机靠 Android 信任库，无旧端 `CertificatePinner` 等价第二道钉子（不引入原生网络层，不宣称等价）。
-- 正式签名/发布链已就位（`.github/workflows/shell-release.yml` + 上节「签名与分发」）；D18 后 secrets 配到公开仓 `pi-hub-android`，打 `v2.0.0` tag 才会出正式包。
+- [发布工作流](../.github/workflows/shell-release.yml) 对 debug 和签名 release 包都运行 [图标检查](scripts/check-apk-icon.sh)，验证实际 APK 的应用图标、圆形入口和单色图层。
+- [Web 平台适配](https://github.com/xiaquwan1001/pi-hub/blob/master/packages/web/platform-shell.js) 已接入桥。初次使用见[登录说明](../README.md)；旧版 6 位设备配对和设备令牌没有自动迁入 Web 会话。
+- TLS pin 仅覆盖 TLS 错误路径（自签/握手错误主机 fail-closed）；系统 CA 证书主机靠 Android 信任库，不等同于旧端 `CertificatePinner` 二次校验。

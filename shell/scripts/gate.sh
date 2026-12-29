@@ -65,6 +65,7 @@ if [ "$MODE" != "--static" ] && [ "$MODE" != "static" ]; then
     run_step "gradle testDebugUnitTest" 600 ./gradlew :app:testDebugUnitTest --offline --console=plain -q
     if [ "$MODE" = "all" ]; then
       run_step "gradle assembleDebug" 900 ./gradlew :app:assembleDebug --offline --console=plain -q
+      run_step "launcher icon (APK)" 60 bash scripts/check-apk-icon.sh app/build/outputs/apk/debug/app-debug.apk
     fi
   fi
 fi

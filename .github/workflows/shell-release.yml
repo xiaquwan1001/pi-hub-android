@@ -55,7 +55,9 @@ jobs:
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
 
       - name: Unit tests + debug APK
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+          bash scripts/check-apk-icon.sh app/build/outputs/apk/debug/app-debug.apk
 
   release:
     name: shell assembleRelease (signed, tag only)
@@ -131,6 +133,7 @@ jobs:
           APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(ls -1d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "$APK"
+          bash scripts/check-apk-icon.sh "$APK"
           ASSET="pi-hub-android-${GITHUB_REF_NAME}-release.apk"
           mkdir -p out
           cp "$APK" "out/$ASSET"

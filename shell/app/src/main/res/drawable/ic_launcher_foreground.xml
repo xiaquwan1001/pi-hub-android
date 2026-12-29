@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- π stays inside the 66 dp safe zone, including circular launcher masks. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,47 C31,40 35,36 43,36 H75 Q78,36 77,39 L76,43 Q75.5,45 73,45 H67 L64,61 C63,66 65,68 69,67 L73,66 Q75,65 74.5,68 L74,71 Q73.5,73 71,74 C60,78 53,73 55,61 L58,45 H48 C47,56 46,65 42,72 Q41,74 38,74 H33 Q30,74 31.5,71 C36,63 38,55 39,45 Q36,45 33,48 Q29,51 30,47 Z" />
+</vector>

@@ -2,6 +2,7 @@
 <resources>
     <!-- 浅色主题（对齐旧原生 v0.67.0 Light/Compose 口径）：primary #4D6BFE、bg #FFFFFF、
          正文 #141414、次文 #6B7280、分隔线 #E4E6EB、危险 #D93025。 -->
+    <color name="ic_launcher_background">#4D6BFE</color>
     <color name="window_bg">#FFFFFF</color>
     <color name="setup_title">#141414</color>
     <color name="setup_secondary">#6B7280</color>
