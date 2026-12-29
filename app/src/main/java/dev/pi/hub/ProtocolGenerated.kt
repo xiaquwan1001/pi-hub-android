@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 44fbfd7e3ff65a48add2fa31974f8b15e13207240d80405aac310fd282264241）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 f4e30981fe9a256901eff4eacd8fadd35176ebaacd5778704fc9d4dd002dd79e）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -1384,7 +1384,8 @@ object ProtocolGenerated {
                         ProtoField(name = "mode", type = "string", required = true, nullable = true),
                         ProtoField(name = "hubExtensions", type = "boolean", required = true, nullable = true),
                         ProtoField(name = "controllable", type = "boolean", required = true, nullable = false)
-                    ))
+                    )),
+                ProtoField(name = "dedupe", type = "boolean", required = false, nullable = false)
             )
         ),
         "workspaces" to EndpointFields(
@@ -2106,7 +2107,8 @@ object ProtocolGenerated {
                 ProtoField(name = "claimed", type = "boolean", required = true, nullable = false),
                 ProtoField(name = "mode", type = "string", required = false, nullable = false),
                 ProtoField(name = "owner", type = "integer", required = false, nullable = true),
-                ProtoField(name = "forwarded", type = "boolean", required = false, nullable = false)
+                ProtoField(name = "forwarded", type = "boolean", required = false, nullable = false),
+                ProtoField(name = "dedupe", type = "boolean", required = false, nullable = false)
             )
         ),
         "session-abort" to EndpointFields(

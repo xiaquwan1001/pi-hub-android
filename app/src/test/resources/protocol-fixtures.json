@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "44fbfd7e3ff65a48add2fa31974f8b15e13207240d80405aac310fd282264241",
+  "sha256": "f4e30981fe9a256901eff4eacd8fadd35176ebaacd5778704fc9d4dd002dd79e",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -274,7 +274,8 @@
           "prompt-idempotency",
           "error-retry",
           "attach-relay",
-          "attach-rewind"
+          "attach-rewind",
+          "masked-ui-input"
         ],
         "version": "0.56.0",
         "installedVersion": "0.56.0",
@@ -1194,7 +1195,8 @@
       },
       "response": {
         "disposition": "started",
-        "claimed": true
+        "claimed": true,
+        "dedupe": false
       }
     },
     {
@@ -1464,7 +1466,8 @@
           "mode": "none",
           "hubExtensions": true,
           "controllable": true
-        }
+        },
+        "dedupe": false
       }
     },
     {
