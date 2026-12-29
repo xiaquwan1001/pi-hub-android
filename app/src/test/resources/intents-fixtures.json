@@ -13626,6 +13626,9 @@
             "total": 7000
           },
           "totalMessages": 8,
+          "toolCalls": 3,
+          "thinkingBlocks": 2,
+          "userMessages": 4,
           "cost": 1.235,
           "tokensPerSecond": 100.24,
           "cacheHitRate": 0.8
@@ -13633,16 +13636,8 @@
       },
       "expected": [
         {
-          "field": "contextPercent",
-          "value": "16%"
-        },
-        {
-          "field": "contextTokens",
-          "value": "160.0k"
-        },
-        {
-          "field": "contextWindow",
-          "value": "1M"
+          "field": "context",
+          "value": "160.0k/1M"
         },
         {
           "field": "model",
@@ -13667,6 +13662,14 @@
         {
           "field": "messages",
           "value": "8"
+        },
+        {
+          "field": "toolThinking",
+          "value": "5"
+        },
+        {
+          "field": "userMessages",
+          "value": "4"
         },
         {
           "field": "cost",
@@ -13701,16 +13704,8 @@
       },
       "expected": [
         {
-          "field": "contextPercent",
-          "value": "0%"
-        },
-        {
-          "field": "contextTokens",
-          "value": "0"
-        },
-        {
-          "field": "contextWindow",
-          "value": "200k"
+          "field": "context",
+          "value": "0/200k"
         },
         {
           "field": "cost",

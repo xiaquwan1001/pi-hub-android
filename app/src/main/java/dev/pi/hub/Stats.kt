@@ -122,6 +122,9 @@ internal data class UsageStatInput(
     val model: String? = null,
     val tokens: UsageTokenCounts = UsageTokenCounts(),
     val totalMessages: Int? = null,
+    val toolCalls: Int? = null,
+    val thinkingBlocks: Int? = null,
+    val userMessages: Int? = null,
     val cost: Double? = null,
     val tokensPerSecond: Double? = null,
     val cacheHitRate: Double? = null,
@@ -160,6 +163,9 @@ internal fun RemoteStats.toUsageStatInput(model: String? = null): UsageStatInput
             UsageTokenCounts(input = t.input, cacheRead = t.cacheRead, output = t.output, total = t.totalTokens)
         },
         totalMessages = totalMessages.takeIf { it > 0 },
+        toolCalls = toolCalls.takeIf { it > 0 },
+        thinkingBlocks = thinkingBlocks.takeIf { it > 0 },
+        userMessages = userMessages.takeIf { it > 0 },
         cost = costUsd.takeIf { it > 0.0 },
         tokensPerSecond = tokensPerSecond,
         cacheHitRate = cacheHitRate,
@@ -169,8 +175,9 @@ internal fun RemoteStats.toUsageStatInput(model: String? = null): UsageStatInput
 /**
  * 用量统计弹层字段表（dual-client-align-r2 B-33 / R2-42；R-6）。
  *
- * 顺序：`contextPercent → contextTokens → contextWindow → model → tokensInput → tokensCacheRead →
- * tokensOutput → tokensTotal → messages → cost → speed → cacheHit`，缺数据的字段不出现。
+ * 顺序：`context → model → tokensInput → tokensCacheRead → tokensOutput → tokensTotal → messages →
+ * toolThinking → userMessages → cost → speed → cacheHit`，缺数据的字段不出现。
+ * 上下文合并为一行（已用 tokens/上下文窗口总量）；`toolThinking` = toolCalls + thinkingBlocks。
  * 数字口径与 B-24 同源（[formatTokens] / [formatContextWindow] / [formatPercent] / [formatCost]），
  * 与 web `model-format.js#usageStatRows` 同值（夹具 `usage-stat-rows-*`）。
  */
@@ -178,16 +185,23 @@ internal fun usageStatRows(stats: UsageStatInput?): List<MetricRow> {
     if (stats == null) return emptyList()
     val rows = ArrayList<MetricRow>(12)
     val ctx = stats.contextUsage
-    ctx?.percent?.let { rows += MetricRow("contextPercent", formatPercent(it / 100.0, 0)) }
     val ctxTokens = ctx?.tokens ?: stats.tokens.total
-    ctxTokens?.let { rows += MetricRow("contextTokens", formatTokens(it)) }
-    ctx?.contextWindow?.let { rows += MetricRow("contextWindow", formatContextWindow(it)) }
+    val win = ctx?.contextWindow?.let { formatContextWindow(it) } ?: ""
+    when {
+        ctxTokens != null && win.isNotEmpty() -> rows += MetricRow("context", "${formatTokens(ctxTokens)}/$win")
+        ctxTokens != null -> rows += MetricRow("context", formatTokens(ctxTokens))
+        win.isNotEmpty() -> rows += MetricRow("context", win)
+    }
     stats.model?.trim()?.takeIf { it.isNotEmpty() }?.let { rows += MetricRow("model", it) }
     stats.tokens.input?.let { rows += MetricRow("tokensInput", formatTokens(it)) }
     stats.tokens.cacheRead?.let { rows += MetricRow("tokensCacheRead", formatTokens(it)) }
     stats.tokens.output?.let { rows += MetricRow("tokensOutput", formatTokens(it)) }
     stats.tokens.total?.let { rows += MetricRow("tokensTotal", formatTokens(it)) }
     stats.totalMessages?.let { rows += MetricRow("messages", it.toString()) }
+    if (stats.toolCalls != null || stats.thinkingBlocks != null) {
+        rows += MetricRow("toolThinking", ((stats.toolCalls ?: 0) + (stats.thinkingBlocks ?: 0)).toString())
+    }
+    stats.userMessages?.let { rows += MetricRow("userMessages", it.toString()) }
     stats.cost?.takeIf { it > 0.0 }?.let { rows += MetricRow("cost", formatCost(it, 3)) }
     stats.tokensPerSecond?.takeIf { it > 0.0 }?.let { rows += MetricRow("speed", formatDecimal(it, 1) + " tok/s") }
     stats.cacheHitRate?.takeIf { it >= 0.0 }?.let { rows += MetricRow("cacheHit", formatPercent(it, 1)) }

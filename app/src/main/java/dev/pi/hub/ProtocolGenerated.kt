@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 b50ec7abfface907afa4606d19e395b99f4bafdf3e00b276acf02b8416aecb43）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 44fbfd7e3ff65a48add2fa31974f8b15e13207240d80405aac310fd282264241）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -268,7 +268,7 @@ object ProtocolGenerated {
         "plugins_unavailable"
     )
 
-    /** 契约 endpoints[].id → path 模板（94 条，按契约顺序；`:name` 占位符）。 */
+    /** 契约 endpoints[].id → path 模板（95 条，按契约顺序；`:name` 占位符）。 */
     val ENDPOINT_PATHS: Map<String, String> = mapOf(
         "health" to "/v1/health",
         "web-login" to "/v1/web/login",
@@ -318,6 +318,7 @@ object ProtocolGenerated {
         "commands" to "/v1/commands",
         "upload" to "/v1/upload",
         "thinking-defaults" to "/v1/thinking",
+        "thinking-defaults-set" to "/v1/settings/session-defaults",
         "files" to "/v1/files",
         "files-head" to "/v1/files",
         "files-list" to "/v1/files/list",
@@ -793,7 +794,7 @@ object ProtocolGenerated {
         )
     )
 
-    /** 契约 endpoints[].request/response.fields（56 条端点字段 schema）。 */
+    /** 契约 endpoints[].request/response.fields（57 条端点字段 schema）。 */
     val ENDPOINT_FIELDS: Map<String, EndpointFields> = mapOf(
         "health" to EndpointFields(
             request = emptyList(),
@@ -1348,6 +1349,7 @@ object ProtocolGenerated {
                 ProtoField(name = "id", type = "string", required = false, nullable = false),
                 ProtoField(name = "name", type = "string", required = false, nullable = false),
                 ProtoField(name = "model", type = "string", required = false, nullable = false),
+                ProtoField(name = "thinkingLevel", type = "string", required = false, nullable = false),
                 ProtoField(name = "boot", type = "boolean", required = false, nullable = false),
                 ProtoField(name = "clientRequestId", type = "string", required = false, nullable = false),
                 ProtoField(name = "extensions", type = "string", required = false, nullable = false)
@@ -1811,7 +1813,22 @@ object ProtocolGenerated {
             response = listOf(
                 ProtoField(name = "level", type = "string", required = true, nullable = false),
                 ProtoField(name = "levels", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
-                ProtoField(name = "model", type = "string", required = true, nullable = true)
+                ProtoField(name = "model", type = "string", required = true, nullable = true),
+                ProtoField(name = "defaultModel", type = "string", required = false, nullable = true),
+                ProtoField(name = "defaultThinkingLevel", type = "string", required = false, nullable = true)
+            )
+        ),
+        "thinking-defaults-set" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "defaultModel", type = "string", required = false, nullable = true),
+                ProtoField(name = "defaultThinkingLevel", type = "string", required = false, nullable = true)
+            ),
+            response = listOf(
+                ProtoField(name = "level", type = "string", required = true, nullable = false),
+                ProtoField(name = "levels", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
+                ProtoField(name = "model", type = "string", required = true, nullable = true),
+                ProtoField(name = "defaultModel", type = "string", required = true, nullable = true),
+                ProtoField(name = "defaultThinkingLevel", type = "string", required = true, nullable = true)
             )
         ),
         "files" to EndpointFields(
@@ -2004,6 +2021,7 @@ object ProtocolGenerated {
                         ProtoField(name = "assistantMessages", type = "integer", required = true, nullable = false),
                         ProtoField(name = "toolCalls", type = "integer", required = true, nullable = false),
                         ProtoField(name = "toolResults", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "thinkingBlocks", type = "integer", required = false, nullable = false),
                         ProtoField(name = "totalMessages", type = "integer", required = true, nullable = false),
                         ProtoField(name = "tokens", type = "object", required = true, nullable = true, fields = listOf(
                                 ProtoField(name = "input", type = "integer", required = true, nullable = false),
@@ -2142,6 +2160,7 @@ object ProtocolGenerated {
                         ProtoField(name = "assistantMessages", type = "integer", required = true, nullable = false),
                         ProtoField(name = "toolCalls", type = "integer", required = true, nullable = false),
                         ProtoField(name = "toolResults", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "thinkingBlocks", type = "integer", required = false, nullable = false),
                         ProtoField(name = "totalMessages", type = "integer", required = true, nullable = false),
                         ProtoField(name = "tokens", type = "object", required = true, nullable = true, fields = listOf(
                                 ProtoField(name = "input", type = "integer", required = true, nullable = false),
