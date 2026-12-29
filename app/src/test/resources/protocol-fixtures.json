@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "a95060fdeb78e10e9e59d75f8d3466ad61756b2549ae292458cc9a39ae1bbc06",
+  "sha256": "246ea53d57d70b1fe5114b7d38e48e8e7b86d8f3e64011356d63cbe9d517ed10",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -1373,13 +1373,14 @@
     },
     {
       "path": "endpoints/session-stats.json",
-      "why": "GET /v1/sessions/:id/stats 成功响应：消息/工具计数 + tokens/cost/contextUsage + 速率字段",
+      "why": "GET /v1/sessions/:id/stats 成功响应：消息/工具/思考块计数 + tokens/cost/contextUsage + 速率字段",
       "response": {
         "stats": {
           "userMessages": 2,
           "assistantMessages": 2,
           "toolCalls": 1,
           "toolResults": 1,
+          "thinkingBlocks": 1,
           "totalMessages": 6,
           "tokens": {
             "input": 1000,

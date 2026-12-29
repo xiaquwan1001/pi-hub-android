@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 a95060fdeb78e10e9e59d75f8d3466ad61756b2549ae292458cc9a39ae1bbc06）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 246ea53d57d70b1fe5114b7d38e48e8e7b86d8f3e64011356d63cbe9d517ed10）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -2002,6 +2002,7 @@ object ProtocolGenerated {
                         ProtoField(name = "assistantMessages", type = "integer", required = true, nullable = false),
                         ProtoField(name = "toolCalls", type = "integer", required = true, nullable = false),
                         ProtoField(name = "toolResults", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "thinkingBlocks", type = "integer", required = false, nullable = false),
                         ProtoField(name = "totalMessages", type = "integer", required = true, nullable = false),
                         ProtoField(name = "tokens", type = "object", required = true, nullable = true, fields = listOf(
                                 ProtoField(name = "input", type = "integer", required = true, nullable = false),
@@ -2140,6 +2141,7 @@ object ProtocolGenerated {
                         ProtoField(name = "assistantMessages", type = "integer", required = true, nullable = false),
                         ProtoField(name = "toolCalls", type = "integer", required = true, nullable = false),
                         ProtoField(name = "toolResults", type = "integer", required = true, nullable = false),
+                        ProtoField(name = "thinkingBlocks", type = "integer", required = false, nullable = false),
                         ProtoField(name = "totalMessages", type = "integer", required = true, nullable = false),
                         ProtoField(name = "tokens", type = "object", required = true, nullable = true, fields = listOf(
                                 ProtoField(name = "input", type = "integer", required = true, nullable = false),

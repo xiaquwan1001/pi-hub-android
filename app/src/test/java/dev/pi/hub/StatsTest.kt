@@ -67,24 +67,27 @@ class StatsTest {
         model = "claude-sonnet",
         tokens = UsageTokenCounts(input = 1000, cacheRead = 4000, output = 2000, total = 7000),
         totalMessages = 8,
+        toolCalls = 3,
+        thinkingBlocks = 2,
+        userMessages = 4,
         cost = 1.235,
         tokensPerSecond = 100.24,
         cacheHitRate = 0.8,
     )
 
     @Test
-    fun `usage-stat-rows-full：十二行字段表逐值逐序`() {
+    fun `usage-stat-rows-full：字段表逐值逐序`() {
         assertEquals(
             listOf(
-                MetricRow("contextPercent", "16%"),
-                MetricRow("contextTokens", "160.0k"),
-                MetricRow("contextWindow", "1M"),
+                MetricRow("context", "160.0k/1M"),
                 MetricRow("model", "claude-sonnet"),
                 MetricRow("tokensInput", "1.0k"),
                 MetricRow("tokensCacheRead", "4.0k"),
                 MetricRow("tokensOutput", "2.0k"),
                 MetricRow("tokensTotal", "7.0k"),
                 MetricRow("messages", "8"),
+                MetricRow("toolThinking", "5"),
+                MetricRow("userMessages", "4"),
                 MetricRow("cost", "\$1.235"),
                 MetricRow("speed", "100.2 tok/s"),
                 MetricRow("cacheHit", "80.0%"),
@@ -101,9 +104,7 @@ class StatsTest {
         )
         assertEquals(
             listOf(
-                MetricRow("contextPercent", "0%"),
-                MetricRow("contextTokens", "0"),
-                MetricRow("contextWindow", "200k"),
+                MetricRow("context", "0/200k"),
                 MetricRow("cost", "\$0.500"),
             ),
             usageStatRows(stats),
@@ -115,9 +116,9 @@ class StatsTest {
         val rows = usageStatRows(fullStats)
         assertFalse("model 行必须出现", rows.none { it.field == "model" })
         assertTrue("字段集必须齐全", rows.size == 12)
-        // 同源：contextTokens 走 formatTokens（160.0k），contextWindow 走格式档位（1M）而不是 1.00M
-        assertEquals("1M", rows.first { it.field == "contextWindow" }.value)
-        assertEquals("160.0k", rows.first { it.field == "contextTokens" }.value)
+        // 同源：context 合并行走 formatTokens/formatContextWindow（160.0k/1M，不是 1.00M）
+        assertEquals("160.0k/1M", rows.first { it.field == "context" }.value)
+        assertEquals("5", rows.first { it.field == "toolThinking" }.value)
     }
 
     @Test
@@ -134,6 +135,9 @@ class StatsTest {
     fun `RemoteStats 适配器：服务端 stats 字段进同一张表`() {
         val remote = RemoteStats(
             totalMessages = 8,
+            toolCalls = 3,
+            thinkingBlocks = 2,
+            userMessages = 4,
             tokens = UsageInfo(input = 1000, output = 2000, cacheRead = 4000, totalTokens = 7000),
             costUsd = 1.235,
             contextUsage = ContextUsage(tokens = 160_000, contextWindow = 1_000_000, percent = 16.0),
