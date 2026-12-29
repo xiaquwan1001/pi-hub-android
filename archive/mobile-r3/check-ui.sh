@@ -5140,7 +5140,7 @@ fi
 #      切主机（selectHost）/换地址（applyEffectiveAddress）/删光主机/退后台/onCleared 断开，回前台重起；
 #      `applyGlobalEvent` 只分四类全局帧（`globalFrameKind`），不碰 messages（不串会话消息）；
 #   ③ LiveFrame.kt `globalFrameKind` 真值表 + `applyLiveStatusFrameToState`（无当前会话也落行/更新活跃清单）
-#      + GlobalLiveSseTest 单测（含 SSE 握手/源码锚点）在册；ProtocolPathsTest 含 `global-events`（78→79）。
+#      + GlobalLiveSseTest 单测（含 SSE 握手/源码锚点）在册；ProtocolPathsTest 含 global-events 且与契约全集一致。
 #   阴性控制（实测见 plans/dispatch-r13/LANE-A-LIVE.md）：
 #     a) 改回仅 peek.follow 建流（connect 不调 startGlobalSse）⇒ #109 + GlobalLiveSseTest 必红；
 #     b) Api 去掉 `globalEvents` / 不走 `ProtocolPaths.path("global-events")` ⇒ #109 必红；
@@ -5214,10 +5214,23 @@ if [ -f "$GLSSE_T109" ]; then
 else
   missing="$missing 缺单测 GlobalLiveSseTest.kt"
 fi
-grep -qF '"global-events"' "$PROT_T109" || missing="$missing ProtocolPathsTest 端点 id 列表没补 global-events（78→79）"
-grep -qF '82 条' "$PROT_T109" || missing="$missing ProtocolPathsTest 端点计数注释没更新为 82 条（queue-reorder-r1 新端点后）"
+grep -qF '"global-events"' "$PROT_T109" || missing="$missing ProtocolPathsTest 端点 id 列表没补 global-events"
+# 校验单测的实际端点集合，不再依赖容易过时的条数注释。
+if ! python3 - "$PROT_T109" "${PI_HUB_PROTOCOL_REPO:-$REPO/../pi-hub-server/packages/protocol}/endpoints.json" <<'PYEOF'
+import json, pathlib, re, sys
+source = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')
+ids = re.search(r'val\s+contractIds\s*=\s*listOf\((.*?)\)', source, re.S)
+actual = re.findall(r'^\s*"([^"]+)"\s*,?\s*$', ids.group(1), re.M) if ids else []
+expected = [ep['id'] for ep in json.loads(pathlib.Path(sys.argv[2]).read_text(encoding='utf-8'))['endpoints']]
+if 'global-events' not in actual or sorted(actual) != sorted(expected):
+    sys.exit('ProtocolPathsTest: missing=%s extra=%s count=%d/%d' % (
+        sorted(set(expected) - set(actual)), sorted(set(actual) - set(expected)), len(actual), len(expected)))
+PYEOF
+then
+  missing="$missing ProtocolPathsTest.contractIds 与契约端点集合不一致"
+fi
 if [ -z "$missing" ]; then
-  pass "#109 dispatch-r13 A-LIVE：全局事件流 GET /v1/events（契约 id global-events）——Api.globalEvents 走 ProtocolPaths + 复用 readSseStream（认证/callTimeout=0/边界解析同口径，无路径字面量）+ ViewModel.startGlobalSse 在 connect 起流（不依赖 peek.follow/currentId，心跳判死/退避重连/404 静默）+ 切主机/换地址/删光主机/退后台/onCleared 断开、回前台重起 + applyGlobalEvent 只分四类全局帧不碰 messages + LiveFrame globalFrameKind + applyLiveStatusFrameToState（无当前会话也落行/liveCount/组头蓝转圈）+ GlobalLiveSseTest 6 条 + ProtocolPathsTest 78→79 在册"
+  pass "#109 dispatch-r13 A-LIVE：全局事件流 GET /v1/events（契约 id global-events）——Api.globalEvents 走 ProtocolPaths + 复用 readSseStream（认证/callTimeout=0/边界解析同口径，无路径字面量）+ ViewModel.startGlobalSse 在 connect 起流（不依赖 peek.follow/currentId，心跳判死/退避重连/404 静默）+ 切主机/换地址/删光主机/退后台/onCleared 断开、回前台重起 + applyGlobalEvent 只分四类全局帧不碰 messages + LiveFrame globalFrameKind + applyLiveStatusFrameToState（无当前会话也落行/liveCount/组头蓝转圈）+ GlobalLiveSseTest 6 条 + ProtocolPathsTest 契约全集在册"
 else
   fail "#109 全局事件流（U4 安卓侧）缺:$missing"
 fi
