@@ -2,6 +2,7 @@ package dev.pi.hub.shell
 
 import android.os.Build
 import android.util.Log
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 
 /**
@@ -27,6 +28,13 @@ class ShellBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun secretWrite(key: String, value: String) {
+        // Web 在登录和登出后写入或清除标记，实际凭据是 WebView 的 HttpOnly Cookie。
+        // 在 JS 桥线程同步落盘，不等生命周期回调；即使 Keystore 写入失败也先保存 Cookie 变更。
+        try {
+            CookieManager.getInstance().flush()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "cookie_flush_failed ${e.javaClass.simpleName}")
+        }
         activity.secretStore.write(key, value)
     }
 

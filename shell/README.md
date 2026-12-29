@@ -9,7 +9,7 @@
 - `ShellBridge.kt`：唯一 JS 桥（`PiHubNative`），**恰好 16 个** L3 方法（`shell-check.mjs` S1 锁死）：
   `platformTag` · `sdkInt` · `languageTags` · `secretRead` · `secretWrite` · `tlsPins` · `setTlsPins` · `insets` · `shareText` · `shareMarkdown` · `shareFile` · `speak` · `stopSpeak` · `takePendingShare` · `setFullscreen` · `setSecureScreen`
 - `MainActivity.kt`：`onShowFileChooser`（系统文档选择器，多选/按 accept 过滤，无存储权限）、`DownloadListener`（仅 http/https，DownloadManager 落 `Downloads/pi-hub/` + Cookie 头）、`setSecureScreen`（按页 `FLAG_SECURE` 开关）。
-- `SecretStore.kt`：AndroidKeyStore AES-256-GCM（`enc:v1:` 密文）令牌存储，语义与 `pi-hub-android/SecretStore.kt` 一致。
+- `SecretStore.kt`：AndroidKeyStore AES-256-GCM（`enc:v1:` 密文）保存登录标记。真正的 HttpOnly 会话 Cookie 由 WebView 管理；`ShellBridge.secretWrite` 在写入或清除标记前，在 JS 桥线程同步调用 `CookieManager.flush()`，不读取 Cookie 值，也不依赖退出回调。
 - `TlsPin.kt` / `TlsTrust.kt`：指纹归一 + SPKI 指纹匹配（与旧端同公式）；`WebViewClient.onReceivedSslError` 仅 pin 命中才 `proceed()`，否则 `cancel()`（fail-closed）。
 - `TtsEngine.kt` / `TtsChunk.kt`：系统 TTS（分句/打断/音频焦点），语义与旧端同口径。
 - `ShareOut.kt`：文本 / markdown / 白名单 MIME 文件或 PNG（`shareFile(filename,mime,base64Data)`，`cache/share` + FileProvider）系统分享出口；文件名消毒、base64 严格校验与 8MB 上限。
@@ -21,7 +21,7 @@
 
 ```bash
 export JAVA_HOME=$HOME/android-dev/jdk ANDROID_HOME=$HOME/android-dev/sdk
-bash scripts/gate.sh --static     # 静态门 + 10 组坏样本自证（node scripts/shell-check.mjs [--selftest]）
+bash scripts/gate.sh --static     # 静态门 + 坏样本自证（node scripts/shell-check.mjs [--selftest]）
 bash scripts/gate.sh --fast       # + :app:testDebugUnitTest
 bash scripts/gate.sh --all        # + :app:assembleDebug 和实际 APK 启动图标检查
 bash scripts/device-smoke.sh      # 可选 serial；有 adb 设备时装独立包 dev.pi.hub.shell 冒烟后卸载

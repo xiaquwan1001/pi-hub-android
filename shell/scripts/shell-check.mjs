@@ -28,6 +28,7 @@
  *      @color/window_bg 浅 #FFFFFF/深 #0F1115）与首配页配色；MainActivity 图标明暗跟随系统 uiMode
  *      （isAppearanceLightStatusBars/NavigationBars = !night）、onConfigurationChanged 重算，
  *      且无硬编码颜色（首配页不再恒暗）。
+ *   S13 登录持久化：在 JS 桥写入或清除 Keystore 标记之前同步刷新 WebView Cookie。
  *
  * 退出码：0=全 PASS；1=有 FAIL；2=用法错。
  * `--selftest`：临时副本上跑多组坏样本（多一个桥方法 / 混合内容 ALWAYS_ALLOW / 删 cancel / allowBackup=true /
@@ -464,6 +465,19 @@ function runChecks(root) {
     row("S12", "系统栏/主题对齐（Light/Dark 资源 + 图标明暗）", problems);
   }
 
+  {
+    const problems = [];
+    const write = blockAfter(bridge ?? "", "fun secretWrite(") ?? "";
+    const flushAt = write.indexOf("CookieManager.getInstance().flush()");
+    if (flushAt < 0 || write.indexOf("activity.secretStore.write(key, value)") < flushAt) {
+      problems.push("secretWrite 须先同步刷新 Cookie，再写入或删除标记");
+    }
+    if (write.includes("runOnUiThread") || write.includes("getCookie(")) {
+      problems.push("刷新不得转发给 UI 线程或读取 Cookie 值");
+    }
+    row("S13", "登录与登出的 WebView Cookie 持久化", problems);
+  }
+
   return rows;
 }
 
@@ -510,6 +524,11 @@ function selftest() {
         name: "多一个桥方法",
         rel: BRIDGE,
         fn: (s) => s.replace("class ShellBridge", 'class ShellBridge_extra {}\nclass ShellBridge') + "\nclass Extra { @JavascriptInterface fun copyClipboard() {} }\n",
+      },
+      {
+        name: "只写 Keystore 标记，遗漏 Cookie 刷盘",
+        rel: BRIDGE,
+        fn: (s) => s.replace("CookieManager.getInstance().flush()", "/* removed */"),
       },
       { name: "混合内容 ALWAYS_ALLOW", rel: MAIN, fn: (s) => s.replace("MIXED_CONTENT_NEVER_ALLOW", "MIXED_CONTENT_ALWAYS_ALLOW") },
       { name: "删 cancel（fail-open）", rel: MAIN, fn: (s) => s.replace("handler.cancel()", "/* removed */") },
