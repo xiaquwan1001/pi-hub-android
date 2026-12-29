@@ -92,13 +92,7 @@ class ProtocolPathsTest {
 
     @Test
     fun `ENDPOINT_PATHS 覆盖契约全部端点 id 且模板可拼装`() {
-        // 契约 endpoints[].id 全量（82 条，按契约顺序；契约增删端点时生成物与这里同步更新；
-        // dispatch-r13 新增 global-events；78→79；automation-boundaries-r1 新增 usage；79→80；
-        // queue-reorder-r1 新增 session-queue-get / session-queue-move；80→82；
-        // session-ops-panel-r1 Phase 1 新增 admin-diagnostics；82→83（drawer-toolbar-parity-r1 实测补齐）；
-        // user-todo-20261222 boot-gui-hub 新增 ops-boot-list-get/put 与 workspaces-boot-inbox-get/put；
-        // client-pi-config-r1 新增 pi-model-config-get / pi-model-config-gateway-put。
-        // android-settings-plugins-r1 新增 plugins-search / plugins-install / plugins-remove。
+        // 独立核对契约 endpoints[].id 全集；新增端点时与生成物同步。
         val contractIds = listOf(
             "health",
             "web-login",
@@ -129,6 +123,7 @@ class ProtocolPathsTest {
             "plugins-install",
             "plugins-remove",
             "sessions-list",
+            "sessions-search",
             "sessions-create",
             "workspaces",
             "workspaces-inactive",
@@ -147,6 +142,7 @@ class ProtocolPathsTest {
             "commands",
             "upload",
             "thinking-defaults",
+            "thinking-defaults-set",
             "files",
             "files-head",
             "files-list",

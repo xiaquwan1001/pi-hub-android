@@ -6,7 +6,8 @@ aapt2=$(find "${ANDROID_HOME:?ANDROID_HOME must point to the Android SDK}/build-
 [[ -x $aapt2 ]] || { echo "Missing Android build-tools/aapt2" >&2; exit 77; }
 badging=$("$aapt2" dump badging "$apk")
 icon=$(awk -F"'" '/^application: / {for (i=1; i<NF; i++) if ($i ~ / icon=$/) print $(i+1)}' <<<"$badging")
-if [[ $icon != res/mipmap*/ic_launcher.xml ]]; then
+# AAPT2 shortens resource paths in release builds (e.g. res/BW.xml). Follow the APK reference.
+if [[ $icon != res/*.xml ]]; then
   echo "Missing adaptive launcher icon in $apk (application icon: '$icon')" >&2
   exit 1
 fi
