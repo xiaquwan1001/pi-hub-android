@@ -31,7 +31,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const MAIN_DIR = join(REPO, "app/src/main/java/dev/pi/hub");
+const COMPAT = process.argv.slice(2).includes("--legacy-compat");
+const MAIN_DIR = join(REPO, COMPAT ? "legacy-compat/src/main/java/dev/pi/hub" : "app/src/main/java/dev/pi/hub");
+/** C 的生成物在 V（单一生成物，不复制）；旧 app 仍读同目录。 */
+const GENERATED_FILE = COMPAT
+  ? join(REPO, "protocol-verifier/src/main/kotlin/dev/pi/hub/ProtocolGenerated.kt")
+  : join(MAIN_DIR, "ProtocolGenerated.kt");
 
 /** 文案表自身（StringsZhCn.kt 是全部中文的存放处）与协议生成物不参与 CJK 硬编码棘轮。 */
 const HARDCODE_EXCLUDE = new Set(["Strings.kt", "StringsZhCn.kt", "StringsEn.kt"]);
@@ -287,7 +292,7 @@ function parseErrorCodes(src) {
 function readTables() {
   const zh = parseTable(readFileSync(join(MAIN_DIR, "StringsZhCn.kt"), "utf8"));
   const en = parseTable(readFileSync(join(MAIN_DIR, "StringsEn.kt"), "utf8"));
-  const codes = parseErrorCodes(readFileSync(join(MAIN_DIR, "ProtocolGenerated.kt"), "utf8"));
+  const codes = parseErrorCodes(readFileSync(GENERATED_FILE, "utf8"));
   return { zh, en, codes };
 }
 
