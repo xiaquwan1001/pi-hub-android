@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 rootProject.name = "pi-hub-android"
 include(":app")
 include(":protocol-verifier")
+include(":legacy-compat")

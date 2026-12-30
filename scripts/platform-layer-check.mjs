@@ -34,6 +34,9 @@ const REPO = path.resolve(path.dirname(SELF), "..");
 
 const SRC_DIR = "app/src/main/java/dev/pi/hub";
 const WHITELIST_FILE = "scripts/platform-whitelist.txt";
+/** A4 批次4 并行入口：C 的非 UI 子集；各自保留独立白名单与比值基线，旧 reader 默认不变。 */
+const COMPAT_SRC_DIR = "legacy-compat/src/main/java/dev/pi/hub";
+const COMPAT_WHITELIST_FILE = "legacy-compat/platform-whitelist.txt";
 /** 平台导入：只认源码行首的 `import`，注释里的同名文本不命中。 */
 const PLATFORM_IMPORT_RE = /^\s*import\s+(?:android\.|androidx\.|okhttp3\.)/;
 /** 生成物 / 键表：计入总行（分母）但不计入纯逻辑分子。 */
@@ -42,6 +45,10 @@ const GENERATED_FILES = ["ProtocolGenerated.kt", "StringsZhCn.kt", "StringsEn.kt
 const BASELINE_PURE_LINES = 6843;
 const BASELINE_TOTAL_LINES = 35732;
 const BASELINE_LABEL = `${(((BASELINE_PURE_LINES / BASELINE_TOTAL_LINES) * 100).toFixed(1))}%（${BASELINE_PURE_LINES}/${BASELINE_TOTAL_LINES}）`;
+/** C 子集实测（2026-12-30，A4 批次4）：10609/28794 = 36.8445% → 36.8%；只升不降。 */
+const COMPAT_BASELINE_PURE_LINES = 10609;
+const COMPAT_BASELINE_TOTAL_LINES = 28794;
+const COMPAT_BASELINE_LABEL = `${(((COMPAT_BASELINE_PURE_LINES / COMPAT_BASELINE_TOTAL_LINES) * 100).toFixed(1))}%（${COMPAT_BASELINE_PURE_LINES}/${COMPAT_BASELINE_TOTAL_LINES}）`;
 /**
  * 基线快照（2026-12-18 实测，`file:lines`，行数口径 = 换行符计数 + 末行无换行时 +1 即 `wc -l`）。
  * 只用于比值跌破时打印「哪些文件涨了」；数值不参与判据（判据只看比值与双锚常量）。
@@ -185,7 +192,22 @@ function stripKotlinComments(src) {
  * 跑一次 P1 + P2（不 `process.exit`：`--selftest` 要在同进程里断言退出码）。
  * @returns {{code:number, fails:string[], skipped:boolean, pure:number, total:number, ratio:string|null}}
  */
-export function runCheck({ repo, log = console.log, baselineFileLines = BASELINE_FILE_LINES_MAP }) {
+export function runCheck({
+  repo,
+  log = console.log,
+  baselineFileLines = BASELINE_FILE_LINES_MAP,
+  legacyCompat = false,
+  baseline = null,
+}) {
+  const srcRel = legacyCompat ? COMPAT_SRC_DIR : SRC_DIR;
+  const whitelistRel = legacyCompat ? COMPAT_WHITELIST_FILE : WHITELIST_FILE;
+  const baselinePure = baseline ? baseline.pure : legacyCompat ? COMPAT_BASELINE_PURE_LINES : BASELINE_PURE_LINES;
+  const baselineTotal = baseline ? baseline.total : legacyCompat ? COMPAT_BASELINE_TOTAL_LINES : BASELINE_TOTAL_LINES;
+  const baselineLabel = baseline
+    ? `${(((baselinePure / baselineTotal) * 100).toFixed(1))}%（${baselinePure}/${baselineTotal}）`
+    : legacyCompat
+      ? COMPAT_BASELINE_LABEL
+      : BASELINE_LABEL;
   const fails = [];
   const say = (line) => log(line);
   const fail = (line) => {
@@ -193,9 +215,9 @@ export function runCheck({ repo, log = console.log, baselineFileLines = BASELINE
     say(`[platform-layer] FAIL ${line}`);
   };
 
-  const srcDir = path.join(repo, SRC_DIR);
+  const srcDir = path.join(repo, srcRel);
   if (!fs.existsSync(srcDir) || !fs.statSync(srcDir).isDirectory()) {
-    say(`[platform-layer] SKIP 缺 android 源码目录 ${SRC_DIR}（诚实 SKIP，不是 PASS）`);
+    say(`[platform-layer] SKIP 缺 android 源码目录 ${srcRel}（诚实 SKIP，不是 PASS）`);
     return { code: 77, fails, skipped: true, pure: 0, total: 0, ratio: null };
   }
   const ktFiles = fs
@@ -203,20 +225,20 @@ export function runCheck({ repo, log = console.log, baselineFileLines = BASELINE
     .filter((f) => f.endsWith(".kt"))
     .sort();
   if (ktFiles.length === 0) {
-    say(`[platform-layer] SKIP ${SRC_DIR} 下没有 .kt 文件（诚实 SKIP，不是 PASS）`);
+    say(`[platform-layer] SKIP ${srcRel} 下没有 .kt 文件（诚实 SKIP，不是 PASS）`);
     return { code: 77, fails, skipped: true, pure: 0, total: 0, ratio: null };
   }
 
   // ---------- 白名单 ----------
-  const whitelistPath = path.join(repo, WHITELIST_FILE);
+  const whitelistPath = path.join(repo, whitelistRel);
   let whitelist = new Map();
   if (!fs.existsSync(whitelistPath)) {
-    fail(`缺 ${WHITELIST_FILE}（P1 需要登记表；每条必须带理由：\`<文件名> | <理由>\`）`);
+    fail(`缺 ${whitelistRel}（P1 需要登记表；每条必须带理由：\`<文件名> | <理由>\`）`);
   } else {
     const parsed = parseWhitelist(fs.readFileSync(whitelistPath, "utf8"));
     whitelist = parsed.entries;
     for (const m of parsed.malformed) {
-      fail(`${WHITELIST_FILE}:${m.line} 条目格式坏（需 \`<文件名> | <理由>\`）：${m.text}`);
+      fail(`${whitelistRel}:${m.line} 条目格式坏（需 \`<文件名> | <理由>\`）：${m.text}`);
     }
   }
 
@@ -241,7 +263,7 @@ export function runCheck({ repo, log = console.log, baselineFileLines = BASELINE
     if (whitelist.has(s.file)) continue;
     for (const imp of s.imports) {
       p1Hits++;
-      fail(`P1 ${s.file}:${imp.line} 平台导入不在白名单（${WHITELIST_FILE}）：${imp.text}`);
+      fail(`P1 ${s.file}:${imp.line} 平台导入不在白名单（${whitelistRel}）：${imp.text}`);
     }
   }
   const whitelistFiles = new Set(whitelist.keys());
@@ -262,11 +284,11 @@ export function runCheck({ repo, log = console.log, baselineFileLines = BASELINE
   const ratioPct = total > 0 ? (pureAdj / total) * 100 : 0;
   say(
     `[platform-layer] P2 纯逻辑占比 ${ratioPct.toFixed(1)}%（${pureAdj}/${total}；总行 ${total}，纯行 ${pure}，` +
-      `剔生成物/键表 ${excluded}）vs 基线 ${BASELINE_LABEL}`,
+      `剔生成物/键表 ${excluded}）vs 基线 ${baselineLabel}`,
   );
-  if (pureAdj * BASELINE_TOTAL_LINES < BASELINE_PURE_LINES * total) {
+  if (pureAdj * baselineTotal < baselinePure * total) {
     fail(
-      `P2 纯逻辑占比跌破基线：${ratioPct.toFixed(1)}% < ${BASELINE_LABEL}` +
+      `P2 纯逻辑占比跌破基线：${ratioPct.toFixed(1)}% < ${baselineLabel}` +
         `（纯行−生成物=${pureAdj}，总行=${total}；新增状态逻辑必须写进纯 Kotlin 文件而不是平台文件）`,
     );
     const snapshot = baselineFileLines;
@@ -299,7 +321,7 @@ export function runCheck({ repo, log = console.log, baselineFileLines = BASELINE
         );
       }
     }
-    say(`[platform-layer] P2 基线快照总行 ${BASELINE_TOTAL_LINES} → 当前 ${total}（净 ${total - BASELINE_TOTAL_LINES}）`);
+    say(`[platform-layer] P2 基线快照总行 ${baselineTotal} → 当前 ${total}（净 ${total - baselineTotal}）`);
   }
 
   if (fails.length) {
@@ -307,7 +329,7 @@ export function runCheck({ repo, log = console.log, baselineFileLines = BASELINE
     return { code: 1, fails, skipped: false, pure: pureAdj, total, ratio: ratioPct.toFixed(1) };
   }
   say(
-    `[platform-layer] PASS（P1 越界 0；P2 ${ratioPct.toFixed(1)}% ≥ ${BASELINE_LABEL}；平台文件 ${platformFiles.length}）`,
+    `[platform-layer] PASS（P1 越界 0；P2 ${ratioPct.toFixed(1)}% ≥ ${baselineLabel}；平台文件 ${platformFiles.length}）`,
   );
   return { code: 0, fails, skipped: false, pure: pureAdj, total, ratio: ratioPct.toFixed(1) };
 }
@@ -420,6 +442,37 @@ function selftest() {
     expectIncludes("缺理由报格式坏", noReason, "条目格式坏");
     reset();
 
+    // A4 批次4：--legacy-compat 合成 C 目录（独立白名单 + 独立基线），好样本绿/越界红
+    const compatRepo = path.join(tmp, "compat-android");
+    const compatSrc = path.join(compatRepo, COMPAT_SRC_DIR);
+    const compatWhitelist = path.join(compatRepo, COMPAT_WHITELIST_FILE);
+    fs.mkdirSync(compatSrc, { recursive: true });
+    fs.mkdirSync(path.dirname(compatWhitelist), { recursive: true });
+    const compatVm = `package dev.pi.hub\n\nimport androidx.lifecycle.AndroidViewModel\n${pad(97)}`;
+    const compatPure = `package dev.pi.hub\n\nfun collapseRunVisibility(open: Boolean) = open\n${pad(37)}`;
+    const writeCompat = () => {
+      fs.writeFileSync(path.join(compatSrc, "ViewModel.kt"), compatVm);
+      fs.writeFileSync(path.join(compatSrc, "RunCollapse.kt"), compatPure);
+      fs.writeFileSync(compatWhitelist, "# C 合成白名单\nViewModel.kt | 合成 C 平台文件\n");
+    };
+    const runCompat = () => {
+      const lines = [];
+      const result = runCheck({
+        repo: compatRepo,
+        legacyCompat: true,
+        baseline: { pure: 40, total: 140 },
+        log: (line) => lines.push(line),
+      });
+      return { ...result, out: lines.join("\n") };
+    };
+    writeCompat();
+    const compatGood = expect("好样本：--legacy-compat 合成 C 仓", runCompat(), 0);
+    expectIncludes("C 样本输出含 C 占比", compatGood, "P2 纯逻辑占比 28.6%");
+    fs.writeFileSync(path.join(compatSrc, "RunCollapse.kt"), `import android.util.Log\n${compatPure}`);
+    const compatBad = expect("坏样本：--legacy-compat C 纯文件注入 android 导入", runCompat(), 1);
+    expectIncludes("C 越界打印 file:line", compatBad, "RunCollapse.kt:1");
+    writeCompat();
+
     // 缺 android 源码 ⇒ 77（诚实 SKIP，不是 PASS）
     const emptyRepo = path.join(tmp, "empty-android");
     fs.mkdirSync(emptyRepo, { recursive: true });
@@ -434,9 +487,10 @@ function selftest() {
 
 // ---------- 入口 ----------
 function parseArgs(argv) {
-  const opts = { selftest: false, help: false };
+  const opts = { selftest: false, help: false, legacyCompat: false };
   for (const arg of argv) {
     if (arg === "--selftest") opts.selftest = true;
+    else if (arg === "--legacy-compat") opts.legacyCompat = true;
     else if (arg === "-h" || arg === "--help") opts.help = true;
     else return { error: `未知参数：${arg}` };
   }
@@ -446,14 +500,14 @@ function parseArgs(argv) {
 const parsed = parseArgs(process.argv.slice(2));
 if (parsed.error) {
   console.error(`[platform-layer] ${parsed.error}`);
-  console.error("用法：node scripts/platform-layer-check.mjs [--selftest]");
+  console.error("用法：node scripts/platform-layer-check.mjs [--legacy-compat] [--selftest]");
   process.exit(2);
 }
 if (parsed.help) {
-  console.log("用法：node scripts/platform-layer-check.mjs [--selftest]");
+  console.log("用法：node scripts/platform-layer-check.mjs [--legacy-compat] [--selftest]");
   console.log("退出码：0 P1/P2 全过 / 1 有 FAIL / 77 缺 android 源码（诚实 SKIP）/ 2 用法错");
   process.exit(0);
 }
 if (parsed.selftest) process.exit(selftest());
 
-process.exit(runCheck({ repo: REPO }).code);
+process.exit(runCheck({ repo: REPO, legacyCompat: parsed.legacyCompat }).code);
