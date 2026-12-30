@@ -1,5 +1,11 @@
 # 变更记录（pi-hub-android）
 
+## v2.0.7 — 2026-12-30（versionCode 20007；协议 1.24.0 同步与 A4 验证模块）
+
+- **协议同步**：协议生成物、夹具与 `protocol.lock.json` 对齐 `@pi-hub/protocol` 1.24.0（新增 `SESSION_SEARCH_SCOPES`，`protocolVersion=1` 不变）。
+- **A4 模块**：新增 `protocol-verifier`（29 例 JVM 协议夹具测试）与 `legacy-compat`（74 个非 UI 源 + 52 单测，可无 `app/` 离线编译测试；旧 `app/` 仍保留，未切默认读者）两个独立 Gradle 模块；旧 `app/` 对应常量加 `// region protocol-verifier` 标记。
+- **薄壳**：`shell/` 代码无功能变化，版本号随仓库同步推进；签名 APK 由 CI 构建。
+
 ## v2.0.6 — 2026-12-30（versionCode 20006；薄壳登录态立即保存）
 
 - **修复**：薄壳登录后立即强停时偶发回到登录页。在 Web 写入或清除 Keystore 登录标记前，同步刷新 WebView Cookie 到磁盘，不等生命周期回调；登出清除同样立即生效。
