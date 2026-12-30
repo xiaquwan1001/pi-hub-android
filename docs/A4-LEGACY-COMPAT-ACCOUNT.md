@@ -1,7 +1,7 @@
 # A4 批次4 分账对照（旧 app → C legacy-compat → WebView）
 
 > 由 `pi-hub-android/scripts/compat-account.mjs` 只读生成；真源：`pi-hub-server/packages/protocol/endpoints.json`。
-> 旧 `app/Api.kt` 与 C `legacy-compat/Api.kt` 逐字节一致：**是**（旧文件：`app/src/main/java/dev/pi/hub/Api.kt`，C 文件：`legacy-compat/src/main/java/dev/pi/hub/Api.kt`）。
+> 旧 `app/Api.kt` 与 C `legacy-compat/Api.kt` 逐字节一致：**否**（旧文件：`app/src/main/java/dev/pi/hub/Api.kt`，C 文件：`legacy-compat/src/main/java/dev/pi/hub/Api.kt`）。
 
 - 契约端点 95 条；Web 消费 57 条；C/旧 Api 消费 63 条；仅 Web 8 条；仅旧/C 14 条。
 - 参数键 = 源码附近 `.put/opt/add` 键 ∪ 契约 `request.fields` 名；事件/错误分支 = `ViewModel.kt` 中 `ProtocolConst.*` 分支出现位置（旧/C 同源同字节）。

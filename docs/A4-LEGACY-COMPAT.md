@@ -14,8 +14,8 @@
 工具：`node legacy-compat/verify-mirror.mjs --root . [--map]`（只读开发期核对，不参与 C 独立编译/测试）。
 
 - 旧 `app/src/main/java/dev/pi/hub` 共 **112** 个 `.kt`；C 共 **74** 个 `.kt`。
-- **70 个文件逐字节相同**（纯逻辑/Android 非 UI 类），包括 `Api.kt`、`ViewModel.kt`、`ProtocolPaths.kt`、`ProtocolConst.kt`、`Strings*.kt`、`Api` 依赖的 `QueueOps/SessionCache/Hosts/...`。
-- **4 个文件裁剪保留非 UI 真源码**（C 每个非空行都能在旧文件逐行找到，无新写/桩/生成表）：
+- **65 个文件逐字节相同**（纯逻辑/Android 非 UI 类），包括 `ProtocolPaths.kt`、`ProtocolConst.kt`、`Strings*.kt`、`Api` 依赖的 `QueueOps/SessionCache/Hosts/...`。
+- **9 个文件为旧源的行子集**（C 每个非空行都能在旧文件逐行找到，无新写/桩/生成表）：`Attachments/ChatScrollBar/Settings/Ui` 仅摘非 UI 真源码；`Api/AttachmentIntent/DrawerRows/ViewModel/WorkspaceTier` 仅因合入 A4V 批次 3 的 `// region protocol-verifier` 标记行而不再逐字节相同（C 侧不带标记，业务行与旧源一致）。分支合并后 `node legacy-compat/verify-mirror.mjs --root .` 输出 `旧 112 / C 74；逐字节相同 65；裁剪 9；排除 38`，RC 0。
   - `Attachments.kt`：删 UI 卡片/缩略图 `loadThumbnail`、`AttachmentCard` 等 Compose 代码；保留附件数据/图片解码链。
   - `ChatScrollBar.kt`：只保留 `TickKind` / `ChatMark`（数据模型，`ViewModel`/`Api` 类型依赖），删 Compose 滚动条。
   - `Settings.kt`：只保留 C 消费者用到的路由常量 `SETTINGS_SECTION_*`、`SettingsCategory`、`SETTINGS_CATEGORIES`；删全部设置页 Compose UI。
@@ -112,7 +112,7 @@
 ## 分账与 WebView 实际入口
 
 见 `docs/A4-LEGACY-COMPAT-ACCOUNT.md`（由 `node scripts/compat-account.mjs --root . --out docs/A4-LEGACY-COMPAT-ACCOUNT.md` 生成）：
-- 95 个端点逐 ID 列旧 `app/Api.kt` 调用 → C `Api.kt` 调用（两文件逐字节相同，行号/函数完全一致）、参数键（源码 `.put/opt/add` ∪ 契约 `request.fields`）、`packages/web`（WebView 实际入口）调用的文件:行/函数。
+- 95 个端点逐 ID 列旧 `app/Api.kt` 调用 → C `Api.kt` 调用（两文件业务行一致，仅差 A4V 批次 3 的 `// region protocol-verifier` 标记行）、参数键（源码 `.put/opt/add` ∪ 契约 `request.fields`）、`packages/web`（WebView 实际入口）调用的文件:行/函数。
 - 40 个事件、150 个错误码的 `ViewModel.kt` `ProtocolConst.*` 分支位置（旧/C 同源同字节）与 Web 引用计数。
 - 分账：Web 消费 57 条、C/旧 Api 消费 63 条、仅 Web 8 条、仅旧/C 14 条（仅旧/C 是旧原生端/管理面专用，仍保留旧 `app/` 与 C 并行；不改 `clients`/scope/例外）。
 
