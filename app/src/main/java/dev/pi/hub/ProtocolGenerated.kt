@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 f4e30981fe9a256901eff4eacd8fadd35176ebaacd5778704fc9d4dd002dd79e）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 e42b34f1aeb80f9b2353bd9c036fd82512ca626932f41e4176f93924a171d47b）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -28,6 +28,7 @@ object ProtocolGenerated {
         val WORKSPACE_TIER_DAYS: List<Int> = listOf(7, 30)
         const val WORKSPACE_TIER_WARM_DAYS: Int = 7
         const val WORKSPACE_TIER_COLD_DAYS: Int = 30
+        val SESSION_SEARCH_SCOPES: List<String> = listOf("title", "text", "id", "thinking", "tool")
         const val SESSION_SEARCH_MIN_QUERY: Int = 2
         const val SESSION_SEARCH_MAX_QUERY: Int = 200
         const val SESSION_SEARCH_LIMIT: Int = 20
