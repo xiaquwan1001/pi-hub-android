@@ -4,7 +4,8 @@
 >
 > 真源：`protocol.lock.json` + `app/src/main/java/dev/pi/hub/ProtocolGenerated.kt`
 > + `app/src/test/resources/protocol-fixtures.json`；门：`node scripts/protocol-check.mjs`
-> （`client-intent-r1` L1）。契约本体 = `pi-hub-server/packages/protocol/endpoints.json`（maintenance-slim-r2 T6 / D5 起协议已并入 server，不再是独立仓/独立 npm 包），本仓**只消费**。
+> （`client-intent-r1` L1）。A4 并行承接新增显式 `protocol-verifier/src/main/kotlin/dev/pi/hub/ProtocolGenerated.kt`
+> 与 `protocol-verifier/src/test/resources/protocol-fixtures.json`（默认仍读旧 `app/` 路径，锁固定在仓根，未切换读者）。契约本体 = `pi-hub-server/packages/protocol/endpoints.json`（maintenance-slim-r2 T6 / D5 起协议已并入 server，不再是独立仓/独立 npm 包），本仓**只消费**。
 
 ## 1. 为什么客户端不再依赖同级 hub 仓
 
@@ -21,9 +22,9 @@ CI 检出 `../pi-hub-server` 兄弟仓并用 `--require-contract` 要求 4 项�
 
 | # | 判据 | 读的文件 | 缺席/不一致 |
 |---|---|---|---|
-| 1 | lock 自洽：`package === "@pi-hub/protocol"`、`packageVersion` semver、`protocolVersion` 正整数、`contractSha256` 64 位小写 hex | `protocol.lock.json` | FAIL（第 1 项坏掉就没有比对基准，直接收口 rc=1） |
-| 2 | 生成物头注释里的 `sha256`/`protocolVersion` = lock（只看头 5 行，后面是手写常量区） | `app/src/main/java/dev/pi/hub/ProtocolGenerated.kt` | FAIL |
-| 3 | 夹具快照的 `sha256`/`protocolVersion` = lock（字段名以 `gen.mjs` 产出为准：顶层是 `sha256`） | `app/src/test/resources/protocol-fixtures.json` | FAIL |
+| 1 | lock 自洽：恰四字段、`package === "@pi-hub/protocol"`、`packageVersion` semver、`protocolVersion` 正整数、`contractSha256` 64 位小写 hex，且整份内容与生成器规范格式逐字节一致（多字段/格式漂移也红） | `protocol.lock.json` | FAIL（第 1 项坏掉就没有比对基准，直接收口 rc=1） |
+| 2 | 生成物头注释里的 `sha256`/`protocolVersion` = lock（只看头 5 行，后面是手写常量区）；并与并行副本逐字节一致（只改正文不改头也红） | `app/src/main/java/dev/pi/hub/ProtocolGenerated.kt`（`--protocol-verifier` 时核 `protocol-verifier/src/main/kotlin/dev/pi/hub/ProtocolGenerated.kt`） | FAIL（缺件/正文漂移/新旧不一致） |
+| 3 | 夹具快照的 `sha256`/`protocolVersion` = lock（字段名以 `gen.mjs` 产出为准：顶层是 `sha256`）；并与并行副本逐字节一致（正文漂移也红） | `app/src/test/resources/protocol-fixtures.json`（`--protocol-verifier` 时核 `protocol-verifier/src/test/resources/protocol-fixtures.json`） | FAIL（缺件/正文漂移/新旧不一致） |
 | 4 | 契约在场时：`sha256(契约字节)` = `lock.contractSha256`、契约 `protocolVersion` = lock、契约旁 `package.json.version` = `lock.packageVersion` | 契约 + 同级 `package.json` | 契约缺席 ⇒ 整体 rc=77（SKIP 不是 PASS） |
 
 ## 3. 契约取数顺序（冻结）
@@ -46,11 +47,17 @@ CI 检出 `../pi-hub-server` 兄弟仓并用 `--require-contract` 要求 4 项�
 | `2` | 用法错（未知参数 / `--contract` 缺值） | — |
 
 `--require-contract` 把缺席的 `77` 升成 `1`：CI 的绿必须意味着「4 项真跑了」。
-`--selftest` 在 `mktemp -d` 的合成副本上跑 5 组坏样本（改 lock sha / 改 `.kt` 头 sha /
-改夹具 version / 契约 sha 不符 / 无契约 ⇒ 77）+ 基线必绿 + 缺席时 `--require-contract` 必红，
-再加默认候选的正反控（合成兄弟仓 `../pi-hub-server/packages/protocol` ⇒ 不带 `--contract` 也 rc=0、`source=sibling`；
-删掉该兄弟仓 ⇒ 同一无参调用必须 rc=77 而不是 0），
+`--selftest` 在 `mktemp -d` 的合成副本上跑坏样本（改 lock sha / 改 `.kt` 头 sha / 改夹具 version /
+契约 sha 不符 / 锁加未声明字段·CRLF·多换行 / KT 与夹具只改正文 / 无契约 ⇒ 77 /
+`--protocol-verifier` 基线·缺新 KT·新夹具正文漂移·新 KT 正文漂移·根锁错·第二份锁）+ 基线必绿 +
+缺席时 `--require-contract` 必红，再加默认候选的正反控（合成兄弟仓 `../pi-hub-server/packages/protocol`
+⇒ 不带 `--contract` 也 rc=0、`source=sibling`；删掉该兄弟仓 ⇒ 同一无参调用必须 rc=77 而不是 0），
 每组断言退出码；自测不依赖本机有没有契约。
+
+**A4 显式并行验证（未切换读者）**：默认仍读旧 `app/` 路径；`--protocol-verifier` 显式改核
+`protocol-verifier/` 新落点，同时要求旧 `app/` 副本与仓根 `protocol.lock.json` 都在且新旧 KT/夹具逐字节一致；
+`protocol-verifier/protocol.lock.json` 出现即红（锁保持原位）。生成由服务端仓
+`node packages/protocol/bin/gen.mjs --write --protocol-verifier`（或 `--check --protocol-verifier`）完成。
 
 ## 5. 升契约时的三步
 
