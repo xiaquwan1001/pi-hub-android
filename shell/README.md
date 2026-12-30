@@ -1,7 +1,7 @@
 # pi-hub-android/shell（薄壳客户端，D18 起复用公开仓）
 
 > v2+ 正式 APK 由本目录构建。[服务端 Web](https://github.com/xiaquwan1001/pi-hub/tree/master/packages/web) 是唯一第一方客户端业务实现，安卓负责 WebView 承载和平台适配。
-> 本目录不内嵌 Web 业务源码。[旧原生 Compose 工程](../app/) 保留作迁移对照和回退。
+> 本目录不内嵌 Web 业务源码。旧原生 Compose 工程已按 D31/A4 删除；协议验证模块见 `../protocol-verifier/` 与 `../legacy-compat/`。
 
 ## 做什么
 

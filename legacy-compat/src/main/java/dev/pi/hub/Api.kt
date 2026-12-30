@@ -2356,6 +2356,7 @@ class HubApi(@Volatile var cfg: HubConfig) {
     }
 }
 
+// region protocol-verifier
 /**
  * 一帧 SSE 的结算结果（契约 C-CONN §2/§4）。
  *
@@ -2584,6 +2585,7 @@ private fun stringEnd(raw: String, start: Int): Int {
     }
     return -1
 }
+// endregion protocol-verifier
 
 /**
  * 工具参数 → 展示文本：只有一个 `command` 键时直接给命令本体（与网页 `toolInputText` 同口径），
@@ -2829,10 +2831,12 @@ const val THEME_MODE_SYSTEM = "system"
 const val THEME_MODE_LIGHT = "light"
 const val THEME_MODE_DARK = "dark"
 
+// region protocol-verifier
 /** 语言三档（i18n-r1 §0.1，两端同值）：`follow` = 跟随系统，`zh-CN` / `en` 固定。 */
 const val LOCALE_MODE_FOLLOW = "follow"
 const val LOCALE_MODE_ZH_CN = "zh-CN"
 const val LOCALE_MODE_EN = "en"
+// endregion protocol-verifier
 
 /**
  * 执行中发送方式（r11-boot-steer 契约 B）：`steer` = 立即插队（默认，pi TUI 原生语义），

@@ -56,7 +56,6 @@ internal fun statusBadge(
 internal fun newestIdsByWorkspace(sessions: List<SessionItem>, home: String?): Set<String> {
     val newest = HashMap<String, SessionItem>()
     sessions.forEach { s ->
-        // 局部变量别叫 key*：check-ui #6（ui-r2/check-lazy-keys.sh）按行抽「key 赋值」当 LazyList key 查前缀。
         val wsPath = canonicalWorkspacePath(s.cwd, home)
         val prev = newest[wsPath]
         val wins = prev == null || s.updatedMs > prev.updatedMs ||

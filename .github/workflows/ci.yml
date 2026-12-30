@@ -1,9 +1,10 @@
 name: CI
 
+# 协议自足（锁/生成物/夹具/契约）与 JVM 验证模块。
+# 薄壳构建、单测、debug/release APK 由 shell-release.yml 负责。
 on:
   push:
     branches: [master]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -12,11 +13,33 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  assemble:
-    name: assembleDebug
+  protocol:
+    name: protocol self-sufficiency
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      # 套件布局：协议契约内嵌于 pi-hub-server/packages/protocol。
+      - name: Checkout sibling repo (server protocol)
+        run: git clone --depth 1 https://github.com/xiaquwan1001/pi-hub.git ../pi-hub-server
+
+      - name: Protocol check (require contract)
+        run: |
+          set -euo pipefail
+          node scripts/protocol-check.mjs --require-contract
+          node scripts/protocol-check.mjs --selftest
+          node ../pi-hub-server/packages/protocol/bin/gen.mjs --check --android "$PWD"
+
+  jvm-verification:
+    name: protocol-verifier + legacy-compat unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -29,134 +52,16 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      # 直接用 runner 预装 SDK：android-actions/setup-android@v3 在 ubuntu-latest 上会调
-      # `sdkmanager tools`（已废弃包）而失败，故不用它；缺插件时再补装。
-      # AGP 9.5 要求 build-tools ≥ 36.0.0（compileSdk 仍是 35），所以两个包一起核。
       - name: Android SDK (runner preinstalled)
         run: |
           set -euo pipefail
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           if [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
               "platforms;android-35" "build-tools;36.0.0" >/dev/null
           fi
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
 
-      - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Collect artifacts
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk out/app-debug.apk
-          sha256sum out/app-debug.apk
-          ls -l out
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: app-debug-apk
-          path: out/app-debug.apk
-          if-no-files-found: error
-
-      # 客户端协议自足（client-intent-r1 L1）：maintenance-slim-r2 T6 / D5 起协议已并入
-      # pi-hub-server/packages/protocol（不再有独立 npm 协议包）。
-      # 套件布局 checkout 服务端兄弟仓到 ../pi-hub-server，绿必须意味着 4 项判据真跑了
-      # ⇒ `--require-contract`（契约缺席即红，不许退化成 77）。
-      - name: Protocol self-sufficiency (client-side)
-        run: |
-          set -euo pipefail
-          git clone --depth 1 https://github.com/xiaquwan1001/pi-hub.git ../pi-hub-server
-          node scripts/protocol-check.mjs --require-contract
-
-      # A5 平台边界棘轮（plan platform-intent-r1 / PLAN-IMPL P0-1）：P1 平台导入白名单（20 文件逐条理由）
-      # + P2 纯逻辑占比 ≥ 19.2%（6843/35732，剔除生成物/键表）。--selftest 的阴控同一条 step 进 CI。
-      # 记录期：continue-on-error —— 前 1–2 轮只记账不阻断 PR；读数稳定后去掉再闸。
-      - name: Platform layer ratchet (A5)
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          node scripts/platform-layer-check.mjs
-          node scripts/platform-layer-check.mjs --selftest
-
-      # A7 平台 API 白名单隔离（plan platform-intent-r1 / PLAN-IMPL2）：android 侧 OS 级 API（android.*/androidx.*/
-      # okhttp3 导入、getSharedPreferences/ContentResolver/ClipboardManager/startActivity…）必须落在白名单文件里，
-      # 注释豁免不误报；--selftest 阴控同一条 step。脚本在白名单所在的兄弟仓 pi-hub-server（浅克隆即可）。
-      # 记账期：continue-on-error —— 前 1–2 轮只记账不阻断 PR；读数稳定后再闸。
-      - name: Platform boundary whitelist (A7, accounting period)
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          [ -d ../pi-hub-server ] || git clone --depth 1 https://github.com/xiaquwan1001/pi-hub.git ../pi-hub-server
-          node ../pi-hub-server/scripts/check-platform-boundary.mjs --side android --root .
-          node ../pi-hub-server/scripts/check-platform-boundary.mjs --selftest
-
       - name: Unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
-
-  release:
-    name: assembleRelease (legacy native, v1.x tag only)
-    # D18：v2+ 发布走薄壳（shell-release.yml，复用本公开仓）；旧原生 v1.x 链保留但不参与新 tag。
-    if: startsWith(github.ref, 'refs/tags/v1.')
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - uses: gradle/actions/setup-gradle@v6
-
-      - name: Android SDK (runner preinstalled)
-        run: |
-          set -euo pipefail
-          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          if [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-              "platforms;android-35" "build-tools;36.0.0" >/dev/null
-          fi
-
-      - name: Check signing secrets
-        id: signing
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-        run: |
-          if [ -n "$KEYSTORE_B64" ]; then echo "present=true" >> "$GITHUB_OUTPUT";
-          else echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::无签名 secret，跳过正式包"; fi
-
-      - name: Build signed release APK
-        if: steps.signing.outputs.present == 'true'
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          PIHUB_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          PIHUB_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          PIHUB_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: |
-          set -euo pipefail
-          KS="$RUNNER_TEMP/release.keystore"
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
-          chmod 600 "$KS"
-          export PIHUB_KEYSTORE="$KS"
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
-          APKSIGNER=$(ls -1d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
-          mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk out/app-release.apk
-          sha256sum out/app-release.apk
-
-      - name: Publish signed APK to GitHub Release
-        if: steps.signing.outputs.present == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          ASSET="pi-hub-android-${GITHUB_REF_NAME}-release.apk"
-          cp out/app-release.apk "$ASSET"
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber
+        run: ./gradlew :protocol-verifier:test :legacy-compat:testDebugUnitTest --no-daemon --stacktrace

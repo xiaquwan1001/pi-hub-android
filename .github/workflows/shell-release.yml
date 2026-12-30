@@ -2,7 +2,6 @@ name: Shell Release
 
 # D18：薄壳（新安卓客户端）复用公开仓 pi-hub-android 发布，不再新建仓库、不再使用私有容器仓。
 # - tag `v*`：CI 云 runner 构建 shell/ 签名 release APK 并传 GitHub Release；
-#   旧原生 v1.x tag 的 release 链在 ci.yml（if v1.*），新 v2+ 走这里。
 # - 分支 / PR：只跑 shell/ debug 单测 + debug 构建（不触碰签名）。
 # - 缺签名 secrets：notice + 跳过发布，不把 debug 包或未签名包当正式包发。
 on:

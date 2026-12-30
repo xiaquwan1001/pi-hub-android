@@ -1,4 +1,4 @@
-// 可单独用 ../gradlew -p . test 运行，不要求解析旧 app 的 Compose/Android 插件。
+// 可单独用 ../gradlew -p . test 运行，不要求解析 Android 插件。
 pluginManagement {
     repositories {
         google()
