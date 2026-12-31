@@ -23,6 +23,10 @@ class ShellBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun languageTags(): String = activity.languageTags()
 
+    /** 系统深浅色（对齐 uiMode）：旧 WebView 的 prefers-color-scheme 可能不跟随系统，web 的 auto 主题以这里为准。 */
+    @JavascriptInterface
+    fun systemTheme(): String = if (activity.isNightMode()) "dark" else "light"
+
     @JavascriptInterface
     fun secretRead(key: String): String = activity.secretStore.read(key)
 

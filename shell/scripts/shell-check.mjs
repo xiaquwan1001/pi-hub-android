@@ -48,6 +48,7 @@ const EXPECTED_BRIDGE = [
   "platformTag",
   "sdkInt",
   "languageTags",
+  "systemTheme",
   "secretRead",
   "secretWrite",
   "tlsPins",
@@ -435,6 +436,12 @@ function runChecks(root) {
       }
       if (!main.includes("override fun onConfigurationChanged(newConfig: Configuration)")) {
         problems.push("缺 onConfigurationChanged（uiMode 变化时重算系统栏/配色）");
+      }
+      if (!main.includes("window.dispatchEvent(new Event('pihub:system-theme'))")) {
+        problems.push("onConfigurationChanged 须通知 web 重取系统主题（pihub:system-theme）");
+      }
+      if (bridge === null || !bridge.includes("fun systemTheme()")) {
+        problems.push("ShellBridge 缺 systemTheme（薄壳内 auto 主题跟随系统 uiMode）");
       }
       if (!main.includes("window.statusBarColor = Color.TRANSPARENT")) problems.push("缺运行时透明状态栏");
       if (!main.includes("window.navigationBarColor = Color.TRANSPARENT")) problems.push("缺运行时透明导航栏");

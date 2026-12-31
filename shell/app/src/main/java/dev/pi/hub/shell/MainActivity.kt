@@ -110,10 +110,12 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applySystemBars()
+        // 通知 web 重取 systemTheme()（旧 WebView 的 prefers-color-scheme 不跟随系统 uiMode）。
+        webView?.evaluateJavascript("window.dispatchEvent(new Event('pihub:system-theme'))", null)
         if (setupVisible) setupViews?.let { applySetupTheme(it) }
     }
 
-    private fun isNightMode(): Boolean =
+    internal fun isNightMode(): Boolean =
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     /**
