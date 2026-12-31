@@ -1,5 +1,11 @@
 # 变更记录（pi-hub-android）
 
+## v2.0.9 — 2026-12-31（versionCode 20009；系统栏跟随 Web 生效主题）
+
+- **修复**：显式主题与系统深浅色不一致时，系统栏图标/窗口底色仍按系统 `uiMode` 导致对比度不足；新增 `setWebTheme(dark)` L3 桥（第 18 个），薄壳按 Web 实际生效主题更新状态栏/导航栏 appearance 与窗口底色，跟随系统时仍随系统深浅色，主题切换实时与冷启均正确。
+- **桥面/门禁**：L3 桥 17 → 18（`ThemeMode.kt`、`ShellBridge.kt`、`MainActivity.kt`、`shell-check.mjs` 与坏样本、`web-shell-bridge.mjs`、`T7-L3-INVENTORY.md` 同步）；`shell-check` 14/14、`--selftest` 20/20、单测与 debug APK 门通过。
+- **说明**：协议不变，需与 Server/Web 0.93.16 配套；正式签名 APK 由 CI 按 tag `v2.0.9` 构建，真机补验系统深+显式浅 / 系统浅+显式深两个场景。
+
 ## v2.0.8 — 2026-12-31（versionCode 20008；薄壳内跟随系统深浅色，修复 A2-12）
 
 - **修复**：P40 Pro（Android 10 / WebView 11.1.2.334）系统切深色后，系统栏已变暗但 WebView 的 `prefers-color-scheme` 仍为浅色，页面保持浅色。新增 `systemTheme()` L3 桥（返回 `dark`/`light`）并在 `onConfigurationChanged` 派发 `pihub:system-theme` 通知 Web 重取；Web「跟随系统」在薄壳内优先取原生系统主题，实时切换与冷启均跟随，系统栏图标与页面底色一致，显式浅色/深色仍优先。
