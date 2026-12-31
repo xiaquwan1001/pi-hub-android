@@ -70,6 +70,8 @@ class MainActivity : Activity() {
     private var selftest: Boolean = false
     private var setupVisible: Boolean = false
     private var pendingFileChooserCallback: ValueCallback<Array<Uri>>? = null
+    /** Web 显式主题（"light"/"dark"）；null = 跟随系统 uiMode（冷启/auto）。 */
+    @Volatile private var webTheme: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -119,14 +121,26 @@ class MainActivity : Activity() {
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     /**
-     * 系统栏与窗口底色（P0-5）：透明状态栏/导航栏 + 图标明暗跟随系统 uiMode。
-     * 底色用 @color/window_bg（Light #FFFFFF / Dark #0F1115）同时设给窗口与 WebView，
-     * 避免浅色系统首帧/web 背后闪黑；深色系统恢复暗色。不新增任何 JS 桥方法。
+     * Web 当前主题模式（auto/light/dark）同步入口（桥 `setWebTheme`）：显式主题覆盖系统 uiMode，
+     * auto/坏值清掉覆盖回到系统跟随；立即重算系统栏图标/窗口底色（主题切换实时同步）。
+     */
+    internal fun setWebTheme(mode: String) {
+        val normalized = normalizeWebTheme(mode)
+        runOnUiThread {
+            webTheme = normalized
+            applySystemBars()
+        }
+    }
+
+    /**
+     * 系统栏与窗口底色（P0-5）：透明状态栏/导航栏 + 图标明暗按 Web 生效主题（显式覆盖优先，否则系统 uiMode）。
+     * 底色按生效主题取固定浅/深色（window_bg_light/window_bg_dark）同时设给窗口与 WebView，
+     * 避免 Web 显式主题与系统不一致时出现浅底白图标/深底深图标。冷启未收到 Web 主题前 webTheme=null 跟随系统。
      */
     @Suppress("DEPRECATION")
     private fun applySystemBars() {
-        val night = isNightMode()
-        val bg = getColor(R.color.window_bg)
+        val night = resolveNightMode(webTheme, isNightMode())
+        val bg = getColor(if (night) R.color.window_bg_dark else R.color.window_bg_light)
         window.setBackgroundDrawable(ColorDrawable(bg))
         webView?.setBackgroundColor(bg)
         window.statusBarColor = Color.TRANSPARENT

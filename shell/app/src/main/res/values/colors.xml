@@ -4,6 +4,9 @@
          正文 #141414、次文 #6B7280、分隔线 #E4E6EB、危险 #D93025。 -->
     <color name="ic_launcher_background">#4D6BFE</color>
     <color name="window_bg">#FFFFFF</color>
+    <!-- Web 显式主题覆盖时按生效主题取底色（两值固定，不随 values-night 资源切换）。 -->
+    <color name="window_bg_light">#FFFFFF</color>
+    <color name="window_bg_dark">#0F1115</color>
     <color name="setup_title">#141414</color>
     <color name="setup_secondary">#6B7280</color>
     <color name="setup_text">#141414</color>

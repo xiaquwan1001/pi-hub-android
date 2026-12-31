@@ -27,6 +27,12 @@ class ShellBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun systemTheme(): String = if (activity.isNightMode()) "dark" else "light"
 
+    /** Web 当前主题模式（auto/light/dark）：壳侧据此把系统栏图标与窗口底色同步到 Web 生效主题。 */
+    @JavascriptInterface
+    fun setWebTheme(mode: String) {
+        activity.setWebTheme(mode)
+    }
+
     @JavascriptInterface
     fun secretRead(key: String): String = activity.secretStore.read(key)
 

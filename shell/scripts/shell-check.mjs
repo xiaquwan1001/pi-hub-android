@@ -24,17 +24,18 @@
  *      构建不依赖旧原生 pi-hub-android（无 project 依赖、只有 :app、无旧包 import）。
  *   S11 主机地址首配（无硬编码 127 默认）：首次无保存地址必须走原生配置页（showSetup），
  *      地址经 normalizeBaseUrl 归一校验（http/https + host、禁 userinfo），不得回落 DEFAULT_BASE_URL。
- *   S12 系统栏/主题对齐（P0-5）：values/values-night 分别提供 Light/Dark 主题（透明状态栏/导航栏、
- *      @color/window_bg 浅 #FFFFFF/深 #0F1115）与首配页配色；MainActivity 图标明暗跟随系统 uiMode
- *      （isAppearanceLightStatusBars/NavigationBars = !night）、onConfigurationChanged 重算，
- *      且无硬编码颜色（首配页不再恒暗）。
+ *   S12 系统栏/主题对齐（P0-5 + FIX-A）：values/values-night 分别提供 Light/Dark 主题（透明状态栏/导航栏、
+ *      @color/window_bg 浅 #FFFFFF/深 #0F1115）与首配页配色；MainActivity 图标明暗/窗口底色按 Web 生效主题
+ *      （显式 light/dark 覆盖系统 uiMode，auto/冷启跟随系统；桥 setWebTheme 实时重算）、
+ *      onConfigurationChanged 重算，且无硬编码颜色（首配页不再恒暗）。
  *   S13 登录持久化：在 JS 桥写入或清除 Keystore 标记之前同步刷新 WebView Cookie。
  *
  * 退出码：0=全 PASS；1=有 FAIL；2=用法错。
  * `--selftest`：临时副本上跑多组坏样本（多一个桥方法 / 混合内容 ALWAYS_ALLOW / 删 cancel / allowBackup=true /
  * 删 ACTION_SEND / FLAG_SECURE 删 clearFlags / 无权守卫改成 if(true) / 文件选择取消不回调 null /
  * 下载绕过协议白名单 / 新增存储权限 / 垫片注入 ui_request 业务旁路 / 改加载本地 web 副本 /
- * 系统栏图标恒暗不跟随 uiMode / 窗口或首配页硬编码暗色），每组必 FAIL，基线必全 PASS。
+ * 系统栏图标恒暗不跟随 uiMode / 显式 Web 主题被忽略 / 主题切换不重算 / 显式主题窗口底色仍跟系统 /
+ * 窗口或首配页硬编码暗色），每组必 FAIL，基线必全 PASS。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -49,6 +50,7 @@ const EXPECTED_BRIDGE = [
   "sdkInt",
   "languageTags",
   "systemTheme",
+  "setWebTheme",
   "secretRead",
   "secretWrite",
   "tlsPins",
@@ -424,6 +426,13 @@ function runChecks(root) {
     if (colorsNight === null || !colorsNight.includes('<color name="window_bg">#0F1115</color>')) {
       problems.push("values-night/colors.xml 缺深色 window_bg=#0F1115");
     }
+    if (colors === null || !colors.includes('<color name="window_bg_light">#FFFFFF</color>') ||
+      !colors.includes('<color name="window_bg_dark">#0F1115</color>')) {
+      problems.push("values/colors.xml 缺显式主题固定底色 window_bg_light=#FFFFFF / window_bg_dark=#0F1115");
+    }
+    if (!main?.includes("ThemeMode.kt") && read(root, `${SRC}/ThemeMode.kt`) === null) {
+      problems.push(`缺 ${SRC}/ThemeMode.kt（Web 主题→夜间态纯函数）`);
+    }
     if (main === null) {
       problems.push(`缺 ${MAIN}`);
     } else {
@@ -442,6 +451,24 @@ function runChecks(root) {
       }
       if (bridge === null || !bridge.includes("fun systemTheme()")) {
         problems.push("ShellBridge 缺 systemTheme（薄壳内 auto 主题跟随系统 uiMode）");
+      }
+      if (bridge === null || !/fun\s+setWebTheme\s*\(\s*mode\s*:\s*String\s*\)/.test(bridge)) {
+        problems.push("ShellBridge 缺 setWebTheme(mode)（Web 显式主题同步到系统栏/窗口底色）");
+      }
+      if (!main.includes("resolveNightMode(webTheme, isNightMode())")) {
+        problems.push("系统栏/窗口底色须按 Web 生效主题解析（resolveNightMode(webTheme, isNightMode())）");
+      }
+      if (!/fun\s+setWebTheme\s*\(\s*mode\s*:\s*String\s*\)/.test(main)) {
+        problems.push("MainActivity 缺 setWebTheme(mode) 同步入口");
+      } else {
+        const webThemeBody = blockAfter(main, "internal fun setWebTheme(mode: String)");
+        if (webThemeBody === null || !webThemeBody.includes("normalizeWebTheme(mode)") || !webThemeBody.includes("applySystemBars()")) {
+          problems.push("setWebTheme 须归一 Web 主题并立即 applySystemBars() 重算");
+        }
+      }
+      const barsBody = blockAfter(main, "private fun applySystemBars()");
+      if (barsBody === null || !barsBody.includes("R.color.window_bg_dark") || !barsBody.includes("R.color.window_bg_light")) {
+        problems.push("applySystemBars 窗口/WebView 底色须按生效主题取 window_bg_light/window_bg_dark（显式主题不跟系统资源）");
       }
       if (!main.includes("window.statusBarColor = Color.TRANSPARENT")) problems.push("缺运行时透明状态栏");
       if (!main.includes("window.navigationBarColor = Color.TRANSPARENT")) problems.push("缺运行时透明导航栏");
@@ -611,6 +638,21 @@ function selftest() {
         name: "首配页恢复硬编码暗色底",
         rel: MAIN,
         fn: (s) => s.replace("v.root.setBackgroundColor(getColor(R.color.window_bg))", 'v.root.setBackgroundColor(Color.parseColor("#0f1115"))'),
+      },
+      {
+        name: "显式 Web 主题被忽略（系统栏只看 uiMode）",
+        rel: MAIN,
+        fn: (s) => s.replace("resolveNightMode(webTheme, isNightMode())", "isNightMode()"),
+      },
+      {
+        name: "Web 主题切换不立即重算系统栏",
+        rel: MAIN,
+        fn: (s) => s.replace("            webTheme = normalized\n            applySystemBars()", "            webTheme = normalized"),
+      },
+      {
+        name: "显式主题下窗口底色仍跟系统资源",
+        rel: MAIN,
+        fn: (s) => s.replace("getColor(if (night) R.color.window_bg_dark else R.color.window_bg_light)", "getColor(R.color.window_bg)"),
       },
     ];
     for (const c of cases) {
