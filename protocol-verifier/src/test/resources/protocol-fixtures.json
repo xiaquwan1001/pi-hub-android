@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "e42b34f1aeb80f9b2353bd9c036fd82512ca626932f41e4176f93924a171d47b",
+  "sha256": "fc6be5581533c5e95f57d177b1f56be10d6519449237f373aab6affb8c7322bf",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
