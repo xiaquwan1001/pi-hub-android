@@ -9837,6 +9837,7 @@ internal fun writeShareMarkdown(cacheDir: File, text: String): File {
     return File(dir, "pi-hub-$stamp.md").apply { writeText(text) }
 }
 
+// region protocol-verifier
 /* ------------------------- SSE 重连常量与判据（契约 decouple-r2 C-CONN §5） ------------------------- */
 
 /**
@@ -9847,6 +9848,7 @@ internal const val RECONNECT_BASE_MS = 2_000L
 internal const val RECONNECT_MAX_MS = 10_000L
 /** 连续失败上限：沿用旧口径（≈1 分钟）收口并提示「切走再回来会重试」。 */
 internal const val SSE_MAX_FAILS = 20
+// endregion protocol-verifier
 
 /**
  * 一次流结束后那发 `GET /v1/sessions/:id/state` 的上限（PLAN dispatch-r7 §2.2）。
@@ -9855,6 +9857,7 @@ internal const val SSE_MAX_FAILS = 20
  */
 internal const val STREAM_END_PROBE_TIMEOUT_MS = 5_000L
 
+// region protocol-verifier
 /** 第 [fails] 次连续失败后的等待毫秒（fails 从 1 起；封顶 [RECONNECT_MAX_MS]，2 的幂不溢出）。 */
 internal fun sseBackoffMs(fails: Int): Long {
     val shift = (fails - 1).coerceIn(0, 16)
@@ -9869,6 +9872,7 @@ internal fun shouldGiveUp(code: Int?): Boolean {
     if (code == 401 || code == 403 || code == 404) return true
     return false
 }
+// endregion protocol-verifier
 
 /**
  * 一帧 `session_live` / `live_sessions`（原始 JSON 文本 [raw]）应用到 [UiState]（纯函数，

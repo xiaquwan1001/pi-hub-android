@@ -30,15 +30,14 @@ class ProtocolClientTest {
         error("找不到 legacy-compat 模块目录（工作目录=${File("").absolutePath}）")
     }
 
-    private fun repoFile(rel: String): File {
+    private fun repoFile(name: String): File {
         val module = compatDir()
-        val name = rel.substringAfter("app/src/main/java/dev/pi/hub/")
         val f = if (name == "ProtocolGenerated.kt") {
             File(module, "../protocol-verifier/src/main/kotlin/dev/pi/hub/ProtocolGenerated.kt")
         } else {
             File(module, "src/main/java/dev/pi/hub/$name")
         }
-        if (!f.isFile) error("找不到 $rel（C 模块落点=${f.absolutePath}）")
+        if (!f.isFile) error("找不到 $name（C 模块落点=${f.absolutePath}）")
         return f
     }
 
@@ -235,7 +234,7 @@ class ProtocolClientTest {
 
     @Test
     fun `源码锚点 Api execute 走 planHttpRetry 且 createSession prompt 带幂等键`() {
-        val api = repoFile("app/src/main/java/dev/pi/hub/Api.kt").readText()
+        val api = repoFile("Api.kt").readText()
         assertTrue("execute 缺 planHttpRetry 调用", api.contains("planHttpRetry("))
         assertTrue("execute 缺重试前等待", api.contains("Thread.sleep(plan.delayMs)"))
         assertTrue("httpError 缺 retryable 读取", api.contains("err.optBoolean(\"retryable\")"))
@@ -248,7 +247,7 @@ class ProtocolClientTest {
 
     @Test
     fun `源码锚点 ViewModel 幂等键与全局摘要重拉接线`() {
-        val vm = repoFile("app/src/main/java/dev/pi/hub/ViewModel.kt").readText()
+        val vm = repoFile("ViewModel.kt").readText()
         assertTrue(vm.contains("apiNow.createSession(cwd, pending, clientRequestId = createAttempt.key)"))
         assertTrue("发送路径 clientMessageId 需过能力门", vm.contains("apiNow.prompt(id, composed.text, composed.images, clientMessageId = promptClientMessageId(promptAttempt.key))"))
         assertTrue("排队路径 clientMessageId 需过能力门", vm.contains("clientMessageId = promptClientMessageId(promptAttempt.key),"))

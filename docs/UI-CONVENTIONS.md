@@ -1,10 +1,7 @@
 # UI 口径（占位符 / 空态 / 示例路径 / 文案）
 
-> **T7 / D10 状态（2026-12-27）**：本仓原生 Compose 实现处于「过渡保留」；目标薄壳形态下业务 UI/文案归 web（`pi-hub-server/packages/web/`），安卓只留 L3。本文件在切换前仍适用于原生实现。
-
-适用范围：`app/src/main/java/dev/pi/hub/Ui.kt` 等 UI 文件（用户可见文案走 `Strings` 键表 `StringsZhCn.kt` / `StringsEn.kt`，
-占位符别名集中在 `UiCopy`）。改动后跑 `bash archive/mobile-r3/check-ui.sh` 与
-`node scripts/check-i18n.mjs --android --strict-zero`（硬编码 CJK 清零 + 键表断言）。
+> 当前薄壳界面与文案由 Web 提供。以下为原生消费者的历史设计说明，不是薄壳 UI 验收项。
+> 验证模块仅保留非 UI 文案与键表。公共键由服务端的 `check-i18n-common.mjs` 和 `check-i18n.mjs --shared` 核对，模块内由 `StringsTest` 覆盖。
 
 ## 1. 占位符（placeholder）
 
@@ -51,18 +48,4 @@
 
 ## 6. 长内容弹层（标题固定 / 正文可滚 / 按钮区固定）
 
-适用范围：所有内容长度可变的 `AlertDialog`（用量统计、更新日志、服务器状态、首运引导、分享预览、
-插件面板、移动/管理分组、重启控制台、推荐说明、下载面板等）。**禁止**把可变长度正文直接放进无滚动/无限高的 `Column`。
-
-- **统一容器**：正文一律走 `DialogScroll.kt#ScrollableDialogBody`（`Modifier.fillMaxWidth().heightIn(max = ...).verticalScroll(rememberScrollState())`，
-  行距由 `spacing` 指定）。需要固定上限的历史口径显式传 `maxHeight`（如分享预览 420dp、分组管理 360/460dp）；
-  其余按 `dialogBodyMaxHeightDp(screenHeightDp)` = 屏高 60% 夹在 `[160, 460]` dp，小屏/分屏不溢出、大屏不无限拉长。
-- **标题固定**：标题留在 `AlertDialog` 的 `title` 槽位（或自定义 `Dialog` 的顶部 `Row`），不进滚动区。
-- **按钮区固定**：Material3 `AlertDialog` 的 `text` 槽位外层自带 `weight(1f, fill = false)`（按钮不会被正文顶出）；
-  自定义 `Dialog` + `Surface` 的弹层必须显式让正文区 `Modifier.weight(1f, fill = false)`（或 `LazyColumn(Modifier.weight(1f, fill = false))`），
-  标题/底部按钮在滚动区之外。**禁止**给弹层正文加 `fillMaxHeight()`。
-- **长文本不截断**：正文文本默认换行（不设 `maxLines = 1` / 不靠 `TextOverflow.Ellipsis` 收尾）；
-  表格类行（如 `StatRow`）的标签与值都要允许换行并按列对齐。确实只能单行的列表项（模型名/路径）才用省略号。
-- **等价写法**：`VersionNoticeDialog` 既有的 `heightIn(max = 420.dp).verticalScroll(rememberScrollState())` 属等价显式形式，
-  由静态门 `check-ui.sh` #133 锁住；新写或改动的长内容弹层一律接 `ScrollableDialogBody`。
-- 回归门：`bash archive/mobile-r3/check-ui.sh` #133 + `DialogScrollTest`（含「去掉 `verticalScroll` / 加 `fillMaxHeight` 必红」阴控）。
+标题与操作按钮保持可见，正文按可用高度滚动，不截断。薄壳使用网页的弹层样式。

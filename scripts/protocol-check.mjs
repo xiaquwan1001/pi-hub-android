@@ -10,12 +10,12 @@
  * 4 项判据（全部只读，不改任何文件）：
  *   1) `protocol.lock.json` 自洽：package 名、packageVersion semver、protocolVersion 正整数、
  *      contractSha256 = 64 位小写 hex；
- *   2) `ProtocolGenerated.kt` 头 5 行注释里的 sha256 / protocolVersion = lock；
- *   3) `app/src/test/resources/protocol-fixtures.json` 的 `sha256` / `protocolVersion` = lock
+ *   2) `protocol-verifier/src/main/kotlin/dev/pi/hub/ProtocolGenerated.kt` 头 5 行注释里的 sha256 / protocolVersion = lock；
+ *   3) `protocol-verifier/src/test/resources/protocol-fixtures.json` 的 `sha256` / `protocolVersion` = lock
  *      （字段名以生成器 `protocol/bin/gen.mjs` 产出为准：顶层是 `sha256`，不是 `contractSha256`）；
  *   4) **契约在场时**：sha256(契约文件字节) = lock.contractSha256、契约 `protocolVersion` = lock、
  *      契约包 `package.json.version` = lock.packageVersion；
- *      并且 `Api.kt` 不得残留契约已声明端点的路径字面量（按契约 path 模板归一化匹配：
+ *      并且 `legacy-compat/src/main/java/dev/pi/hub/Api.kt` 不得残留契约已声明端点的路径字面量（按契约 path 模板归一化匹配：
  *      `:name` 占位符匹配 `$id` / `${...}` / 具体值；注释内引用不算；例外逐条写进
  *      [API_PATH_LITERAL_WHITELIST] 并写理由）。
  *      路径消费必须走 `ProtocolPaths.path("<endpoint id>", ...)`。
@@ -50,14 +50,10 @@ const SELF = fileURLToPath(import.meta.url);
 const REPO = path.resolve(path.dirname(SELF), "..");
 
 const LOCK_FILE = "protocol.lock.json";
-const KT_FILE = "app/src/main/java/dev/pi/hub/ProtocolGenerated.kt";
-const FIXTURES_FILE = "app/src/test/resources/protocol-fixtures.json";
-/** A4 承接的新落点（显式 `--protocol-verifier` 才读；默认仍读旧 app/ 路径，锁固定在仓根）。 */
-const VERIFIER_KT_FILE = "protocol-verifier/src/main/kotlin/dev/pi/hub/ProtocolGenerated.kt";
-const VERIFIER_FIXTURES_FILE = "protocol-verifier/src/test/resources/protocol-fixtures.json";
-const API_FILE = "app/src/main/java/dev/pi/hub/Api.kt";
-/** A4 批次4 并行入口（显式 `--legacy-compat`）：C 的真实消费源码；1–3 仍看 V 的生成物（`--protocol-verifier` 同语义）。 */
-const COMPAT_API_FILE = "legacy-compat/src/main/java/dev/pi/hub/Api.kt";
+// 生成表和夹具只在 protocol-verifier，消费源码只在 legacy-compat。
+const KT_FILE = "protocol-verifier/src/main/kotlin/dev/pi/hub/ProtocolGenerated.kt";
+const FIXTURES_FILE = "protocol-verifier/src/test/resources/protocol-fixtures.json";
+const API_FILE = "legacy-compat/src/main/java/dev/pi/hub/Api.kt";
 const LOCK_PACKAGE = "@pi-hub/protocol";
 const SHA_RE = /^[0-9a-f]{64}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -251,8 +247,7 @@ function resolveContract(repo, contractArg, envDir) {
  * 跑一次 4 项判据（不 `process.exit`：`--selftest` 要在同进程里断言退出码）。
  * @returns {{code:number, fails:string[], contractAbsent:boolean}}
  */
-export function runCheck({ repo, contractArg = null, envDir = null, requireContract = false, verifier = false, compat = false, log = console.log }) {
-  const useVerifier = verifier || compat;
+export function runCheck({ repo, contractArg = null, envDir = null, requireContract = false, log = console.log }) {
   const fails = [];
   const say = (line) => log(line);
   const fail = (line) => {
@@ -312,8 +307,8 @@ export function runCheck({ repo, contractArg = null, envDir = null, requireContr
     return { code: 1, fails, contractAbsent: false };
   }
 
-  // ---------- 2) ProtocolGenerated.kt 头注释 + 并行副本逐字节 ----------
-  const ktRel = useVerifier ? VERIFIER_KT_FILE : KT_FILE;
+  // ---------- 2) ProtocolGenerated.kt 头注释 ----------
+  const ktRel = KT_FILE;
   const ktPath = path.join(repo, ktRel);
   if (!fs.existsSync(ktPath)) {
     fail(`缺 ${ktRel}（安卓协议常量生成物）`);
@@ -326,21 +321,9 @@ export function runCheck({ repo, contractArg = null, envDir = null, requireContr
     if (!Number.isInteger(version)) fail(`${ktRel} 头 ${KT_HEADER_LINES} 行里找不到 protocolVersion`);
     else if (version !== lock.protocolVersion) fail(`${ktRel} 头 protocolVersion=${version}，lock=${lock.protocolVersion}`);
   }
-  // 新旧副本并跑：显式 verifier 模式必须两边都在且逐字节一致；默认模式若新副本在场也核一致
-  // （这样只改正文不改头部的漂移同样红，不再只验头部）。
-  const oldKtPath = path.join(repo, KT_FILE);
-  const newKtPath = path.join(repo, VERIFIER_KT_FILE);
-  if (useVerifier || fs.existsSync(newKtPath)) {
-    for (const [label, file] of [["旧 app KT", oldKtPath], ["protocol-verifier KT", newKtPath]]) {
-      if (!fs.existsSync(file)) fail(`缺 ${label} ${path.relative(repo, file)}（新旧并行逐字节比对需要两端都在）`);
-    }
-    if (fs.existsSync(oldKtPath) && fs.existsSync(newKtPath) && !fs.readFileSync(oldKtPath).equals(fs.readFileSync(newKtPath))) {
-      fail(`KT 新旧副本逐字节不一致（${KT_FILE} ≠ ${VERIFIER_KT_FILE}；正文漂移）`);
-    }
-  }
 
   // ---------- 3) 夹具快照 ----------
-  const fixturesRel = useVerifier ? VERIFIER_FIXTURES_FILE : FIXTURES_FILE;
+  const fixturesRel = FIXTURES_FILE;
   const fixturesPath = path.join(repo, fixturesRel);
   if (!fs.existsSync(fixturesPath)) {
     fail(`缺 ${fixturesRel}（单测的协议夹具快照）`);
@@ -360,18 +343,7 @@ export function runCheck({ repo, contractArg = null, envDir = null, requireContr
       }
     }
   }
-  const oldFixturesPath = path.join(repo, FIXTURES_FILE);
-  const newFixturesPath = path.join(repo, VERIFIER_FIXTURES_FILE);
-  if (useVerifier || fs.existsSync(newFixturesPath)) {
-    for (const [label, file] of [["旧 app 夹具", oldFixturesPath], ["protocol-verifier 夹具", newFixturesPath]]) {
-      if (!fs.existsSync(file)) fail(`缺 ${label} ${path.relative(repo, file)}（新旧并行逐字节比对需要两端都在）`);
-    }
-    if (fs.existsSync(oldFixturesPath) && fs.existsSync(newFixturesPath) &&
-        !fs.readFileSync(oldFixturesPath).equals(fs.readFileSync(newFixturesPath))) {
-      fail(`夹具快照新旧副本逐字节不一致（${FIXTURES_FILE} ≠ ${VERIFIER_FIXTURES_FILE}；正文漂移）`);
-    }
-  }
-  if (useVerifier && fs.existsSync(path.join(repo, "protocol-verifier", LOCK_FILE))) {
+  if (fs.existsSync(path.join(repo, "protocol-verifier", LOCK_FILE))) {
     fail(`禁止 protocol-verifier/${LOCK_FILE}：安卓锁必须保持在仓根 ${LOCK_FILE} 原位`);
   }
 
@@ -402,7 +374,7 @@ export function runCheck({ repo, contractArg = null, envDir = null, requireContr
         fail(`契约 protocolVersion=${JSON.stringify(contract.protocolVersion)}，lock=${lock.protocolVersion}`);
       }
       // ---------- 4b) Api.kt 不得残留契约端点路径字面量（走 ProtocolPaths.path(id, ...)） ----------
-      const apiRel = compat ? COMPAT_API_FILE : API_FILE;
+      const apiRel = API_FILE;
       const apiPath = path.join(repo, apiRel);
       if (!fs.existsSync(apiPath)) {
         fail(`缺 ${apiRel}（契约在场时要核它没有残留契约端点路径字面量）`);
@@ -435,7 +407,7 @@ export function runCheck({ repo, contractArg = null, envDir = null, requireContr
       say("[protocol] FAIL（--require-contract：契约缺席即红，绿必须意味着 4 项真跑了）");
       return { code: 1, fails: ["--require-contract 但契约缺席"], contractAbsent: true };
     }
-    say(`[protocol] SKIP（1–3 PASS、第 4 项未跑；${LOCK_FILE} 与两份生成物自洽，但没核过契约本体）`);
+    say(`[protocol] SKIP（1–3 PASS、第 4 项未跑；${LOCK_FILE} 与生成物元数据自洽，但没核过契约本体）`);
     return { code: 77, fails, contractAbsent: true };
   }
   say(
@@ -454,10 +426,7 @@ function selftest() {
   const lockFile = path.join(repo, LOCK_FILE);
   const ktFile = path.join(repo, KT_FILE);
   const fixturesFile = path.join(repo, FIXTURES_FILE);
-  const verifierKtFile = path.join(repo, VERIFIER_KT_FILE);
-  const verifierFixturesFile = path.join(repo, VERIFIER_FIXTURES_FILE);
   const apiFile = path.join(repo, API_FILE);
-  const compatApiFile = path.join(repo, COMPAT_API_FILE);
   const contractFile = path.join(contractDir, "endpoints.json");
   const packageFile = path.join(contractDir, "package.json");
 
@@ -509,17 +478,12 @@ function selftest() {
 
   fs.mkdirSync(path.dirname(ktFile), { recursive: true });
   fs.mkdirSync(path.dirname(fixturesFile), { recursive: true });
-  fs.mkdirSync(path.dirname(verifierKtFile), { recursive: true });
-  fs.mkdirSync(path.dirname(verifierFixturesFile), { recursive: true });
+  fs.mkdirSync(path.dirname(apiFile), { recursive: true });
   fs.mkdirSync(contractDir, { recursive: true });
   fs.writeFileSync(lockFile, lockText(contractSha));
   fs.writeFileSync(ktFile, ktText(contractSha));
   fs.writeFileSync(fixturesFile, fixturesText(contractSha, 1));
-  fs.writeFileSync(verifierKtFile, ktText(contractSha));
-  fs.writeFileSync(verifierFixturesFile, fixturesText(contractSha, 1));
   fs.writeFileSync(apiFile, apiBaseline);
-  fs.mkdirSync(path.dirname(compatApiFile), { recursive: true });
-  fs.writeFileSync(compatApiFile, apiBaseline);
   fs.writeFileSync(contractFile, contractText);
   fs.writeFileSync(packageFile, `${JSON.stringify({ name: LOCK_PACKAGE, version: "1.0.0" }, null, 2)}\n`);
 
@@ -533,10 +497,7 @@ function selftest() {
     fs.writeFileSync(lockFile, lockText(contractSha));
     fs.writeFileSync(ktFile, ktText(contractSha));
     fs.writeFileSync(fixturesFile, fixturesText(contractSha, 1));
-    fs.writeFileSync(verifierKtFile, ktText(contractSha));
-    fs.writeFileSync(verifierFixturesFile, fixturesText(contractSha, 1));
     fs.writeFileSync(apiFile, apiBaseline);
-    fs.writeFileSync(compatApiFile, apiBaseline);
     fs.writeFileSync(contractFile, contractText);
     fs.rmSync(path.join(repo, "protocol-verifier", LOCK_FILE), { force: true });
   };
@@ -615,57 +576,22 @@ function selftest() {
     expect("锁仅尾部多一个换行", run({ contractArg: contractFile }), 1);
     restore();
 
-    // ⑥c 正文漂移：头部摘要/protocolVersion 不变，只改正文也必须红（新旧并行副本逐字节）
-    fs.writeFileSync(ktFile, `${ktText(contractSha)}\n// body-drift\n`);
-    const ktBody = run({ contractArg: contractFile });
-    expect("KT 只改正文（头不变）", ktBody, 1);
-    if (!ktBody.out.includes("逐字节不一致")) {
-      console.log("SELFTEST FAIL KT 正文漂移的报错没指向逐字节不一致");
-      bad++;
-    }
+    // ⑥c 单副本生成物/夹具：缺件与头部/版本漂移必红
+    fs.rmSync(ktFile);
+    expect("缺 ProtocolGenerated.kt", run({ contractArg: contractFile }), 1);
     restore();
-    fs.writeFileSync(
-      fixturesFile,
-      `${JSON.stringify({ protocolVersion: 1, sha256: contractSha, fixtures: [{ note: "body-drift" }] }, null, 2)}\n`,
-    );
-    const fxBody = run({ contractArg: contractFile });
-    expect("夹具只改正文（顶层 sha256/protocolVersion 不变）", fxBody, 1);
-    if (!fxBody.out.includes("逐字节不一致")) {
-      console.log("SELFTEST FAIL 夹具正文漂移的报错没指向逐字节不一致");
-      bad++;
-    }
+    fs.rmSync(fixturesFile);
+    expect("缺夹具快照", run({ contractArg: contractFile }), 1);
     restore();
-
-    // ⑥d 显式 --protocol-verifier：默认路径仍绿；新路径缺件/正文漂移/错锁/第二份锁都红
-    const vBaseline = run({ contractArg: contractFile, verifier: true });
-    expect("--protocol-verifier 基线", vBaseline, 0);
-    fs.rmSync(verifierKtFile);
-    expect("--protocol-verifier 缺新 KT", run({ contractArg: contractFile, verifier: true }), 1);
-    restore();
-    fs.writeFileSync(verifierFixturesFile, `${JSON.stringify({ protocolVersion: 1, sha256: contractSha, fixtures: [{ note: "v-drift" }] }, null, 2)}\n`);
-    expect("--protocol-verifier 新夹具正文漂移", run({ contractArg: contractFile, verifier: true }), 1);
-    restore();
-    fs.writeFileSync(verifierKtFile, `${ktText(contractSha)}\n// v-kt-drift\n`);
-    expect("--protocol-verifier 新 KT 正文漂移", run({ contractArg: contractFile, verifier: true }), 1);
-    restore();
-    fs.writeFileSync(lockFile, lockText(flip(contractSha)));
-    expect("--protocol-verifier 根锁错", run({ contractArg: contractFile, verifier: true }), 1);
+    fs.writeFileSync(fixturesFile, `${JSON.stringify({ protocolVersion: 1, sha256: flip(contractSha), fixtures: [] }, null, 2)}\n`);
+    expect("夹具 sha 与 lock 不一致", run({ contractArg: contractFile }), 1);
     restore();
     fs.writeFileSync(path.join(repo, "protocol-verifier", LOCK_FILE), lockText(contractSha));
-    expect("--protocol-verifier 出现第二份锁", run({ contractArg: contractFile, verifier: true }), 1);
+    expect("protocol-verifier 出现第二份锁", run({ contractArg: contractFile }), 1);
     restore();
 
-    // ⑥e 显式 --legacy-compat：第 4 项改扫 C Api.kt，1–3 取 V 生成物；默认读者不被 C 改动影响
-    expect("--legacy-compat 基线", run({ contractArg: contractFile, compat: true }), 0);
-    fs.writeFileSync(compatApiFile, apiBaseline.replace('req(ProtocolPaths.path("health"))', 'req("/v1/health")'));
-    expect("C Api.kt 残留契约端点路径字面量（默认旧 app 仍绿）", run({ contractArg: contractFile }), 0);
-    expect("--legacy-compat C Api.kt 残留契约端点路径字面量", run({ contractArg: contractFile, compat: true }), 1);
-    restore();
-    fs.rmSync(compatApiFile);
-    expect("--legacy-compat 缺 C Api.kt", run({ contractArg: contractFile, compat: true }), 1);
-    restore();
     fs.rmSync(apiFile);
-    expect("--legacy-compat 在旧 app Api.kt 缺席时仍绿（不依赖 app/）", run({ contractArg: contractFile, compat: true }), 0);
+    expect("缺 Api.kt", run({ contractArg: contractFile }), 1);
     restore();
 
     // ⑦ 契约缺席 ⇒ 77（1–3 已跑、第 4 项未跑；SKIP 不是 PASS）
@@ -701,13 +627,11 @@ function selftest() {
 
 // ---------- 入口 ----------
 function parseArgs(argv) {
-  const opts = { contractArg: null, requireContract: false, selftest: false, verifier: false, compat: false };
+  const opts = { contractArg: null, requireContract: false, selftest: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--selftest") opts.selftest = true;
     else if (arg === "--require-contract") opts.requireContract = true;
-    else if (arg === "--protocol-verifier") opts.verifier = true;
-    else if (arg === "--legacy-compat") opts.compat = true;
     else if (arg === "--contract") {
       opts.contractArg = argv[++i];
       if (!opts.contractArg) return { error: "--contract 需要一个路径（文件或目录）" };
@@ -726,11 +650,11 @@ function parseArgs(argv) {
 const parsed = parseArgs(process.argv.slice(2));
 if (parsed.error) {
   console.error(`[protocol] ${parsed.error}`);
-  console.error("用法：node scripts/protocol-check.mjs [--contract <path>] [--require-contract] [--protocol-verifier] [--legacy-compat] [--selftest]");
+  console.error("用法：node scripts/protocol-check.mjs [--contract <path>] [--require-contract] [--selftest]");
   process.exit(2);
 }
 if (parsed.help) {
-  console.log("用法：node scripts/protocol-check.mjs [--contract <path>] [--require-contract] [--protocol-verifier] [--legacy-compat] [--selftest]");
+  console.log("用法：node scripts/protocol-check.mjs [--contract <path>] [--require-contract] [--selftest]");
   console.log("退出码：0 全 PASS / 1 有 FAIL / 77 契约缺席（SKIP 不是 PASS）/ 2 用法错");
   process.exit(0);
 }
@@ -741,7 +665,5 @@ const result = runCheck({
   contractArg: parsed.contractArg,
   envDir: process.env.PI_HUB_PROTOCOL_DIR ?? null,
   requireContract: parsed.requireContract,
-  verifier: parsed.verifier,
-  compat: parsed.compat,
 });
 process.exit(result.code);

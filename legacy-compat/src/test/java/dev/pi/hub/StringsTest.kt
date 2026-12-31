@@ -12,8 +12,7 @@ import org.junit.Test
  * i18n 基础层单测（i18n-r1 / dispatch-r15 A-I18N）：键表完整性、档位归一、locale 解析、
  * 回退链（缺键 = key + missing）、占位符替换、`tOr` / `errorText` 兜底、zh-CN 基准文案回归。
  *
- * 阴性控制（删 EN 键 / 破占位符 / 注入硬编码 / 未知 error code）由
- * `scripts/check-i18n.mjs --android --selftest` 实测；这里把「表自身」的约束钉进单测。
+ * 公共键与契约的对照由服务端 `check-i18n-common.mjs` 覆盖；这里验证键表和解析行为。
  */
 class StringsTest {
 

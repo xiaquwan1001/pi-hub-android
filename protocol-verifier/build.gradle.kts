@@ -26,9 +26,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-// 仅编译纯 Kotlin。旧读者仍按原路径查 Api.kt 的帧与字段、ViewModel.kt 的退避和各业务别名。
-// 用显式 region 而非行号/大括号猜测边界，两个编译目标只维护一份实现；不读旧生成物和测试资源。
-val legacy = layout.projectDirectory.dir("../app/src")
+// 仅编译纯 Kotlin。共享协议实现从 legacy-compat 的 Api/ViewModel/... 源文件按显式 region 摘出，
+// 两个编译目标只维护一份实现；生成表、测试源码与资源均在本模块。
+val legacy = layout.projectDirectory.dir("../legacy-compat/src")
 val mainPackage = legacy.dir("main/java/dev/pi/hub")
 val sharedSources = tasks.register("sharedProtocolSources") {
     val fragments = listOf("Api", "ViewModel", "AttachmentIntent", "DrawerRows", "WorkspaceTier")
@@ -73,18 +73,15 @@ val suites = mapOf(
 
 kotlin.sourceSets.main { kotlin.srcDir(sharedSources) }
 
-// 单独加文件集合，避免把 app 同名 ProtocolGenerated.kt 或 Android 依赖编进来。
+// 仅补入完整的纯 Kotlin 源文件，不引入 Android 依赖。
 tasks.named<KotlinCompile>("compileKotlin") {
     source(mainPackage.asFileTree.matching {
         include("ProtocolPaths.kt", "Strings.kt", "StringsZhCn.kt", "StringsEn.kt")
     })
 }
-val tests = suites.keys.map { legacy.file("test/java/dev/pi/hub/$it.kt") }
-tasks.named<KotlinCompile>("compileTestKotlin") {
-    source(tests)
-}
+val tests = suites.keys.map { layout.projectDirectory.file("src/test/kotlin/dev/pi/hub/$it.kt").asFile }
 
-// 旧测试原样双编译；缺源文件、空跑（包括 NO-SOURCE）、少用例或跳过均不能绿。
+// 迁移后的协议测试；缺源文件、空跑（包括 NO-SOURCE）、少用例或跳过均不能绿。
 val verifyProtocolResults = tasks.register("verifyProtocolResults") {
     val expected = suites
     val results = layout.buildDirectory.dir("test-results/test")

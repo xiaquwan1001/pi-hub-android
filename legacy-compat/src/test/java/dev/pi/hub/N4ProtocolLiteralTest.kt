@@ -32,25 +32,24 @@ class N4ProtocolLiteralTest {
         error("找不到 legacy-compat 模块目录（工作目录=${File("").absolutePath}）")
     }
 
-    private fun repoFile(rel: String): File {
+    private fun repoFile(name: String): File {
         val module = compatDir()
-        val name = rel.substringAfter("app/src/main/java/dev/pi/hub/")
         val f = if (name == "ProtocolGenerated.kt") {
             File(module, "../protocol-verifier/src/main/kotlin/dev/pi/hub/ProtocolGenerated.kt")
         } else {
             File(module, "src/main/java/dev/pi/hub/$name")
         }
-        if (!f.isFile) error("找不到 $rel（C 模块落点=${f.absolutePath}）")
+        if (!f.isFile) error("找不到 $name（C 模块落点=${f.absolutePath}）")
         return f
     }
 
-    private fun vmSource(): String = repoFile("app/src/main/java/dev/pi/hub/ViewModel.kt").readText()
+    private fun vmSource(): String = repoFile("ViewModel.kt").readText()
 
     private fun generatedSource(): String =
-        repoFile("app/src/main/java/dev/pi/hub/ProtocolGenerated.kt").readText()
+        repoFile("ProtocolGenerated.kt").readText()
 
     private fun constSource(): String =
-        repoFile("app/src/main/java/dev/pi/hub/ProtocolConst.kt").readText()
+        repoFile("ProtocolConst.kt").readText()
 
     /** `ProtocolGenerated.kt` 里生成集合 `setOf(...)` 的取值（逐字）。 */
     private fun generatedSet(src: String, name: String): Set<String> {

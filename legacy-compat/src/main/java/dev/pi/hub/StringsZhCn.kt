@@ -2,7 +2,7 @@ package dev.pi.hub
 
 /**
  * 简体中文基准表（i18n-r1 首期）：与今天的已验收中文**逐字一致**（改这里等于改产品文案）。
- * 键集合必须与 [EN] 相等、占位符集合一致（`pi-hub-android/scripts/check-i18n.mjs --android` 守）。
+ * 键集合必须与 [EN] 相等、占位符集合一致（公共键由 `check-i18n-common.mjs`、键表由 `StringsTest` 守）。
  */
 internal val ZH_CN: Map<String, String> = mapOf(
     // ---------- common ----------

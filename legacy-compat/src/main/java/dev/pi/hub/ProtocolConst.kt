@@ -6,17 +6,10 @@ package dev.pi.hub
  * `ProtocolGenerated.EVENT_TYPES` / `ERROR_CODES` 是契约的取值域（生成器产物）；
  * 这里把同一批取值起名字，让 `when (type)` / `when (errorCode)` 分支不再散落裸字面量。
  * 值只许逐字等于生成集合里的那一项：`N4ProtocolLiteralTest` 逐条断言每个常量 ∈
- * EVENT_TYPES / ERROR_CODES（拼错或契约改名 ⇒ 红）；`check-ui.sh #100` 断言 ViewModel
+ * EVENT_TYPES / ERROR_CODES（拼错或契约改名 ⇒ 红），并断言 ViewModel
  * 侧协议分支标签零裸字面量；`check-protocol.mjs` 从本文件解析常量→字面量映射来核对消费。
  */
 object ProtocolConst {
-    // ---------- 事件/错误码具名常量（backlog-p2-r1 lane A1 / N4） ----------
-    // 与 `ProtocolGenerated.EVENT_TYPES` / `ERROR_CODES`（生成器产物）同一批取值的**具名常量镜像**，
-    // 让 `when (type)` / `when (errorCode)` 的每个分支读得出名字，不再散落裸字面量。
-    // 值只许逐字等于生成集合里的那一项：`N4ProtocolLiteralTest` 逐条断言每个常量 ∈
-    // EVENT_TYPES / ERROR_CODES（拼错或契约改名 ⇒ 红），`check-ui.sh #100` 断言 ViewModel 侧
-    // 的协议分支标签零裸字面量。
-
     const val EVENT_USER_MESSAGE = "user_message"
     const val EVENT_ASSISTANT_START = "assistant_start"
     const val EVENT_ASSISTANT_MESSAGE = "assistant_message"

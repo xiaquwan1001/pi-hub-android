@@ -1,7 +1,7 @@
-# C（legacy-compat）平台边界白名单（A4 批次4；与旧 scripts/platform-whitelist.txt 并行，不改旧表）。
+# legacy-compat 平台边界白名单，与服务端检查表核对文件集合。
 # 口径：`legacy-compat/src/main/java/dev/pi/hub/*.kt` 里命中 `^import (android\.|androidx\.|okhttp3\.)`
 # 的文件必须在本表登记，且每条带理由；只减不增。旧 UI 文件未迁入 C，因此对应条目不在本表。
-# 格式：`<文件名> | <理由>`。门：`node scripts/platform-layer-check.mjs --legacy-compat`。
+# 格式：`<文件名> | <理由>`。门：`node pi-hub-server/scripts/check-platform-boundary.mjs --side android --root .`（A5/A7 集合一致）。
 Api.kt | 网络与设备身份层：okhttp3 发请求 + SharedPreferences/Base64 存会话令牌与设备 id（L3 合法平台绑定）
 Attachments.kt | 附件选择与图片解码：ContentResolver/Bitmap/Exif（C 只保留非 UI 数据链，无 Compose 卡片）
 Clipboard.kt | 剪贴板 L3 适配：ClipboardManager 读写 + shouldShowCopyToast（API 33 分界）；全仓唯一剪贴板出口
