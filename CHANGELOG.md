@@ -1,5 +1,11 @@
 # 变更记录（pi-hub-android）
 
+## v2.0.8 — 2026-12-31（versionCode 20008；薄壳内跟随系统深浅色，修复 A2-12）
+
+- **修复**：P40 Pro（Android 10 / WebView 11.1.2.334）系统切深色后，系统栏已变暗但 WebView 的 `prefers-color-scheme` 仍为浅色，页面保持浅色。新增 `systemTheme()` L3 桥（返回 `dark`/`light`）并在 `onConfigurationChanged` 派发 `pihub:system-theme` 通知 Web 重取；Web「跟随系统」在薄壳内优先取原生系统主题，实时切换与冷启均跟随，系统栏图标与页面底色一致，显式浅色/深色仍优先。
+- **桥面/门禁**：L3 桥 16 → 17（`T7-L3-INVENTORY.md`、`ShellBridge.kt`、`shell-check.mjs` S1/S12、`web-shell-bridge.mjs` 同步）；`shell-check.mjs` 及 `--selftest` 全 PASS。
+- **验证**：本地 debug 薄壳在 P40 Pro 真机实测系统深色实时切换与冷启后页面均切到暗色 token（`data-theme=dark`、`--bg=#0f1115`、截图背景 `rgb(21,25,34)`），恢复浅色后回浅色；正式签名 APK 由 CI 构建（tag `v2.0.8`）。协议不变。
+
 ## v2.0.7 — 2026-12-30（versionCode 20007；协议 1.24.0 同步与 A4 验证模块）
 
 - **协议同步**：协议生成物、夹具与 `protocol.lock.json` 对齐 `@pi-hub/protocol` 1.24.0（新增 `SESSION_SEARCH_SCOPES`，`protocolVersion=1` 不变）。

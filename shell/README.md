@@ -6,8 +6,8 @@
 ## 做什么
 
 - `MainActivity.kt`：单个 WebView，加载用户配置的服务器同源页面；只允许同源导航，跨源交外部浏览器。**首次安装/无保存地址时显示原生主机地址配置页**（`BaseUrlPolicy.kt` 归一并校验 http/https + host；不再硬编码 `127.0.0.1` 默认），连接失败（主框架 `onReceivedError`）回到配置页可改地址重试；地址来源优先级：intent extra `shell.baseUrl` → 已保存地址 → 首配页。
-- `ShellBridge.kt`：唯一 JS 桥（`PiHubNative`），**恰好 16 个** L3 方法（`shell-check.mjs` S1 锁死）：
-  `platformTag` · `sdkInt` · `languageTags` · `secretRead` · `secretWrite` · `tlsPins` · `setTlsPins` · `insets` · `shareText` · `shareMarkdown` · `shareFile` · `speak` · `stopSpeak` · `takePendingShare` · `setFullscreen` · `setSecureScreen`
+- `ShellBridge.kt`：唯一 JS 桥（`PiHubNative`），**恰好 17 个** L3 方法（`shell-check.mjs` S1 锁死）：
+  `platformTag` · `sdkInt` · `languageTags` · `systemTheme` · `secretRead` · `secretWrite` · `tlsPins` · `setTlsPins` · `insets` · `shareText` · `shareMarkdown` · `shareFile` · `speak` · `stopSpeak` · `takePendingShare` · `setFullscreen` · `setSecureScreen`
 - `MainActivity.kt`：`onShowFileChooser`（系统文档选择器，多选/按 accept 过滤，无存储权限）、`DownloadListener`（仅 http/https，DownloadManager 落 `Downloads/pi-hub/` + Cookie 头）、`setSecureScreen`（按页 `FLAG_SECURE` 开关）。
 - `SecretStore.kt`：AndroidKeyStore AES-256-GCM（`enc:v1:` 密文）保存登录标记。真正的 HttpOnly 会话 Cookie 由 WebView 管理；`ShellBridge.secretWrite` 在写入或清除标记前，在 JS 桥线程同步调用 `CookieManager.flush()`，不读取 Cookie 值，也不依赖退出回调。
 - `TlsPin.kt` / `TlsTrust.kt`：指纹归一 + SPKI 指纹匹配（与旧端同公式）；`WebViewClient.onReceivedSslError` 仅 pin 命中才 `proceed()`，否则 `cancel()`（fail-closed）。
