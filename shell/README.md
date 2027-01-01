@@ -17,6 +17,11 @@
 - **承载面唯一性（S10，T9 收口）**：`ui_request` 的 `masked/sensitive` 密码框由服务器同源 web（`pi-hub-server/packages/web/ui-request.js`）渲染为 `type=password`；薄壳 Kotlin+assets 零 `ui_request`/`session-ui-answer`/密码渲染旁路、assets 不内嵌 web 副本、不依赖旧原生 `pi-hub-android` 工程。
 - `assets/smoke.html` / `smoke.js`：真机冒烟页，只调 L3 桥并把结果写 `document.title`/console（落 logcat）。
 
+## 连接排障（Tailscale split tunneling）
+
+- 新版薄壳包名是 `dev.pi.hub.shell`，旧版原生端是 `dev.pi.hub`；Tailscale Android 的 **App split tunneling** 若为「仅包含指定应用」，只勾旧版不会让新版走 Tailscale，表现为首屏 15 秒超时且服务端无 `GET /` 访问日志（请求未到主机，不是鉴权或静态资源问题）。
+- Tailscale 路线优先填 `http://100.x.y.z:6768`（v2.0.11 起无端口 http 自动补 `6768`）；主机开了 `tailscale serve` 时也可填 `https://<节点名>.<tailnet>.ts.net`。
+
 ## 怎么验证
 
 ```bash
