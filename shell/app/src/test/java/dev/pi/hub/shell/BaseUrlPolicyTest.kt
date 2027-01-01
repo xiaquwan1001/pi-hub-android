@@ -12,8 +12,15 @@ class BaseUrlPolicyTest {
         assertEquals("http://192.168.1.10:6768", normalizeBaseUrl("http://192.168.1.10:6768"))
         assertEquals("https://hub.example.com", normalizeBaseUrl("  https://hub.example.com  "))
         assertEquals("http://192.168.1.10:6768", normalizeBaseUrl("192.168.1.10:6768"))
-        assertEquals("http://hub.example.com", normalizeBaseUrl("hub.example.com"))
+        assertEquals("http://hub.example.com:6768", normalizeBaseUrl("hub.example.com"))
         assertEquals("http://127.0.0.1:6768", normalizeBaseUrl("127.0.0.1:6768"))
+        assertEquals("http://100.126.217.90:6768", normalizeBaseUrl("100.126.217.90"))
+        assertEquals("http://100.126.217.90:6768", normalizeBaseUrl("http://100.126.217.90"))
+        assertEquals("http://100.126.217.90:6768/path?x=1#f", normalizeBaseUrl("http://100.126.217.90/path?x=1#f"))
+        assertEquals("http://[::1]:6768", normalizeBaseUrl("http://[::1]"))
+        assertEquals("http://[::1]:9999", normalizeBaseUrl("http://[::1]:9999"))
+        assertEquals("https://hub.example.com", normalizeBaseUrl("https://hub.example.com"))
+        assertEquals("https://hub.example.com:8443", normalizeBaseUrl("https://hub.example.com:8443"))
     }
 
     @Test

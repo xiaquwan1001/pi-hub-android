@@ -1,5 +1,11 @@
 # 变更记录（pi-hub-android）
 
+## v2.0.11 — 2027-01-01（versionCode 20011；薄壳无端口 http 地址自动补 6768，修复首次连接超时）
+
+- **修复**：新版薄壳首次配置 `http://100.126.217.90` 这类未写端口的 Host 地址时直接访问 80 端口，15 秒超时进配置页；旧版原生端会自动补默认端口 6768 所以能正常配对。`BaseUrlPolicy.kt#normalizeBaseUrl` 现与旧端 `withDefaultPort` 同口径：无端口的 http 地址补 `:6768`（含路径/查询/片段与 IPv6 字面量），https 不带端口保持 443（Funnel/反代不误加端口）；已写端口原样保留。
+- **说明**：服务端静态资源本就在鉴权前下发（`serveStatic` 先于 `authenticate`），未建权也能取得登录页；问题根因是地址缺默认端口而非鉴权拦截，无需在 APK 内嵌 Web 资源。
+- **门禁**：`BaseUrlPolicyTest` 覆盖 Tailscale IP/带路径/IPv6/https 等补端口判据；`shell-check.mjs` S11 增加默认端口断言与坏样本自证；`bash shell/scripts/gate.sh --all` PASS。
+
 ## v2.0.10 — 2027-01-01（versionCode 20010；连接失败不再无限白屏，可回到配置页恢复）
 
 - **修复**：2.0.9 在已保存主机地址不可达（TCP 黑洞/超时）、TLS 证书校验失败（pin 不匹配或非受信证书）或主框架 HTTP 4xx/5xx 时只停在空白 WebView，既没有网络资源也没有改地址入口。主框架加载新增 15 秒看门狗；超时、HTTP 4xx/5xx、TLS 拒绝统一回原生主机配置页并显示原因与当前地址，可直接改地址重试；TLS pin 不匹配时配置页额外提供「清除该主机 TLS 指纹并重试」显式入口（不放开 fail-closed）。

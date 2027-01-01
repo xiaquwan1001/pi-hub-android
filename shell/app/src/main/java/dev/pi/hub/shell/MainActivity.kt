@@ -399,7 +399,7 @@ class MainActivity : Activity() {
                 wv.stopLoading()
                 val current = prefs.getString(PREFS_KEY_BASE_URL, "").orEmpty().ifEmpty { base }
                 showSetup(
-                    "连接超时（${LOAD_TIMEOUT_MS / 1000} 秒内未加载完成）。请检查主机地址、网络或 VPN 后重试。",
+                    "连接超时（${LOAD_TIMEOUT_MS / 1000} 秒内未加载完成）。请检查主机地址（http 默认端口 6768）、网络或 VPN 后重试。",
                     current,
                 )
             }
@@ -440,7 +440,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(12))
         }
         val hintView = TextView(this).apply {
-            text = "填写主机地址（如 http://192.168.1.10:6768）。省略协议时自动补 http://；127.0.0.1 指手机自身，仅用于 USB 反向转发。"
+            text = "填写主机地址（如 http://192.168.1.10:6768）。省略协议时自动补 http://，http 未写端口时默认 6768；127.0.0.1 指手机自身，仅用于 USB 反向转发。"
             textSize = 14f
             setPadding(0, 0, 0, dp(12))
         }

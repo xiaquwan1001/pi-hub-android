@@ -377,6 +377,9 @@ function runChecks(root) {
         problems.push("BaseUrlPolicy 缺 http/https 协议白名单");
       }
       if (!policy.includes("uri.userInfo != null")) problems.push("BaseUrlPolicy 必须拒绝带 userinfo 的地址");
+      if (!policy.includes("DEFAULT_HUB_PORT = 6768") || !policy.includes('scheme == "http" && uri.port == -1')) {
+        problems.push("BaseUrlPolicy 必须为无端口的 http 地址补默认端口 6768（https 保持 443）");
+      }
     }
     row("S11", "主机地址首配（无硬编码 127 默认）", problems);
   }
@@ -704,6 +707,11 @@ function selftest() {
         name: "去掉连接超时看门狗",
         rel: MAIN,
         fn: (s) => s.replace("            mainHandler.postDelayed(watchdog, LOAD_TIMEOUT_MS)\n", ""),
+      },
+      {
+        name: "去掉 http 默认端口 6768（旧端可连、薄壳超时）",
+        rel: BASE_URL_POLICY,
+        fn: (s) => s.replace('if (scheme == "http" && uri.port == -1)', "if (false)"),
       },
     ];
     for (const c of cases) {
