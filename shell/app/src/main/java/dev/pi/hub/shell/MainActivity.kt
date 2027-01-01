@@ -12,6 +12,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.util.Log
 import android.view.Gravity
@@ -26,6 +28,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -72,6 +75,10 @@ class MainActivity : Activity() {
     private var pendingFileChooserCallback: ValueCallback<Array<Uri>>? = null
     /** Web 显式主题（"light"/"dark"）；null = 跟随系统 uiMode（冷启/auto）。 */
     @Volatile private var webTheme: String? = null
+    /** 主框架连接看门狗：加载超过 LOAD_TIMEOUT_MS 仍未完成则回配置页，避免无限白屏。 */
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var loadWatchdog: Runnable? = null
+    private var mainFrameLoaded: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -175,6 +182,10 @@ class MainActivity : Activity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                if (!setupVisible) {
+                    mainFrameLoaded = true
+                    cancelLoadWatchdog()
+                }
                 injectShim()
                 injectInsets()
                 deliverPendingShare()
@@ -185,7 +196,22 @@ class MainActivity : Activity() {
                 val desc = error?.description?.toString().orEmpty()
                 Log.w(TAG, "load_error main host=${request.url?.host} desc=$desc")
                 val current = prefs.getString(PREFS_KEY_BASE_URL, "").orEmpty()
-                runOnUiThread { showSetup("无法连接主机（$desc）。请检查地址与网络后重试。", current) }
+                runOnUiThread {
+                    cancelLoadWatchdog()
+                    showSetup("无法连接主机（$desc）。请检查地址与网络后重试。", current)
+                }
+            }
+
+            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+                if (request?.isForMainFrame != true) return
+                val status = errorResponse?.statusCode ?: return
+                if (status !in 400..599) return
+                Log.w(TAG, "load_http_error main host=${request.url?.host} status=$status")
+                val current = prefs.getString(PREFS_KEY_BASE_URL, "").orEmpty()
+                runOnUiThread {
+                    cancelLoadWatchdog()
+                    showSetup("主机返回 HTTP $status，请检查地址或服务端状态后重试。", current)
+                }
             }
 
             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler, error: android.net.http.SslError?) {
@@ -199,6 +225,17 @@ class MainActivity : Activity() {
                 } else {
                     Log.w(TAG, "tls_pin_reject host=$host pins=${pins.size}")
                     handler.cancel()
+                    // fail-closed 之后不能停在空白 WebView：回原生配置页显示原因，并允许用户改地址或清除旧 pin 重试。
+                    cancelLoadWatchdog()
+                    runOnUiThread {
+                        val current = prefs.getString(PREFS_KEY_BASE_URL, "").orEmpty().ifEmpty { url }
+                        showSetup(
+                            "TLS 证书校验失败（主机 ${host.ifEmpty { "?" }}，已保存指纹 ${pins.size} 条）。" +
+                                "请检查地址/证书，必要时清除旧指纹后重试。",
+                            current,
+                            clearPinsHost = host.takeIf { pins.isNotEmpty() },
+                        )
+                    }
                 }
             }
         }
@@ -341,14 +378,33 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun cancelLoadWatchdog() {
+        loadWatchdog?.let { mainHandler.removeCallbacks(it) }
+        loadWatchdog = null
+    }
+
     private fun loadBase(base: String) {
         setupVisible = false
         setupViews = null
         baseOrigin = originOf(base)
         val wv = webView
         if (wv != null) {
+            cancelLoadWatchdog()
+            mainFrameLoaded = false
             (wv.parent as? ViewGroup)?.removeView(wv)
             setContentView(wv)
+            val watchdog = Runnable {
+                if (mainFrameLoaded || setupVisible) return@Runnable
+                Log.w(TAG, "load_timeout host=${Uri.parse(base).host}")
+                wv.stopLoading()
+                val current = prefs.getString(PREFS_KEY_BASE_URL, "").orEmpty().ifEmpty { base }
+                showSetup(
+                    "连接超时（${LOAD_TIMEOUT_MS / 1000} 秒内未加载完成）。请检查主机地址、网络或 VPN 后重试。",
+                    current,
+                )
+            }
+            loadWatchdog = watchdog
+            mainHandler.postDelayed(watchdog, LOAD_TIMEOUT_MS)
             wv.loadUrl(base)
         }
         Log.i(TAG, "load base host=${Uri.parse(base).host}")
@@ -361,11 +417,13 @@ class MainActivity : Activity() {
         val input: EditText,
         val error: TextView,
         val button: Button,
+        val clearPinsButton: Button,
     )
 
     private var setupViews: SetupViews? = null
 
-    private fun showSetup(message: String?, prefill: String) {
+    private fun showSetup(message: String?, prefill: String, clearPinsHost: String? = null) {
+        cancelLoadWatchdog()
         setupVisible = true
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
@@ -402,7 +460,20 @@ class MainActivity : Activity() {
             text = "连接"
             setOnClickListener { connect(input.text?.toString(), error) }
         }
-        val views = SetupViews(root, title, hintView, input, error, button)
+        val clearPinsButton = Button(this).apply {
+            text = "清除该主机 TLS 指纹并重试"
+            visibility = if (clearPinsHost.isNullOrEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+            setOnClickListener {
+                val host = clearPinsHost.orEmpty()
+                if (host.isNotEmpty()) {
+                    setTlsPins(host, "")
+                    Log.i(TAG, "tls_pin_cleared host=$host")
+                }
+                val saved = normalizeBaseUrl(prefs.getString(PREFS_KEY_BASE_URL, "").orEmpty())
+                if (saved != null) loadBase(saved) else showSetup("已清除 TLS 指纹，请重新填写主机地址。", input.text?.toString().orEmpty())
+            }
+        }
+        val views = SetupViews(root, title, hintView, input, error, button, clearPinsButton)
         setupViews = views
         applySetupTheme(views)
         input.setOnEditorActionListener { _, _, _ ->
@@ -414,6 +485,7 @@ class MainActivity : Activity() {
         root.addView(input)
         root.addView(error)
         root.addView(button)
+        root.addView(clearPinsButton)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
             v.setPadding(dp(24) + bars.left, dp(24) + bars.top, dp(24) + bars.right, dp(24) + bars.bottom)
@@ -437,6 +509,8 @@ class MainActivity : Activity() {
         v.error.setTextColor(getColor(R.color.setup_danger))
         v.button.backgroundTintList = ColorStateList.valueOf(getColor(R.color.setup_primary))
         v.button.setTextColor(getColor(R.color.setup_on_primary))
+        v.clearPinsButton.backgroundTintList = ColorStateList.valueOf(getColor(R.color.setup_secondary))
+        v.clearPinsButton.setTextColor(getColor(R.color.setup_on_primary))
     }
 
     private fun connect(raw: String?, errorView: TextView) {
@@ -619,6 +693,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        cancelLoadWatchdog()
         pendingFileChooserCallback?.let { cb ->
             pendingFileChooserCallback = null
             runCatching { cb.onReceiveValue(null) }
@@ -641,5 +716,6 @@ class MainActivity : Activity() {
         const val EXTRA_BASE_URL = "shell.baseUrl"
         const val EXTRA_SELFTEST = "shell.selftest"
         private const val REQUEST_FILE_CHOOSER = 4101
+        private const val LOAD_TIMEOUT_MS = 15_000L
     }
 }

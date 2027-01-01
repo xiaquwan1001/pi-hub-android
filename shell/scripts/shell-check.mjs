@@ -29,13 +29,15 @@
  *      （显式 light/dark 覆盖系统 uiMode，auto/冷启跟随系统；桥 setWebTheme 实时重算）、
  *      onConfigurationChanged 重算，且无硬编码颜色（首配页不再恒暗）。
  *   S13 登录持久化：在 JS 桥写入或清除 Keystore 标记之前同步刷新 WebView Cookie。
+ *   S14 连接失败可恢复（无无限白屏）：主框架加载超时看门狗、HTTP 4xx/5xx、TLS pin 拒绝后
+ *      都必须回到原生配置页（showSetup），并可见清除旧 TLS 指纹入口；不得只 cancel 留在白屏。
  *
  * 退出码：0=全 PASS；1=有 FAIL；2=用法错。
  * `--selftest`：临时副本上跑多组坏样本（多一个桥方法 / 混合内容 ALWAYS_ALLOW / 删 cancel / allowBackup=true /
  * 删 ACTION_SEND / FLAG_SECURE 删 clearFlags / 无权守卫改成 if(true) / 文件选择取消不回调 null /
  * 下载绕过协议白名单 / 新增存储权限 / 垫片注入 ui_request 业务旁路 / 改加载本地 web 副本 /
  * 系统栏图标恒暗不跟随 uiMode / 显式 Web 主题被忽略 / 主题切换不重算 / 显式主题窗口底色仍跟系统 /
- * 窗口或首配页硬编码暗色），每组必 FAIL，基线必全 PASS。
+ * 窗口或首配页硬编码暗色 / TLS 拒绝后不显示配置页 / 去掉连接超时看门狗），每组必 FAIL，基线必全 PASS。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -512,6 +514,45 @@ function runChecks(root) {
     row("S13", "登录与登出的 WebView Cookie 持久化", problems);
   }
 
+  {
+    const problems = [];
+    if (main === null) {
+      problems.push(`缺 ${MAIN}`);
+    } else {
+      for (const needle of [
+        "override fun onReceivedHttpError",
+        "LOAD_TIMEOUT_MS",
+        "mainHandler.postDelayed(watchdog, LOAD_TIMEOUT_MS)",
+        "private fun cancelLoadWatchdog()",
+      ]) {
+        if (!main.includes(needle)) problems.push(`连接恢复缺断言：${needle}`);
+      }
+      const sslBody = blockAfter(main, "override fun onReceivedSslError");
+      if (sslBody === null || !sslBody.includes("showSetup(")) {
+        problems.push("onReceivedSslError 拒绝分支须 showSetup 回配置页（不能只 cancel 留白屏）");
+      }
+      if (sslBody === null || !sslBody.includes("clearPinsHost")) {
+        problems.push("TLS 拒绝回配置页时须提供清除旧指纹入口");
+      }
+      const httpBody = blockAfter(main, "override fun onReceivedHttpError");
+      if (httpBody === null || !httpBody.includes("isForMainFrame") || !httpBody.includes("showSetup(")) {
+        problems.push("onReceivedHttpError 主框架 4xx/5xx 须 showSetup 回配置页");
+      }
+      const loadBody = blockAfter(main, "private fun loadBase(");
+      if (loadBody === null || !loadBody.includes("postDelayed(watchdog") || !loadBody.includes("showSetup(")) {
+        problems.push("loadBase 须有超时看门狗并在超时后 showSetup 回配置页");
+      }
+      const setupBody = blockAfter(main, "private fun showSetup(");
+      if (setupBody === null || !setupBody.includes("cancelLoadWatchdog()")) {
+        problems.push("showSetup 须取消加载看门狗");
+      }
+      if (setupBody !== null && !setupBody.includes("清除该主机 TLS 指纹")) {
+        problems.push("配置页须有清除 TLS 指纹按钮文案");
+      }
+    }
+    row("S14", "连接失败可恢复（超时/HTTP/TLS 不无限白屏）", problems);
+  }
+
   return rows;
 }
 
@@ -653,6 +694,16 @@ function selftest() {
         name: "显式主题下窗口底色仍跟系统资源",
         rel: MAIN,
         fn: (s) => s.replace("getColor(if (night) R.color.window_bg_dark else R.color.window_bg_light)", "getColor(R.color.window_bg)"),
+      },
+      {
+        name: "TLS 拒绝后只 cancel 不回配置页",
+        rel: MAIN,
+        fn: (s) => s.replace("                    cancelLoadWatchdog()\n                    runOnUiThread {\n                        val current = prefs.getString(PREFS_KEY_BASE_URL, \"\").orEmpty().ifEmpty { url }\n                        showSetup(\n                            \"TLS 证书校验失败（主机 ${host.ifEmpty { \"?\" }}，已保存指纹 ${pins.size} 条）。\" +\n                                \"请检查地址/证书，必要时清除旧指纹后重试。\",\n                            current,\n                            clearPinsHost = host.takeIf { pins.isNotEmpty() },\n                        )\n                    }", ""),
+      },
+      {
+        name: "去掉连接超时看门狗",
+        rel: MAIN,
+        fn: (s) => s.replace("            mainHandler.postDelayed(watchdog, LOAD_TIMEOUT_MS)\n", ""),
       },
     ];
     for (const c of cases) {
