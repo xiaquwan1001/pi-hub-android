@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "63b5dc32198f7f0329a6c8048cd3776089038cfe49fd6a4a7a859a86ffc832b7",
+  "sha256": "95c19cb1d90e5625dca6361365565352b9fad29360d99373653288a42a5529b1",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -949,6 +949,7 @@
           "cwdExists": true
         },
         "live": true,
+        "ownerUnavailable": false,
         "viewer": {
           "pid": 23456,
           "alive": true,
