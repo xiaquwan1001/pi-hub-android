@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "9bac482cc05cf274352dd964cd917974417026d88a957211f62314a62cf7c035",
+  "sha256": "63b5dc32198f7f0329a6c8048cd3776089038cfe49fd6a4a7a859a86ffc832b7",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -170,11 +170,10 @@
     },
     {
       "path": "endpoints/admin-update.json",
-      "why": "POST /v1/admin/update 成功受理（202）：受理只代表 accepted，不预判安装/切换成功",
+      "why": "Web 确认后首次 POST /v1/admin/update 成功受理（202）：受理只代表 accepted，不预判安装/切换成功",
       "request": {
         "confirm": "update",
         "restart": true,
-        "resume": false,
         "targetVersion": "0.93.23",
         "clientRequestId": "web-update-1"
       },
@@ -183,9 +182,7 @@
         "updateId": "u-1",
         "etaMs": 120000,
         "restart": true,
-        "deduped": false,
-        "phase": "accepted",
-        "terminal": false
+        "deduped": false
       }
     },
     {
