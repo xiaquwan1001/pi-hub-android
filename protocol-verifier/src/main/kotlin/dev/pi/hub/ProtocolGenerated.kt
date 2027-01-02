@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 16ff48456a21eef34108f82e4397a9a085c0e7a33af29e4f228f4ec984f7e22c）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 9bac482cc05cf274352dd964cd917974417026d88a957211f62314a62cf7c035）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -2487,12 +2487,12 @@ object ProtocolGenerated {
         "admin-update" to EndpointFields(
             request = listOf(
                 ProtoField(name = "confirm", type = "string", required = true, nullable = false),
-                ProtoField(name = "restart", type = "boolean", required = false, nullable = false),
+                ProtoField(name = "restart", type = "boolean", required = true, nullable = false),
                 ProtoField(name = "resume", type = "boolean", required = false, nullable = false),
                 ProtoField(name = "resumeSessions", type = "array", required = false, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
                 ProtoField(name = "resumePrompts", type = "object", required = false, nullable = false),
-                ProtoField(name = "targetVersion", type = "string", required = false, nullable = false),
-                ProtoField(name = "clientRequestId", type = "string", required = false, nullable = false)
+                ProtoField(name = "targetVersion", type = "string", required = true, nullable = false),
+                ProtoField(name = "clientRequestId", type = "string", required = true, nullable = false)
             ),
             response = listOf(
                 ProtoField(name = "ok", type = "boolean", required = true, nullable = false),
