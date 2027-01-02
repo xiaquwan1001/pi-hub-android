@@ -1,7 +1,7 @@
 package dev.pi.hub
 
 // 由协议生成器（packages/protocol/bin/gen.mjs）生成，勿手改。
-// 契约：protocol/endpoints.json（sha256 fc6be5581533c5e95f57d177b1f56be10d6519449237f373aab6affb8c7322bf）· protocolVersion 1
+// 契约：protocol/endpoints.json（sha256 9bac482cc05cf274352dd964cd917974417026d88a957211f62314a62cf7c035）· protocolVersion 1
 // 重新生成：node protocol/bin/gen.mjs --write
 
 /**
@@ -795,7 +795,7 @@ object ProtocolGenerated {
         )
     )
 
-    /** 契约 endpoints[].request/response.fields（57 条端点字段 schema）。 */
+    /** 契约 endpoints[].request/response.fields（59 条端点字段 schema）。 */
     val ENDPOINT_FIELDS: Map<String, EndpointFields> = mapOf(
         "health" to EndpointFields(
             request = emptyList(),
@@ -980,6 +980,12 @@ object ProtocolGenerated {
                 ProtoField(name = "server", type = "object", required = true, nullable = false, fields = listOf(
                         ProtoField(name = "current", type = "string", required = true, nullable = false),
                         ProtoField(name = "latest", type = "string", required = true, nullable = true),
+                        ProtoField(name = "installable", type = "object", required = false, nullable = false, fields = listOf(
+                                ProtoField(name = "version", type = "string", required = true, nullable = true),
+                                ProtoField(name = "source", type = "string", required = true, nullable = false),
+                                ProtoField(name = "checkedAt", type = "string", required = true, nullable = true),
+                                ProtoField(name = "errorCode", type = "string", required = true, nullable = true)
+                            )),
                         ProtoField(name = "url", type = "string", required = true, nullable = false),
                         ProtoField(name = "currentNotes", type = "object", required = true, nullable = true, fields = listOf(
                                 ProtoField(name = "version", type = "string", required = true, nullable = true),
@@ -2396,7 +2402,11 @@ object ProtocolGenerated {
                         ProtoField(name = "last", type = "object", required = true, nullable = true, fields = listOf(
                                 ProtoField(name = "id", type = "string", required = true, nullable = true),
                                 ProtoField(name = "state", type = "string", required = true, nullable = true),
-                                ProtoField(name = "at", type = "string", required = true, nullable = true)
+                                ProtoField(name = "at", type = "string", required = true, nullable = true),
+                                ProtoField(name = "clientRequestId", type = "string", required = false, nullable = true),
+                                ProtoField(name = "phase", type = "string", required = false, nullable = true),
+                                ProtoField(name = "terminal", type = "boolean", required = false, nullable = false),
+                                ProtoField(name = "errorCode", type = "string", required = false, nullable = true)
                             ))
                     )),
                 ProtoField(name = "interrupted", type = "array", required = true, nullable = false, items = ProtoField(name = "", type = "object", required = true, nullable = false, fields = listOf(
@@ -2472,6 +2482,50 @@ object ProtocolGenerated {
                         ProtoField(name = "revivable", type = "integer", required = true, nullable = false)
                     )),
                 ProtoField(name = "canOperate", type = "boolean", required = true, nullable = false)
+            )
+        ),
+        "admin-update" to EndpointFields(
+            request = listOf(
+                ProtoField(name = "confirm", type = "string", required = true, nullable = false),
+                ProtoField(name = "restart", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "resume", type = "boolean", required = false, nullable = false),
+                ProtoField(name = "resumeSessions", type = "array", required = false, nullable = false, items = ProtoField(name = "", type = "string", required = true, nullable = false)),
+                ProtoField(name = "resumePrompts", type = "object", required = false, nullable = false),
+                ProtoField(name = "targetVersion", type = "string", required = true, nullable = false),
+                ProtoField(name = "clientRequestId", type = "string", required = true, nullable = false)
+            ),
+            response = listOf(
+                ProtoField(name = "ok", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "updateId", type = "string", required = true, nullable = false),
+                ProtoField(name = "etaMs", type = "integer", required = true, nullable = false),
+                ProtoField(name = "restart", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "deduped", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "phase", type = "string", required = false, nullable = true),
+                ProtoField(name = "terminal", type = "boolean", required = false, nullable = false)
+            )
+        ),
+        "admin-update-state" to EndpointFields(
+            request = emptyList(),
+            response = listOf(
+                ProtoField(name = "id", type = "string", required = true, nullable = false),
+                ProtoField(name = "state", type = "string", required = true, nullable = false),
+                ProtoField(name = "at", type = "string", required = true, nullable = true),
+                ProtoField(name = "phase", type = "string", required = true, nullable = false),
+                ProtoField(name = "terminal", type = "boolean", required = true, nullable = false),
+                ProtoField(name = "errorCode", type = "string", required = true, nullable = true),
+                ProtoField(name = "versions", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "target", type = "string", required = true, nullable = true),
+                        ProtoField(name = "installed", type = "string", required = true, nullable = true),
+                        ProtoField(name = "running", type = "string", required = true, nullable = true),
+                        ProtoField(name = "webAssetsVersion", type = "string", required = true, nullable = true)
+                    )),
+                ProtoField(name = "restartId", type = "string", required = true, nullable = true),
+                ProtoField(name = "rollback", type = "object", required = true, nullable = false, fields = listOf(
+                        ProtoField(name = "attempted", type = "boolean", required = true, nullable = false),
+                        ProtoField(name = "restoredVersion", type = "string", required = true, nullable = true),
+                        ProtoField(name = "reasonCode", type = "string", required = true, nullable = true)
+                    )),
+                ProtoField(name = "clientRequestId", type = "string", required = false, nullable = true)
             )
         )
     )

@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "sha256": "fc6be5581533c5e95f57d177b1f56be10d6519449237f373aab6affb8c7322bf",
+  "sha256": "9bac482cc05cf274352dd964cd917974417026d88a957211f62314a62cf7c035",
   "fixtures": [
     {
       "path": "connection/comment-ping.json",
@@ -60,7 +60,15 @@
         },
         "update": {
           "inProgress": false,
-          "last": null
+          "last": {
+            "id": "u-1",
+            "state": "succeeded",
+            "at": "2026-12-17T08:30:00.000Z",
+            "clientRequestId": "web-update-1",
+            "phase": "succeeded",
+            "terminal": true,
+            "errorCode": null
+          }
         },
         "interrupted": [
           {
@@ -133,6 +141,51 @@
           "revivable": 0
         },
         "canOperate": true
+      }
+    },
+    {
+      "path": "endpoints/admin-update-state.json",
+      "why": "GET /v1/admin/update/:id 成功查单：只返回冻结事实，不含命令/日志/路径",
+      "response": {
+        "id": "u-1",
+        "state": "succeeded",
+        "at": "2026-12-17T08:30:00.000Z",
+        "phase": "succeeded",
+        "terminal": true,
+        "errorCode": null,
+        "versions": {
+          "target": "0.93.23",
+          "installed": "0.93.23",
+          "running": "0.93.23",
+          "webAssetsVersion": "wb-0.93.23"
+        },
+        "restartId": "u-1",
+        "rollback": {
+          "attempted": false,
+          "restoredVersion": null,
+          "reasonCode": null
+        },
+        "clientRequestId": "web-update-1"
+      }
+    },
+    {
+      "path": "endpoints/admin-update.json",
+      "why": "POST /v1/admin/update 成功受理（202）：受理只代表 accepted，不预判安装/切换成功",
+      "request": {
+        "confirm": "update",
+        "restart": true,
+        "resume": false,
+        "targetVersion": "0.93.23",
+        "clientRequestId": "web-update-1"
+      },
+      "response": {
+        "ok": true,
+        "updateId": "u-1",
+        "etaMs": 120000,
+        "restart": true,
+        "deduped": false,
+        "phase": "accepted",
+        "terminal": false
       }
     },
     {
@@ -1809,7 +1862,13 @@
                 "修复示例"
               ]
             }
-          ]
+          ],
+          "installable": {
+            "version": "0.57.0",
+            "source": "npm-registry",
+            "checkedAt": "2026-12-17T10:00:00.000Z",
+            "errorCode": null
+          }
         },
         "android": {
           "current": "1.2.3",
